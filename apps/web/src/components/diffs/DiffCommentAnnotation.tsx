@@ -1,7 +1,7 @@
 import type { EnvironmentId, ProjectId } from "@prismux/core-contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { reviewCommentRangeText } from "~/lib/composerContextRecords";
-import { MessageCircle, Trash2 } from "lucide-react";
+import { MessageCircle, Pencil, Trash2 } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -36,6 +36,7 @@ interface DiffCommentAnnotationProps {
   onTextChange?: (text: string) => void;
   onCancel: () => void;
   onComment: (text: string) => void;
+  onEdit?: () => void;
   onDelete?: () => void;
   placeholder?: string;
   submitLabel?: string;
@@ -56,6 +57,7 @@ export function DiffCommentAnnotation({
   onTextChange,
   onCancel,
   onComment,
+  onEdit,
   onDelete,
   placeholder,
   submitLabel,
@@ -95,16 +97,23 @@ export function DiffCommentAnnotation({
         >
           {displayedText}
         </p>
-        {onDelete ? (
-          <span className="-my-1 -mr-1 flex shrink-0 opacity-0 transition-opacity group-hover/comment:opacity-100 focus-within:opacity-100 max-sm:opacity-100">
-            <Button
-              variant="ghost-muted"
-              size="icon-xs"
-              aria-label={gt("Delete comment")}
-              onClick={onDelete}
-            >
-              <Trash2 className="size-3" />
-            </Button>
+        {onEdit || onDelete ? (
+          <span className="-my-1 -mr-1 flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/comment:opacity-100 focus-within:opacity-100 max-sm:opacity-100">
+            {onEdit ? (
+              <Button variant="ghost-muted" size="icon-xs" aria-label={gt("Edit")} onClick={onEdit}>
+                <Pencil className="size-3" />
+              </Button>
+            ) : null}
+            {onDelete ? (
+              <Button
+                variant="ghost-muted"
+                size="icon-xs"
+                aria-label={gt("Delete comment")}
+                onClick={onDelete}
+              >
+                <Trash2 className="size-3" />
+              </Button>
+            ) : null}
           </span>
         ) : null}
       </div>

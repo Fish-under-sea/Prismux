@@ -1,6 +1,7 @@
 import { pipe } from "effect/Function";
 import { CodexAppServerClientFactory } from "./CodexClientFactory.ts";
 export { CodexAppServerClientFactory };
+import { SessionCommandPrefixAllowlist } from "@prismux/core-shared/commandPrefixAllowlist";
 import { sanitizeSensitiveText } from "@prismux/core-shared/observability";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
@@ -1701,11 +1702,16 @@ interface PendingCodexSubagentTurnStarted {
   readonly startedAt: DateTime.Utc;
 }
 
+type CodexApprovalResolution = {
+  readonly decision: ProviderApprovalDecision;
+  readonly approvedCommandPrefix?: string;
+};
+
 type PendingCodexRuntimeRequest =
   | {
       readonly type: "approval";
       readonly requestKind: ProviderRequestKind;
-      readonly decision: Deferred.Deferred<ProviderApprovalDecision, never>;
+      readonly decision: Deferred.Deferred<CodexApprovalResolution, never>;
     }
   | {
       readonly type: "user_input";
@@ -2506,6 +2512,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           string,
           { readonly runtimeMode: RuntimeMode; readonly kinds: Set<ProviderRequestKind> }
         >();
+        const sessionCommandPrefixes = new SessionCommandPrefixAllowlist();
         // `codex resume` and the Codex app list the native name. A failed rename, including on a
         // Codex without thread/name/set, is forgotten so the next turn sends it again.
         const appliedThreadNames = new Map<string, string>();
@@ -2529,6 +2536,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               context.input.runtimePolicy.runtimeMode
           ) {
             sessionApprovals.delete(nativeThreadId);
+            sessionCommandPrefixes.clearSession(nativeThreadId);
           }
         };
         const sessionAllowance = (
@@ -6477,6 +6485,20 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 decision: "acceptForSession",
               } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
             }
+            const isPlainCommand =
+              payload.kind !== "writeStdin" && payload.networkApprovalContext == null;
+            if (
+              isPlainCommand &&
+              sessionCommandPrefixes.matches(
+                payload.threadId,
+                payload.command,
+                context.input.runtimePolicy.runtimeMode,
+              )
+            ) {
+              return {
+                decision: "accept",
+              } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
+            }
 
             const nativeRequestId = payload.approvalId ?? payload.itemId;
             const artifacts = yield* buildApprovalRequestArtifacts({
@@ -6496,7 +6518,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   : (payload.command ?? null),
               ...(payload.reason === undefined ? {} : { reason: payload.reason }),
             });
-            const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+            const decision = yield* Deferred.make<CodexApprovalResolution, never>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
               updated.set(String(artifacts.request.id), {
@@ -6532,11 +6554,26 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 }),
               ),
             );
-            if (resolved === "acceptForSession" || resolved === "acceptAlways") {
+            if (
+              isPlainCommand &&
+              resolved.decision === "acceptForSession" &&
+              resolved.approvedCommandPrefix !== undefined
+            ) {
+              sessionCommandPrefixes.allow(
+                payload.threadId,
+                resolved.approvedCommandPrefix,
+                context.input.runtimePolicy.runtimeMode,
+              );
+              return {
+                decision: "accept",
+              } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
+            }
+            if (resolved.decision === "acceptForSession" || resolved.decision === "acceptAlways") {
               allowance.add("command");
             }
             return {
-              decision: resolved === "acceptAlways" ? "acceptForSession" : resolved,
+              decision:
+                resolved.decision === "acceptAlways" ? "acceptForSession" : resolved.decision,
             } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
           }).pipe(Effect.orDie),
         );
@@ -6569,7 +6606,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 }) ?? null,
               reason: payload.reason ?? null,
             });
-            const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+            const decision = yield* Deferred.make<CodexApprovalResolution, never>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
               updated.set(String(artifacts.request.id), {
@@ -6605,11 +6642,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 }),
               ),
             );
-            if (resolved === "acceptForSession" || resolved === "acceptAlways") {
+            if (resolved.decision === "acceptForSession" || resolved.decision === "acceptAlways") {
               allowance.add("file-change");
             }
             return {
-              decision: resolved === "acceptAlways" ? "acceptForSession" : resolved,
+              decision:
+                resolved.decision === "acceptAlways" ? "acceptForSession" : resolved.decision,
             } satisfies CodexSchema.FileChangeRequestApprovalResponse;
           }).pipe(Effect.orDie),
         );
@@ -6640,7 +6678,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               prompt: encodeApprovalDetails({ permissions: payload.permissions }),
               reason: payload.reason ?? null,
             });
-            const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+            const decision = yield* Deferred.make<CodexApprovalResolution, never>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
               updated.set(String(artifacts.request.id), {
@@ -6676,11 +6714,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 }),
               ),
             );
-            if (resolved === "acceptForSession" || resolved === "acceptAlways") {
+            if (resolved.decision === "acceptForSession" || resolved.decision === "acceptAlways") {
               allowance.add(requestKind);
             }
             return permissionsResponseFromDecision({
-              decision: resolved,
+              decision: resolved.decision,
               permissions: payload.permissions,
             });
           }).pipe(Effect.orDie),
@@ -6730,7 +6768,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               appName: described.appName,
               options: described.options,
             });
-            const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+            const decision = yield* Deferred.make<CodexApprovalResolution, never>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
               updated.set(String(artifacts.request.id), {
@@ -6766,7 +6804,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 }),
               ),
             );
-            return toMcpElicitationResponse(payload, resolved);
+            return toMcpElicitationResponse(payload, resolved.decision);
           }).pipe(Effect.orDie),
         );
 
@@ -6785,6 +6823,18 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 decision: "approved_for_session",
               } satisfies CodexSchema.ExecCommandApprovalResponse;
             }
+            const legacyCommandText = payload.command.join(" ");
+            if (
+              sessionCommandPrefixes.matches(
+                payload.conversationId,
+                legacyCommandText,
+                context.input.runtimePolicy.runtimeMode,
+              )
+            ) {
+              return {
+                decision: "approved",
+              } satisfies CodexSchema.ExecCommandApprovalResponse;
+            }
 
             const nativeRequestId = payload.approvalId ?? payload.callId;
             const artifacts = yield* buildApprovalRequestArtifacts({
@@ -6795,7 +6845,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               prompt: payload.command.join(" "),
               ...(payload.reason === undefined ? {} : { reason: payload.reason }),
             });
-            const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+            const decision = yield* Deferred.make<CodexApprovalResolution, never>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
               updated.set(String(artifacts.request.id), {
@@ -6831,11 +6881,24 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 }),
               ),
             );
-            if (resolved === "acceptForSession" || resolved === "acceptAlways") {
+            if (
+              resolved.decision === "acceptForSession" &&
+              resolved.approvedCommandPrefix !== undefined
+            ) {
+              sessionCommandPrefixes.allow(
+                payload.conversationId,
+                resolved.approvedCommandPrefix,
+                context.input.runtimePolicy.runtimeMode,
+              );
+              return {
+                decision: "approved",
+              } satisfies CodexSchema.ExecCommandApprovalResponse;
+            }
+            if (resolved.decision === "acceptForSession" || resolved.decision === "acceptAlways") {
               allowance.add("command");
             }
             return {
-              decision: approvalDecisionToLegacyReviewDecision(resolved),
+              decision: approvalDecisionToLegacyReviewDecision(resolved.decision),
             } satisfies CodexSchema.ExecCommandApprovalResponse;
           }).pipe(Effect.orDie),
         );
@@ -6864,7 +6927,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               prompt: codexFileChangeApprovalPrompt(payload) ?? null,
               reason: payload.reason ?? null,
             });
-            const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+            const decision = yield* Deferred.make<CodexApprovalResolution, never>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
               updated.set(String(artifacts.request.id), {
@@ -6900,11 +6963,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 }),
               ),
             );
-            if (resolved === "acceptForSession" || resolved === "acceptAlways") {
+            if (resolved.decision === "acceptForSession" || resolved.decision === "acceptAlways") {
               allowance.add("file-change");
             }
             return {
-              decision: approvalDecisionToLegacyReviewDecision(resolved),
+              decision: approvalDecisionToLegacyReviewDecision(resolved.decision),
             } satisfies CodexSchema.ApplyPatchApprovalResponse;
           }).pipe(Effect.orDie),
         );
@@ -9570,7 +9633,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   ),
                 });
               }
-              yield* Deferred.succeed(pending.decision, requestInput.decision);
+              yield* Deferred.succeed(pending.decision, {
+                decision: requestInput.decision,
+                ...(requestInput.approvedCommandPrefix === undefined
+                  ? {}
+                  : { approvedCommandPrefix: requestInput.approvedCommandPrefix }),
+              });
             },
             (effect, requestInput) =>
               effect.pipe(

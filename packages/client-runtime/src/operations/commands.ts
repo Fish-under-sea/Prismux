@@ -259,6 +259,7 @@ export interface RespondToThreadApprovalInput extends ThreadCommandInput {
   readonly requestId: RuntimeRequestId;
   readonly decision: ProviderApprovalDecision;
   readonly feedback?: string;
+  readonly approvedCommandPrefix?: string;
 }
 
 export interface RespondToThreadUserInputInput extends ThreadCommandInput {
@@ -1116,6 +1117,9 @@ export const respondToThreadApproval = Effect.fn("EnvironmentCommands.respondToT
       requestId: input.requestId,
       decision: input.decision,
       ...(input.feedback === undefined ? {} : { feedback: input.feedback }),
+      ...(input.approvedCommandPrefix === undefined
+        ? {}
+        : { approvedCommandPrefix: input.approvedCommandPrefix }),
     });
   },
 );

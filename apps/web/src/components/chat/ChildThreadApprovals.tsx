@@ -34,13 +34,21 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
           title: entry.title,
         }}
         errorMessage={error}
-        onRespondToApproval={async (requestId, decision) => {
+        onRespondToApproval={async (requestId, decision, feedback, options) => {
           if (!canRespond || responding) return;
           setResponding(true);
           setError(null);
           const result = await respond({
             environmentId: entry.thread.environmentId,
-            input: { threadId: entry.thread.threadId, requestId, decision },
+            input: {
+              threadId: entry.thread.threadId,
+              requestId,
+              decision,
+              ...(feedback === undefined ? {} : { feedback }),
+              ...(options?.approvedCommandPrefix === undefined
+                ? {}
+                : { approvedCommandPrefix: options.approvedCommandPrefix }),
+            },
           });
           if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
             const failure = squashAtomCommandFailure(result);

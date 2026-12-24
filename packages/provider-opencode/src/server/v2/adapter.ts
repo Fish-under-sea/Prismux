@@ -1,3 +1,4 @@
+import { SessionCommandPrefixAllowlist } from "@prismux/core-shared/commandPrefixAllowlist";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as NodeURL from "node:url";
@@ -924,6 +925,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     };
     const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event, Cause.Done>();
     const threads = new Map<string, ThreadState>();
+    const sessionCommandPrefixes = new SessionCommandPrefixAllowlist();
     const childOwners = new Map<string, ThreadState>();
     const announced = new Map<string, EventOf<"session.created">["data"]>();
     const strays = new Map<string, ThreadState>();
@@ -2783,13 +2785,30 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const turn = threads.get(data.sessionID)?.active;
       const toolName =
         data.source === undefined ? undefined : turn?.tools.get(data.source.id)?.name;
+      const requestKind = openCodePermissionRequestKind(data.action, toolName);
+      if (
+        requestKind === "command" &&
+        data.resources.length === 1 &&
+        sessionCommandPrefixes.matches(data.sessionID, data.resources[0])
+      ) {
+        yield* deliver(
+          client.permission
+            .reply({
+              sessionID: Session.ID.make(data.sessionID),
+              requestID: Permission.ID.make(data.id),
+              decision: "once",
+            })
+            .pipe(Effect.catchTags(permissionGone)),
+        );
+        return;
+      }
       const save = data.save ?? [];
       yield* showRequest(
         data.sessionID,
         { type: "permission", id: data.id, action: data.action, resources: data.resources, save },
         {
           type: "approval_request",
-          requestKind: openCodePermissionRequestKind(data.action, toolName),
+          requestKind,
           prompt: data.resources.length === 0 ? data.action : data.resources.join("\n"),
           options: [
             { decision: "cancel", label: "Cancel" },
@@ -5642,7 +5661,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           entry.answering = true;
           // Native always grants persist in the asking subagent's project, not its parent's.
           const asker = threads.get(entry.sessionId) ?? entry.state;
-          if (
+          const isScopedPrefixGrant =
+            native.type === "permission" &&
+            decision === "acceptForSession" &&
+            requestInput.approvedCommandPrefix !== undefined;
+          if (isScopedPrefixGrant) {
+            sessionCommandPrefixes.allow(entry.sessionId, requestInput.approvedCommandPrefix);
+          } else if (
             native.type === "permission" &&
             (decision === "acceptForSession" || decision === "acceptAlways")
           ) {

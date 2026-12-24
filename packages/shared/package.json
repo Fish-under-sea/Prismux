@@ -23,6 +23,10 @@
       "types": "./src/approvalGuide.ts",
       "import": "./src/approvalGuide.ts"
     },
+    "./commandPrefixAllowlist": {
+      "types": "./src/commandPrefixAllowlist.ts",
+      "import": "./src/commandPrefixAllowlist.ts"
+    },
     "./permissionPolicy": {
       "types": "./src/permissionPolicy.ts",
       "import": "./src/permissionPolicy.ts"

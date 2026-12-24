@@ -1,4 +1,4 @@
-import { T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, useLocale, useMessages, Var } from "gt-react";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { useAtomValue } from "@effect/atom-react";
 import type { FileDiffContentsLoader, FileDiffMetadata } from "@pierre/diffs";
@@ -8,6 +8,8 @@ import {
 } from "@prismux/client-runtime/state/runtime";
 import { safeErrorLogAttributes } from "@prismux/client-runtime/errors";
 import {
+  AuthOrchestrationOperateScope,
+  AuthSourceControlWriteScope,
   CHECKPOINT_DIFF_TRUNCATED_MARKER,
   type ReviewBranchCommitsResult,
   type ScopedThreadRef,
@@ -35,12 +37,13 @@ import { useCodeViewScrollRestore } from "./diffs/useCodeViewScrollRestore";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import { useOpenInPreferredEditor } from "../editorPreferences";
 import { useFileContextMenuHandler } from "../fileContextMenu";
-import { type DraftId } from "../composerDraftStore";
+import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { openDiffFilePrimaryAction } from "../diffFileActions";
 import { toolCallDiff } from "../lib/toolCallDiff";
 import { useCheckpointDiff, useTurnItemDetail } from "~/state/queries";
 import { revisionedQuery } from "~/state/revisionedQuery";
-import { cn } from "~/lib/utils";
+import { cn, newMessageId } from "~/lib/utils";
+import { restoreDiffReviewCommentRange, type ReviewCommentContext } from "../reviewCommentContext";
 import {
   type DiffPanelSelection,
   resolveToolCallDiffTarget,
@@ -79,6 +82,12 @@ import { DiffPanelLoadingState, DiffPanelShell, type DiffPanelMode } from "./Dif
 import { DiffStatLabel } from "./chat/DiffStatLabel";
 import { AnnotatableCodeView, type AnnotatableCodeViewHandle } from "./diffs/AnnotatableCodeView";
 import { DiffFileTree } from "./diffs/DiffFileTree";
+import { DiffReviewBatchBar } from "./diffs/DiffReviewBatchBar";
+import {
+  buildDiffReviewBatchPayload,
+  removeSentReviewComments,
+  selectDiffReviewComments,
+} from "./diffs/diffReviewBatch.logic";
 import { FileExplorerPane } from "./files/FileExplorerPane";
 import { diffFileTreeEntries } from "./diffs/diffFileTree.logic";
 import { getDiffHeaderClickAction } from "./diffs/diffHeaderClick";
@@ -113,9 +122,10 @@ import { reviewEnvironment } from "../state/review";
 import { filesystemEnvironment } from "../state/filesystem";
 import { useEnvironmentScope } from "../state/session";
 import { useVcsInitAction } from "../state/sourceControlActions";
+import { threadEnvironment } from "../state/threads";
 import { vcsEnvironment } from "../state/vcs";
-import { AuthSourceControlWriteScope } from "@prismux/core-contracts";
 import { useOrcaProjectsCopy } from "./sidebar/orcaProjects/orcaProjectsCopy";
+import { stackedThreadToast, toastManager } from "./ui/toast";
 import { buildBaseRefChoices, filterBaseRefChoices } from "../lib/baseRefChoices";
 import { createGitDiffFileContentsLoader } from "../lib/diffFileContents";
 
@@ -144,6 +154,7 @@ const NO_TURN_DIFF_SECTIONS: ReadonlyArray<TurnDiffSection> = [];
 const DIFF_FILE_TREE_STORAGE_KEY = "prismux.diffFileTreeOpen";
 
 const EMPTY_COLLAPSED_DIFF_FILE_KEYS: ReadonlySet<string> = new Set();
+const EMPTY_REVIEW_COMMENTS: ReadonlyArray<ReviewCommentContext> = [];
 
 function DiffFileCollapseToggle({
   filePath,
@@ -231,6 +242,7 @@ function DiffFileHeaderSuffix({
 
 interface DiffPanelProps {
   mode?: DiffPanelMode;
+  threadRef?: ScopedThreadRef | null | undefined;
   composerDraftTarget: ScopedThreadRef | DraftId;
   workspaceMutationId: string | null;
   visible: boolean;
@@ -238,11 +250,13 @@ interface DiffPanelProps {
 
 export default function DiffPanel({
   mode = "inline",
+  threadRef: explicitThreadRef,
   composerDraftTarget,
   workspaceMutationId,
   visible,
 }: DiffPanelProps) {
   const gt = useGT();
+  const locale = useLocale();
   const messages = useMessages();
   const resolvedTheme = useRenderedAppearance();
   const settings = useClientSettings((settings) => ({
@@ -267,7 +281,8 @@ export default function DiffPanel({
   // The open commit menu keeps the list it opened with, so rows do not move under the pointer.
   const [openCommitMenu, setOpenCommitMenu] = useState<ReviewBranchCommitsResult | null>(null);
 
-  const routeThreadRef = useThreadRouteRef();
+  const routeThreadRefFromRouter = useThreadRouteRef();
+  const routeThreadRef = explicitThreadRef ?? routeThreadRefFromRouter;
   const activeThreadId = routeThreadRef?.threadId ?? null;
   const activeThread = useQuietThreadShell(routeThreadRef);
   const fileAccess = useFilesystemReadAccess(activeThread?.environmentId ?? null, messages);
@@ -817,7 +832,9 @@ export default function DiffPanel({
     !isRefreshingDiff && remainingFileCount === 0,
     remainingFileCount > 0 ? loadNextFiles : null,
   );
+  const codeViewHandleRef = useRef<AnnotatableCodeViewHandle | null>(null);
   const attachCodeView = useStableCallback((handle: AnnotatableCodeViewHandle | null) => {
+    codeViewHandleRef.current = handle;
     codeViewScroll.attach(handle);
     codeViewReveal.attach(handle);
   });
@@ -841,6 +858,111 @@ export default function DiffPanel({
     codeViewReveal.request(file.fileKey);
     return true;
   };
+
+  const composerReviewComments = useComposerDraftStore(
+    (store) => store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
+  );
+  const setReviewComments = useComposerDraftStore((store) => store.setReviewComments);
+  const removeReviewComment = useComposerDraftStore((store) => store.removeReviewComment);
+  const diffReviewComments = selectDiffReviewComments(composerReviewComments, reviewSectionId);
+  const startThreadTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
+  const canOperateActiveThread = useEnvironmentScope(
+    activeThread?.environmentId ?? null,
+    AuthOrchestrationOperateScope,
+  );
+  const [sendingReviewComments, setSendingReviewComments] = useState(false);
+  const isZhLocale = locale.toLowerCase().startsWith("zh");
+
+  const jumpToReviewComment = useStableCallback((comment: ReviewCommentContext) => {
+    const fileEntry = renderableFileEntries.find(
+      (candidate) => resolveFileDiffPath(candidate.fileDiff) === comment.filePath,
+    );
+    if (!fileEntry) {
+      revealDiffFile(comment.filePath);
+      return;
+    }
+    revealDiffFile(comment.filePath);
+    const range = restoreDiffReviewCommentRange(fileEntry.fileDiff, comment);
+    if (range) {
+      codeViewHandleRef.current?.scrollTo({
+        type: "range",
+        id: fileEntry.fileKey,
+        range,
+        align: "center",
+        behavior: "smooth",
+      });
+    }
+  });
+
+  const handleClearReviewComments = useStableCallback(() => {
+    if (diffReviewComments.all.length === 0) return;
+    setReviewComments(
+      composerDraftTarget,
+      removeSentReviewComments(composerReviewComments, diffReviewComments.all),
+    );
+  });
+
+  const handleSendReviewComments = useStableCallback(async (summaryNote: string) => {
+    const pending = diffReviewComments.all;
+    if (pending.length === 0 || sendingReviewComments || !activeThread || !canOperateActiveThread) {
+      return false;
+    }
+    setSendingReviewComments(true);
+    const payload = buildDiffReviewBatchPayload({
+      comments: pending,
+      summaryNote,
+      isZh: isZhLocale,
+    });
+    const isWorking = activeThread.latestRun != null && activeThread.latestRun.completedAt === null;
+    const result = await startThreadTurn({
+      environmentId: activeThread.environmentId,
+      input: {
+        threadId: activeThread.id,
+        message: {
+          messageId: newMessageId(),
+          role: "user",
+          attachments: [],
+          ...payload,
+        },
+        ...(activeThread.modelSelection ? { modelSelection: activeThread.modelSelection } : {}),
+        runtimeMode: activeThread.runtimeMode ?? "approval-required",
+        interactionMode: activeThread.interactionMode ?? "default",
+        ...(isWorking ? { dispatchMode: "queue" as const } : {}),
+      },
+    });
+    setSendingReviewComments(false);
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        const failure = squashAtomCommandFailure(result);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: isZhLocale ? "发送代码批注失败" : "Failed to send review comments",
+            description:
+              failure instanceof Error
+                ? failure.message
+                : isZhLocale
+                  ? "无法将批注发送给智能体，请稍后重试。"
+                  : "Could not send review comments to the agent.",
+          }),
+        );
+      }
+      return false;
+    }
+    const latestDraftComments =
+      useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.reviewComments ??
+      EMPTY_REVIEW_COMMENTS;
+    setReviewComments(composerDraftTarget, removeSentReviewComments(latestDraftComments, pending));
+    toastManager.add(
+      stackedThreadToast({
+        type: "success",
+        title: isZhLocale
+          ? `已发送 ${pending.length} 条代码批注给智能体`
+          : `Sent ${pending.length} review ${pending.length === 1 ? "comment" : "comments"} to agent`,
+      }),
+    );
+    return true;
+  });
 
   // A file another view asked to reveal (a chat diff link): retried as the diff loads until it
   // holds the file, then not again until a new request, so it does not undo what the user did since.
@@ -1865,6 +1987,16 @@ export default function DiffPanel({
               </div>
             )}
           </div>
+          <DiffReviewBatchBar
+            comments={diffReviewComments.all}
+            currentSectionId={reviewSectionId}
+            canSend={activeThread !== null && activeThread !== undefined && canOperateActiveThread}
+            isSending={sendingReviewComments}
+            onJumpToComment={jumpToReviewComment}
+            onRemoveComment={(commentId) => removeReviewComment(composerDraftTarget, commentId)}
+            onClearAll={handleClearReviewComments}
+            onSendComments={handleSendReviewComments}
+          />
         </>
       )}
     </DiffPanelShell>

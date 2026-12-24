@@ -2,6 +2,7 @@
 import { fullAccessOverrideExplanation } from "@prismux/client-runtime/state/thread-requests";
 import type { ProviderApprovalDecision, RuntimeRequestId } from "@prismux/core-contracts";
 import { explainApprovalOperation } from "@prismux/core-shared/approvalGuide";
+import { extractSafeCommandPrefix } from "@prismux/core-shared/commandPrefixAllowlist";
 import { useMessages } from "gt-react";
 import {
   ChevronDownIcon,
@@ -15,7 +16,10 @@ import { memo, useState } from "react";
 import { cn } from "~/lib/utils";
 import { type PendingApproval } from "../../session-logic";
 import { Badge } from "../ui/badge";
-import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
+import {
+  ComposerPendingApprovalActions,
+  type RespondToApprovalOptions,
+} from "./ComposerPendingApprovalActions";
 
 export interface ComposerPendingApprovalSourceContext {
   readonly kind: "subagent" | "side-chat";
@@ -34,6 +38,8 @@ export interface ComposerPendingApprovalCardProps {
   readonly onRespondToApproval: (
     requestId: RuntimeRequestId,
     decision: ProviderApprovalDecision,
+    feedback?: string,
+    options?: RespondToApprovalOptions,
   ) => Promise<unknown>;
 }
 
@@ -62,6 +68,10 @@ export const ComposerPendingApprovalCard = memo(function ComposerPendingApproval
   const isDanger = guide.level === "danger";
   const isInfo = guide.level === "info";
   const canRespond = canOperateThread && approval.responseCapability === "live";
+  const safeCommandPrefix =
+    approval.requestKind === "command" && !guide.isExtremeHighRisk && !approval.fullAccessOverride
+      ? extractSafeCommandPrefix(approval.detail)
+      : null;
 
   return (
     <section
@@ -137,6 +147,7 @@ export const ComposerPendingApprovalCard = memo(function ComposerPendingApproval
             canRespond={canRespond}
             disabled={!canOperateThread}
             options={approval.options}
+            commandPrefix={safeCommandPrefix}
             onRespondToApproval={onRespondToApproval}
           />
         </div>

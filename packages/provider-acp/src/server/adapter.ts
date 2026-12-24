@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off
 
+import { SessionCommandPrefixAllowlist } from "@prismux/core-shared/commandPrefixAllowlist";
 import {
   type ChatAttachment,
   type ModelSelection,
@@ -2596,6 +2597,11 @@ type AcpCarryoverSubagents = {
   readonly subagents: ReadonlyArray<ActiveAcpSubagent>;
 };
 
+type AcpApprovalResolution = {
+  readonly decision: ProviderApprovalDecision;
+  readonly approvedCommandPrefix?: string;
+};
+
 type PendingRuntimeRequest = {
   readonly generation: number;
   readonly nativeResponseAcknowledgement: Deferred.Deferred<void, EffectAcpErrors.AcpError>;
@@ -2607,7 +2613,7 @@ type PendingRuntimeRequest = {
 } & (
   | {
       readonly type: "approval";
-      readonly decision: Deferred.Deferred<ProviderApprovalDecision>;
+      readonly decision: Deferred.Deferred<AcpApprovalResolution>;
     }
   | {
       readonly type: "user_input";
@@ -2901,6 +2907,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         // permission requests of the same kind within this session auto-approve reliably even if
         // the upstream ACP agent does not cache `allow_always` across tool calls or only offers `allow_once`.
         const sessionApprovedRequestKindsBySessionId = new Map<string, Set<ProviderRequestKind>>();
+        const sessionCommandPrefixes = new SessionCommandPrefixAllowlist();
         const hasSessionApprovedRequestKind = (
           sessionId: string,
           requestKind: ProviderRequestKind,
@@ -7521,7 +7528,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             providerTurnId: context.providerTurnId,
             nativeRequestId,
           });
-          const decision = yield* Deferred.make<ProviderApprovalDecision>();
+          const decision = yield* Deferred.make<AcpApprovalResolution>();
           const nativeResponseAcknowledgement = yield* Deferred.make<
             void,
             EffectAcpErrors.AcpError
@@ -7843,7 +7850,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             (request) =>
               Effect.gen(function* () {
                 const cancelled = yield* request.type === "approval"
-                  ? Deferred.succeed(request.decision, "cancel")
+                  ? Deferred.succeed(request.decision, { decision: "cancel" })
                   : Deferred.succeed(request.answers, null);
                 if (!cancelled) return;
 
@@ -8583,7 +8590,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     disposition === "allow" ||
                     (disposition === "ask" &&
                       effectiveRuntimePolicy.interactionMode !== "plan" &&
-                      hasSessionApprovedRequestKind(params.sessionId, effectiveRequestKind))
+                      (hasSessionApprovedRequestKind(params.sessionId, effectiveRequestKind) ||
+                        (effectiveRequestKind === "command" &&
+                          sessionCommandPrefixes.matches(
+                            params.sessionId,
+                            parsedEffective.detail,
+                            effectiveRuntimePolicy.runtimeMode,
+                          ))))
                   ) {
                     const optionId = selectAutoApprovedPermissionOption(answerableParams);
                     return {
@@ -8660,19 +8673,32 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               // allow_always saves a workspace rule) cannot be answered with
               // it by a stale client or a hand-made respond call.
               const offeredOptions = flavor.approvalOptions?.(params);
-              const decision =
-                answered === "acceptForSession" &&
-                offeredOptions !== undefined &&
-                !offeredOptions.some((option) => option.decision === "acceptForSession")
+              const approvedPrefix = answered.approvedCommandPrefix;
+              const isScopedPrefixGrant =
+                approvedPrefix !== undefined && answered.decision === "acceptForSession";
+              const decision = isScopedPrefixGrant
+                ? "accept"
+                : answered.decision === "acceptForSession" &&
+                    offeredOptions !== undefined &&
+                    !offeredOptions.some((option) => option.decision === "acceptForSession")
                   ? "accept"
-                  : answered;
+                  : answered.decision;
+              if (isScopedPrefixGrant) {
+                const effectiveRuntimePolicy = context.input.runtimePolicy ?? latestRuntimePolicy;
+                sessionCommandPrefixes.allow(
+                  params.sessionId,
+                  approvedPrefix,
+                  effectiveRuntimePolicy.runtimeMode,
+                );
+              }
               if (
                 decision === "accept" ||
                 decision === "acceptForSession" ||
                 decision === "acceptAlways"
               ) {
                 const isSessionStandingGrant =
-                  decision === "acceptForSession" || decision === "acceptAlways";
+                  !isScopedPrefixGrant &&
+                  (decision === "acceptForSession" || decision === "acceptAlways");
                 const resolvedKnownKind =
                   params.toolCall.kind ?? context.tools.get(params.toolCall.toolCallId)?.kind;
                 const effectivePermission =
@@ -8698,7 +8724,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 if (decision === "cancel") {
                   return { outcome: { outcome: "cancelled" } } as const;
                 }
-                const optionId = selectPermissionOptionId(answerableParams, decision);
+                const optionId = isScopedPrefixGrant
+                  ? selectAutoApprovedPermissionOption(answerableParams)
+                  : selectPermissionOptionId(answerableParams, decision);
                 return optionId === undefined
                   ? ({ outcome: { outcome: "cancelled" } } as const)
                   : ({ outcome: { outcome: "selected", optionId } } as const);
@@ -11731,7 +11759,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               requests,
               (request) =>
                 request.type === "approval"
-                  ? Deferred.succeed(request.decision, "cancel").pipe(Effect.ignore)
+                  ? Deferred.succeed(request.decision, { decision: "cancel" }).pipe(Effect.ignore)
                   : Deferred.succeed(request.answers, null).pipe(Effect.ignore),
               { discard: true },
             );
@@ -12454,7 +12482,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             driver,
                             detail: `ACP approval request ${requestInput.requestId} requires a decision`,
                           })
-                        : yield* Deferred.succeed(pending.decision, requestInput.decision);
+                        : yield* Deferred.succeed(pending.decision, {
+                            decision: requestInput.decision,
+                            ...(requestInput.approvedCommandPrefix === undefined
+                              ? {}
+                              : { approvedCommandPrefix: requestInput.approvedCommandPrefix }),
+                          });
                   if (!settled) {
                     return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                       driver,
