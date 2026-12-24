@@ -714,9 +714,12 @@ export function extractOverviewModifiedFiles(input: {
   });
 }
 
+export type OverviewDiffScope = "branch" | "unstaged";
+
 export function resolveOverviewDiffStats(input: {
   readonly diffStats?: OverviewDiffStats | null | undefined;
   readonly gitStatus?: VcsStatusResult | null | undefined;
+  readonly gitScope?: OverviewDiffScope | undefined;
   readonly branchDiffTotals?:
     | { readonly insertions: number; readonly deletions: number }
     | null
@@ -724,6 +727,7 @@ export function resolveOverviewDiffStats(input: {
   readonly modifiedFiles?: ReadonlyArray<OverviewModifiedFileItem> | undefined;
   readonly projection?: ThreadStructure | null | undefined;
 }): { readonly insertions: number; readonly deletions: number; readonly fileCount: number } {
+  const gitScope = input.gitScope ?? "branch";
   let maxCheckpointAdditions = 0;
   let maxCheckpointDeletions = 0;
   let maxCheckpointFileCount = 0;
@@ -760,6 +764,7 @@ export function resolveOverviewDiffStats(input: {
   }
 
   if (
+    gitScope !== "unstaged" &&
     input.branchDiffTotals &&
     (input.branchDiffTotals.insertions > 0 || input.branchDiffTotals.deletions > 0)
   ) {
@@ -770,22 +775,28 @@ export function resolveOverviewDiffStats(input: {
     };
   }
 
-  if (input.gitStatus) {
-    // `branchChanges` (`git diff --numstat <mergeBase>`) covers committed + tracked working-tree
-    // changes relative to merge-base, while `workingTree` also counts untracked files. Taking the
-    // max prevents small working-tree edits from shrinking branch totals AND prevents untracked
-    // files from being hidden by smaller branch totals; `{0, 0}` falls through to session checkpoints.
-    const branchIns = clampNonNegativeInt(input.gitStatus.branchChanges?.insertions);
-    const branchDel = clampNonNegativeInt(input.gitStatus.branchChanges?.deletions);
+  // 当实时 Git 状态已就绪且确认为 Git 仓库时，以实时 Git 为唯一真相源（不再回退历史 checkpoint），
+  // 确保提交/推送/合入基准分支且工作区干净后审查计数自动清零，并与右侧 DiffPanel 视角保持一致。
+  if (input.gitStatus?.isRepo) {
     const wtIns = clampNonNegativeInt(input.gitStatus.workingTree.insertions);
     const wtDel = clampNonNegativeInt(input.gitStatus.workingTree.deletions);
+    const wtFileCount = input.gitStatus.workingTree.files.length;
+    if (gitScope === "unstaged") {
+      return { insertions: wtIns, deletions: wtDel, fileCount: wtFileCount };
+    }
+    // `branchChanges` (`git diff --numstat <mergeBase>`) 覆盖相对基准分支的已提交 + 已追踪工作树变更，
+    // `workingTree` 额外覆盖未追踪文件；二者均归零代表当前分支与工作区均无待审差异，直接返回 0。
+    const branchIns = clampNonNegativeInt(input.gitStatus.branchChanges?.insertions);
+    const branchDel = clampNonNegativeInt(input.gitStatus.branchChanges?.deletions);
     const liveIns = Math.max(branchIns, wtIns);
     const liveDel = Math.max(branchDel, wtDel);
     if (liveIns > 0 || liveDel > 0) {
       return { insertions: liveIns, deletions: liveDel, fileCount };
     }
+    return { insertions: 0, deletions: 0, fileCount: wtFileCount };
   }
 
+  // 仅在非 Git 仓库或 gitStatus 尚在加载（null）时，使用会话历史 checkpoint / modifiedFiles 兜底。
   const summed = (input.modifiedFiles ?? []).reduce(
     (acc, file) => ({
       insertions: acc.insertions + file.insertions,
