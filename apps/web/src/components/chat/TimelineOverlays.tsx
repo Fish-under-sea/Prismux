@@ -1,5 +1,5 @@
 import { T } from "gt-react";
-import { ChevronDownIcon, PaperclipIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronUpIcon, PaperclipIcon } from "lucide-react";
 
 import { Button } from "../ui/button";
 
@@ -16,6 +16,31 @@ export function WorkspaceFileDropOverlay() {
         <PaperclipIcon className="size-4 text-primary" aria-hidden="true" />
         <T>Drop files to attach</T>
       </div>
+    </div>
+  );
+}
+
+/** Floats at the top of the timeline while scrolling up to jump back to the current turn's start. */
+export function ScrollToTurnStartButton(props: {
+  readonly top: number;
+  readonly onScrollToTurnStart: () => void;
+}) {
+  return (
+    <div
+      className="chat-scroll-to-bottom pointer-events-none absolute z-30 flex justify-center py-1.5"
+      style={{ top: props.top }}
+    >
+      <Button
+        data-scroll-to-turn-start="true"
+        onPointerDown={(event) => event.preventDefault()}
+        onClick={props.onScrollToTurnStart}
+        className="pointer-events-auto"
+        size="xs"
+        variant="glass"
+      >
+        <ChevronUpIcon className="size-3.5" />
+        <T>Back to turn start</T>
+      </Button>
     </div>
   );
 }
@@ -43,7 +68,7 @@ export function ScrollToEndButton(props: {
         variant="glass"
       >
         <ChevronDownIcon className="size-3.5" />
-        <T>Scroll to end</T>
+        <T>Back to latest</T>
         {props.summary === null ? null : (
           <span className="text-muted-foreground">
             <span aria-hidden>· </span>

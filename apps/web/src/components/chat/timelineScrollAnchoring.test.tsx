@@ -1,6 +1,10 @@
 import { MessageId, RunId } from "@prismux/core-contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { observeTimelineRun, resolveDisclosureRevealScrollDelta } from "./timelineScrollAnchoring";
+import {
+  observeTimelineRun,
+  resolveCurrentTurnStartScrollTarget,
+  resolveDisclosureRevealScrollDelta,
+} from "./timelineScrollAnchoring";
 
 describe("observeTimelineRun", () => {
   const existing = {
@@ -98,5 +102,65 @@ describe("resolveDisclosureRevealScrollDelta", () => {
     expect(resolveDisclosureRevealScrollDelta({ ...viewport, rowTop: -40, rowBottom: 1200 })).toBe(
       0,
     );
+  });
+});
+
+describe("resolveCurrentTurnStartScrollTarget", () => {
+  const multiTurnRows = [
+    { kind: "message", message: { role: "user" } },
+    { kind: "message", message: { role: "assistant" } },
+    { kind: "message", message: { role: "user" } },
+    { kind: "work-group" },
+    { kind: "message", message: { role: "assistant" } },
+  ];
+  const multiTurnPositions = [0, 120, 1000, 1140, 1800];
+
+  const makeState = (
+    scroll: number,
+    rows: readonly unknown[] = multiTurnRows,
+    positions: readonly number[] = multiTurnPositions,
+  ) => ({
+    data: rows,
+    scroll,
+    scrollLength: 700,
+    positionAtIndex: (index: number) => positions[index],
+    sizeAtIndex: () => 120,
+  });
+
+  it("targets the current turn's user message rather than turn 1 when scrolled deep inside turn 2", () => {
+    expect(resolveCurrentTurnStartScrollTarget(makeState(1600))).toEqual({
+      index: 2,
+      distanceAboveViewportPx: 624,
+    });
+  });
+
+  it("returns null when the current turn's start is already close to the viewport top", () => {
+    expect(resolveCurrentTurnStartScrollTarget(makeState(1050))).toBeNull();
+  });
+
+  it("switches target to turn 1 once the user scrolls above turn 2 into turn 1", () => {
+    expect(resolveCurrentTurnStartScrollTarget(makeState(500))).toEqual({
+      index: 0,
+      distanceAboveViewportPx: 524,
+    });
+  });
+
+  it("falls back to row 0 when a timeline has no user message rows", () => {
+    const assistantOnlyRows = [
+      { kind: "message", message: { role: "assistant" } },
+      { kind: "message", message: { role: "assistant" } },
+    ];
+    expect(
+      resolveCurrentTurnStartScrollTarget(makeState(300, assistantOnlyRows, [0, 260])),
+    ).toEqual({
+      index: 0,
+      distanceAboveViewportPx: 324,
+    });
+  });
+
+  it("returns null for empty timelines or when already at scroll top", () => {
+    expect(resolveCurrentTurnStartScrollTarget(undefined)).toBeNull();
+    expect(resolveCurrentTurnStartScrollTarget(makeState(0))).toBeNull();
+    expect(resolveCurrentTurnStartScrollTarget(makeState(200, [], []))).toBeNull();
   });
 });

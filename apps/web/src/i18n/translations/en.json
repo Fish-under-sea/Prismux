@@ -13958,5 +13958,7 @@
   "d40110faa76cb6a0": "Promote this free-chat sandbox folder into a full project in place, keeping all history and tasks",
   "0586175e5fa0a41b": "Convert to project",
   "72848f107eac518c": "Initialize a Git repository in this local folder to enable branches, worktrees, and Git diffs",
-  "79c52004e40911fe": "Initializing Git…"
+  "79c52004e40911fe": "Initializing Git…",
+  "703307b5feadd362": "Back to turn start",
+  "af3266e01b951464": "Back to latest"
 }

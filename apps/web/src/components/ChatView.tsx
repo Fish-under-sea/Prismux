@@ -6,7 +6,11 @@ import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@prismux/client-runtime/source-control-clients";
 import { resolveNewThreadModelSelection } from "@prismux/core-shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@prismux/client-runtime/queued-run-edit";
-import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
+import {
+  ScrollToEndButton,
+  ScrollToTurnStartButton,
+  WorkspaceFileDropOverlay,
+} from "./chat/TimelineOverlays";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
 import { useFocusComposerOnThreadOpen } from "./chat/useFocusComposerOnThreadOpen";
 import { configuredHostedAppUrl } from "../hostedPairing";
@@ -2736,10 +2740,12 @@ export default function ChatView(props: ChatViewProps) {
 
   const {
     showScrollToBottom,
+    showScrollToTurnStart,
     timelineLiveFollowEnabled,
     onComposerPageScrollKeyDownStable,
     onComposerPageScrollKeyUpStable,
     onComposerPageScrollReleaseStable,
+    scrollToCurrentTurnStart,
     scrollToEnd,
     onTimelineAnchorReadyStable,
     onTimelineAnchorSizeChangedStable,
@@ -4946,6 +4952,13 @@ export default function ChatView(props: ChatViewProps) {
                 : { historyControls: threadHistoryControls })}
             />
           </WorkspaceMutationIdContext>
+
+          {showScrollToTurnStart && !isThreadFindActive && (
+            <ScrollToTurnStartButton
+              top={8}
+              onScrollToTurnStart={() => scrollToCurrentTurnStart(true)}
+            />
+          )}
 
           {showScrollToBottom && !isThreadFindActive && (
             <ScrollToEndButton
