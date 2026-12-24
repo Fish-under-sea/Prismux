@@ -229,7 +229,7 @@ import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
 import { readWorkflowScript } from "./orchestration-v2/workflowScriptQuery.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
-import { resolveNewProjectsDirectory } from "./worktreesDirectory.ts";
+import { resolveAllScratchDirectories, resolveNewProjectsDirectory } from "./worktreesDirectory.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
@@ -419,7 +419,7 @@ export const withLateConfigDiscovery = <E, R>(
           case "providerStatuses":
             return [{ ...current, providers: event.payload.providers }, [event]];
           case "settingsUpdated": {
-            const next: ServerConfig = {
+            const next = {
               ...current,
               settings: event.payload.settings,
               ...(event.payload.newProjectsRoot !== undefined
@@ -432,6 +432,9 @@ export const withLateConfigDiscovery = <E, R>(
               } else {
                 next.scratchWorkspaceRoot = event.payload.scratchWorkspaceRoot;
               }
+            }
+            if (event.payload.scratchWorkspaceRoots !== undefined) {
+              next.scratchWorkspaceRoots = event.payload.scratchWorkspaceRoots;
             }
             return [next, [event]];
           }
@@ -1604,6 +1607,8 @@ export const layerWsRpc = (
       const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
       const npmRelease = yield* NpmRelease.NpmRelease;
       const config = yield* ServerConfig.ServerConfig;
+      const serverBaseDir = config.baseDir;
+      const path = yield* Path.Path;
       const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
       const storageCleanup = yield* StorageCleanup.StorageCleanup;
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
@@ -1903,11 +1908,23 @@ export const layerWsRpc = (
         const auth = yield* serverAuth.getDescriptor();
         const scratchWorkspaceRoot = yield* managedFolders.scratchRoot;
         const hostHomeDirectory = yield* HostProcess.HomeDirectory;
+        const configuredScratchRoots = resolveAllScratchDirectories(
+          settings,
+          serverBaseDir,
+          path,
+          hostHomeDirectory,
+        );
+        const scratchWorkspaceRoots = Array.from(
+          new Set([
+            ...(Option.isSome(scratchWorkspaceRoot) ? [scratchWorkspaceRoot.value] : []),
+            ...configuredScratchRoots,
+          ]),
+        );
         const resolvedNewProjectsRoot =
           settings.newProjectsDirectory.trim() !== ""
             ? resolveNewProjectsDirectory(
                 settings.newProjectsDirectory,
-                config.baseDir,
+                serverBaseDir,
                 path,
                 hostHomeDirectory,
               )
@@ -1995,6 +2012,7 @@ export const layerWsRpc = (
             onNone: () => ({}),
             onSome: (root) => ({ scratchWorkspaceRoot: root }),
           }),
+          scratchWorkspaceRoots,
           newProjectsRoot: resolvedNewProjectsRoot,
           ...(lastEventLoopStall === undefined ? {} : { lastEventLoopStall }),
           serverTime: DateTime.formatIso(yield* DateTime.now),
@@ -3677,13 +3695,19 @@ export const layerWsRpc = (
                       settings.newProjectsDirectory.trim() !== ""
                         ? resolveNewProjectsDirectory(
                             settings.newProjectsDirectory,
-                            config.baseDir,
+                            serverBaseDir,
                             path,
                             homeDir,
                           )
                         : managedFolders.namedProjectsRoot;
                     const nextScratchRoot = yield* managedFolders.scratchRoot.pipe(
                       Effect.catchCause(() => Effect.succeedNone),
+                    );
+                    const nextScratchRoots = Array.from(
+                      new Set([
+                        ...(Option.isSome(nextScratchRoot) ? [nextScratchRoot.value] : []),
+                        ...resolveAllScratchDirectories(settings, serverBaseDir, path, homeDir),
+                      ]),
                     );
                     return {
                       version: 1 as const,
@@ -3692,6 +3716,7 @@ export const layerWsRpc = (
                         settings: redacted,
                         newProjectsRoot: nextNewProjectsRoot,
                         scratchWorkspaceRoot: Option.getOrNull(nextScratchRoot),
+                        scratchWorkspaceRoots: nextScratchRoots,
                       },
                     };
                   }),

@@ -12338,5 +12338,22 @@
   "8eab6906f7207dcc": "Standardordner für neue Projekte",
   "9c48c10e3d4b1c20": "neues projekt standard ordner pfad speicher laufwerk",
   "decff2604ac1be97": "Sandbox-Ordner für freie Chats",
-  "b884e4e9686cb960": "scratch playground freier chat ohne git temporärer ordner speicher"
+  "b884e4e9686cb960": "scratch playground freier chat ohne git temporärer ordner speicher",
+  "4e581232e7a5e5dc": "{count, plural, one {Bitte bearbeite den folgenden Code-Review-Kommentar ({count}) und fasse die Änderungen zusammen:} other {Bitte bearbeite die folgenden {count} Code-Review-Kommentare und fasse die Änderungen zusammen:}}",
+  "02f04265721a12ba": "Review-Kommentare konnten nicht gesendet werden",
+  "3b837612f22cb91d": "Die Review-Kommentare konnten nicht an den Agenten gesendet werden.",
+  "a7a44a198d26ab7c": "{count, plural, one {{count} Review-Kommentar an den Agenten gesendet} other {{count} Review-Kommentare an den Agenten gesendet}}",
+  "73d4ddab9ea36fca": "„{prefix} *“ in dieser Sitzung erlauben",
+  "be441ef16c039569": "Erlaubt in dieser Sitzung automatisch einzelne sichere „{prefix}“-Befehle. Verkettete Befehle, Umleitungen und riskante Aktionen werden weiterhin abgefragt; die Freigabe endet mit der Sitzung.",
+  "8b4eabdfc58b5fa0": "Bearbeiten",
+  "2c33def0eea5f9b4": "{count, plural, one {{count} Review-Kommentar} other {{count} Review-Kommentare}}",
+  "8956f7a0db19f4f6": "{count} in anderen Ansichten",
+  "69b206bf4702f23b": "{count} an Agenten senden",
+  "3f23c8b18523f136": "Leeren",
+  "f6f472cb4c09232e": "Optionale Gesamtanweisung, Enter zum Senden…",
+  "2c4053319d04f4aa": "Zur Diff-Zeile springen",
+  "d40110faa76cb6a0": "Diesen Sandbox-Ordner direkt in ein vollwertiges Projekt umwandeln (Verlauf und Aufgaben bleiben erhalten)",
+  "0586175e5fa0a41b": "In Projekt umwandeln",
+  "72848f107eac518c": "Ein Git-Repository in diesem lokalen Ordner initialisieren, um Branches, Worktrees und Git-Diffs zu aktivieren",
+  "79c52004e40911fe": "Git wird initialisiert…"
 }

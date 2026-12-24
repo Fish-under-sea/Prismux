@@ -22,6 +22,7 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
@@ -290,6 +291,7 @@ const make = Effect.gen(function* () {
   });
 
   // Scratch inside a checkout would inherit its git status and checkpoints; require a target dir outside work trees.
+  const probeLock = yield* Semaphore.make(1);
   let cachedScratchTarget: string | null = null;
   const [probe, invalidate] = yield* Effect.cachedInvalidateWithTTL(
     Effect.gen(function* () {
@@ -312,23 +314,28 @@ const make = Effect.gen(function* () {
       return Result.fail(unavailable);
     }),
     // A failed git check (say, a timeout on a busy machine) is not an answer; ask again next time.
+    // Confirmed "inside a git checkout" results stay cached per targetRoot so we warn only once.
     Exit.match({ onSuccess: () => Duration.infinity, onFailure: () => Duration.zero }),
   );
-  const scratchProbe = Effect.gen(function* () {
-    const targetRoot = yield* resolveConfiguredScratchTarget;
-    if (cachedScratchTarget !== null && cachedScratchTarget !== targetRoot) {
-      yield* invalidate;
-    }
-    cachedScratchTarget = targetRoot;
-    return yield* probe;
-  }).pipe(
-    Effect.catchCause((cause) =>
-      Cause.hasInterrupts(cause)
-        ? Effect.interrupt
-        : Effect.succeed(Result.fail(new ScratchUnavailableError({ baseDir: config.baseDir }))),
-    ),
-    Effect.onInterrupt(() => invalidate),
-  );
+  const scratchProbe = probeLock
+    .withPermits(1)(
+      Effect.gen(function* () {
+        const targetRoot = yield* resolveConfiguredScratchTarget;
+        if (cachedScratchTarget !== null && cachedScratchTarget !== targetRoot) {
+          yield* invalidate;
+        }
+        cachedScratchTarget = targetRoot;
+        return yield* probe;
+      }),
+    )
+    .pipe(
+      Effect.catchCause((cause) =>
+        Cause.hasInterrupts(cause)
+          ? Effect.interrupt
+          : Effect.succeed(Result.fail(new ScratchUnavailableError({ baseDir: config.baseDir }))),
+      ),
+      Effect.onInterrupt(() => invalidate),
+    );
   // A symlinked scratch folder lets the No project live at either the link or its target.
   const scratchProjectRoot = (root: string) =>
     fileSystem.realPath(root).pipe(

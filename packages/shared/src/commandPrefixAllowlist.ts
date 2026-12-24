@@ -163,12 +163,12 @@ const SAFE_SINGLE_TOKEN_BINARIES: ReadonlySet<string> = new Set([
  * paired with either an explicit allowlist of safe subcommands or a strict denylist.
  */
 const ALLOWLISTED_SUBCOMMANDS: Readonly<Record<string, ReadonlySet<string>>> = {
+  // Strictly read-only git inspection subcommands (no commit/add/stash/branch/fetch mutations or remote hooks).
   git: new Set([
     "status",
     "diff",
     "log",
     "show",
-    "branch",
     "rev-parse",
     "ls-files",
     "ls-tree",
@@ -177,10 +177,6 @@ const ALLOWLISTED_SUBCOMMANDS: Readonly<Record<string, ReadonlySet<string>>> = {
     "describe",
     "shortlog",
     "reflog",
-    "fetch",
-    "add",
-    "commit",
-    "stash",
     "check-ignore",
     "merge-base",
     "symbolic-ref",
@@ -247,11 +243,13 @@ const BLOCKED_SCRIPT_NAME_PATTERN =
 
 /**
  * Flags that turn otherwise-safe commands into arbitrary execution, destructive mutations,
- * or bypasses — rejected both when extracting a prefix and when matching incoming commands.
+ * cross-directory breakouts, or bypasses — rejected both when extracting a prefix and when
+ * matching incoming commands (both standalone `--flag` and `--flag=value` forms).
  */
 const DANGEROUS_FLAGS: ReadonlySet<string> = new Set([
   "-exec",
   "-execdir",
+  "-toolexec",
   "-ok",
   "-delete",
   "-e",
@@ -264,27 +262,58 @@ const DANGEROUS_FLAGS: ReadonlySet<string> = new Set([
   "--hard",
   "--no-verify",
   "--delete",
+  "--amend",
+  "--config",
+  "--config-env",
+  "--userconfig",
+  "--globalconfig",
+  "--exec-path",
+  "--upload-pack",
+  "--receive-pack",
+  "--ext-diff",
+  "--textconv",
+  "--output",
+  "--script-shell",
+  "--shell",
+  "--pre",
+  "--pre-glob",
+  "--compress-program",
+  "--dir",
+  "--prefix",
+  "--cwd",
+  "--manifest-path",
+  "--git-dir",
+  "--work-tree",
+  "--directory",
+  "--project",
+  "--with",
+  "--from",
 ]);
 
-/** Wrapper flags accepted before subcommands (e.g. `pnpm --filter @prismux/web test` or `git -C repo status`). */
+/**
+ * Benign value-taking wrapper flags accepted before subcommands (strictly workspace-scoped,
+ * never allowing directory breakouts like `--dir`, `--prefix`, `--cwd`, `--manifest-path`, or `git -C`).
+ */
 const VALUE_TAKING_PRE_SUBCOMMAND_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
-  git: new Set(["-c", "-C", "--git-dir", "--work-tree"]),
-  pnpm: new Set(["--filter", "-F", "--dir", "-C", "--prefix"]),
-  npm: new Set(["--prefix", "--workspace", "-w"]),
-  yarn: new Set(["--cwd"]),
-  cargo: new Set(["--manifest-path"]),
+  pnpm: new Set(["--filter", "-F"]),
+  npm: new Set(["--workspace", "-w"]),
 };
+
+/** Reject Windows `%VAR%` environment expansion anywhere in a command. */
+const WINDOWS_ENV_EXPANSION_PATTERN = /%[^%\s]+%/;
 
 /**
  * Strictly tokenizes a single simple shell command.
  * Returns `null` if the input contains newlines, NUL bytes, unclosed quotes,
  * compound operators (`;`, `&&`, `||`, `|`, `&`), redirections (`>`, `<`),
- * or command substitutions (`` ` ``, `$(`, `<(`, `>(`) anywhere in the command.
+ * Windows `cmd.exe` injection metacharacters inside single quotes or `%VAR%` expansions,
+ * or command substitutions (`` ` ``, `$(`, `${`, `<(`, `>(`) anywhere in the command.
  */
 export function tokenizeSingleSimpleCommand(raw: string): string[] | null {
   const input = raw.trim();
   if (input.length === 0 || input.length > 4096) return null;
   if (/[\r\n\0]/.test(input)) return null;
+  if (WINDOWS_ENV_EXPANSION_PATTERN.test(input)) return null;
 
   const tokens: string[] = [];
   let current = "";
@@ -299,14 +328,28 @@ export function tokenizeSingleSimpleCommand(raw: string): string[] | null {
       if (ch === "'") {
         quote = null;
       } else {
+        // Cross-platform fail-closed: Windows `cmd.exe` does NOT treat `'` as a quote delimiter,
+        // so metacharacters inside single quotes can execute chained commands on Windows.
+        if (
+          ch === ";" ||
+          ch === "|" ||
+          ch === "&" ||
+          ch === ">" ||
+          ch === "<" ||
+          ch === "`" ||
+          ch === "^" ||
+          (ch === "$" && (next === "(" || next === "{"))
+        ) {
+          return null;
+        }
         current += ch;
       }
       continue;
     }
 
     if (quote === '"') {
-      // Reject command substitution inside double quotes (POSIX & PowerShell).
-      if (ch === "`" || (ch === "$" && next === "(")) {
+      // Reject command / variable substitution inside double quotes (POSIX & PowerShell).
+      if (ch === "`" || (ch === "$" && (next === "(" || next === "{"))) {
         return null;
       }
       if (ch === "\\" && (next === '"' || next === "\\" || next === "$" || next === "`")) {
@@ -322,7 +365,7 @@ export function tokenizeSingleSimpleCommand(raw: string): string[] | null {
       continue;
     }
 
-    // Outside quotes: reject every shell control, pipeline, redirection, and substitution token.
+    // Outside quotes: reject every shell control, pipeline, redirection, escape, and substitution token.
     if (
       ch === ";" ||
       ch === "|" ||
@@ -330,7 +373,8 @@ export function tokenizeSingleSimpleCommand(raw: string): string[] | null {
       ch === ">" ||
       ch === "<" ||
       ch === "`" ||
-      (ch === "$" && next === "(") ||
+      ch === "^" ||
+      (ch === "$" && (next === "(" || next === "{")) ||
       ch === "(" ||
       ch === ")"
     ) {
@@ -375,16 +419,31 @@ function hasDangerousFlag(binary: string, tokens: ReadonlyArray<string>): boolea
   for (let index = 1; index < tokens.length; index += 1) {
     const raw = tokens[index]!;
     const lower = raw.toLowerCase();
-    // `git -C <dir>` changes working directory safely; lowercase `git -c` injects arbitrary git config.
-    if (binary === "git" && raw === "-C") continue;
-    if (DANGEROUS_FLAGS.has(lower)) return true;
-    if (lower.startsWith("--force=") || lower.startsWith("-e=") || lower.startsWith("--eval=")) {
+    const flagName = lower.includes("=") ? lower.slice(0, lower.indexOf("=")) : lower;
+
+    if (DANGEROUS_FLAGS.has(flagName)) return true;
+
+    // Cross-directory `-C` breakout for git / pnpm / make / cargo / tar-like CLIs.
+    if (raw === "-C" || raw.startsWith("-C=")) return true;
+
+    // Short attached-value forms for `-o` (`sort -o`, `git diff -o`, `go build -o`).
+    if (
+      (binary === "sort" || binary === "git" || binary === "go") &&
+      (raw === "-o" || raw.startsWith("-o"))
+    ) {
       return true;
     }
-    if (binary === "git" && (lower === "-f" || lower === "-d" || lower === "-D")) {
-      return true;
+
+    if (binary === "git") {
+      // Catch attached `-c<key>=<val>` (e.g. `git -ccore.pager=sh`) as well as `-f`, `-d`, `-D`.
+      if (raw.startsWith("-c") || raw.startsWith("-C")) return true;
+      if (lower === "-f" || lower === "-d" || lower === "-D") return true;
     }
-    if (binary === "git" && (raw === "-c" || lower === "--config-env")) {
+
+    if (
+      binary === "go" &&
+      (flagName === "-o" || raw.startsWith("-exec") || raw.startsWith("-toolexec"))
+    ) {
       return true;
     }
   }
@@ -393,8 +452,9 @@ function hasDangerousFlag(binary: string, tokens: ReadonlyArray<string>): boolea
 
 /**
  * Extracts the canonical semantic command sequence (e.g. `["pnpm", "test"]`, `["pnpm", "run", "lint"]`,
- * `["git", "status"]`, `["vitest"]`) after skipping benign value-taking wrapper flags like
- * `pnpm --filter @prismux/web test` or `git -C /repo status`.
+ * `["git", "status"]`, `["vitest"]`) after skipping strictly allowlisted workspace-scoped
+ * pre-subcommand wrapper flags (e.g. `pnpm --filter @prismux/web test`).
+ * Unknown pre-subcommand flags are rejected fail-closed.
  */
 function extractCanonicalCommandTuple(tokens: ReadonlyArray<string>): string[] | null {
   const first = tokens[0];
@@ -415,16 +475,22 @@ function extractCanonicalCommandTuple(tokens: ReadonlyArray<string>): string[] |
   while (cursor < tokens.length) {
     const token = tokens[cursor]!;
     if (!token.startsWith("-")) break;
-    // Reject `git -c` (caught above too) and any unknown pre-subcommand flag with attached suspicious syntax.
+    // Fail-closed: only explicitly allowlisted workspace-scoped pre-subcommand flags may appear
+    // before the subcommand. Unknown flags (e.g. `git --exec-path=...` or `npm --script-shell=...`)
+    // are immediately rejected.
     if (valueFlags?.has(token)) {
+      if (cursor + 1 >= tokens.length) return null;
       cursor += 2;
       continue;
     }
-    if (token.includes("=") && valueFlags?.has(token.slice(0, token.indexOf("=")))) {
-      cursor += 1;
-      continue;
+    if (token.includes("=")) {
+      const flagName = token.slice(0, token.indexOf("="));
+      if (valueFlags?.has(flagName)) {
+        cursor += 1;
+        continue;
+      }
     }
-    cursor += 1;
+    return null;
   }
 
   const subcommandRaw = tokens[cursor];
@@ -559,6 +625,19 @@ export class SessionCommandPrefixAllowlist {
     const created: SessionPrefixEntry = { runtimeMode, prefixes: new Set<string>() };
     this.entries.set(sessionKey, created);
     return created;
+  }
+
+  /**
+   * Synchronizes the session's active `runtimeMode`, clearing any previously stored
+   * prefixes immediately when the mode transitions (prevents `A -> B -> A` resurrection).
+   */
+  syncRuntimeMode(sessionKey: string, runtimeMode: string | undefined): void {
+    if (runtimeMode === undefined) return;
+    const existing = this.entries.get(sessionKey);
+    if (existing !== undefined && existing.runtimeMode !== runtimeMode) {
+      existing.prefixes.clear();
+      existing.runtimeMode = runtimeMode;
+    }
   }
 
   allow(sessionKey: string, prefix: string, runtimeMode?: string): string | null {

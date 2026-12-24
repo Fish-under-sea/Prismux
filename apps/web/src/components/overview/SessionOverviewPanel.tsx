@@ -721,7 +721,11 @@ function SessionOverviewPanelContent(
   const isScratchThread =
     serverConfig !== undefined &&
     project !== null &&
-    isScratchProject(project, serverConfig.scratchWorkspaceRoot);
+    isScratchProject(
+      project,
+      serverConfig.scratchWorkspaceRoot,
+      serverConfig.scratchWorkspaceRoots,
+    );
   const offersGit =
     effectiveGitCwd !== null && serverConfig !== undefined && project !== null && !isScratchThread;
   const { turnThreadIntoProject } = useThreadActions();
@@ -1417,9 +1421,9 @@ function SessionOverviewPanelContent(
             type="button"
             data-overview-action="review"
             onClick={() => handleOpenDiffReview()}
-            className="group flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left text-[13px] font-medium text-foreground/90 transition-colors hover:bg-black/[0.045] dark:hover:bg-white/[0.08]"
+            className="group flex h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[12.5px] font-medium text-foreground/90 transition-colors hover:bg-black/[0.045] dark:hover:bg-white/[0.08]"
           >
-            <GitCompareArrowsIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <GitCompareArrowsIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
             <span className="min-w-0 flex-1 truncate">审查</span>
             {hasDiffChanges ? (
               <span
@@ -1443,12 +1447,12 @@ function SessionOverviewPanelContent(
             type="button"
             data-overview-action="files"
             onClick={handleOpenFiles}
-            className="group flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left text-[13px] font-medium text-foreground/90 transition-colors hover:bg-black/[0.045] dark:hover:bg-white/[0.08]"
+            className="group flex h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[12.5px] font-medium text-foreground/90 transition-colors hover:bg-black/[0.045] dark:hover:bg-white/[0.08]"
           >
-            <FolderOpenIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <FolderOpenIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
             <span className="min-w-0 flex-1 truncate">文件列表</span>
             <ChevronRightIcon
-              className="size-3.5 shrink-0 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5"
+              className="size-3 shrink-0 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5"
               aria-hidden
             />
           </button>
@@ -1464,14 +1468,14 @@ function SessionOverviewPanelContent(
                 : "打开会话交接对话框或在持久终端中继续当前会话"
             }
             className={cn(
-              "group flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left text-[13px] font-medium text-foreground/90 transition-colors hover:bg-black/[0.045] dark:hover:bg-white/[0.08]",
+              "group flex h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[12.5px] font-medium text-foreground/90 transition-colors hover:bg-black/[0.045] dark:hover:bg-white/[0.08]",
               props.continueInTerminalDisabled && "cursor-not-allowed opacity-50",
             )}
           >
-            <TerminalIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <TerminalIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
             <span className="min-w-0 flex-1 truncate">在终端继续</span>
             <ChevronRightIcon
-              className="size-3.5 shrink-0 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5"
+              className="size-3 shrink-0 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5"
               aria-hidden
             />
           </button>
@@ -1496,13 +1500,15 @@ function SessionOverviewPanelContent(
                 notifyBeforePanelAction();
                 void turnThreadIntoProject(activeThreadRef);
               }}
-              title="将该自由对话的独立沙箱目录原地转正为正式项目（保留全部历史与任务）"
-              className="group flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left text-[13px] font-medium text-primary transition-colors hover:bg-primary/10"
+              title={gt(
+                "Promote this free-chat sandbox folder into a full project in place, keeping all history and tasks",
+              )}
+              className="group flex h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[12.5px] font-medium text-primary transition-colors hover:bg-primary/10"
             >
-              <FolderUpIcon className="size-4 shrink-0 text-primary" aria-hidden />
-              <span className="min-w-0 flex-1 truncate">转为正式项目</span>
+              <FolderUpIcon className="size-3.5 shrink-0 text-primary" aria-hidden />
+              <span className="min-w-0 flex-1 truncate">{gt("Convert to project")}</span>
               <ChevronRightIcon
-                className="size-3.5 shrink-0 text-primary/70 transition-transform group-hover:translate-x-0.5"
+                className="size-3 shrink-0 text-primary/70 transition-transform group-hover:translate-x-0.5"
                 aria-hidden
               />
             </button>
@@ -1517,18 +1523,22 @@ function SessionOverviewPanelContent(
                 notifyBeforePanelAction();
                 void overviewVcsInit.run();
               }}
-              title="在当前普通本地文件夹中初始化 Git 仓库，启用分支、Worktree 与 Git Diff"
+              title={gt(
+                "Initialize a Git repository in this local folder to enable branches, worktrees, and Git diffs",
+              )}
               className={cn(
-                "group flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left text-[13px] font-medium text-foreground/85 transition-colors hover:bg-black/[0.045] dark:hover:bg-white/[0.08]",
+                "group flex h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[12.5px] font-medium text-foreground/85 transition-colors hover:bg-black/[0.045] dark:hover:bg-white/[0.08]",
                 overviewVcsInit.isPending && "cursor-wait opacity-60",
               )}
             >
-              <FolderGit2Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+              <FolderGit2Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
               <span className="min-w-0 flex-1 truncate">
-                {overviewVcsInit.isPending ? "正在初始化 Git..." : "初始化 Git 仓库"}
+                {overviewVcsInit.isPending
+                  ? gt("Initializing Git…")
+                  : gt("Initialize Git repository")}
               </span>
               <ChevronRightIcon
-                className="size-3.5 shrink-0 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5"
+                className="size-3 shrink-0 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5"
                 aria-hidden
               />
             </button>
@@ -1537,14 +1547,14 @@ function SessionOverviewPanelContent(
 
         {/* 没有 Git 仓库的会话也可关联任务，入口无需打开版本控制菜单。 */}
         {threadShell?.issues?.length ? (
-          <div data-thread-details-issue-list className="border-t border-border/50 px-1.5 py-1">
+          <div data-thread-details-issue-list className="border-t border-border/45 px-1.5 py-1.5">
             <ThreadDetailsIssueRows links={threadShell.issues} threadRef={activeThreadRef} />
           </div>
         ) : null}
 
         {/* Compact linked pull request strip when the thread is attached to PR(s) */}
         {hasLinkedPullRequests ? (
-          <div data-thread-details-pr-list className="border-t border-border/50 px-1.5 py-1">
+          <div data-thread-details-pr-list className="border-t border-border/45 px-1.5 py-1.5">
             <ThreadDetailsThreadPrRows
               threadRef={activeThreadRef}
               project={project}

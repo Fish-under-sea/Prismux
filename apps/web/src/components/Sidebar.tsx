@@ -139,7 +139,6 @@ import {
 import { canTurnThreadIntoProject, useThreadActions } from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNewProject } from "../hooks/useNewProject";
-import { useScratchProject } from "../hooks/useScratchProject";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useProjectRemoval } from "../hooks/useProjectRemoval";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
@@ -352,7 +351,6 @@ import {
   sidebarFolderRowId,
 } from "./sidebar/SidebarProjectFolderHeader";
 import { SidebarChiefWorkspaceCapsule } from "./sidebar/SidebarChiefWorkspaceCapsule";
-import { SidebarPlaygroundCapsule } from "./sidebar/SidebarPlaygroundCapsule";
 import { SidebarHostGroupCapsule } from "./sidebar/SidebarHostGroupCapsule";
 import { SidebarWorkspaceCard } from "./sidebar/SidebarWorkspaceCard";
 import {
@@ -1013,7 +1011,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   const visitThreadCommand = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const createNewProject = useNewProject();
-  const { scratchEnvironmentId, startScratchThread } = useScratchProject();
   const delegatedUnderParent = useDelegatedUnderParent();
   const router = useRouter();
   const { isMobile, setOpen, setOpenMobile, isIconRail, isTextHidden } = useSidebar();
@@ -3560,20 +3557,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return `${active.environmentId}:${workspaceId}`;
   }, [newThreadContext.activeDraftThread, newThreadContext.activeThread]);
 
-  const playgroundThreads = useMemo(
-    () =>
-      projectFolders === null
-        ? []
-        : projectFolders
-            .filter((folder) => folder.group.isScratch)
-            .flatMap((folder) => folder.threads),
-    [projectFolders],
-  );
-
   const orcaHostGroups =
     useOrcaCompactTree && projectFolders !== null
       ? groupProjectFoldersByHost({
-          folders: projectFolders.filter((folder) => !folder.group.isScratch),
+          folders: projectFolders,
           hosts: sidebarHostDescriptors,
           preferredHostOrder: persistedHostOrder,
           activeThreadKey: routeRowThreadKey,
@@ -3906,7 +3893,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     orcaEnvironments.find((env) => env.isConnected)?.environmentId ??
     orcaEnvironments[0]?.environmentId ??
     null;
-  const defaultPlaygroundEnvId = scratchEnvironmentId(effectiveAddProjectEnvId);
 
   const orcaActivityItems = useMemo<readonly OrcaActivityItem[]>(() => {
     return listedThreads.map((thread) => {
@@ -4381,16 +4367,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
 
-  const handleStartPlayground = useStableCallback((environmentId?: EnvironmentId | null) => {
-    const targetEnvId = scratchEnvironmentId(environmentId ?? effectiveAddProjectEnvId);
-    if (!targetEnvId) {
-      toastManager.add({ type: "error", title: orcaCopy.environmentUnavailable });
-      return;
-    }
-    if (isMobile) setOpenMobile(false);
-    void startScratchThread(targetEnvId);
-  });
-
   const handleOpenCreateWorkspace = useStableCallback((request?: OpenCreateWorkspaceRequest) => {
     setCreateWorkspaceRequest(request ?? null);
     setCreateWorkspaceOpen(true);
@@ -4830,9 +4806,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 onBrowseFolder={handleBrowseFolder}
                 onOpenCloneDialog={handleOpenCloneDialog}
                 onOpenCreateProjectDialog={handleOpenCreateProjectDialog}
-                onStartPlayground={
-                  defaultPlaygroundEnvId !== null ? handleStartPlayground : undefined
-                }
               />
             </SidebarGroup>
           }
@@ -5242,24 +5215,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                     qqGroupsActive={router.state.location.pathname === "/qq-groups"}
                                     onOpenQqGroups={() => {
                                       void router.navigate({ to: "/qq-groups" });
-                                    }}
-                                  />,
-                                );
-                                items.push(
-                                  <SidebarPlaygroundCapsule
-                                    key="playground-workspace-capsule"
-                                    threads={playgroundThreads}
-                                    activeThreadKey={routeRowThreadKey}
-                                    scratchAvailable={defaultPlaygroundEnvId !== null}
-                                    onStartNewScratch={() => handleStartPlayground()}
-                                    onNavigateToThread={navigateToThread}
-                                    canPromoteThread={canTurnThreadIntoProject}
-                                    onPromoteThread={(ref) => {
-                                      void turnThreadIntoProject(ref);
-                                    }}
-                                    onDeleteThread={(thread) => {
-                                      const ref = scopeThreadRef(thread.environmentId, thread.id);
-                                      void deleteThread(ref);
                                     }}
                                   />,
                                 );

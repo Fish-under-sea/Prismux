@@ -607,6 +607,10 @@ function OrcaCompactStatusIcon(props: {
       />
     );
   }
+  if (!hasRun && delegatedCount === 0) {
+    // 尚未运行的新建会话展示静态品牌 Logo，不提前展示完成对勾
+    return null;
+  }
   const circleStatus = isUnread ? "unread" : hasRun ? "done" : "idle";
   if (delegatedCount > 0) {
     const delegatedCountLabel = delegatedCount > 9 ? "9+" : String(delegatedCount);
@@ -1626,6 +1630,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   ) : null;
 
   if (variant === "orca-compact") {
+    const hasRun = thread.latestRun !== null;
+    const isWorkingStatus = status === "working" || status === "preparing";
+    const isAlertStatus =
+      status === "approval" ||
+      status === "input" ||
+      status === "request" ||
+      status === "failed" ||
+      status === "limited";
+    const showLeadingBrandLogo =
+      isWorkingStatus || (!isAlertStatus && !hasRun && delegatedCount === 0);
     const hasHoverRowAction =
       delegatedCount > 0 || props.settlementSupported || canArchiveAction || canDeleteAction;
     return (
@@ -1683,38 +1697,41 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               />
             }
           >
-            <OrcaCompactStatusIcon
-              status={status}
-              isUnread={isUnread}
-              hasRun={thread.latestRun !== null}
-              delegatedCount={delegatedCount}
-              delegatedHasRunning={delegatedHasRunning}
-            />
             <span aria-hidden className="inline-flex size-3.5 shrink-0 items-center justify-center">
-              {providerEntry !== null ? (
-                <SidebarProviderStack
-                  thread={thread}
-                  providerEntryByInstanceId={props.providerEntryByInstanceId}
-                  activeBreathing={isAgentActive}
-                />
-              ) : (
-                <span
-                  data-agent-logo-breathing={isAgentActive ? "1" : "0"}
-                  className="inline-flex shrink-0 items-center"
-                >
-                  <AgentBrandLogo
-                    provider={(() => {
-                      const direct = resolveAgentBrandId(modelInstanceId);
-                      if (direct !== "acp" && direct !== "custom") return modelInstanceId;
-                      return (
-                        inferAgentBrandFromModel(thread.modelSelection.model) ?? modelInstanceId
-                      );
-                    })()}
-                    online={isAgentActive}
-                    breathing={false}
-                    size={14}
+              {showLeadingBrandLogo ? (
+                providerEntry !== null ? (
+                  <SidebarProviderStack
+                    thread={thread}
+                    providerEntryByInstanceId={props.providerEntryByInstanceId}
+                    activeBreathing={isAgentActive}
                   />
-                </span>
+                ) : (
+                  <span
+                    data-agent-logo-breathing={isAgentActive ? "1" : "0"}
+                    className="inline-flex shrink-0 items-center"
+                  >
+                    <AgentBrandLogo
+                      provider={(() => {
+                        const direct = resolveAgentBrandId(modelInstanceId);
+                        if (direct !== "acp" && direct !== "custom") return modelInstanceId;
+                        return (
+                          inferAgentBrandFromModel(thread.modelSelection.model) ?? modelInstanceId
+                        );
+                      })()}
+                      online={isAgentActive}
+                      breathing={false}
+                      size={14}
+                    />
+                  </span>
+                )
+              ) : (
+                <OrcaCompactStatusIcon
+                  status={status}
+                  isUnread={isUnread}
+                  hasRun={hasRun}
+                  delegatedCount={delegatedCount}
+                  delegatedHasRunning={delegatedHasRunning}
+                />
               )}
             </span>
             {draftIndicator}

@@ -2530,13 +2530,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         /** Bind answers to the request's approval set so mode changes invalidate late answers. */
         const endSessionApprovalsOnModeChange = (context: ActiveCodexTurnContext) => {
           const nativeThreadId = context.providerThread.nativeThreadRef?.nativeId;
-          if (
-            nativeThreadId != null &&
-            sessionApprovals.get(nativeThreadId)?.runtimeMode !==
-              context.input.runtimePolicy.runtimeMode
-          ) {
+          if (nativeThreadId == null) return;
+          const runtimeMode = context.input.runtimePolicy.runtimeMode;
+          sessionCommandPrefixes.syncRuntimeMode(nativeThreadId, runtimeMode);
+          if (sessionApprovals.get(nativeThreadId)?.runtimeMode !== runtimeMode) {
             sessionApprovals.delete(nativeThreadId);
-            sessionCommandPrefixes.clearSession(nativeThreadId);
           }
         };
         const sessionAllowance = (
@@ -6554,21 +6552,23 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 }),
               ),
             );
-            if (
-              isPlainCommand &&
-              resolved.decision === "acceptForSession" &&
-              resolved.approvedCommandPrefix !== undefined
-            ) {
-              sessionCommandPrefixes.allow(
-                payload.threadId,
-                resolved.approvedCommandPrefix,
-                context.input.runtimePolicy.runtimeMode,
-              );
+            const hasPrefixInput = resolved.approvedCommandPrefix !== undefined;
+            if (hasPrefixInput && resolved.decision === "acceptForSession") {
+              if (isPlainCommand) {
+                sessionCommandPrefixes.allow(
+                  payload.threadId,
+                  resolved.approvedCommandPrefix,
+                  context.input.runtimePolicy.runtimeMode,
+                );
+              }
               return {
                 decision: "accept",
               } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
             }
-            if (resolved.decision === "acceptForSession" || resolved.decision === "acceptAlways") {
+            if (
+              !hasPrefixInput &&
+              (resolved.decision === "acceptForSession" || resolved.decision === "acceptAlways")
+            ) {
               allowance.add("command");
             }
             return {
@@ -6881,10 +6881,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 }),
               ),
             );
-            if (
-              resolved.decision === "acceptForSession" &&
-              resolved.approvedCommandPrefix !== undefined
-            ) {
+            const hasPrefixInput = resolved.approvedCommandPrefix !== undefined;
+            if (hasPrefixInput && resolved.decision === "acceptForSession") {
               sessionCommandPrefixes.allow(
                 payload.conversationId,
                 resolved.approvedCommandPrefix,
@@ -6894,7 +6892,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 decision: "approved",
               } satisfies CodexSchema.ExecCommandApprovalResponse;
             }
-            if (resolved.decision === "acceptForSession" || resolved.decision === "acceptAlways") {
+            if (
+              !hasPrefixInput &&
+              (resolved.decision === "acceptForSession" || resolved.decision === "acceptAlways")
+            ) {
               allowance.add("command");
             }
             return {
@@ -9097,6 +9098,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             function* (unloadInput) {
               const nativeThreadId = yield* getNativeThreadId(unloadInput.providerThread);
               sessionApprovals.delete(nativeThreadId);
+              sessionCommandPrefixes.clearSession(nativeThreadId);
               // Archive also unloads, inline and without thread/closed; resumeNativeThread
               // unarchives it on the next turn.
               if (unloadInput.archive === true) {

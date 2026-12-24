@@ -35,6 +35,10 @@ vi.mock("gt-react", () => ({
 
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => () => Promise.resolve(),
+  useRouter: () => ({
+    navigate: () => Promise.resolve(),
+    state: { location: { pathname: "/" } },
+  }),
   Link: ({ children }: { children?: unknown }) => children ?? null,
 }));
 

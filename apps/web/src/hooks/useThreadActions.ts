@@ -349,7 +349,10 @@ export function canTurnThreadIntoProject(threadRef: ScopedThreadRef): boolean {
     environmentId: threadRef.environmentId,
     projectId: thread.projectId,
   });
-  return project !== null && isScratchProject(project, config.scratchWorkspaceRoot);
+  return (
+    project !== null &&
+    isScratchProject(project, config.scratchWorkspaceRoot, config.scratchWorkspaceRoots)
+  );
 }
 
 function threadOperationFailure(target: ScopedThreadRef) {

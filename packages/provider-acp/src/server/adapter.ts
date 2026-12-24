@@ -8673,18 +8673,41 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               // allow_always saves a workspace rule) cannot be answered with
               // it by a stale client or a hand-made respond call.
               const offeredOptions = flavor.approvalOptions?.(params);
+              const effectiveRuntimePolicy = context.input.runtimePolicy ?? latestRuntimePolicy;
+              const resolvedKnownKind =
+                params.toolCall.kind ?? context.tools.get(params.toolCall.toolCallId)?.kind;
+              const effectivePermission =
+                params.toolCall.kind == null && resolvedKnownKind !== undefined
+                  ? parsePermissionRequest({
+                      ...params,
+                      toolCall: { ...params.toolCall, kind: resolvedKnownKind },
+                    })
+                  : parsedPermission;
+              const effectiveRequestKind = providerRequestKind(effectivePermission.kind, {
+                title: params.toolCall.title,
+                rawInput: params.toolCall.rawInput,
+                detail: effectivePermission.detail,
+              });
+              const sessionOptionAllowed =
+                offeredOptions === undefined ||
+                offeredOptions.some((option) => option.decision === "acceptForSession");
               const approvedPrefix = answered.approvedCommandPrefix;
+              const hasPrefixInput = approvedPrefix !== undefined;
               const isScopedPrefixGrant =
-                approvedPrefix !== undefined && answered.decision === "acceptForSession";
-              const decision = isScopedPrefixGrant
-                ? "accept"
-                : answered.decision === "acceptForSession" &&
-                    offeredOptions !== undefined &&
-                    !offeredOptions.some((option) => option.decision === "acceptForSession")
+                hasPrefixInput &&
+                answered.decision === "acceptForSession" &&
+                effectiveRuntimePolicy.interactionMode !== "plan" &&
+                effectiveRequestKind === "command" &&
+                sessionOptionAllowed;
+              // Fail-closed: any response carrying `approvedCommandPrefix` must NEVER fall back to
+              // a broad session-wide grant even if validation fails.
+              const decision =
+                hasPrefixInput && answered.decision === "acceptForSession"
                   ? "accept"
-                  : answered.decision;
+                  : answered.decision === "acceptForSession" && !sessionOptionAllowed
+                    ? "accept"
+                    : answered.decision;
               if (isScopedPrefixGrant) {
-                const effectiveRuntimePolicy = context.input.runtimePolicy ?? latestRuntimePolicy;
                 sessionCommandPrefixes.allow(
                   params.sessionId,
                   approvedPrefix,
@@ -8697,27 +8720,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 decision === "acceptAlways"
               ) {
                 const isSessionStandingGrant =
-                  !isScopedPrefixGrant &&
+                  !hasPrefixInput &&
                   (decision === "acceptForSession" || decision === "acceptAlways");
-                const resolvedKnownKind =
-                  params.toolCall.kind ?? context.tools.get(params.toolCall.toolCallId)?.kind;
-                const effectivePermission =
-                  params.toolCall.kind == null && resolvedKnownKind !== undefined
-                    ? parsePermissionRequest({
-                        ...params,
-                        toolCall: { ...params.toolCall, kind: resolvedKnownKind },
-                      })
-                    : parsedPermission;
                 clientPolicyGrants.recordApproval({
                   toolKind: effectivePermission.kind,
                   scope: isSessionStandingGrant ? "session" : "turn",
                   turnKey: String(context.providerTurnId),
                 });
                 if (isSessionStandingGrant) {
-                  recordSessionApprovedRequestKind(
-                    params.sessionId,
-                    providerRequestKind(effectivePermission.kind),
-                  );
+                  recordSessionApprovedRequestKind(params.sessionId, effectiveRequestKind);
                 }
               }
               const response = (() => {
@@ -9665,6 +9676,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* validateModelSelection(modelSelection);
           yield* Ref.set(configuredModes, yield* readModes);
           yield* Ref.set(configuredRuntimeMode, runtimePolicy.runtimeMode);
+          sessionCommandPrefixes.syncRuntimeMode(startResult.sessionId, runtimePolicy.runtimeMode);
           yield* (
             flavor.onSessionConfigurationUpdate?.(
               yield* runtime.getConfigOptions,
@@ -11797,6 +11809,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             if (flavor.assertComplete !== undefined) {
               yield* flavor.assertComplete.pipe(Effect.orDie);
             }
+            sessionCommandPrefixes.clearAll();
             if (runtimeScope !== undefined) {
               yield* Scope.close(runtimeScope, Exit.void).pipe(Effect.ignore);
             }

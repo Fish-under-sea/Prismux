@@ -224,6 +224,39 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         )}
         {...dragHandlers}
       >
+        {isPinned && props.onUnpin ? (
+          <button
+            type="button"
+            draggable={false}
+            data-testid={`sidebar-project-pin-button-${group.projectKey}`}
+            aria-label={gt("Unpin project")}
+            title={gt("Unpin project")}
+            onPointerDown={(event) => event.stopPropagation()}
+            onMouseDown={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+            }}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              props.onUnpin?.(group);
+              if (event.detail > 0) event.currentTarget.blur();
+            }}
+            onKeyDown={(event) => {
+              stopActivationKeyPropagation(event);
+            }}
+            className="group/pin relative -ml-1 inline-flex size-3 shrink-0 cursor-pointer items-center justify-center rounded-xs text-primary/85 outline-none transition-colors after:absolute after:-inset-1.5 after:content-[''] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <PinIcon
+              aria-hidden
+              className="size-3 shrink-0 group-hover/pin:hidden group-focus-visible/pin:hidden"
+            />
+            <PinOffIcon
+              aria-hidden
+              className="hidden size-3 shrink-0 group-hover/pin:block group-focus-visible/pin:block"
+            />
+          </button>
+        ) : null}
         <button
           type="button"
           data-sidebar-row={rowId}
@@ -235,44 +268,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           )}
         >
           {isPinned ? (
-            props.onUnpin ? (
-              <span
-                role="button"
-                tabIndex={0}
-                draggable={false}
-                data-testid={`sidebar-project-pin-button-${group.projectKey}`}
-                aria-label={gt("Unpin project")}
-                title={gt("Unpin project")}
-                onPointerDown={(event) => event.stopPropagation()}
-                onMouseDown={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                }}
-                onClick={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  props.onUnpin?.(group);
-                  if (event.detail > 0) event.currentTarget.blur();
-                }}
-                onKeyDown={(event) => {
-                  stopActivationKeyPropagation(event);
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    props.onUnpin?.(group);
-                  }
-                }}
-                className="group/pin relative -ml-1 inline-flex size-3 shrink-0 cursor-pointer items-center justify-center rounded-xs text-primary/85 transition-colors after:absolute after:-inset-1.5 after:content-[''] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <PinIcon
-                  aria-hidden
-                  className="size-3 shrink-0 group-hover/pin:hidden group-focus-visible/pin:hidden"
-                />
-                <PinOffIcon
-                  aria-hidden
-                  className="hidden size-3 shrink-0 group-hover/pin:block group-focus-visible/pin:block"
-                />
-              </span>
-            ) : (
+            props.onUnpin ? null : (
               <span
                 aria-hidden
                 data-testid={`sidebar-project-pin-indicator-${group.projectKey}`}

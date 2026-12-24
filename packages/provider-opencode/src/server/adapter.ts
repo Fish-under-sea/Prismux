@@ -2120,7 +2120,11 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             request.type === "permission" &&
             permissionRequestKind === "command" &&
             request.value.patterns.length === 1 &&
-            sessionCommandPrefixes.matches(request.value.sessionID, request.value.patterns[0])
+            sessionCommandPrefixes.matches(
+              request.value.sessionID,
+              request.value.patterns[0],
+              turn.runtimePolicy.runtimeMode,
+            )
           ) {
             yield* sdkCall(
               "permission.reply",
@@ -3351,6 +3355,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               busySessionIds.clear();
               unstartedSessionIds.clear();
               sessionErrorOutcomes.clear();
+              sessionCommandPrefixes.clearAll();
               if (closing || abortController.signal.aborted) return;
               const detail = Exit.isSuccess(exit)
                 ? "OpenCode event stream ended unexpectedly."
@@ -3851,6 +3856,10 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 );
               }
               yield* applyPermissionRules(state, turnInput.runtimePolicy);
+              sessionCommandPrefixes.syncRuntimeMode(
+                sessionId,
+                turnInput.runtimePolicy.runtimeMode,
+              );
               // A continuation admits a wake OpenCode is already running, so it sends no prompt.
               const isCompaction =
                 !continuation &&
@@ -4377,18 +4386,22 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   `OpenCode approval request ${requestInput.requestId} requires a decision`,
                 );
               }
+              const hasPrefixInput = requestInput.approvedCommandPrefix !== undefined;
               const isScopedPrefixGrant =
-                requestInput.decision === "acceptForSession" &&
-                requestInput.approvedCommandPrefix !== undefined;
+                hasPrefixInput &&
+                pending.requestKind === "command" &&
+                requestInput.decision === "acceptForSession";
               if (isScopedPrefixGrant) {
                 sessionCommandPrefixes.allow(
                   pending.nativeSessionId,
                   requestInput.approvedCommandPrefix,
+                  pending.turn.runtimePolicy.runtimeMode,
                 );
               }
-              const reply = isScopedPrefixGrant
-                ? ("once" as const)
-                : OpenCodeRuntime.toOpenCodePermissionReply(requestInput.decision);
+              const reply =
+                hasPrefixInput && requestInput.decision === "acceptForSession"
+                  ? ("once" as const)
+                  : OpenCodeRuntime.toOpenCodePermissionReply(requestInput.decision);
               yield* sdkCall(
                 "permission.reply",
                 { requestID: pending.nativeRequestId, reply },

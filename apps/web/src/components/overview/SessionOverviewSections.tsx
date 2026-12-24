@@ -50,7 +50,7 @@ import {
 } from "./sessionOverview.logic";
 
 const OVERVIEW_ROW_CLASS =
-  "group flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12.5px] leading-snug text-foreground/85 transition-colors hover:bg-black/[0.045] dark:hover:bg-white/[0.075]";
+  "group flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left text-[12px] leading-snug text-foreground/85 transition-colors hover:bg-black/[0.045] dark:hover:bg-white/[0.075]";
 
 export function OverviewSectionBlock(props: {
   readonly id: string;
@@ -81,21 +81,21 @@ export function OverviewSectionBlock(props: {
     <section
       data-overview-section={props.id}
       aria-label={props.title}
-      className="border-t border-border/50 px-1.5 py-1.5"
+      className="border-t border-border/45 px-1.5 py-1.5"
     >
-      <div className="flex min-h-7 items-center justify-between gap-1.5 px-1.5">
+      <div className="flex min-h-6 items-center justify-between gap-1.5 px-2">
         <button
           type="button"
           onClick={() => setManualExpanded((prev) => !(prev ?? props.count > 0))}
           aria-expanded={expanded}
           className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md py-0.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
         >
-          <span className="truncate text-[11.5px] font-medium tracking-tight text-muted-foreground select-none">
+          <span className="truncate text-[11.5px] font-medium tracking-tight text-muted-foreground/90 select-none">
             {props.title}
           </span>
           <span
             data-overview-count={props.id}
-            className="inline-flex min-w-[1.25rem] shrink-0 items-center justify-center rounded-full bg-foreground/[0.07] px-1.5 py-px text-[10.5px] font-medium tabular-nums text-foreground/75 dark:bg-white/[0.09]"
+            className="inline-flex h-4 min-w-[1.15rem] shrink-0 items-center justify-center rounded-full bg-foreground/[0.08] px-1.5 text-[10.5px] leading-none font-medium tabular-nums text-foreground/75 dark:bg-white/[0.1]"
           >
             {props.count}
           </span>
@@ -107,7 +107,7 @@ export function OverviewSectionBlock(props: {
           <ChevronDownIcon
             aria-hidden
             className={cn(
-              "ml-auto size-3.5 shrink-0 text-muted-foreground/65 transition-transform duration-150",
+              "ml-auto size-3 shrink-0 text-muted-foreground/65 transition-transform duration-150",
               !expanded && "-rotate-90",
             )}
           />
@@ -129,7 +129,7 @@ export function OverviewSectionBlock(props: {
               type="button"
               data-overview-toggle-all={props.id}
               onClick={props.onToggleShowAll}
-              className="mt-0.5 flex h-7 w-full cursor-pointer items-center justify-center rounded-lg px-2 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-white/[0.07]"
+              className="mt-0.5 flex h-6 w-full cursor-pointer items-center justify-start rounded-md px-2 text-left text-[11.5px] font-normal text-muted-foreground/85 transition-colors hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-white/[0.07]"
             >
               {props.showAll ? "收起" : `查看全部 (${totalItems})`}
             </button>
@@ -798,7 +798,7 @@ export function UsedSkillsOverviewSection(props: {
           <li
             key={skill.id}
             data-overview-skill={skill.name}
-            className="flex min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-[12px] text-foreground/85"
+            className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1 text-[12px] text-foreground/85"
           >
             <FileCode2Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
             <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] font-medium">

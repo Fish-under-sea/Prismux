@@ -1,4 +1,4 @@
-import { useLocale } from "gt-react";
+import { useGT } from "gt-react";
 import {
   ChevronUpIcon,
   LoaderCircleIcon,
@@ -41,8 +41,7 @@ export const DiffReviewBatchBar = memo(function DiffReviewBatchBar({
   onClearAll,
   onSendComments,
 }: DiffReviewBatchBarProps) {
-  const locale = useLocale();
-  const isZh = locale.toLowerCase().startsWith("zh");
+  const gt = useGT();
   const [expanded, setExpanded] = useState(false);
   const [summaryNote, setSummaryNote] = useState("");
 
@@ -61,26 +60,22 @@ export const DiffReviewBatchBar = memo(function DiffReviewBatchBar({
     }
   };
 
-  const countLabel = isZh
-    ? `${comments.length} 条代码批注`
-    : `${comments.length} review ${comments.length === 1 ? "comment" : "comments"}`;
-  const otherScopeLabel = isZh
-    ? `含 ${otherSectionCount} 条其他视图`
-    : `${otherSectionCount} in other views`;
-  const sendLabel = isZh
-    ? `发送 ${comments.length} 条批注给智能体`
-    : `Send ${comments.length} to Agent`;
-  const clearLabel = isZh ? "清空" : "Clear";
-  const notePlaceholder = isZh
-    ? "补充整体修改要求（可选），按 Enter 直接发送…"
-    : "Optional summary instruction, press Enter to send…";
-  const jumpHint = isZh ? "定位到对应代码行" : "Jump to diff line";
-  const deleteHint = isZh ? "删除此批注" : "Delete comment";
+  const countLabel = gt(
+    "{count, plural, one {{count} review comment} other {{count} review comments}}",
+    { count: comments.length },
+  );
+  const otherScopeLabel = gt("{count} in other views", { count: otherSectionCount });
+  const sendLabel = gt("Send {count} to Agent", { count: comments.length });
+  const clearLabel = gt("Clear", { $context: "verb, clear review comments" });
+  const notePlaceholder = gt("Optional summary instruction, press Enter to send…");
+  const jumpHint = gt("Jump to diff line");
+  const deleteHint = gt("Delete comment");
 
   return (
     <div
       data-testid="diff-review-batch-bar"
-      className="shrink-0 border-t border-border/75 bg-card/85 backdrop-blur-md dark:bg-card/80"
+      data-pmx-glass-zone="workPanels"
+      className="shrink-0 border-t border-border/75 bg-card/85 backdrop-blur-md dark:bg-card/80 [[data-pmx-glass='1']_&]:border-border/55 [[data-pmx-glass='1']_&]:bg-background/55"
     >
       <ContinuityDisclosure open={expanded}>
         <div

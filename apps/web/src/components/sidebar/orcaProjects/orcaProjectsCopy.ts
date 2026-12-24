@@ -63,14 +63,8 @@ export interface OrcaProjectsCopy {
   readonly creatingProjectAction: string;
   readonly projectNameEmptyError: string;
   readonly projectNameInvalidError: string;
-  readonly startFreeChatMenuLabel: string;
   readonly playgroundTitle: string;
   readonly playgroundNonGitBadge: string;
-  readonly playgroundNewSessionTooltip: string;
-  readonly playgroundEmptyHint: string;
-  readonly playgroundEmptyStartAction: string;
-  readonly playgroundPromoteAction: string;
-  readonly playgroundPromoteTooltip: string;
   readonly playgroundSandboxTooltip: string;
   readonly nonGitFolderBadge: string;
   readonly nonGitFolderTooltip: string;
@@ -223,14 +217,8 @@ const ZH_COPY: OrcaProjectsCopy = {
   creatingProjectAction: "创建中...",
   projectNameEmptyError: "请输入项目名称。",
   projectNameInvalidError: "项目名称不能包含路径分隔符或特殊非法字符。",
-  startFreeChatMenuLabel: "自由对话（非 Git 沙箱）",
   playgroundTitle: "自由对话",
   playgroundNonGitBadge: "非 Git",
-  playgroundNewSessionTooltip: "新建自由对话（独立非 Git 临时沙箱）",
-  playgroundEmptyHint: "无项目独立临时沙箱，随便聊聊或做小实验，满意后可一键转正为项目。",
-  playgroundEmptyStartAction: "开启自由对话",
-  playgroundPromoteAction: "转为项目",
-  playgroundPromoteTooltip: "将该自由对话的临时目录原地转正为正式项目",
   playgroundSandboxTooltip:
     "独立非 Git 临时沙箱，不影响用户主目录或任何正式项目，支持一键转正为项目",
   nonGitFolderBadge: "非 Git",
@@ -389,15 +377,8 @@ const EN_COPY: OrcaProjectsCopy = {
   creatingProjectAction: "Creating…",
   projectNameEmptyError: "Please enter a project name.",
   projectNameInvalidError: "Project name cannot include path separators or reserved characters.",
-  startFreeChatMenuLabel: "Free chat (non-Git sandbox)",
   playgroundTitle: "Free Chat",
   playgroundNonGitBadge: "No Git",
-  playgroundNewSessionTooltip: "Start a new free chat in an isolated non-Git sandbox",
-  playgroundEmptyHint:
-    "Isolated non-Git sandbox for quick chats or experiments — promote to a project anytime.",
-  playgroundEmptyStartAction: "Start free chat",
-  playgroundPromoteAction: "Make project",
-  playgroundPromoteTooltip: "Promote this sandbox folder into a full project in place",
   playgroundSandboxTooltip:
     "Isolated non-Git sandbox folder — never touches your home directory or other projects",
   nonGitFolderBadge: "Non-Git",

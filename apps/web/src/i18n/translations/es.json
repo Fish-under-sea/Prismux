@@ -12334,5 +12334,22 @@
   "8eab6906f7207dcc": "Carpeta predeterminada para proyectos nuevos",
   "9c48c10e3d4b1c20": "crear nuevo proyecto carpeta raiz ruta almacenamiento disco",
   "decff2604ac1be97": "Carpeta sandbox de chat libre",
-  "b884e4e9686cb960": "scratch playground chat libre sin git carpeta temporal almacenamiento"
+  "b884e4e9686cb960": "scratch playground chat libre sin git carpeta temporal almacenamiento",
+  "4e581232e7a5e5dc": "{count, plural, one {Atiende el siguiente comentario de revisión ({count}) y resume los cambios realizados:} other {Atiende los siguientes {count} comentarios de revisión y resume los cambios realizados:}}",
+  "02f04265721a12ba": "Error al enviar los comentarios de revisión",
+  "3b837612f22cb91d": "No se pudieron enviar los comentarios de revisión al agente.",
+  "a7a44a198d26ab7c": "{count, plural, one {Se envió {count} comentario de revisión al agente} other {Se enviaron {count} comentarios de revisión al agente}}",
+  "73d4ddab9ea36fca": "Permitir «{prefix} *» en esta sesión",
+  "be441ef16c039569": "Permite automáticamente comandos seguros simples de «{prefix}» solo en esta sesión. Los comandos encadenados, redirecciones y operaciones de alto riesgo seguirán pidiendo confirmación.",
+  "8b4eabdfc58b5fa0": "Editar",
+  "2c33def0eea5f9b4": "{count, plural, one {{count} comentario de revisión} other {{count} comentarios de revisión}}",
+  "8956f7a0db19f4f6": "{count} en otras vistas",
+  "69b206bf4702f23b": "Enviar {count} al agente",
+  "3f23c8b18523f136": "Limpiar",
+  "f6f472cb4c09232e": "Instrucción general opcional, pulsa Enter para enviar…",
+  "2c4053319d04f4aa": "Ir a la línea del diff",
+  "d40110faa76cb6a0": "Convertir esta carpeta de chat libre en un proyecto completo manteniendo todo el historial y las tareas",
+  "0586175e5fa0a41b": "Convertir en proyecto",
+  "72848f107eac518c": "Inicializar un repositorio Git en esta carpeta local para habilitar ramas, worktrees y diffs de Git",
+  "79c52004e40911fe": "Inicializando Git…"
 }

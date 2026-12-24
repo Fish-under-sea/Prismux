@@ -262,15 +262,15 @@ export function ThreadDetailsPrRow({
   const icon = statePresentation ? (
     <statePresentation.Icon
       aria-hidden
-      className={cn("size-4 shrink-0", statePresentation.toneClassName)}
+      className={cn("size-3.5 shrink-0", statePresentation.toneClassName)}
     />
   ) : pr && status ? (
     <ChangeRequestStatusIcon
       state={pr.state}
-      className={cn(THREAD_DETAILS_PANEL_ICON_CLASS, status.colorClass)}
+      className={cn("size-3.5 shrink-0", status.colorClass)}
     />
   ) : (
-    <PullRequestGlyph.pullRequest className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+    <PullRequestGlyph.pullRequest className="size-3.5 shrink-0 text-muted-foreground" />
   );
 
   const stateLabel = (
@@ -502,6 +502,7 @@ export function ThreadDetailsPrRow({
             variant="ghost"
             size="sm"
             part={wrap ? "title" : part}
+            className={wrap ? undefined : "h-7 gap-2 rounded-md px-2 text-[12px]"}
             aria-label={openAriaLabel}
             onClick={onOpen}
             onAuxClick={onOpen}
@@ -511,9 +512,9 @@ export function ThreadDetailsPrRow({
         {icon}
         <span
           className={cn(
-            "min-w-0 flex-1 text-left",
+            "min-w-0 flex-1 text-left text-[12px]",
             wrap
-              ? "line-clamp-2 whitespace-normal leading-4.5"
+              ? "line-clamp-2 whitespace-normal leading-4"
               : cn("truncate", THREAD_DETAILS_PANEL_LABEL_CLASS),
           )}
         >
@@ -529,10 +530,10 @@ export function ThreadDetailsPrRow({
   return (
     <>
       {detail !== null && (showChecks || trailingAction !== null || watching) ? (
-        <div className="pb-1.5">
+        <div className="pb-0.5">
           {openRow(detail.title, "row", true)}
-          <div className="flex h-5 min-w-0 items-center gap-0.5 ps-9 pe-2.5 text-xs text-muted-foreground">
-            <span aria-hidden className="me-1 shrink-0 tabular-nums">
+          <div className="flex h-4.5 min-w-0 items-center gap-1 ps-7.5 pe-2 text-[11px] leading-none text-muted-foreground/80">
+            <span aria-hidden className="me-0.5 shrink-0 tabular-nums">
               #{number}
             </span>
             {showChecks && checksRollup !== null ? (
@@ -540,7 +541,12 @@ export function ThreadDetailsPrRow({
                 checksState={checksRollup}
                 checks={detail.checks}
                 variant="count"
-                render={<ThreadDetailsControl part="meta" className="min-w-0 shrink" />}
+                render={
+                  <ThreadDetailsControl
+                    part="meta"
+                    className="h-4.5 min-w-0 shrink px-1 text-[11px]"
+                  />
+                }
               />
             ) : null}
             {watchControl("icon")}
@@ -554,6 +560,7 @@ export function ThreadDetailsPrRow({
                       variant="ghost"
                       size="sm"
                       part="meta"
+                      className="h-4.5 px-1.5 text-[11px]"
                       tone={trailingAction.destructive ? "destructive" : "primary"}
                       disabled={actionPending || handoff !== null}
                       onClick={trailingAction.onClick}

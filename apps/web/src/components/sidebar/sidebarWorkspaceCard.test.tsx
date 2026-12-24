@@ -567,6 +567,9 @@ describe("Orca Compact Sidebar UI components & Split Anything HTML5 drag bridge"
     expect(html).toContain('draggable="true"');
     expect(html).toContain('data-split-draggable="true"');
     expect(html).toContain("Drafting handoff summary");
+    // 任务完成后仅展示绿色对勾标志，不再并排渲染品牌 Logo
+    expect(html).toContain('data-orca-status="done"');
+    expect(html).not.toContain("data-agent-logo-breathing=");
     expect(html).toContain('data-testid="sidebar-row-model-name"');
     expect(html).toContain(">6.2 Astra<");
     expect(html).not.toContain("gpt-6.2-astra");

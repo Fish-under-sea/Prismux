@@ -22,7 +22,7 @@ const parts = {
   row: THREAD_DETAILS_PANEL_ROW_CLASS,
   title: cn(
     THREAD_DETAILS_PANEL_ROW_CLASS,
-    "h-auto min-h-8 items-start pt-1.5 pb-0 disabled:opacity-100 sm:h-auto [&>svg]:mt-px",
+    "h-auto min-h-6 items-start gap-2 rounded-md px-2 pt-1 pb-0 text-[12px] leading-4 disabled:opacity-100 sm:h-auto [&>svg]:mt-0.5",
   ),
   select: THREAD_DETAILS_PANEL_SELECT_ROW_CLASS,
   primary: THREAD_DETAILS_PANEL_SPLIT_PRIMARY_CLASS,
@@ -126,9 +126,9 @@ export function ThreadDetailsMoreButton({
       aria-expanded={expanded}
       onClick={onToggle}
       tone="muted"
-      className="w-full active:scale-100"
+      className="mt-0.5 h-6 w-full justify-start gap-1.5 rounded-md px-2 text-[11.5px] font-normal text-muted-foreground/85 hover:text-foreground active:scale-100"
     >
-      <Icon aria-hidden className="size-4 shrink-0" />
+      <Icon aria-hidden className="size-3 shrink-0" />
       {expanded ? (
         <T>Show less</T>
       ) : (

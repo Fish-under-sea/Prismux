@@ -66,7 +66,11 @@ function LinkedIssueRow({
       aria-hidden={state === null ? true : undefined}
       role={state === null ? undefined : "img"}
       aria-label={state?.label}
-      className={cn("size-4 shrink-0", state?.toneClassName ?? "text-muted-foreground")}
+      className={cn(
+        compact ? "size-3.5" : "size-4",
+        "shrink-0",
+        state?.toneClassName ?? "text-muted-foreground",
+      )}
     />
   );
   const comments =
@@ -110,13 +114,15 @@ function LinkedIssueRow({
     </>
   );
   return compact ? (
-    <div className="pb-1.5">
+    <div className="pb-0.5">
       <Tooltip>
         <TooltipTrigger
           render={<ThreadDetailsControl part="title" render={<a {...anchorProps} />} />}
         >
           {glyph}
-          <span className="min-w-0 flex-1 line-clamp-2 whitespace-normal leading-4.5">{title}</span>
+          <span className="min-w-0 flex-1 line-clamp-2 whitespace-normal text-[12px] leading-4">
+            {title}
+          </span>
         </TooltipTrigger>
         <TooltipPopup
           side="top"
@@ -127,7 +133,7 @@ function LinkedIssueRow({
           <div className="flex min-w-0 items-center gap-2">{lines}</div>
         </TooltipPopup>
       </Tooltip>
-      <div className="flex h-5 min-w-0 items-center gap-1.5 ps-9 pe-2.5 text-xs text-muted-foreground">
+      <div className="flex h-4.5 min-w-0 items-center gap-1.5 ps-7.5 pe-2 text-[11px] leading-none text-muted-foreground/80">
         <span aria-hidden className="shrink-0 tabular-nums">
           {link.displayKey}
         </span>
@@ -167,7 +173,7 @@ export function ThreadDetailsIssueRows({
   const hasMore = compact && links.length > 1;
   const visibleLinks = hasMore && !expanded ? links.slice(0, 1) : links;
   return (
-    <>
+    <div className={compact ? "space-y-0.5" : undefined}>
       {visibleLinks.map((link) => (
         <LinkedIssueRow
           key={threadIssueKeyOf(link)}
@@ -185,6 +191,6 @@ export function ThreadDetailsIssueRows({
           onToggle={() => setExpandedThread(expanded ? null : threadKey)}
         />
       ) : null}
-    </>
+    </div>
   );
 }
