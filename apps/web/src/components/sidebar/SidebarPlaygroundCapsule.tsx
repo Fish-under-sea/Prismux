@@ -42,8 +42,7 @@ function writePersistedPlaygroundExpanded(expanded: boolean): void {
 }
 
 function isThreadWorking(thread: EnvironmentThreadShell): boolean {
-  const status = thread.session?.status;
-  return status === "running" || status === "starting";
+  return thread.latestRun != null && thread.latestRun.completedAt === null;
 }
 
 export interface SidebarPlaygroundCapsuleProps {
@@ -258,13 +257,13 @@ export const SidebarPlaygroundCapsule = memo(function SidebarPlaygroundCapsule({
                     >
                       <AgentBrandLogo
                         provider={(() => {
-                          const direct = resolveAgentBrandId(thread.modelSelection.provider);
+                          const instanceId = thread.modelSelection.instanceId;
+                          const direct = resolveAgentBrandId(instanceId);
                           if (direct !== "acp" && direct !== "custom") {
-                            return thread.modelSelection.provider;
+                            return instanceId;
                           }
                           return (
-                            inferAgentBrandFromModel(thread.modelSelection.model) ??
-                            thread.modelSelection.provider
+                            inferAgentBrandFromModel(thread.modelSelection.model) ?? instanceId
                           );
                         })()}
                         online={working}

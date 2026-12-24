@@ -734,11 +734,11 @@ function SessionOverviewPanelContent(
     props.environmentId,
     AuthSourceControlWriteScope,
   );
-  const overviewVcsInit = useVcsInitAction(
-    offersGit && !folderIsRepo && effectiveGitCwd !== null
-      ? { environmentId: props.environmentId, cwd: effectiveGitCwd }
-      : null,
-  );
+  const overviewVcsInit = useVcsInitAction({
+    environmentId:
+      offersGit && !folderIsRepo && effectiveGitCwd !== null ? props.environmentId : null,
+    cwd: offersGit && !folderIsRepo && effectiveGitCwd !== null ? effectiveGitCwd : null,
+  });
   const showQuickInitGit =
     !isEmptySessionOverview &&
     offersGit &&
@@ -1512,7 +1512,7 @@ function SessionOverviewPanelContent(
             <button
               type="button"
               data-overview-action="initialize-git"
-              disabled={overviewVcsInit.isRunning}
+              disabled={overviewVcsInit.isPending}
               onClick={() => {
                 notifyBeforePanelAction();
                 void overviewVcsInit.run();
@@ -1520,12 +1520,12 @@ function SessionOverviewPanelContent(
               title="在当前普通本地文件夹中初始化 Git 仓库，启用分支、Worktree 与 Git Diff"
               className={cn(
                 "group flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left text-[13px] font-medium text-foreground/85 transition-colors hover:bg-black/[0.045] dark:hover:bg-white/[0.08]",
-                overviewVcsInit.isRunning && "cursor-wait opacity-60",
+                overviewVcsInit.isPending && "cursor-wait opacity-60",
               )}
             >
               <FolderGit2Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
               <span className="min-w-0 flex-1 truncate">
-                {overviewVcsInit.isRunning ? "正在初始化 Git..." : "初始化 Git 仓库"}
+                {overviewVcsInit.isPending ? "正在初始化 Git..." : "初始化 Git 仓库"}
               </span>
               <ChevronRightIcon
                 className="size-3.5 shrink-0 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5"

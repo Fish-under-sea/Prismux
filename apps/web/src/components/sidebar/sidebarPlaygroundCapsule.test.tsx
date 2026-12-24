@@ -2,7 +2,7 @@ import type { EnvironmentThreadShell } from "@prismux/client-runtime/state/shell
 import { EnvironmentId, ProjectId, ThreadId } from "@prismux/core-contracts";
 import { GTProvider } from "gt-react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { SidebarPlaygroundCapsule } from "./SidebarPlaygroundCapsule";
 import { TooltipProvider } from "../ui/tooltip";
@@ -13,7 +13,7 @@ function makeScratchThread(id: string, title: string): EnvironmentThreadShell {
     environmentId: EnvironmentId.make("env-local"),
     projectId: ProjectId.make("proj-scratch"),
     title,
-    modelSelection: { provider: "codex", model: "gpt-5.4" },
+    modelSelection: { instanceId: "codex", model: "gpt-5.4" },
     runtimeMode: "full-access",
     interactionMode: "default",
     branch: null,
@@ -21,6 +21,7 @@ function makeScratchThread(id: string, title: string): EnvironmentThreadShell {
     createdAt: "2026-12-24T00:00:00.000Z",
     updatedAt: "2026-12-24T00:00:00.000Z",
     session: null,
+    latestRun: null,
     latestTurn: null,
     archivedAt: null,
     pinned: false,
@@ -33,7 +34,7 @@ function makeScratchThread(id: string, title: string): EnvironmentThreadShell {
 describe("SidebarPlaygroundCapsule", () => {
   it("renders a visible non-Git Free Chat entry even when empty and exposes quick-start action", () => {
     const html = renderToStaticMarkup(
-      <GTProvider locale="zh">
+      <GTProvider locale="zh" translations={{}}>
         <TooltipProvider>
           <ul>
             <SidebarPlaygroundCapsule
@@ -59,7 +60,7 @@ describe("SidebarPlaygroundCapsule", () => {
   it("renders scratch threads with promote-to-project and delete actions", () => {
     const thread = makeScratchThread("thread-scratch-1", "Quick prototype");
     const html = renderToStaticMarkup(
-      <GTProvider locale="zh">
+      <GTProvider locale="zh" translations={{}}>
         <TooltipProvider>
           <ul>
             <SidebarPlaygroundCapsule
@@ -86,7 +87,7 @@ describe("SidebarPlaygroundCapsule", () => {
 
   it("renders nothing when scratch is unavailable and there are no threads", () => {
     const html = renderToStaticMarkup(
-      <GTProvider locale="zh">
+      <GTProvider locale="zh" translations={{}}>
         <TooltipProvider>
           <ul>
             <SidebarPlaygroundCapsule

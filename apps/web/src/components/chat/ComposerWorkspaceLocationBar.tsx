@@ -845,11 +845,16 @@ export const ComposerWorkspaceLocationBar = memo(function ComposerWorkspaceLocat
     activeEnvironmentId,
     AuthSourceControlWriteScope,
   );
-  const nonGitInitAction = useVcsInitAction(
-    activeEnvironmentId !== null && branchCwd !== null && !activeProjectIsScratch
-      ? { environmentId: activeEnvironmentId, cwd: branchCwd }
-      : null,
-  );
+  const nonGitInitAction = useVcsInitAction({
+    environmentId:
+      activeEnvironmentId !== null && branchCwd !== null && !activeProjectIsScratch
+        ? activeEnvironmentId
+        : null,
+    cwd:
+      activeEnvironmentId !== null && branchCwd !== null && !activeProjectIsScratch
+        ? branchCwd
+        : null,
+  });
   const showNonGitBadge =
     !activeProjectIsScratch &&
     !activeProjectIsChief &&
@@ -1202,7 +1207,7 @@ export const ComposerWorkspaceLocationBar = memo(function ComposerWorkspaceLocat
       isLoadingBranches={branchMenuOpen && branchListQuery.isPending && !branchListQuery.data}
       canSwitchBranch={canWriteSourceControl}
       showNonGitBadge={showNonGitBadge}
-      isInitializingGit={nonGitInitAction.isRunning}
+      isInitializingGit={nonGitInitAction.isPending}
       onInitializeGit={
         showNonGitBadge &&
         canWriteSourceControl &&

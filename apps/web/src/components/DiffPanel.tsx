@@ -348,11 +348,10 @@ export default function DiffPanel({
     activeThread?.environmentId ?? null,
     AuthSourceControlWriteScope,
   );
-  const diffPanelVcsInit = useVcsInitAction(
-    activeThread && activeCwd && !isGitRepo
-      ? { environmentId: activeThread.environmentId, cwd: activeCwd }
-      : null,
-  );
+  const diffPanelVcsInit = useVcsInitAction({
+    environmentId: activeThread && activeCwd && !isGitRepo ? activeThread.environmentId : null,
+    cwd: activeThread && activeCwd && !isGitRepo ? activeCwd : null,
+  });
   const turnDiffSummaries = useThreadCheckpointSummaries(routeThreadRef);
   const orderedTurnDiffSummaries = turnDiffSummaries.toSorted((left, right) => {
     if (left.checkpointTurnCount !== right.checkpointTurnCount) {
@@ -1617,7 +1616,7 @@ export default function DiffPanel({
               type="button"
               size="xs"
               variant="outline"
-              disabled={diffPanelVcsInit.isRunning}
+              disabled={diffPanelVcsInit.isPending}
               onClick={() => {
                 void diffPanelVcsInit.run();
               }}
