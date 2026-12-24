@@ -645,7 +645,9 @@ describe("DelegatedSubthreadTree & SidebarThreadRow SSR rendering", () => {
 
     // Child row states, brand logos, titles, models, and active route highlight
     expect(html).toContain('data-delegated-status="done"');
-    expect(html).toContain('data-delegated-status="working"');
+    expect(html).not.toContain('data-delegated-status="working"');
+    expect(html).not.toContain("animate-spin");
+    expect(html).toContain('data-agent-logo-breathing="1"');
     expect(html).toContain('data-agent-brand="codex"');
     expect(html).toContain('data-agent-brand="dsh"');
     expect(html).toContain("Audit sidebar tree");
@@ -653,9 +655,12 @@ describe("DelegatedSubthreadTree & SidebarThreadRow SSR rendering", () => {
     expect(html).toContain(">6.2 Astra<");
     expect(html).toContain('aria-current="page"');
 
-    // Individual child hover actions: archive only for completed child (1 button), delete for both (2 buttons).
+    // Individual child hover actions: archive only for completed child (1 button), delete for both (2 buttons),
+    // and hover actions switch into normal flex flow (`static`) so long titles truncate without overlapping buttons.
     expect((html.match(/data-testid="delegated-child-archive-action"/g) ?? []).length).toBe(1);
     expect((html.match(/data-testid="delegated-child-delete-action"/g) ?? []).length).toBe(2);
+    expect(html).toContain("group-hover/delegated-row:static");
+    expect(html).toContain("group-focus-within/delegated-row:static");
   });
 
   it("renders collapsed compact toggle badge on parent SidebarThreadRow when all delegated children are complete, and mounts subtree when expanded", () => {
@@ -921,7 +926,7 @@ describe("DelegatedSubthreadTree & SidebarThreadRow SSR rendering", () => {
     expect(overflowIcon).toContain('font-size="10.5"');
     expect(overflowIcon).toContain(">9+</text>");
 
-    // 4. Parent completed/idle while delegated child is still running -> warning spinning ring with motion-reduce fallback + stationary count
+    // 4. Parent completed/idle while delegated child is still running -> static warning ring + stationary count (no duplicate spinner)
     const childRunningIcon = extractLeadingIconMarkup(
       wrap(
         <ul>
@@ -940,33 +945,32 @@ describe("DelegatedSubthreadTree & SidebarThreadRow SSR rendering", () => {
     expect(childRunningIcon).toContain('data-orca-delegated-count="2"');
     expect(childRunningIcon).toContain('data-orca-delegated-running="1"');
     expect(childRunningIcon).toContain("text-warning");
-    expect(childRunningIcon).toContain("animate-spin");
-    expect(childRunningIcon).toContain("motion-reduce:animate-none");
+    expect(childRunningIcon).not.toContain("animate-spin");
     expect(childRunningIcon).toContain(">2</text>");
 
-    // 5. High-priority parent states (`working`, `failed`) keep their own status icons intact
+    // 5. Working parent omits the redundant leading spinner (relying on breathing logo + RGB border), while failed keeps its icon intact
     const workingParent = makeShell({
       id: parentId,
       title: "Working parent",
       latestRunId: RunId.make("run-working"),
       status: "running",
     });
-    const workingIcon = extractLeadingIconMarkup(
-      wrap(
-        <ul>
-          <SidebarThreadRow
-            {...baseProps}
-            thread={workingParent}
-            delegatedChildren={[makeChild(1, "running")]}
-            delegatedTreeExpanded
-            delegatedTreeHasRunning
-          />
-        </ul>,
-        "zh",
-      ),
+    const workingHtml = wrap(
+      <ul>
+        <SidebarThreadRow
+          {...baseProps}
+          thread={workingParent}
+          delegatedChildren={[makeChild(1, "running")]}
+          delegatedTreeExpanded
+          delegatedTreeHasRunning
+        />
+      </ul>,
+      "zh",
     );
-    expect(workingIcon).toContain('data-orca-status="working"');
-    expect(workingIcon).not.toContain("data-orca-delegated-count");
+    expect(workingHtml).not.toContain('data-orca-status="working"');
+    expect(workingHtml).not.toContain("animate-spin");
+    expect(workingHtml).toContain('data-agent-logo-breathing="1"');
+    expect(workingHtml).toContain('data-sidebar-agent-active="1"');
 
     const failedParent = makeShell({
       id: parentId,

@@ -616,6 +616,109 @@ describe("Orca Compact Sidebar UI components & Split Anything HTML5 drag bridge"
     );
     expect(compactHtml).toContain("h-6");
     expect(compactHtml).toContain("px-1.5");
+
+    // 运行态下不渲染行首橙色转圈，统一由品牌 Logo 呼吸态表达（含无 providerEntry 的降级分支）
+    const runningThread = makeShell({
+      id: ThreadId.make("t-compact-running"),
+      projectId: ProjectId.make("proj-1"),
+      title: "Running without duplicate spinner",
+      providerInstanceId: codexId,
+      modelSelection: {
+        instanceId: codexId,
+        model: "dragonapi/gpt-promax/gpt-6.3-astra",
+      },
+      latestRunId: RunId.make("run-10"),
+      status: "running",
+    });
+    const runningHtml = wrap(
+      <ul>
+        <SidebarThreadRow
+          thread={runningThread}
+          variant="orca-compact"
+          inWorkspaceCard
+          variantAction="settle"
+          settlementSupported
+          pinningSupported
+          isPinned={false}
+          dropVerb={null}
+          dragOverPinned={false}
+          sweepAction={null}
+          isActive
+          isRouteThread
+          readOpensPullRequestsInRightPanel={() => true}
+          jumpLabel={null}
+          environmentLabel="Local"
+          environmentMachine="desktop"
+          project={null}
+          projectDisplayName="Prismux"
+          providerEntryByInstanceId={providerMap}
+          timestampFormat="24-hour"
+          onThreadClick={vi.fn()}
+          onThreadActivate={vi.fn()}
+          onStartRename={vi.fn()}
+          onRenameTitleChange={vi.fn()}
+          onCommitRename={vi.fn()}
+          onCancelRename={vi.fn()}
+          isRenaming={false}
+          renamingTitle=""
+          onContextMenu={vi.fn()}
+          onSettle={vi.fn()}
+          onActionSweepStart={vi.fn()}
+          onUnsettle={vi.fn()}
+          onUnpin={vi.fn()}
+        />
+      </ul>,
+      "zh",
+    );
+    expect(runningHtml).not.toContain('data-orca-status="working"');
+    expect(runningHtml).not.toContain("animate-spin");
+    expect(runningHtml).toContain('data-agent-logo-breathing="1"');
+    expect(runningHtml).toContain('data-testid="sidebar-row-model-name"');
+    expect(runningHtml).toContain('data-testid="sidebar-row-relative-time"');
+
+    const runningFallbackHtml = wrap(
+      <ul>
+        <SidebarThreadRow
+          thread={runningThread}
+          variant="orca-compact"
+          inWorkspaceCard
+          variantAction="settle"
+          settlementSupported
+          pinningSupported
+          isPinned={false}
+          dropVerb={null}
+          dragOverPinned={false}
+          sweepAction={null}
+          isActive
+          isRouteThread
+          readOpensPullRequestsInRightPanel={() => true}
+          jumpLabel={null}
+          environmentLabel="Local"
+          environmentMachine="desktop"
+          project={null}
+          projectDisplayName="Prismux"
+          providerEntryByInstanceId={new Map()}
+          timestampFormat="24-hour"
+          onThreadClick={vi.fn()}
+          onThreadActivate={vi.fn()}
+          onStartRename={vi.fn()}
+          onRenameTitleChange={vi.fn()}
+          onCommitRename={vi.fn()}
+          onCancelRename={vi.fn()}
+          isRenaming={false}
+          renamingTitle=""
+          onContextMenu={vi.fn()}
+          onSettle={vi.fn()}
+          onActionSweepStart={vi.fn()}
+          onUnsettle={vi.fn()}
+          onUnpin={vi.fn()}
+        />
+      </ul>,
+      "zh",
+    );
+    expect(runningFallbackHtml).not.toContain('data-orca-status="working"');
+    expect(runningFallbackHtml).not.toContain("animate-spin");
+    expect(runningFallbackHtml).toContain('data-agent-logo-breathing="1"');
   });
 
   it("emits prismux:split-drag CustomEvent on dragstart and clears on dragend with canonical SplitDragPayload", () => {
@@ -1071,6 +1174,11 @@ describe("Orca Compact Sidebar UI components & Split Anything HTML5 drag bridge"
     expect(flattenedHeaderHtml).toContain('data-testid="sidebar-project-workspace-files"');
     expect(flattenedHeaderHtml).toContain('data-testid="sidebar-project-reset-branch"');
     expect(flattenedHeaderHtml).toContain("h-6");
+    // 悬停按钮组切入 Flex 布局流（static）且隐藏分支徽标，确保长项目名自动收缩截断不与按钮重叠
+    expect(flattenedHeaderHtml).toContain('data-testid="sidebar-project-hover-actions"');
+    expect(flattenedHeaderHtml).toContain("group-hover/project-folder:static");
+    expect(flattenedHeaderHtml).toContain("focus-within:static");
+    expect(flattenedHeaderHtml).toContain("group-hover/project-folder:hidden");
   });
 
   it("flattens single-primary projects and isolates WSL UNC & cross-env WSL checkouts into independent host capsules", () => {

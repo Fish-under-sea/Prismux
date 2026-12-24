@@ -208,30 +208,8 @@ function DelegatedChildStatusIcon(props: {
 }) {
   const { status, isUnread, hasRun } = props;
   if (status === "working" || status === "preparing") {
-    return (
-      <svg
-        aria-hidden
-        data-delegated-status="working"
-        viewBox="0 0 12 12"
-        fill="none"
-        className="size-3 shrink-0 animate-spin text-warning motion-reduce:animate-none"
-      >
-        <circle
-          cx="6"
-          cy="6"
-          r="4.25"
-          stroke="currentColor"
-          strokeWidth="1.6"
-          strokeOpacity="0.22"
-        />
-        <path
-          d="M6 1.75A4.25 4.25 0 1 1 1.75 6"
-          stroke="currentColor"
-          strokeWidth="1.6"
-          strokeLinecap="round"
-        />
-      </svg>
-    );
+    // 运行态已由紧随其后的品牌 Logo 呼吸态与行流光边框表达，不再重复渲染行首橙色转圈
+    return null;
   }
   if (status === "approval") {
     return (
@@ -561,7 +539,7 @@ export const DelegatedSubthreadTree = memo(function DelegatedSubthreadTree(
                     className={cn(
                       "max-w-16 truncate font-mono text-3xs leading-none text-sidebar-muted-foreground/75 transition-opacity",
                       hasHoverActions &&
-                        "group-hover/delegated-row:pointer-events-none group-hover/delegated-row:opacity-0 group-focus-within/delegated-row:pointer-events-none group-focus-within/delegated-row:opacity-0",
+                        "group-hover/delegated-row:pointer-events-none group-hover/delegated-row:absolute group-hover/delegated-row:right-0 group-hover/delegated-row:opacity-0 group-focus-within/delegated-row:pointer-events-none group-focus-within/delegated-row:absolute group-focus-within/delegated-row:right-0 group-focus-within/delegated-row:opacity-0",
                     )}
                   >
                     {modelLabel}
@@ -570,7 +548,7 @@ export const DelegatedSubthreadTree = memo(function DelegatedSubthreadTree(
                 {hasHoverActions ? (
                   <span
                     data-testid="delegated-child-hover-actions"
-                    className="pointer-events-none absolute inset-y-0 right-0 inline-flex items-center gap-0.5 opacity-0 transition-opacity group-hover/delegated-row:pointer-events-auto group-hover/delegated-row:opacity-100 group-focus-within/delegated-row:pointer-events-auto group-focus-within/delegated-row:opacity-100"
+                    className="pointer-events-none absolute inset-y-0 right-0 inline-flex items-center gap-0.5 opacity-0 transition-opacity group-hover/delegated-row:pointer-events-auto group-hover/delegated-row:static group-hover/delegated-row:opacity-100 group-focus-within/delegated-row:pointer-events-auto group-focus-within/delegated-row:static group-focus-within/delegated-row:opacity-100"
                   >
                     {canArchive ? (
                       <Tooltip>

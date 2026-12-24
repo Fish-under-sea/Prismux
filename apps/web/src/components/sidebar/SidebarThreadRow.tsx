@@ -568,30 +568,8 @@ function OrcaCompactStatusIcon(props: {
 }) {
   const { status, isUnread, hasRun, delegatedCount = 0, delegatedHasRunning = false } = props;
   if (status === "working" || status === "preparing") {
-    return (
-      <svg
-        aria-hidden
-        data-orca-status="working"
-        viewBox="0 0 12 12"
-        fill="none"
-        className="size-3 shrink-0 animate-spin text-warning motion-reduce:animate-none"
-      >
-        <circle
-          cx="6"
-          cy="6"
-          r="4.25"
-          stroke="currentColor"
-          strokeWidth="1.6"
-          strokeOpacity="0.22"
-        />
-        <path
-          d="M6 1.75A4.25 4.25 0 1 1 1.75 6"
-          stroke="currentColor"
-          strokeWidth="1.6"
-          strokeLinecap="round"
-        />
-      </svg>
-    );
+    // 运行态已由紧随其后的品牌 Logo 呼吸态与行流光边框表达，不再重复渲染行首橙色转圈
+    return null;
   }
   if (status === "approval") {
     return (
@@ -651,29 +629,7 @@ function OrcaCompactStatusIcon(props: {
                 : "text-sidebar-muted-foreground/45",
         )}
       >
-        {delegatedHasRunning ? (
-          <g
-            className="animate-spin motion-reduce:animate-none"
-            style={{ transformOrigin: "12px 12px" }}
-          >
-            <circle
-              cx="12"
-              cy="12"
-              r="10"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeOpacity="0.28"
-            />
-            <path
-              d="M12 2A10 10 0 1 1 2 12"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-            />
-          </g>
-        ) : (
-          <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="2" />
-        )}
+        <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="2" />
         <text
           x="12"
           y="12"
@@ -1742,16 +1698,23 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   activeBreathing={isAgentActive}
                 />
               ) : (
-                <AgentBrandLogo
-                  provider={(() => {
-                    const direct = resolveAgentBrandId(modelInstanceId);
-                    if (direct !== "acp" && direct !== "custom") return modelInstanceId;
-                    return inferAgentBrandFromModel(thread.modelSelection.model) ?? modelInstanceId;
-                  })()}
-                  online={isAgentActive}
-                  breathing={false}
-                  size={14}
-                />
+                <span
+                  data-agent-logo-breathing={isAgentActive ? "1" : "0"}
+                  className="inline-flex shrink-0 items-center"
+                >
+                  <AgentBrandLogo
+                    provider={(() => {
+                      const direct = resolveAgentBrandId(modelInstanceId);
+                      if (direct !== "acp" && direct !== "custom") return modelInstanceId;
+                      return (
+                        inferAgentBrandFromModel(thread.modelSelection.model) ?? modelInstanceId
+                      );
+                    })()}
+                    online={isAgentActive}
+                    breathing={false}
+                    size={14}
+                  />
+                </span>
               )}
             </span>
             {draftIndicator}
