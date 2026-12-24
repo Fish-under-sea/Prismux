@@ -24,7 +24,12 @@ import {
 } from "../memory/MemoryDaemonClient.ts";
 import { forkParked } from "../serverActivation.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import { approvalPurpose, sessionIdentity } from "./AtollApprovalPolicy.ts";
+import {
+  approvalPurpose,
+  sessionIdentity,
+  userInputBridgePlan,
+  type AtollUserInputPlan,
+} from "./AtollApprovalPolicy.ts";
 import { OrchestratorV2, type OrchestratorV2Shape } from "./Orchestrator.ts";
 import {
   ProviderSessionManagerV2,
@@ -82,6 +87,7 @@ export const makeAtollApprovalBridge = Effect.fnUntraced(function* ({
   let nextRenewal = 0;
   let installed = false;
   let claimed = false;
+  let capabilities: ReadonlyArray<string> = [];
 
   function changed() {
     generation++;
@@ -116,7 +122,12 @@ export const makeAtollApprovalBridge = Effect.fnUntraced(function* ({
         data.count === sessions.length &&
         data.ttlMs === 30_000;
       confirmed = valid ? version : -1;
-      if (valid) acceptedRevision = sent;
+      if (valid) {
+        acceptedRevision = sent;
+        capabilities = Array.isArray(data.capabilities)
+          ? data.capabilities.filter((cap): cap is string => typeof cap === "string")
+          : ["approval-claims-v1"];
+      }
       nextRenewal = now + renewMs;
       claimed = installed && (!valid || sessions.length !== 0);
       return valid && version === generation;
@@ -274,6 +285,14 @@ export const makeAtollApprovalBridge = Effect.fnUntraced(function* ({
     }),
   );
 
+  type InspectedInteraction =
+    | { readonly kind: "approval"; readonly fingerprint: string; readonly purpose: string }
+    | {
+        readonly kind: "user_input";
+        readonly fingerprint: string;
+        readonly plan: AtollUserInputPlan;
+      };
+
   // 在发送和采纳答复前分别读取索引投影，避免把历史记录或旧代理的答复作用在当前线程。
   const inspect = Effect.fnUntraced(function* ({ threadId, requestId }: Pending, binding: Binding) {
     const { request, item, session, node } = yield* projections.getRuntimeResponseContext(
@@ -287,7 +306,6 @@ export const makeAtollApprovalBridge = Effect.fnUntraced(function* ({
       request.status !== "pending" ||
       request.responseCapability.type !== "live" ||
       request.responseCapability.providerSessionId !== p.providerSessionId ||
-      !["command", "permission", "file-change", "file-read"].includes(request.kind) ||
       !session ||
       session.id !== p.providerSessionId ||
       session.providerInstanceId !== p.providerInstanceId ||
@@ -295,62 +313,225 @@ export const makeAtollApprovalBridge = Effect.fnUntraced(function* ({
       session.status === "stopped" ||
       session.status === "error" ||
       node?.id !== request.nodeId ||
-      node.kind !== "approval_request" ||
       node.threadId !== threadId ||
       node.status !== "waiting" ||
       node.runtimeRequestId !== requestId ||
       node.providerThreadId !== p.id ||
-      item?.type !== "approval_request" ||
-      item.requestId !== requestId ||
-      item.requestKind !== request.kind ||
+      !item ||
       item.nodeId !== node.id ||
       item.threadId !== threadId ||
       item.providerThreadId !== p.id ||
       item.status !== "waiting"
     )
       return;
-    const purpose = approvalPurpose(item);
-    if (!purpose) return;
+
     const active = yield* readSelection(threadId, p.providerInstanceId);
     if (!active || !unchanged(p, active)) return;
-    return purpose;
+
+    if (
+      ["command", "permission", "file-change", "file-read", "mcp-elicitation"].includes(
+        request.kind,
+      ) &&
+      node.kind === "approval_request" &&
+      item.type === "approval_request" &&
+      item.requestId === requestId &&
+      item.requestKind === request.kind
+    ) {
+      const purpose = approvalPurpose(item, { capabilities });
+      if (!purpose) {
+        yield* Effect.logDebug("atoll-bridge.approval-held-local", {
+          threadId,
+          requestId,
+          requestKind: request.kind,
+        });
+        return;
+      }
+      return {
+        kind: "approval",
+        fingerprint: `approval:${purpose}`,
+        purpose,
+      } as InspectedInteraction;
+    }
+
+    if (
+      request.kind === "user_input" &&
+      node.kind === "user_input_request" &&
+      item.type === "user_input_request" &&
+      item.requestId === requestId
+    ) {
+      const plan = userInputBridgePlan(item, capabilities);
+      if (!plan) {
+        yield* Effect.logDebug("atoll-bridge.user-input-held-local", {
+          threadId,
+          requestId,
+          questionCount: item.questions.length,
+        });
+        return;
+      }
+      return {
+        kind: "user_input",
+        fingerprint: `user_input:${plan.fingerprint}`,
+        plan,
+      } as InspectedInteraction;
+    }
+    return;
   });
+
+  const mapStructuredAnswers = (
+    plan: Extract<AtollUserInputPlan, { mode: "structured-question" }>,
+    rawAnswers: ReadonlyArray<unknown>,
+  ): Record<string, unknown> | undefined => {
+    const byId = new Map<string, { selected: ReadonlyArray<string>; custom?: string }>();
+    for (const raw of rawAnswers) {
+      if (!Predicate.isObject(raw) || typeof raw.id !== "string") return;
+      const selected = Array.isArray(raw.selected)
+        ? raw.selected.filter(
+            (entry): entry is string => typeof entry === "string" && entry.trim().length > 0,
+          )
+        : [];
+      const custom = typeof raw.custom === "string" ? raw.custom.trim() : undefined;
+      byId.set(raw.id, { selected, ...(custom ? { custom } : {}) });
+    }
+    const mapped: Record<string, unknown> = {};
+    for (const q of plan.questions) {
+      const answer = byId.get(q.id);
+      if (!answer) return;
+      if (q.multiSelect) {
+        const values = answer.selected.map(
+          (label) => q.options.find((opt) => opt.label === label)?.value ?? label,
+        );
+        if (answer.custom) values.push(answer.custom);
+        if (values.length === 0) return;
+        mapped[q.id] = values;
+      } else if (answer.custom) {
+        mapped[q.id] = answer.custom;
+      } else {
+        const picked = answer.selected[0];
+        if (!picked) return;
+        mapped[q.id] = q.options.find((opt) => opt.label === picked)?.value ?? picked;
+      }
+    }
+    return mapped;
+  };
 
   const forward = Effect.fnUntraced(function* (key: string, entry: Pending) {
     const { threadId, requestId } = entry;
     const binding = selected.get(threadId);
     if (!binding || !(yield* synchronize)) return;
     const current = () => selected.get(threadId) === binding && pending.get(key) === entry;
-    const purpose = yield* inspect(entry, binding);
-    if (!purpose || !current()) return;
+    const interaction = yield* inspect(entry, binding);
+    if (!interaction || !current()) return;
     const id = yield* random.uuidV4();
     if (!current() || confirmed !== generation) return;
     entry.id = id;
     const { agent, sessionKey } = binding;
+
+    if (interaction.kind === "approval") {
+      const { ok, status, data } = yield* post(
+        base + "ask",
+        { owner, id, agent, sessionKey, revision: acceptedRevision, purpose: interaction.purpose },
+        { timeoutMs: 125_000 },
+      );
+      if (
+        !ok ||
+        status !== 200 ||
+        !Predicate.isObject(data) ||
+        data.id !== id ||
+        (data.decision !== "accept" && data.decision !== "decline") ||
+        !current()
+      )
+        return;
+      if ((yield* inspect(entry, binding))?.fingerprint !== interaction.fingerprint || !current())
+        return;
+      // 自己的答复也会发布终态事件，提交开始后不能再由该事件中断提交。
+      finish(key, entry);
+      yield* dispatch({
+        type: "runtime-request.respond",
+        threadId,
+        requestId,
+        commandId: CommandId.make("server:atoll:" + id),
+        decision: data.decision,
+      });
+      return;
+    }
+
+    if (interaction.plan.mode === "binary-ask") {
+      const { ok, status, data } = yield* post(
+        base + "ask",
+        {
+          owner,
+          id,
+          agent,
+          sessionKey,
+          revision: acceptedRevision,
+          purpose: interaction.plan.purpose,
+        },
+        { timeoutMs: 125_000 },
+      );
+      if (
+        !ok ||
+        status !== 200 ||
+        !Predicate.isObject(data) ||
+        data.id !== id ||
+        (data.decision !== "accept" && data.decision !== "decline") ||
+        !current()
+      )
+        return;
+      if ((yield* inspect(entry, binding))?.fingerprint !== interaction.fingerprint || !current())
+        return;
+      finish(key, entry);
+      yield* dispatch({
+        type: "runtime-request.respond",
+        threadId,
+        requestId,
+        commandId: CommandId.make("server:atoll:" + id),
+        answers: {
+          [interaction.plan.questionId]:
+            data.decision === "accept"
+              ? interaction.plan.acceptAnswer
+              : interaction.plan.declineAnswer,
+        },
+      });
+      return;
+    }
+
     const { ok, status, data } = yield* post(
-      base + "ask",
-      { owner, id, agent, sessionKey, revision: acceptedRevision, purpose },
+      base + "question",
+      {
+        owner,
+        id,
+        agent,
+        sessionKey,
+        revision: acceptedRevision,
+        questions: interaction.plan.questions,
+      },
       { timeoutMs: 125_000 },
     );
-    if (
-      !ok ||
-      status !== 200 ||
-      !Predicate.isObject(data) ||
-      data.id !== id ||
-      (data.decision !== "accept" && data.decision !== "decline") ||
-      !current()
-    )
+    if (!ok || status !== 200 || !Predicate.isObject(data) || data.id !== id || !current()) return;
+    if ((yield* inspect(entry, binding))?.fingerprint !== interaction.fingerprint || !current())
       return;
-    if ((yield* inspect(entry, binding)) !== purpose || !current()) return;
-    // 自己的答复也会发布终态事件，提交开始后不能再由该事件中断提交。
-    finish(key, entry);
-    yield* dispatch({
-      type: "runtime-request.respond",
-      threadId,
-      requestId,
-      commandId: CommandId.make("server:atoll:" + id),
-      decision: data.decision,
-    });
+    if (data.action === "decline") {
+      finish(key, entry);
+      yield* dispatch({
+        type: "thread.user-input.dismiss",
+        threadId,
+        requestId,
+        commandId: CommandId.make("server:atoll:" + id),
+      });
+      return;
+    }
+    if (data.action === "answer" && Array.isArray(data.answers)) {
+      const answers = mapStructuredAnswers(interaction.plan, data.answers);
+      if (!answers) return;
+      finish(key, entry);
+      yield* dispatch({
+        type: "runtime-request.respond",
+        threadId,
+        requestId,
+        commandId: CommandId.make("server:atoll:" + id),
+        answers,
+      });
+    }
   });
 
   // Codex 和 Pi 发布请求与详情的顺序不同。只在两份事件都就绪时启动一个可中断的工作协程。
@@ -439,8 +620,7 @@ export const makeAtollApprovalBridge = Effect.fnUntraced(function* ({
         return;
       case "runtime-request.updated": {
         const r = event.payload;
-        if (r.kind === "user_input" || r.kind === "dynamic_tool_call" || r.kind === "auth_refresh")
-          return;
+        if (r.kind === "dynamic_tool_call" || r.kind === "auth_refresh") return;
         yield* observe(
           threadId,
           r.id,
@@ -450,7 +630,7 @@ export const makeAtollApprovalBridge = Effect.fnUntraced(function* ({
       }
       case "turn-item.updated": {
         const i = event.payload;
-        if (i.type === "approval_request")
+        if (i.type === "approval_request" || i.type === "user_input_request")
           yield* observe(threadId, i.requestId, i.status === "waiting" ? 2 : 0);
         return;
       }

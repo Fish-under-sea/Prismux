@@ -28,7 +28,6 @@ import { useGT } from "gt-react";
 import {
   CheckIcon,
   ChevronRightIcon,
-  FolderGit2Icon,
   FolderOpenIcon,
   FolderUpIcon,
   GitCompareArrowsIcon,
@@ -66,9 +65,6 @@ import {
 } from "~/state/entities";
 import { filesystemEnvironment } from "~/state/filesystem";
 import { useEnvironmentQuery } from "~/state/query";
-import { useEnvironmentScope } from "~/state/session";
-import { useVcsInitAction } from "~/state/sourceControlActions";
-import { AuthSourceControlWriteScope } from "@prismux/core-contracts";
 import { revisionedQuery } from "~/state/revisionedQuery";
 import { serverEnvironment } from "~/state/server";
 import { useKnownTerminalSessions } from "~/state/terminalSessions";
@@ -734,21 +730,6 @@ function SessionOverviewPanelContent(
     props.isServerThread &&
     isScratchThread &&
     canTurnThreadIntoProject(activeThreadRef);
-  const canWriteSourceControl = useEnvironmentScope(
-    props.environmentId,
-    AuthSourceControlWriteScope,
-  );
-  const overviewVcsInit = useVcsInitAction({
-    environmentId:
-      offersGit && !folderIsRepo && effectiveGitCwd !== null ? props.environmentId : null,
-    cwd: offersGit && !folderIsRepo && effectiveGitCwd !== null ? effectiveGitCwd : null,
-  });
-  const showQuickInitGit =
-    !isEmptySessionOverview &&
-    offersGit &&
-    !folderIsRepo &&
-    effectiveGitCwd !== null &&
-    canWriteSourceControl;
 
   // Extract all 8 real-data groups
   const modifiedFiles = useMemo(
@@ -1313,7 +1294,7 @@ function SessionOverviewPanelContent(
                 </section>
 
                 {/* Version Control & Git Actions */}
-                {moreMenuOpen && offersGit ? (
+                {moreMenuOpen && offersGit && (folderIsRepo || tracksFolders) ? (
                   <section
                     aria-label={gt("Version Control")}
                     className="space-y-0.5 border-t border-border/50 py-1.5"
@@ -1325,7 +1306,7 @@ function SessionOverviewPanelContent(
                     {folderIsRepo ? (
                       <BranchToolbar layout="panel" panelSection="branch" {...branchToolbarProps} />
                     ) : null}
-                    {showGitActionsInMenu && effectiveGitCwd ? (
+                    {folderIsRepo && showGitActionsInMenu && effectiveGitCwd ? (
                       <GitActionsControl
                         compact={false}
                         showActions
@@ -1509,36 +1490,6 @@ function SessionOverviewPanelContent(
               <span className="min-w-0 flex-1 truncate">{gt("Convert to project")}</span>
               <ChevronRightIcon
                 className="size-3 shrink-0 text-primary/70 transition-transform group-hover:translate-x-0.5"
-                aria-hidden
-              />
-            </button>
-          ) : null}
-
-          {showQuickInitGit ? (
-            <button
-              type="button"
-              data-overview-action="initialize-git"
-              disabled={overviewVcsInit.isPending}
-              onClick={() => {
-                notifyBeforePanelAction();
-                void overviewVcsInit.run();
-              }}
-              title={gt(
-                "Initialize a Git repository in this local folder to enable branches, worktrees, and Git diffs",
-              )}
-              className={cn(
-                "group flex h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[12.5px] font-medium text-foreground/85 transition-colors hover:bg-black/[0.045] dark:hover:bg-white/[0.08]",
-                overviewVcsInit.isPending && "cursor-wait opacity-60",
-              )}
-            >
-              <FolderGit2Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-              <span className="min-w-0 flex-1 truncate">
-                {overviewVcsInit.isPending
-                  ? gt("Initializing Git…")
-                  : gt("Initialize Git repository")}
-              </span>
-              <ChevronRightIcon
-                className="size-3 shrink-0 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5"
                 aria-hidden
               />
             </button>

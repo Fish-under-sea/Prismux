@@ -2307,7 +2307,7 @@ describe("ChangedFilesCard", () => {
   );
 });
 
-it("keeps concurrent approvals actionable outside collapsed work and restores settled rows", async () => {
+it("omits legacy inline pending approval controls from the timeline and restores settled rows", async () => {
   setup();
   const fixture = makeStreamingTimelineFixture();
   const source = fixture.visibleTurnItems[4]!;
@@ -2379,94 +2379,25 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
     />
   );
   await using screen = await renderElement(ui());
-  await expect.element(screen.getByRole("group", { name: "Command approval" })).toBeVisible();
-  await expect
-    .element(screen.getByRole("group", { name: "App permission approval" }))
-    .toBeVisible();
-  await expect.element(screen.getByText(approvals[0]!.detail!, { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("Needs permission to run the command")).toBeVisible();
-  await vi.waitFor(() => {
-    expect(
-      getComputedStyle(screen.getByLabelText("Command", { exact: true }).element()).userSelect,
-    ).toBe("text");
-    expect(
-      getComputedStyle(screen.getByText("Needs permission to run the command").element())
-        .userSelect,
-    ).toBe("text");
-  });
-  await expect.element(screen.getByText("Safari", { exact: true })).toBeVisible();
-  await click(screen.button("Why am I being asked this?"));
-  await expect.element(page.getByText(/an ask rule in the agent's own settings/)).toBeVisible();
-  await click(screen.button("Why am I being asked this?"));
-  expect(screen.buttons("More approval options")).toHaveLength(0);
-  expect(screen.buttons("Cancel")).toHaveLength(0);
-  await expect.element(screen.getByRole("button", { name: "Always allow Safari" })).toBeVisible();
-  await click(screen.button("Always allow Safari"));
-  expect(onRespondToApproval).toHaveBeenLastCalledWith(appRequest, "acceptAlways");
-  await expect
-    .element(screen.getByRole("button", { name: "Always allow this session" }))
-    .toBeVisible();
-  await click(screen.button("Always allow this session"));
-  expect(onRespondToApproval).toHaveBeenLastCalledWith(commandRequest, "acceptForSession");
-  await click(screen.button("Decline"));
-  expect(onRespondToApproval).toHaveBeenLastCalledWith(commandRequest, "decline");
-  await click(screen.button("Allow once"));
-  expect(onRespondToApproval).toHaveBeenLastCalledWith(appRequest, "accept");
-  for (const timelineEntries of [entries(), []]) {
-    await screen.rerender(
-      ui({ timelineEntries, heldApprovalRequestIds: new Set([commandRequest]) }),
-    );
-    await expect
-      .element(screen.getByRole("group", { name: "Command approval" }))
-      .not.toBeInTheDocument();
-    await vi.waitFor(() => expect(screen.buttons("Approve")).toHaveLength(0));
-    await expect
-      .element(screen.getByRole("button", { name: "Allow once", exact: true }))
-      .toBeVisible();
-    await screen.rerender(ui({ timelineEntries }));
-    await expect.element(screen.getByRole("group", { name: "Command approval" })).toBeVisible();
-    await vi.waitFor(() => expect(screen.buttons("Approve")).toHaveLength(1));
-  }
-  await screen.rerender(ui({ timelineEntries: [], isWorking: false }));
-  await expect.element(screen.getByRole("group", { name: "Command approval" })).toBeVisible();
-  await click(screen.button("Approve"));
-  expect(onRespondToApproval).toHaveBeenLastCalledWith(commandRequest, "accept");
-  await click(screen.button("Deny"));
-  expect(onRespondToApproval).toHaveBeenLastCalledWith(appRequest, "decline");
-  await screen.rerender(
-    ui({
-      timelineEntries: [],
-      isWorking: false,
-      pendingApprovals: [{ ...approvals[0]!, detail: "" }],
-    }),
-  );
-  await expect
-    .element(screen.getByLabelText("Command", { exact: true }))
-    .toHaveTextContent("Command approval");
-  await screen.rerender(ui({ canOperateThread: false }));
-  await expect.element(screen.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
-  await expect
-    .element(screen.getByRole("button", { name: "Always allow this session", exact: true }))
-    .toBeDisabled();
-  await screen.rerender(ui({ respondingRequestIds: [commandRequest] }));
-  await expect.element(screen.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
-  await expect
-    .element(screen.getByRole("button", { name: "Allow once", exact: true }))
-    .toBeEnabled();
-  await screen.rerender(
-    ui({ pendingApprovals: [{ ...approvals[0]!, responseCapability: "not_resumable" }] }),
-  );
-  await expect
-    .element(screen.getByText("Provider process is gone. Interrupt or restart the run to respond."))
-    .toBeVisible();
-  await vi.waitFor(() => expect(screen.buttons("Approve")).toHaveLength(0));
-  await screen.rerender(
-    ui({ pendingApprovals: [], timelineEntries: entries(true), isWorking: false }),
-  );
   await expect
     .element(screen.getByRole("group", { name: "Command approval" }))
     .not.toBeInTheDocument();
-  await vi.waitFor(() => expect(screen.text()).not.toContain("Waiting for approval"));
+  await expect
+    .element(screen.getByRole("group", { name: "App permission approval" }))
+    .not.toBeInTheDocument();
+  expect(screen.buttons("Approve")).toHaveLength(0);
+  expect(screen.buttons("Always allow this session")).toHaveLength(0);
+  expect(screen.text()).not.toContain("Waiting for approval");
+
+  // Unmatched pending approvals (empty timelineEntries) also stay exclusively in ComposerPendingApprovalCard.
+  await screen.rerender(ui({ timelineEntries: [], isWorking: false }));
+  expect(screen.buttons("Approve")).toHaveLength(0);
+  expect(screen.text()).not.toContain("Waiting for approval");
+
+  // Settled approval history entries remain inspectable after completion.
+  await screen.rerender(
+    ui({ pendingApprovals: [], timelineEntries: entries(true), isWorking: false }),
+  );
   const history = screen.getByRole("button", { name: "Completed prompts and read files" });
   await history.click();
   await expect.element(history).toHaveAttribute("aria-expanded", "false");

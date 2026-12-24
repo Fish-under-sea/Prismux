@@ -17,7 +17,7 @@ import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 
 import { makeAtollApprovalBridge } from "./AtollApprovalBridge.ts";
-import { approvalPurpose, sessionIdentity } from "./AtollApprovalPolicy.ts";
+import { approvalPurpose, sessionIdentity, userInputBridgePlan } from "./AtollApprovalPolicy.ts";
 import type {
   ProjectionRuntimeResponseContext,
   ProjectionThreadProviderContext,
@@ -96,18 +96,19 @@ describe("上岛边界", () => {
       expect(sessionIdentity(threadId, { ...provider, ...change })).toBeUndefined();
   });
 
-  it("保留完整命令和理由，含密钥、截断、警告、极高风险或非单次选项均留在本地", () => {
+  it("保留完整命令和理由，长命令安全截断，含密钥、截断、警告、极高风险或非单次选项均留在本地", () => {
     expect(approvalPurpose(item)).toContain("git status");
     expect(approvalPurpose(item)).toContain("查看变更");
     for (const prompt of [
       "git status\n\u202eX",
-      "git " + "A".repeat(500),
       "git diff…",
       "echo $env:API_KEY",
       "echo token=secret",
       "curl --header 'Authorization: Bearer abcdefghijklmnop'",
       "rm -rf /",
       "cat .env",
+      "git " + "A".repeat(600) + " && echo token=secret",
+      "git " + "A".repeat(600) + " && rm -rf /",
       '{"content":"private"}',
       '{"command":"git status","cwd":{"content":"private"}}',
       '{"command":"git status","timeout":{"content":"private"}}',
@@ -124,12 +125,39 @@ describe("上岛边界", () => {
       "Run command",
     ])
       expect(approvalPurpose({ ...item, prompt }), prompt).toBeUndefined();
+
+    // 长命令（含无害制表符）在全文安全审查通过后安全裁剪到上限内，不再静默丢弃
+    const longSafePrompt =
+      "pwsh.exe -Command \"@'\n## 交接摘要\n\t" + "实现步骤说明 ".repeat(120) + "\n'@\"";
+    const clippedDefault = approvalPurpose({ ...item, prompt: longSafePrompt });
+    expect(clippedDefault).toBeDefined();
+    expect([...(clippedDefault ?? "")].length).toBeLessThanOrEqual(500);
+    expect(clippedDefault).toContain("内容较长，完整内容见 Prismux");
+    const clippedExtended = approvalPurpose(
+      { ...item, prompt: longSafePrompt },
+      { capabilities: ["approval-claims-v1", "interactions-v1"] },
+    );
+    expect(clippedExtended).toBeDefined();
+    expect([...(clippedExtended ?? "")].length).toBeLessThanOrEqual(2000);
+    expect([...(clippedExtended ?? "")].length).toBeGreaterThan(500);
+
     const prompt = JSON.stringify({ command: "printf check", cwd: "/w", timeout: 15 }, null, 2);
     const purpose = approvalPurpose({ ...item, prompt });
     expect(purpose).toContain("printf check");
     expect(purpose).toContain("/w");
     expect(purpose).toContain("15");
-    expect(approvalPurpose({ ...item, requestKind: "mcp-elicitation" })).toBeUndefined();
+    // MCP 授权带明确非警告 accept/decline 时可安全上岛
+    expect(
+      approvalPurpose({
+        ...item,
+        requestKind: "mcp-elicitation",
+        prompt: "允许访问本地构建状态工具",
+        options: [
+          { decision: "accept", label: "允许" },
+          { decision: "decline", label: "拒绝" },
+        ],
+      }),
+    ).toContain("允许访问本地构建状态工具");
     expect(
       approvalPurpose({ ...item, options: [{ decision: "acceptAlways", label: "永久允许" }] }),
     ).toBeUndefined();
@@ -142,6 +170,54 @@ describe("上岛边界", () => {
         ],
       }),
     ).toBeUndefined();
+
+    // 用户询问：v3.0.4 二选一确认走 binary-ask，多选项等待 interactions-v1 能力后走 structured-question
+    const binaryQuestionItem = {
+      type: "user_input_request",
+      requestId,
+      threadId,
+      nodeId: request.nodeId,
+      providerThreadId,
+      status: "waiting",
+      questions: [
+        {
+          id: "q-channel",
+          header: "发布通道",
+          question: "本次构建要发往哪个通道？",
+          options: [
+            { label: "Beta 先行版", description: "仅推送给先行版" },
+            { label: "暂不发布", description: "先留本地检查" },
+          ],
+        },
+      ],
+    } as unknown as Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>;
+    const binaryPlan = userInputBridgePlan(binaryQuestionItem, ["approval-claims-v1"]);
+    expect(binaryPlan?.mode).toBe("binary-ask");
+    if (binaryPlan?.mode === "binary-ask") {
+      expect(binaryPlan.acceptAnswer).toBe("Beta 先行版");
+      expect(binaryPlan.declineAnswer).toBe("暂不发布");
+    }
+    const structuredPlan = userInputBridgePlan(binaryQuestionItem, [
+      "approval-claims-v1",
+      "interactions-v1",
+    ]);
+    expect(structuredPlan?.mode).toBe("structured-question");
+    const multiOptionItem = {
+      ...binaryQuestionItem,
+      questions: [
+        {
+          ...binaryQuestionItem.questions[0]!,
+          options: [
+            ...binaryQuestionItem.questions[0]!.options,
+            { label: "正式版", description: "全量推送" },
+          ],
+        },
+      ],
+    } as unknown as Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>;
+    expect(userInputBridgePlan(multiOptionItem, ["approval-claims-v1"])).toBeUndefined();
+    expect(
+      userInputBridgePlan(multiOptionItem, ["approval-claims-v1", "interactions-v1"])?.mode,
+    ).toBe("structured-question");
   });
 });
 
@@ -445,5 +521,115 @@ describe("Prismux 与 Atoll 的会话联动", () => {
       });
       expect(b.dispatched).toHaveLength(0);
     }).pipe(Effect.provide(NodeCrypto.layer)),
+  );
+  it.effect(
+    "用户询问在 Atoll 仅开放 approval-claims-v1 时支持二选一上岛并在开放 interactions-v1 后支持完整结构化问答",
+    () =>
+      Effect.gen(function* () {
+        const dispatched: Array<unknown> = [];
+        const calls: Array<{ path: string; body: Record<string, unknown> }> = [];
+        const session = { id: providerSessionId, providerInstanceId, driver, status: "waiting" };
+        const qRequest = {
+          ...request,
+          kind: "user_input",
+        } as OrchestrationV2RuntimeRequest;
+        const qItem = {
+          type: "user_input_request",
+          requestId,
+          threadId,
+          nodeId: request.nodeId,
+          providerThreadId,
+          status: "waiting",
+          questions: [
+            {
+              id: "q-target",
+              header: "目标",
+              question: "选择发布方式",
+              options: [
+                { label: "Beta", description: "先行版", value: "beta" },
+                { label: "取消", description: "暂不发", value: "cancel" },
+              ],
+            },
+          ],
+        } as unknown as Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>;
+        const bridge = yield* makeAtollApprovalBridge({
+          projections: {
+            getRuntimeResponseContext: () =>
+              Effect.succeed({
+                request: qRequest,
+                item: qItem,
+                session,
+                node: {
+                  id: request.nodeId,
+                  threadId,
+                  kind: "user_input_request",
+                  status: "waiting",
+                  runtimeRequestId: requestId,
+                  providerThreadId,
+                },
+              } as ProjectionRuntimeResponseContext),
+            getThreadProviderContext: () =>
+              Effect.succeed({
+                thread: {
+                  id: threadId,
+                  activeProviderThreadId: providerThreadId,
+                  providerInstanceId,
+                  archivedAt: null,
+                  deletedAt: null,
+                },
+                providerThreads: [provider],
+                providerSessions: [session],
+              } as unknown as ProjectionThreadProviderContext),
+          },
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command);
+              return { sequence: 1, storedEvents: [] };
+            }),
+          post: (path: string, value: unknown) =>
+            Effect.sync(() => {
+              const body = value as Record<string, unknown>;
+              calls.push({ path, body });
+              if (path.endsWith("/sessions")) {
+                return {
+                  ok: true,
+                  status: 200,
+                  data: {
+                    ok: true,
+                    ttlMs: 30000,
+                    revision: body.revision,
+                    count: (body.sessions as unknown[]).length,
+                    capabilities: ["approval-claims-v1", "interactions-v1"],
+                  },
+                };
+              }
+              if (path.endsWith("/question")) {
+                return {
+                  ok: true,
+                  status: 200,
+                  data: {
+                    id: body.id,
+                    action: "answer",
+                    answers: [{ id: "q-target", selected: ["Beta"] }],
+                  },
+                };
+              }
+              return { ok: true, status: 200, data: { ok: true } };
+            }),
+        });
+        yield* bridge.handle(event("provider-thread.updated", provider));
+        yield* bridge.handle(event("runtime-request.updated", qRequest));
+        yield* bridge.handle(event("turn-item.updated", qItem));
+        yield* bridge.drain();
+        expect(calls.some((c) => c.path.endsWith("/question"))).toBe(true);
+        expect(dispatched).toEqual([
+          expect.objectContaining({
+            type: "runtime-request.respond",
+            threadId,
+            requestId,
+            answers: { "q-target": "beta" },
+          }),
+        ]);
+      }).pipe(Effect.provide(NodeCrypto.layer)),
   );
 });

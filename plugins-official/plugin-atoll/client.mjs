@@ -89,7 +89,7 @@ export function createClient({
       !Number.isInteger(port) ||
       port < 1 ||
       port > 65535 ||
-      !["/v1/approval-claims", "/ask"].includes(path)
+      !["/v1/approval-claims", "/ask", "/v1/interactions"].includes(path)
     )
       throw new Error("地址无效");
     const agent = new SingleConnection({ keepAlive: true, maxSockets: 1, maxFreeSockets: 1 });
@@ -115,6 +115,13 @@ export function createClient({
       ) {
         throw new Error("Atoll 版本或身份无效");
       }
+      if (
+        path === "/v1/interactions" &&
+        !body.capabilities.includes("interactions-v1") &&
+        !body.capabilities.includes("ask-questions-v1")
+      ) {
+        throw new Error("Atoll 当前版本尚未开放结构化问答接口");
+      }
       // 首次请求会让 Atoll 初始化令牌文件，握手返回后再读取。
       const token = await readToken();
       if (!/^[a-f0-9]{32,128}$/i.test(token)) throw new Error("令牌格式无效");
@@ -122,7 +129,11 @@ export function createClient({
       if (!NodeCrypto.timingSafeEqual(proof, Buffer.from(body.proof, "hex")))
         throw new Error("身份校验失败");
       limit.throwIfAborted();
-      return await request(agent, port, path, limit, token, data);
+      const result = await request(agent, port, path, limit, token, data);
+      return {
+        ...result,
+        capabilities: body.capabilities.filter((cap) => typeof cap === "string"),
+      };
     } finally {
       agent.destroy();
     }

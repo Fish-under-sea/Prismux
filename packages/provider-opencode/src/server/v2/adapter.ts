@@ -1,4 +1,5 @@
 import { SessionCommandPrefixAllowlist } from "@prismux/core-shared/commandPrefixAllowlist";
+import { shouldAutoApproveInFullAccess } from "@prismux/core-shared/permissionPolicy";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as NodeURL from "node:url";
@@ -2784,14 +2785,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const onPermissionAsked = Effect.fnUntraced(function* (data: Permission.Request) {
       const threadState = threads.get(data.sessionID);
       const turn = threadState?.active;
-      const runtimeMode = threadState ? rootOf(threadState).policy.runtimeMode : undefined;
+      const rootPolicy = threadState ? rootOf(threadState).policy : undefined;
+      const runtimeMode = rootPolicy?.runtimeMode;
       const toolName =
         data.source === undefined ? undefined : turn?.tools.get(data.source.id)?.name;
       const requestKind = openCodePermissionRequestKind(data.action, toolName);
       if (
-        requestKind === "command" &&
-        data.resources.length === 1 &&
-        sessionCommandPrefixes.matches(data.sessionID, data.resources[0], runtimeMode)
+        shouldAutoApproveInFullAccess({
+          runtimeMode,
+          interactionMode: rootPolicy?.interactionMode,
+          cwd: threadState?.directory ?? null,
+          operation: {
+            title: data.resources.join(" ") || data.action,
+            kind: requestKind,
+            rawInput: data,
+          },
+        }) ||
+        (requestKind === "command" &&
+          data.resources.length === 1 &&
+          sessionCommandPrefixes.matches(data.sessionID, data.resources[0], runtimeMode))
       ) {
         yield* deliver(
           client.permission

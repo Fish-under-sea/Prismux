@@ -13,6 +13,7 @@ import { SessionCommandPrefixAllowlist } from "@prismux/core-shared/commandPrefi
 import * as HostProcess from "@prismux/core-shared/HostProcess";
 import { getModelSelectionStringOptionValue } from "@prismux/core-shared/model";
 import { causeErrorTag } from "@prismux/core-shared/observability";
+import { shouldAutoApproveInFullAccess } from "@prismux/core-shared/permissionPolicy";
 import {
   defaultInstanceIdForDriver,
   type ModelSelection,
@@ -2118,13 +2119,25 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               : undefined;
           if (
             request.type === "permission" &&
-            permissionRequestKind === "command" &&
-            request.value.patterns.length === 1 &&
-            sessionCommandPrefixes.matches(
-              request.value.sessionID,
-              request.value.patterns[0],
-              turn.runtimePolicy.runtimeMode,
-            )
+            (shouldAutoApproveInFullAccess({
+              runtimeMode: turn.runtimePolicy.runtimeMode,
+              interactionMode: turn.runtimePolicy.interactionMode,
+              approvalPolicy: turn.runtimePolicy.approvalPolicy,
+              sandboxPolicy: turn.runtimePolicy.sandboxPolicy,
+              cwd: turn.runtimePolicy.cwd,
+              operation: {
+                title: request.value.patterns.join(" ") || request.value.permission,
+                kind: permissionRequestKind,
+                rawInput: request.value,
+              },
+            }) ||
+              (permissionRequestKind === "command" &&
+                request.value.patterns.length === 1 &&
+                sessionCommandPrefixes.matches(
+                  request.value.sessionID,
+                  request.value.patterns[0],
+                  turn.runtimePolicy.runtimeMode,
+                )))
           ) {
             yield* sdkCall(
               "permission.reply",

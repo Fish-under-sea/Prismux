@@ -18,5 +18,8 @@ export function apply(ctx) {
   ctx.registerRoute("GET", "/plugins/atoll/status", bridge.status);
   ctx.registerRoute("POST", "/plugins/atoll/sessions", bridge.sync);
   ctx.registerRoute("POST", "/plugins/atoll/ask", (body, meta) => bridge.ask(body, meta?.signal));
+  ctx.registerRoute("POST", "/plugins/atoll/question", (body, meta) =>
+    bridge.question(body, meta?.signal),
+  );
   ctx.registerRoute("POST", "/plugins/atoll/cancel", bridge.cancel);
 }

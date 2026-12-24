@@ -15,12 +15,69 @@ const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const WAIT_MS = 120_000;
 const LEASE_MS = 30_000;
 const MAX_PENDING = 5;
+const FORBIDDEN_TEXT_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/;
 const nowMs = () => NodePerfHooks.performance.now();
 const keyOf = ({ agent, sessionKey }) => agent + "." + sessionKey;
 const validId = (id) => typeof id === "string" && UUID.test(id);
 const validRevision = (n) => Number.isSafeInteger(n) && n > 0 && n < Number.MAX_SAFE_INTEGER;
 const validSession = (s) =>
   AGENTS.has(s?.agent) && typeof s.sessionKey === "string" && /^[a-f0-9]{64}$/.test(s.sessionKey);
+const supportsStructuredQuestions = (capabilities) =>
+  Array.isArray(capabilities) &&
+  (capabilities.includes("interactions-v1") || capabilities.includes("ask-questions-v1"));
+const normalizePurposeText = (value) => value.replace(/\r\n/g, "\n").replace(/\t/g, " ");
+
+function validQuestions(questions) {
+  if (!Array.isArray(questions) || questions.length === 0 || questions.length > 8) return false;
+  for (const q of questions) {
+    if (
+      !q ||
+      typeof q !== "object" ||
+      typeof q.id !== "string" ||
+      !q.id.trim() ||
+      q.id.length > 128 ||
+      typeof q.question !== "string" ||
+      !q.question.trim() ||
+      q.question.length > 1000 ||
+      FORBIDDEN_TEXT_CHARS.test(q.id) ||
+      FORBIDDEN_TEXT_CHARS.test(normalizePurposeText(q.question))
+    ) {
+      return false;
+    }
+    if (
+      q.header !== undefined &&
+      (typeof q.header !== "string" ||
+        q.header.length > 160 ||
+        FORBIDDEN_TEXT_CHARS.test(normalizePurposeText(q.header)))
+    ) {
+      return false;
+    }
+    if (q.options !== undefined) {
+      if (!Array.isArray(q.options) || q.options.length > 12) return false;
+      for (const opt of q.options) {
+        if (
+          !opt ||
+          typeof opt !== "object" ||
+          typeof opt.label !== "string" ||
+          !opt.label.trim() ||
+          opt.label.length > 200 ||
+          FORBIDDEN_TEXT_CHARS.test(normalizePurposeText(opt.label))
+        ) {
+          return false;
+        }
+        if (
+          opt.description !== undefined &&
+          (typeof opt.description !== "string" ||
+            opt.description.length > 500 ||
+            FORBIDDEN_TEXT_CHARS.test(normalizePurposeText(opt.description)))
+        ) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
 
 function validSnapshot(body) {
   if (
@@ -89,6 +146,7 @@ export function createBridge(send = createClient(), now = nowMs) {
       confirmed: before?.confirmed ?? false,
       confirmedRevision: before?.confirmedRevision ?? 0,
       until: before?.until ?? 0,
+      capabilities: before?.capabilities ?? [],
       busy: true,
       controller: new AbortController(),
     };
@@ -123,8 +181,17 @@ export function createBridge(send = createClient(), now = nowMs) {
       lease.confirmed = true;
       lease.confirmedRevision = revision;
       lease.until = start + LEASE_MS;
+      lease.capabilities = Array.isArray(response.capabilities)
+        ? response.capabilities
+        : ["approval-claims-v1"];
       lastResult = keys.size ? "connected" : "idle";
-      return { ok: true, revision, count: keys.size, ttlMs: LEASE_MS };
+      return {
+        ok: true,
+        revision,
+        count: keys.size,
+        ttlMs: LEASE_MS,
+        capabilities: lease.capabilities,
+      };
     } catch {
       if (!closed && owners.get(owner) === lease) lastResult = "unavailable";
       return { ok: false };
@@ -135,6 +202,10 @@ export function createBridge(send = createClient(), now = nowMs) {
 
   async function ask(input, signal) {
     const local = { id: input?.id, decision: "local" };
+    const lease = owners.get(input?.owner);
+    const maxChars = supportsStructuredQuestions(lease?.capabilities) ? 2000 : 500;
+    const normalizedPurpose =
+      typeof input?.purpose === "string" ? normalizePurposeText(input.purpose) : "";
     if (
       !validId(input?.id) ||
       !validId(input.owner) ||
@@ -145,16 +216,16 @@ export function createBridge(send = createClient(), now = nowMs) {
       pending.has(input.id) ||
       ended.has(input.id) ||
       pending.size >= MAX_PENDING ||
-      typeof input.purpose !== "string" ||
-      !input.purpose.trim() ||
-      input.purpose.length > 1000 ||
-      [...input.purpose].length > 500 ||
-      /[\u0000-\u0009\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(input.purpose)
+      !normalizedPurpose.trim() ||
+      normalizedPurpose.length > maxChars * 2 ||
+      [...normalizedPurpose].length > maxChars ||
+      FORBIDDEN_TEXT_CHARS.test(normalizedPurpose)
     )
       return local;
-    const { id, owner, revision, agent, sessionKey, purpose } = input;
+    const { id, owner, revision, agent, sessionKey } = input;
+    const purpose = normalizedPurpose;
     const controller = new AbortController();
-    const item = { owner, key: keyOf(input), controller };
+    const item = { owner, key: keyOf(input), path: "/ask", controller };
     pending.set(id, item);
     const disconnected = () => {
       void cancel({ owner, id });
@@ -191,6 +262,67 @@ export function createBridge(send = createClient(), now = nowMs) {
     }
   }
 
+  async function question(input, signal) {
+    const local = { id: input?.id, action: "local" };
+    const lease = owners.get(input?.owner);
+    if (
+      !validId(input?.id) ||
+      !validId(input.owner) ||
+      !validRevision(input.revision) ||
+      !validSession(input) ||
+      !authorized(input) ||
+      !supportsStructuredQuestions(lease?.capabilities) ||
+      !validQuestions(input.questions) ||
+      signal?.aborted ||
+      pending.has(input.id) ||
+      ended.has(input.id) ||
+      pending.size >= MAX_PENDING
+    )
+      return local;
+    const { id, owner, revision, agent, sessionKey, questions } = input;
+    const controller = new AbortController();
+    const item = { owner, key: keyOf(input), path: "/v1/interactions", controller };
+    pending.set(id, item);
+    const disconnected = () => {
+      void cancel({ owner, id });
+    };
+    signal?.addEventListener("abort", disconnected, { once: true });
+    const limit = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+    const deadline = now() + WAIT_MS;
+    try {
+      const response = await send(
+        "/v1/interactions",
+        {
+          id,
+          kind: "question",
+          caller: "Prismux · " + AGENTS.get(agent),
+          wait_ms: WAIT_MS,
+          claim: { owner, revision, agent, sessionKey },
+          questions,
+        },
+        limit,
+        WAIT_MS + 2_500,
+      );
+      if (limit.aborted || !authorized(input) || now() >= deadline || response.body?.id !== id)
+        return local;
+      if (
+        response.status === 200 &&
+        response.body.action === "answer" &&
+        Array.isArray(response.body.answers)
+      )
+        return { id, action: "answer", answers: response.body.answers };
+      if (response.status === 403 && response.body.action === "deny")
+        return { id, action: "decline" };
+      return local;
+    } catch {
+      return local;
+    } finally {
+      signal?.removeEventListener("abort", disconnected);
+      pending.delete(id);
+      remember(id);
+    }
+  }
+
   async function cancel(body) {
     if (!validId(body?.id) || !validId(body.owner)) return { ok: false };
     const item = pending.get(body.id);
@@ -200,7 +332,7 @@ export function createBridge(send = createClient(), now = nowMs) {
     if (!item || closed) return { ok: true };
     try {
       const response = await send(
-        "/ask",
+        item.path ?? "/ask",
         { id: body.id, cancel: true },
         AbortSignal.timeout(2_500),
       );
@@ -251,5 +383,5 @@ export function createBridge(send = createClient(), now = nowMs) {
       pending: pending.size,
     };
   }
-  return { sync, ask, cancel, close, status };
+  return { sync, ask, question, cancel, close, status };
 }

@@ -8,6 +8,7 @@ import {
   parseStructuredToolApprovalPayload,
   permissionModeRank,
   resolveChildPermissionMode,
+  shouldAutoApproveInFullAccess,
 } from "./permissionPolicy.ts";
 
 describe("permissionPolicy — unified declarative permission model", () => {
@@ -189,5 +190,94 @@ describe("permissionPolicy — unified declarative permission model", () => {
     ).toBe("shell_execute");
     expect(boundaryDispositionForCapability("auto-accept-edits", "workspace_edit")).toBe("allow");
     expect(boundaryDispositionForCapability("auto-accept-edits", "shell_execute")).toBe("ask");
+  });
+
+  it("enforces full-access auto-approval consistently while guarding Plan Mode, explicit overrides, and Chief extreme risk", () => {
+    expect(
+      shouldAutoApproveInFullAccess({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: "D:/Projects/my-app",
+        operation: {
+          title: 'pwsh.exe -Command "gh pr create --draft"',
+          kind: "command",
+        },
+      }),
+    ).toBe(true);
+
+    for (const mode of ["approval-required", "auto-accept-edits", "auto"] as const) {
+      expect(
+        shouldAutoApproveInFullAccess({
+          runtimeMode: mode,
+          interactionMode: "default",
+          cwd: "D:/Projects/my-app",
+        }),
+        mode,
+      ).toBe(false);
+    }
+
+    expect(
+      shouldAutoApproveInFullAccess({
+        runtimeMode: "full-access",
+        interactionMode: "plan",
+        cwd: "D:/Projects/my-app",
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldAutoApproveInFullAccess({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        approvalPolicy: "on-request",
+        cwd: "D:/Projects/my-app",
+      }),
+    ).toBe(false);
+    expect(
+      shouldAutoApproveInFullAccess({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        approvalPolicy: "never",
+        cwd: "D:/Projects/my-app",
+      }),
+    ).toBe(true);
+    expect(
+      shouldAutoApproveInFullAccess({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        sandboxPolicy: { type: "readOnly" },
+        cwd: "D:/Projects/my-app",
+      }),
+    ).toBe(false);
+    expect(
+      shouldAutoApproveInFullAccess({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        sandboxPolicy: { type: "workspaceWrite" },
+        cwd: "D:/Projects/my-app",
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldAutoApproveInFullAccess({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: "C:/Users/Fish/.prismux/chief-workspace",
+        operation: {
+          title: "rm -rf /",
+          kind: "command",
+        },
+      }),
+    ).toBe(false);
+    expect(
+      shouldAutoApproveInFullAccess({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: "C:/Users/Fish/.prismux/chief-workspace",
+        operation: {
+          title: "git status",
+          kind: "command",
+        },
+      }),
+    ).toBe(true);
   });
 });

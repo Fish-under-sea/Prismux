@@ -1,4 +1,5 @@
 import type { RuntimeMode } from "@prismux/core-contracts";
+import { assessExtremeHighRiskOperation, isChiefWorkspaceCwd } from "./chiefExtremeRiskGuard.ts";
 
 /**
  * Orthogonal operation capability classes aligned with mainstream agent runtimes
@@ -420,4 +421,43 @@ export function boundaryDispositionForCapability(
     case "external_mutation":
       return boundary.externalMutation;
   }
+}
+
+export interface FullAccessAutoApproveInput {
+  readonly runtimeMode: RuntimeMode | undefined;
+  readonly interactionMode?: string | undefined;
+  readonly approvalPolicy?: unknown;
+  readonly sandboxPolicy?: unknown;
+  readonly cwd?: string | null | undefined;
+  readonly operation?: {
+    readonly title?: string | null | undefined;
+    readonly kind?: string | null | undefined;
+    readonly rawInput?: unknown;
+  };
+}
+
+/** Adapter-level auto-approval gate under `full-access` (respects Plan Mode, explicit overrides, and Chief extreme risk). */
+export function shouldAutoApproveInFullAccess(input: FullAccessAutoApproveInput): boolean {
+  if (input.runtimeMode !== "full-access") return false;
+  if (input.interactionMode === "plan") return false;
+  if (input.approvalPolicy !== undefined && input.approvalPolicy !== "never") {
+    return false;
+  }
+  const sandboxType =
+    typeof input.sandboxPolicy === "object" &&
+    input.sandboxPolicy !== null &&
+    "type" in input.sandboxPolicy
+      ? (input.sandboxPolicy as { readonly type?: unknown }).type
+      : undefined;
+  if (sandboxType === "readOnly" || sandboxType === "workspaceWrite") {
+    return false;
+  }
+  if (
+    input.operation !== undefined &&
+    isChiefWorkspaceCwd(input.cwd ?? null) &&
+    assessExtremeHighRiskOperation(input.operation).isExtremeHighRisk
+  ) {
+    return false;
+  }
+  return true;
 }

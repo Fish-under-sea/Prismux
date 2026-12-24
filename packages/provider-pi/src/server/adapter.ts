@@ -1,4 +1,5 @@
 import { SessionCommandPrefixAllowlist } from "@prismux/core-shared/commandPrefixAllowlist";
+import { shouldAutoApproveInFullAccess } from "@prismux/core-shared/permissionPolicy";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
 import * as NodeUtil from "node:util";
 import { AgentScope } from "@prismux/core-shared/AgentScope";
@@ -491,6 +492,16 @@ function piApprovalRequestKind(title: string): "command" | "file-change" {
 
 function piIsShellCommandApprovalTitle(title: string): boolean {
   return /^Allow (?:bash|shell|exec|command|run_command)\?$/i.test(title.trim());
+}
+
+function piIsToolApprovalConfirmTitle(title: string): boolean {
+  const trimmed = title.trim();
+  return (
+    piIsShellCommandApprovalTitle(trimmed) ||
+    /^Allow\s+(?:edit|write|delete|patch|file|tool|mcp|browser|device|web|network|[a-z0-9_.:-]+)\?$/i.test(
+      trimmed,
+    )
+  );
 }
 
 /** Pi 1.4.0 rejects prompts with this when they race a compaction it already started. */
@@ -2309,13 +2320,27 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         const approvalTitle = recordString(event, "title") ?? "";
         const approvalMessage = recordString(event, "message") ?? "";
         const approvalKey = `${approvalTitle.length}:${approvalTitle}${approvalMessage}`;
-        const activeRuntimeMode =
-          threadState?.activeTurn?.turnInput.runtimePolicy.runtimeMode ?? currentRuntimeMode;
+        const activeTurnPolicy = threadState?.activeTurn?.turnInput.runtimePolicy;
+        const activeRuntimeMode = activeTurnPolicy?.runtimeMode ?? currentRuntimeMode;
         if (
           method === "confirm" &&
           (sessionApprovals.has(approvalKey) ||
             (piIsShellCommandApprovalTitle(approvalTitle) &&
-              sessionCommandPrefixes.matches("pi", approvalMessage, activeRuntimeMode)))
+              sessionCommandPrefixes.matches("pi", approvalMessage, activeRuntimeMode)) ||
+            (activeTurnPolicy !== undefined &&
+              piIsToolApprovalConfirmTitle(approvalTitle) &&
+              shouldAutoApproveInFullAccess({
+                runtimeMode: activeTurnPolicy.runtimeMode,
+                interactionMode: activeTurnPolicy.interactionMode,
+                approvalPolicy: activeTurnPolicy.approvalPolicy,
+                sandboxPolicy: activeTurnPolicy.sandboxPolicy,
+                cwd: activeTurnPolicy.cwd,
+                operation: {
+                  title: approvalMessage || approvalTitle,
+                  kind: piIsShellCommandApprovalTitle(approvalTitle) ? "command" : "permission",
+                  rawInput: approvalMessage,
+                },
+              })))
         ) {
           yield* connection.send({
             type: "extension_ui_response",

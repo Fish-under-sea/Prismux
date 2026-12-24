@@ -437,4 +437,84 @@ describe("4-pill Composer location bar: Host -> Project (with icon) -> Workspace
     expect(html).not.toContain('data-composer-workspace-picker="true"');
     expect(html).not.toContain('data-composer-branch-picker="true"');
   });
+
+  it("renders Host -> Project -> Workspace cleanly for a non-Git project without any extra non-Git button", () => {
+    initializeGT({ defaultLocale: "en", locales: ["en", "zh"] });
+    const host = resolveComposerHostDisplay({
+      activeEnvironmentId: LOCAL_ENV_ID,
+      environments: [
+        {
+          environmentId: LOCAL_ENV_ID,
+          savedLabel: "Local environment",
+          runtimeLabel: "ROG-FISH",
+          isPrimary: true,
+          connected: true,
+          machine: "windows",
+        },
+      ],
+    });
+    const plainProject = {
+      id: PROJ_1_ID,
+      environmentId: LOCAL_ENV_ID,
+      title: "日常Q&A",
+      workspaceRoot: "D:\\Projects\\daily-qa",
+    };
+    const project = resolveComposerProjectDisplay({
+      activeProject: plainProject,
+      scratchWorkspaceRoot: "C:\\Users\\Fish",
+      isScratch: false,
+    });
+    const workspace = resolveComposerWorkspaceDisplay({
+      activeProject: plainProject,
+      activeWorktreePath: null,
+      draftEnvMode: "local",
+      isDraft: false,
+      scratchWorkspaceRoot: "C:\\Users\\Fish",
+      isScratch: false,
+    });
+    const branch = resolveComposerBranchChipDisplay({
+      activeBranch: null,
+      envMode: "local",
+      hasWorktreePath: false,
+      isHomeOrScratch: false,
+      isGitRepo: false,
+    });
+
+    expect(branch.visible).toBe(false);
+
+    const html = renderToStaticMarkup(
+      createElement(
+        GTProvider,
+        { locale: "en", translations: {} },
+        createElement(
+          TooltipProvider,
+          null,
+          createElement(ComposerWorkspaceLocationBarView, {
+            variant: "top-tray",
+            host,
+            project,
+            workspace,
+            branch,
+            projects: [plainProject],
+            scratchAvailable: true,
+            canPickLocalFolder: true,
+            onSelectEnvironment: () => undefined,
+            onManageEnvironments: () => undefined,
+            onSelectProject: () => undefined,
+            onSelectScratch: () => undefined,
+            onPickLocalFolder: () => undefined,
+            onOpenAddProject: () => undefined,
+          }),
+        ),
+      ),
+    );
+
+    expect(html).toContain('data-composer-work-location="true"');
+    expect(html).toContain('data-composer-project-picker="true"');
+    expect(html).toContain('data-composer-workspace-picker="true"');
+    expect(html).not.toContain('data-composer-branch-picker="true"');
+    expect(html).not.toContain("data-composer-non-git-badge");
+    expect(html).not.toContain("非 Git");
+    expect(html).not.toContain("Initialize Git");
+  });
 });
