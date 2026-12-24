@@ -5,7 +5,7 @@
     {
       "id": "qq",
       "packageName": "@prismux/plugin-qq",
-      "version": "1.0.6",
+      "version": "1.0.7-beta.1",
       "description": "OneBot v11 QQ Chief Supervisor bridge with owner-verified group access and non-owner sandbox isolation.",
       "engines": {
         "prismux": ">=0.1.2-0 <2.0.0 || >=0.1.1-0 <2.0.0 || >=0.1.0-0 <2.0.0 || >=0.0.1-0 <0.1.0"
@@ -22,8 +22,8 @@
         "pty:spawn"
       ],
       "modelVisible": false,
-      "sha256": "3e34984bfb2df9a09af84ae147201739d035d222ca83933bf02138044a5f34d5",
-      "bytes": 1156348,
+      "sha256": "33bb98161c229d9d0ad348417c27894daa5de6dd24bebc9740f1b38da6dee4b8",
+      "bytes": 1156352,
       "status": "verified",
       "platformSupport": {
         "os": ["win32", "darwin", "linux"],
@@ -34,7 +34,7 @@
     {
       "id": "composer-mascots",
       "packageName": "@prismux/plugin-composer-mascots",
-      "version": "1.0.6",
+      "version": "1.0.7-beta.1",
       "description": "Official model-aware pixel AI companion mascot pack for the Prismux Chat Composer roof slot (12 AI model companions, 6-frame native seasonal pixel animations, Peek-First FSM, right-click companion picker, 0 Token).",
       "engines": {
         "prismux": ">=0.1.2-0 <2.0.0 || >=0.1.1-0 <2.0.0 || >=0.1.0-0 <2.0.0 || >=0.0.1-0 <0.1.0"
@@ -42,8 +42,8 @@
       "realms": ["daemon", "ui"],
       "permissions": ["ui:panel"],
       "modelVisible": false,
-      "sha256": "4b5e1139fcabfe2af8aaa902de6b007268c8fd36f500d52c69d6f9e57b6ef33b",
-      "bytes": 8155601,
+      "sha256": "373bbff36f57fe6b8ed6ba3c2acefdc63a5a0f2646538bdd37c022ce83a2b69b",
+      "bytes": 8155606,
       "status": "verified",
       "platformSupport": {
         "os": ["win32", "darwin", "linux"],
@@ -54,7 +54,7 @@
     {
       "id": "atoll",
       "packageName": "@prismux/plugin-atoll",
-      "version": "1.0.6",
+      "version": "1.0.7-beta.1",
       "description": "Official Atoll approval bridge plugin: forwards eligible one-time tool approvals from selected Prismux sessions to local Atoll while keeping high-risk and sensitive requests local.",
       "engines": {
         "prismux": ">=1.0.4 <2.0.0"
@@ -62,8 +62,8 @@
       "realms": ["daemon"],
       "permissions": ["approvals:respond", "network:outbound", "fs:read"],
       "modelVisible": false,
-      "sha256": "7944772451a55ce3a8722b1a4a23b1fc157cdc83bf6c6af0fefa2fdb6a364258",
-      "bytes": 108034,
+      "sha256": "69319042097fc72d9df202fdf0bd92a582eae6c88809c541c89ec729a9b79010",
+      "bytes": 108044,
       "status": "verified",
       "platformSupport": {
         "os": ["win32", "darwin", "linux"],
