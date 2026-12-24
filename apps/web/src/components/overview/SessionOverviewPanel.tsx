@@ -1,3 +1,4 @@
+import { useAtomMount } from "@effect/atom-react";
 import type { ThreadStructure } from "@prismux/client-runtime/state/shell";
 import {
   ThreadId,
@@ -16,7 +17,11 @@ import {
   type TaskFolder,
   type VcsStatusResult,
 } from "@prismux/core-contracts";
-import { scopeProjectRef, scopeThreadRef } from "@prismux/client-runtime/environment";
+import {
+  scopeProjectRef,
+  scopedThreadKey,
+  scopeThreadRef,
+} from "@prismux/client-runtime/environment";
 import { isScratchProject } from "@prismux/client-runtime/state/projects";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
@@ -61,7 +66,7 @@ import { useEnvironmentQuery } from "~/state/query";
 import { revisionedQuery } from "~/state/revisionedQuery";
 import { serverEnvironment } from "~/state/server";
 import { useKnownTerminalSessions } from "~/state/terminalSessions";
-import { vcsEnvironment } from "~/state/vcs";
+import { vcsEnvironment, vcsStatusRevalidation } from "~/state/vcs";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { DEFAULT_THREAD_TERMINAL_ID } from "~/types";
 import { BranchToolbar } from "../BranchToolbar";
@@ -131,6 +136,7 @@ import {
   type DaemonPtySessionItem,
   type OverviewArtifactItem,
   type OverviewBackgroundTaskItem,
+  type OverviewDiffScope,
   type OverviewDiffStats,
   type OverviewDisplayPrefs,
   type OverviewModifiedFileItem,
@@ -534,6 +540,10 @@ function ServerSessionOverviewPanel(props: SessionOverviewPanelProps) {
     () => scopeThreadRef(props.environmentId, props.threadId),
     [props.environmentId, props.threadId],
   );
+  const activeThreadKey = useMemo(() => scopedThreadKey(activeThreadRef), [activeThreadRef]);
+  const reviewGitScope: OverviewDiffScope = useDiffPanelStore((state) =>
+    state.byThreadKey[activeThreadKey]?.kind === "unstaged" ? "unstaged" : "branch",
+  );
   const threadShell = useQuietThreadShell(activeThreadRef);
   const projection = useThreadProjection(activeThreadRef, "overview")?.projection ?? null;
   const relationshipShells = useThreadRelationshipShells(activeThreadRef);
@@ -633,6 +643,10 @@ function SessionOverviewPanelContent(
     () => scopeThreadRef(props.environmentId, props.threadId),
     [props.environmentId, props.threadId],
   );
+  const activeThreadKey = useMemo(() => scopedThreadKey(activeThreadRef), [activeThreadRef]);
+  const reviewGitScope: OverviewDiffScope = useDiffPanelStore((state) =>
+    state.byThreadKey[activeThreadKey]?.kind === "unstaged" ? "unstaged" : "branch",
+  );
   const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
   const serverConfig = useServerConfigs().get(props.environmentId);
   const {
@@ -669,11 +683,16 @@ function SessionOverviewPanelContent(
   const daemonPtys = useDaemonPtySessions(props.daemonPtysOverride, !isEmptySessionOverview);
 
   const effectiveGitCwd = props.gitCwd;
-  const gitStatusBaseAtom =
+  const vcsRevalidationTarget =
     !isEmptySessionOverview && effectiveGitCwd !== null
+      ? { environmentId: props.environmentId, cwd: effectiveGitCwd }
+      : null;
+  useAtomMount(vcsStatusRevalidation(vcsRevalidationTarget));
+  const gitStatusBaseAtom =
+    vcsRevalidationTarget !== null
       ? vcsEnvironment.status({
-          environmentId: props.environmentId,
-          input: { cwd: effectiveGitCwd },
+          environmentId: vcsRevalidationTarget.environmentId,
+          input: { cwd: vcsRevalidationTarget.cwd },
         })
       : null;
   const gitStatusQuery = useEnvironmentQuery(
@@ -715,10 +734,11 @@ function SessionOverviewPanelContent(
       resolveOverviewDiffStats({
         diffStats: props.diffStats,
         gitStatus,
+        gitScope: reviewGitScope,
         modifiedFiles,
         projection,
       }),
-    [gitStatus, modifiedFiles, projection, props.diffStats],
+    [gitStatus, modifiedFiles, projection, props.diffStats, reviewGitScope],
   );
 
   const subagents = useMemo(
@@ -875,10 +895,10 @@ function SessionOverviewPanelContent(
         props.onOpenChanges();
         return;
       }
-      useDiffPanelStore.getState().selectGitScope(activeThreadRef, "branch");
+      useDiffPanelStore.getState().selectGitScope(activeThreadRef, reviewGitScope);
       useRightPanelStore.getState().open(activeThreadRef, "diff");
     },
-    [activeThreadRef, notifyBeforePanelAction, props],
+    [activeThreadRef, notifyBeforePanelAction, props, reviewGitScope],
   );
 
   const handleOpenFiles = useCallback(() => {

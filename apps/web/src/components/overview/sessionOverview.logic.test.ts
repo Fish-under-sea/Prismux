@@ -223,7 +223,7 @@ describe("sessionOverview.logic", () => {
     expect(overrideStats).toEqual({ insertions: 42, deletions: 7, fileCount: 4 });
   });
 
-  it("prioritizes non-zero branchChanges over smaller workingTree edits and falls through zero branchChanges to accumulated checkpoint totals", () => {
+  it("trusts live Git status (aligned with branch vs unstaged scope), clears to zero on clean repos, and falls back to checkpoints only for non-git or hydrating status", () => {
     const branchAndWorkingTreeStatus = {
       isRepo: true,
       workingTree: {
@@ -238,17 +238,27 @@ describe("sessionOverview.logic", () => {
       },
     } as unknown as VcsStatusResult;
 
-    // Feature branch accumulated +10,420 changes; a tiny working tree edit after switching model/agent
-    // must NOT drop the review counter from +10,420 to +5.
+    // 1. Default `branch` scope: feature branch accumulated +10,420 changes; a tiny working tree edit
+    // after switching model/agent must NOT drop the review counter from +10,420 to +5.
     expect(
       resolveOverviewDiffStats({
         gitStatus: branchAndWorkingTreeStatus,
+        gitScope: "branch",
         modifiedFiles: [],
       }),
     ).toEqual({ insertions: 10_420, deletions: 310, fileCount: 1 });
 
-    // Clean git status with zero `{0, 0}` branchChanges (always returned on default branch / post-commit)
-    // must NOT block fallback to accumulated session checkpoint totals (`filesTotal`).
+    // 2. `unstaged` scope: tracks ONLY uncommitted working tree edits (resets immediately after `git commit`).
+    expect(
+      resolveOverviewDiffStats({
+        gitStatus: branchAndWorkingTreeStatus,
+        gitScope: "unstaged",
+        modifiedFiles: [],
+      }),
+    ).toEqual({ insertions: 5, deletions: 1, fileCount: 1 });
+
+    // 3. Authoritative clean Git repo (`isRepo: true`, both workingTree and branchChanges are 0/0):
+    // must clear to `{ 0, 0, 0 }` instead of resurrecting stale historical checkpoint totals!
     const cleanZeroBranchStatus = {
       isRepo: true,
       workingTree: { files: [], insertions: 0, deletions: 0 },
@@ -272,6 +282,37 @@ describe("sessionOverview.logic", () => {
     expect(
       resolveOverviewDiffStats({
         gitStatus: cleanZeroBranchStatus,
+        gitScope: "branch",
+        modifiedFiles,
+        projection: projectionWithLargeCheckpoint,
+      }),
+    ).toEqual({ insertions: 0, deletions: 0, fileCount: 0 });
+    expect(
+      resolveOverviewDiffStats({
+        gitStatus: cleanZeroBranchStatus,
+        gitScope: "unstaged",
+        modifiedFiles,
+        projection: projectionWithLargeCheckpoint,
+      }),
+    ).toEqual({ insertions: 0, deletions: 0, fileCount: 0 });
+
+    // 4. Non-Git folder (`isRepo: false`) still falls back to session checkpoint totals.
+    const nonGitStatus = {
+      isRepo: false,
+      workingTree: { files: [], insertions: 0, deletions: 0 },
+    } as unknown as VcsStatusResult;
+    expect(
+      resolveOverviewDiffStats({
+        gitStatus: nonGitStatus,
+        modifiedFiles,
+        projection: projectionWithLargeCheckpoint,
+      }),
+    ).toEqual({ insertions: 10_500, deletions: 410, fileCount: 42 });
+
+    // 5. Hydrating / mid-switch window (`gitStatus: null`) keeps checkpoint fallback so UI never flashes 0.
+    expect(
+      resolveOverviewDiffStats({
+        gitStatus: null,
         modifiedFiles,
         projection: projectionWithLargeCheckpoint,
       }),
