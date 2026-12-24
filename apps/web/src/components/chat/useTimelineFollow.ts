@@ -12,12 +12,15 @@ import {
 import { type LegendListRef } from "@legendapp/list/react";
 import {
   CHAT_TIMELINE_ANCHOR_OFFSET,
+  TURN_START_HIDE_THRESHOLD_PX,
   timelineContentOverflowsViewport,
   readTimelinePosition,
   observeTimelineRun,
+  resolveCurrentTurnStartScrollTarget,
   type TimelineRunObservation,
 } from "./timelineScrollAnchoring";
 import { createPageScrollController, type PageScrollKey } from "./pageScrollController";
+import { createUpwardScrollDetector } from "./timelineScrollTarget";
 import {
   FOLLOWING,
   initialTimelineFollow,
@@ -45,6 +48,30 @@ interface TimelineAnchor {
   readonly messageId: MessageId | null;
 }
 
+function createViewportScrollDirectionTracker(scrollNode: HTMLElement) {
+  const detectUpwardScroll = createUpwardScrollDetector({
+    top: scrollNode.scrollTop,
+    height: scrollNode.scrollHeight,
+  });
+  let lastScrollTop = scrollNode.scrollTop;
+  return (
+    programmatic: boolean,
+  ): { readonly direction: "up" | "down" | "none"; readonly top: number } => {
+    const nextScrollTop = scrollNode.scrollTop;
+    const movedUp = detectUpwardScroll({
+      top: nextScrollTop,
+      height: scrollNode.scrollHeight,
+      programmatic,
+    });
+    const movedDown = !programmatic && nextScrollTop > lastScrollTop + 2;
+    lastScrollTop = nextScrollTop;
+    return {
+      direction: movedUp ? "up" : movedDown ? "down" : "none",
+      top: nextScrollTop,
+    };
+  };
+}
+
 /** One visit to a thread; a switch starts a new one from the remembered position. */
 interface TimelineFollowVisit {
   readonly threadKey: string | null;
@@ -59,6 +86,7 @@ interface TimelineFollowVisit {
 function createVisitScrollState(
   visit: TimelineFollowVisit,
   showScrollToBottom: (visit: TimelineFollowVisit) => void,
+  showScrollToTurnStart: (visit: TimelineFollowVisit) => void,
 ) {
   return {
     visit,
@@ -66,6 +94,8 @@ function createVisitScrollState(
     // thread switches. LegendList fires scroll events with isAtEnd=false while
     // initialScrollAtEnd is settling; hiding is always immediate.
     showScrollDebouncer: new Debouncer(() => showScrollToBottom(visit), { wait: 150 }),
+    showTurnStartDebouncer: new Debouncer(() => showScrollToTurnStart(visit), { wait: 120 }),
+    suppressTurnStartProgrammatic: false,
     positionedAnchor: null as MessageId | null,
     settledAnchor: null as MessageId | null,
     releaseAnchorScrollHold: null as (() => void) | null,
@@ -202,6 +232,15 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     setPill((current) =>
       current.visit === visit && current.show === show ? current : { visit, show },
     );
+  const [turnStartPill, setTurnStartPill] = useState<{
+    readonly visit: TimelineFollowVisit;
+    readonly show: boolean;
+  }>({ visit, show: false });
+  const showScrollToTurnStart = turnStartPill.visit === visit ? turnStartPill.show : false;
+  const setShowScrollToTurnStart = (show: boolean) =>
+    setTurnStartPill((current) =>
+      current.visit === visit && current.show === show ? current : { visit, show },
+    );
   const [followStore] = useState(createTimelineFollowStore);
   const followSnapshot = useSyncExternalStore(followStore.subscribe, followStore.snapshot);
   const follow =
@@ -221,11 +260,18 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   /** Only from handlers: the bookkeeping of the visit they run in. */
   const visitScroll = () => {
     if (visitScrollRef.current?.visit !== visit) {
-      visitScrollRef.current = createVisitScrollState(visit, (shownVisit) => {
-        // A debounce that outlived its visit must not overwrite the current one's pill.
-        if (visitScrollRef.current?.visit === shownVisit)
-          setPill({ visit: shownVisit, show: true });
-      });
+      visitScrollRef.current = createVisitScrollState(
+        visit,
+        (shownVisit) => {
+          // A debounce that outlived its visit must not overwrite the current one's pill.
+          if (visitScrollRef.current?.visit === shownVisit)
+            setPill({ visit: shownVisit, show: true });
+        },
+        (shownVisit) => {
+          if (visitScrollRef.current?.visit === shownVisit)
+            setTurnStartPill({ visit: shownVisit, show: true });
+        },
+      );
     }
     return visitScrollRef.current;
   };
@@ -284,7 +330,29 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   const pageScrollControllerRef = useRef<ReturnType<typeof createPageScrollController> | null>(
     null,
   );
+  const hideScrollToTurnStart = () => {
+    visitScroll().showTurnStartDebouncer.cancel();
+    setShowScrollToTurnStart(false);
+  };
+  const maybeShowScrollToTurnStart = () => {
+    const scroll = visitScroll();
+    if (scroll.suppressTurnStartProgrammatic) return;
+    if (
+      timelineRealContentOverflowsViewport() &&
+      resolveCurrentTurnStartScrollTarget(legendListRef.current?.getState()) !== null
+    ) {
+      scroll.showTurnStartDebouncer.maybeExecute();
+    } else {
+      scroll.showTurnStartDebouncer.cancel();
+      setShowScrollToTurnStart(false);
+    }
+  };
   const handlePageScrollStart = useStableCallback((key: PageScrollKey) => {
+    if (key === "PageUp") {
+      maybeShowScrollToTurnStart();
+    } else {
+      hideScrollToTurnStart();
+    }
     if ((key === "PageUp" && timelineRealContentOverflowsViewport()) || !isTimelineAtLogicalEnd()) {
       // Through the viewport, so a running position restore stops too.
       viewportRef.current?.navigate({ releasesFollow: true });
@@ -302,12 +370,41 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     pageScrollControllerRef.current?.releaseActiveKey();
   };
   const onComposerPageScrollReleaseStable = useStableCallback(onComposerPageScrollRelease);
+  const scrollToCurrentTurnStart = (animated: boolean = false) => {
+    const list = legendListRef.current;
+    if (!list) return;
+    const target = resolveCurrentTurnStartScrollTarget(list.getState(), {
+      minDistancePx: TURN_START_HIDE_THRESHOLD_PX,
+    });
+    hideScrollToTurnStart();
+    if (target === null) return;
+    releaseFollowForNavigation();
+    const scroll = visitScroll();
+    scroll.suppressTurnStartProgrammatic = true;
+    const releaseHold = viewportRef.current?.holdProgrammaticScroll() ?? (() => {});
+    void Promise.resolve(
+      list.scrollToIndex({
+        index: target.index,
+        animated: animated && !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+        viewPosition: 0,
+        viewOffset: CHAT_LIST_ANCHOR_OFFSET,
+      }),
+    ).finally(() => {
+      releaseHold();
+      requestAnimationFrame(() => {
+        if (visitScrollRef.current === scroll) {
+          scroll.suppressTurnStartProgrammatic = false;
+        }
+      });
+    });
+  };
   const scrollToEnd = (animated: boolean = false) => {
     // Stops a running position restore; follow itself is re-armed below.
     viewportRef.current?.navigate({ releasesFollow: false });
     followStore.dispatch(visit, { type: "followEnd" });
     visitScroll().showScrollDebouncer.cancel();
     setShowScrollToBottom(false);
+    hideScrollToTurnStart();
     setTimelineAnchor(releaseChatTimelineAnchor);
     // The anchored end space must be gone before the scroll measures, or the
     // list lands short of the real end.
@@ -345,8 +442,42 @@ export function useTimelineFollow(input: TimelineFollowInput) {
       awayFromEnd,
     });
     if (releases) releaseFollowForNavigation();
+    if (
+      (navigation.source === "wheel" && navigation.direction === "up") ||
+      (navigation.source === "key" && navigation.direction === "up") ||
+      navigation.source === "scroll"
+    ) {
+      maybeShowScrollToTurnStart();
+    } else if (
+      (navigation.source === "wheel" && navigation.direction === "down") ||
+      (navigation.source === "key" && navigation.direction === "down")
+    ) {
+      hideScrollToTurnStart();
+    }
   };
   const handleNavigationStable = useStableCallback(handleNavigation);
+  const handleViewportScrollStable = useStableCallback(
+    (direction: "up" | "down" | "none", currentScrollTop: number) => {
+      const scroll = visitScroll();
+      if (scroll.suppressTurnStartProgrammatic || scroll.releaseAnchorScrollHold !== null) {
+        return;
+      }
+      if (currentScrollTop <= TURN_START_HIDE_THRESHOLD_PX) {
+        hideScrollToTurnStart();
+        return;
+      }
+      if (direction === "up") {
+        maybeShowScrollToTurnStart();
+      } else if (
+        direction === "down" ||
+        resolveCurrentTurnStartScrollTarget(legendListRef.current?.getState(), {
+          minDistancePx: TURN_START_HIDE_THRESHOLD_PX,
+        }) === null
+      ) {
+        hideScrollToTurnStart();
+      }
+    },
+  );
   /**
    * Attached by the timeline's list ref callback, so follow hears the
    * viewport's navigation exactly as long as the scroll node exists.
@@ -354,6 +485,15 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   const attachTimelineViewport = (viewport: TimelineViewport) => {
     viewportRef.current = viewport;
     const unsubscribe = viewport.subscribe(handleNavigationStable);
+    const readScrollDirection = createViewportScrollDirectionTracker(viewport.scrollNode);
+    const onNativeScroll = () => {
+      const scroll = visitScrollRef.current;
+      const programmatic =
+        scroll?.suppressTurnStartProgrammatic === true || scroll?.releaseAnchorScrollHold !== null;
+      const sample = readScrollDirection(programmatic);
+      handleViewportScrollStable(sample.direction, sample.top);
+    };
+    viewport.scrollNode.addEventListener("scroll", onNativeScroll, { passive: true });
     const controller = createPageScrollController({
       getContainer: () => viewport.scrollNode,
       getScrollPaddingBottomPx: followStore.readComposerOverlayHeight,
@@ -361,6 +501,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     });
     pageScrollControllerRef.current = controller;
     return () => {
+      viewport.scrollNode.removeEventListener("scroll", onNativeScroll);
       unsubscribe();
       controller.dispose();
       if (pageScrollControllerRef.current === controller) pageScrollControllerRef.current = null;
@@ -527,15 +668,18 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     followStore.dispatch(visit, { type: "followEnd" });
     visitScroll().showScrollDebouncer.cancel();
     setShowScrollToBottom(false);
+    hideScrollToTurnStart();
     setTimelineAnchor({ threadKey, messageId });
   };
 
   return {
     showScrollToBottom,
+    showScrollToTurnStart,
     timelineLiveFollowEnabled,
     onComposerPageScrollKeyDownStable,
     onComposerPageScrollKeyUpStable,
     onComposerPageScrollReleaseStable,
+    scrollToCurrentTurnStart,
     scrollToEnd,
     onTimelineAnchorReadyStable,
     onTimelineAnchorSizeChangedStable,

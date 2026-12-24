@@ -36,6 +36,64 @@ import type { RunAttemptId } from "@prismux/core-contracts";
 
 // Match the titlebar fade inset so draft promotion preserves the first row's position.
 export const CHAT_TIMELINE_ANCHOR_OFFSET = 24;
+export const TURN_START_SHOW_THRESHOLD_PX = 120;
+export const TURN_START_HIDE_THRESHOLD_PX = 36;
+
+export interface CurrentTurnStartTarget {
+  readonly index: number;
+  readonly distanceAboveViewportPx: number;
+}
+
+function isUserTurnStartRow(row: unknown): boolean {
+  if (typeof row !== "object" || row === null) return false;
+  const candidate = row as {
+    readonly kind?: unknown;
+    readonly message?: { readonly role?: unknown };
+  };
+  return candidate.kind === "message" && candidate.message?.role === "user";
+}
+
+/** Resolves the active turn's start row above the viewport top, or null if already near it. */
+export function resolveCurrentTurnStartScrollTarget(
+  state: TimelineListMeasurementState | undefined,
+  options?: {
+    readonly anchorOffset?: number;
+    readonly minDistancePx?: number;
+  },
+): CurrentTurnStartTarget | null {
+  if (!state || !state.data || state.data.length === 0) return null;
+  const scroll = state.scroll;
+  if (typeof scroll !== "number" || !Number.isFinite(scroll) || scroll <= 0) return null;
+  const anchorOffset = options?.anchorOffset ?? CHAT_TIMELINE_ANCHOR_OFFSET;
+  const minDistancePx = options?.minDistancePx ?? TURN_START_SHOW_THRESHOLD_PX;
+  const viewportTop = scroll + anchorOffset;
+
+  const turnStartIndices: number[] = [];
+  for (let index = 0; index < state.data.length; index += 1) {
+    if (isUserTurnStartRow(state.data[index])) {
+      turnStartIndices.push(index);
+    }
+  }
+  const candidates = turnStartIndices.length > 0 ? turnStartIndices : [0];
+
+  let activeIndex: number | null = null;
+  let activeTop: number | null = null;
+  for (const index of candidates) {
+    const top = state.positionAtIndex(index);
+    if (typeof top !== "number" || !Number.isFinite(top)) continue;
+    if (top <= viewportTop + 4) {
+      activeIndex = index;
+      activeTop = top;
+    } else {
+      break;
+    }
+  }
+
+  if (activeIndex === null || activeTop === null) return null;
+  const distanceAboveViewportPx = viewportTop - activeTop;
+  if (distanceAboveViewportPx < minDistancePx) return null;
+  return { index: activeIndex, distanceAboveViewportPx };
+}
 
 export type TimelineScrollMode = "following-end" | "anchoring-new-turn" | "free-scrolling";
 
