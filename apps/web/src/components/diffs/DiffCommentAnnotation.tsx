@@ -36,8 +36,8 @@ interface DiffCommentAnnotationProps {
   onTextChange?: (text: string) => void;
   onCancel: () => void;
   onComment: (text: string) => void;
-  onEdit?: () => void;
-  onDelete?: () => void;
+  onEdit?: (() => void) | undefined;
+  onDelete?: (() => void) | undefined;
   placeholder?: string;
   submitLabel?: string;
   pending?: boolean;

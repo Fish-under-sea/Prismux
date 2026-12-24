@@ -32,11 +32,14 @@ describe("diffReviewBatch.logic", () => {
     const prComment = makeComment({
       id: "c-4",
       pullRequest: {
-        provider: "github",
-        repository: "owner/repo",
         number: 1,
+        title: "Test PR",
         url: "https://github.com/owner/repo/pull/1",
-      } as ReviewCommentContext["pullRequest"],
+        headBranch: "feat/demo",
+        baseBranch: "main",
+        state: "open",
+        isDraft: false,
+      },
     });
 
     const selected = selectDiffReviewComments(
