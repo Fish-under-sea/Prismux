@@ -42,15 +42,20 @@ export function buildDiffReviewBatchPayload(input: {
   readonly comments: ReadonlyArray<ReviewCommentContext>;
   readonly summaryNote?: string | undefined;
   readonly isZh: boolean;
+  readonly defaultLead?: string | undefined;
 }): {
   readonly text: string;
   readonly context?: OrchestrationMessageContext;
 } {
   const count = input.comments.length;
   const trimmedNote = input.summaryNote?.trim() ?? "";
-  const defaultLead = input.isZh
-    ? `请按以下 ${count} 条代码审查批注逐项修改对应代码，并在完成后简述改动与验证结果：`
-    : `Please address the ${count} code review ${count === 1 ? "comment" : "comments"} below and summarize the changes:`;
+  const localizedLead = input.defaultLead?.trim();
+  const defaultLead =
+    localizedLead && localizedLead.length > 0
+      ? localizedLead
+      : input.isZh
+        ? `请按以下 ${count} 条代码审查批注逐项修改对应代码，并在完成后简述改动与验证结果：`
+        : `Please address the ${count} code review ${count === 1 ? "comment" : "comments"} below and summarize the changes:`;
   const lead = trimmedNote.length > 0 ? trimmedNote : defaultLead;
   const references = input.comments.map(reviewCommentContextReference);
   const text = ensureInlineContextReferences(lead, references);

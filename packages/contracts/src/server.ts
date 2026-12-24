@@ -764,6 +764,8 @@ export const ServerConfig = Schema.Struct({
   /** A secret request card may be answered with a secret provider reference. */
   secretRequestReferences: Schema.optionalKey(Schema.Boolean),
   scratchWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Active + historical scratch roots so migrated free-chat threads remain recognized as scratch. */
+  scratchWorkspaceRoots: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   newProjectsRoot: Schema.optionalKey(TrimmedNonEmptyString),
   /**
    * The latest stall long enough to notice, sent only for a few minutes after
@@ -872,6 +874,7 @@ export const ServerConfigSettingsUpdatedPayload = Schema.Struct({
   settings: ServerSettings,
   newProjectsRoot: Schema.optionalKey(TrimmedNonEmptyString),
   scratchWorkspaceRoot: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  scratchWorkspaceRoots: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
 });
 export type ServerConfigSettingsUpdatedPayload = typeof ServerConfigSettingsUpdatedPayload.Type;
 

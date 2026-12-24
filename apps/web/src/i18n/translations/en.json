@@ -13941,5 +13941,22 @@
   "8eab6906f7207dcc": "Default new projects folder",
   "9c48c10e3d4b1c20": "create new project root folder path storage drive",
   "decff2604ac1be97": "Free chat sandbox folder",
-  "b884e4e9686cb960": "scratch playground free chat non git temporary folder storage"
+  "b884e4e9686cb960": "scratch playground free chat non git temporary folder storage",
+  "4e581232e7a5e5dc": "{count, plural, one {Please address the {count} code review comment below and summarize the changes:} other {Please address the {count} code review comments below and summarize the changes:}}",
+  "02f04265721a12ba": "Failed to send review comments",
+  "3b837612f22cb91d": "Could not send review comments to the agent.",
+  "a7a44a198d26ab7c": "{count, plural, one {Sent {count} review comment to agent} other {Sent {count} review comments to agent}}",
+  "73d4ddab9ea36fca": "Allow \"{prefix} *\" this session",
+  "be441ef16c039569": "Auto-allow single safe \"{prefix}\" commands for this session only. Chained commands, redirections, and high-risk operations still prompt, and the grant clears when the session ends.",
+  "8b4eabdfc58b5fa0": "Edit",
+  "2c33def0eea5f9b4": "{count, plural, one {{count} review comment} other {{count} review comments}}",
+  "8956f7a0db19f4f6": "{count} in other views",
+  "69b206bf4702f23b": "Send {count} to Agent",
+  "3f23c8b18523f136": "Clear",
+  "f6f472cb4c09232e": "Optional summary instruction, press Enter to send…",
+  "2c4053319d04f4aa": "Jump to diff line",
+  "d40110faa76cb6a0": "Promote this free-chat sandbox folder into a full project in place, keeping all history and tasks",
+  "0586175e5fa0a41b": "Convert to project",
+  "72848f107eac518c": "Initialize a Git repository in this local folder to enable branches, worktrees, and Git diffs",
+  "79c52004e40911fe": "Initializing Git…"
 }

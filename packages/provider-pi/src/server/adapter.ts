@@ -489,6 +489,10 @@ function piApprovalRequestKind(title: string): "command" | "file-change" {
     : "command";
 }
 
+function piIsShellCommandApprovalTitle(title: string): boolean {
+  return /^Allow (?:bash|shell|exec|command|run_command)\?$/i.test(title.trim());
+}
+
 /** Pi 1.4.0 rejects prompts with this when they race a compaction it already started. */
 const PI_COMPACTING_PROMPT_REJECTION = "Cannot submit a prompt while compaction is in progress";
 
@@ -859,6 +863,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       const customAnswerFollowUps = new Map<string, string[]>();
       const sessionApprovals = new Set<string>();
       const sessionCommandPrefixes = new SessionCommandPrefixAllowlist();
+      let currentRuntimeMode = input.runtimePolicy.runtimeMode;
       // Async pi-subagents runs launched in this session, by async id, until they settle.
       const piAsyncRuns = new Map<
         string,
@@ -907,6 +912,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       yield* Effect.addFinalizer(() =>
         Effect.gen(function* () {
           closed = true;
+          sessionCommandPrefixes.clearAll();
           sessionEntity = { ...sessionEntity, extensionStatuses: [] };
           pendingWake = null;
           if (pendingPromptResponsesDrained !== null)
@@ -2303,10 +2309,13 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         const approvalTitle = recordString(event, "title") ?? "";
         const approvalMessage = recordString(event, "message") ?? "";
         const approvalKey = `${approvalTitle.length}:${approvalTitle}${approvalMessage}`;
+        const activeRuntimeMode =
+          threadState?.activeTurn?.turnInput.runtimePolicy.runtimeMode ?? currentRuntimeMode;
         if (
           method === "confirm" &&
           (sessionApprovals.has(approvalKey) ||
-            sessionCommandPrefixes.matches("pi", approvalMessage))
+            (piIsShellCommandApprovalTitle(approvalTitle) &&
+              sessionCommandPrefixes.matches("pi", approvalMessage, activeRuntimeMode)))
         ) {
           yield* connection.send({
             type: "extension_ui_response",
@@ -4295,6 +4304,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                   nativeThreadRef: state.providerThread.nativeThreadRef,
                 };
                 state.activeTurn = activeTurn;
+                currentRuntimeMode = turnInput.runtimePolicy.runtimeMode;
+                sessionCommandPrefixes.syncRuntimeMode("pi", currentRuntimeMode);
                 activeTurn.adoptedWake = wake !== null && !continuation;
                 if (compactCommand !== null) {
                   yield* connection.send(compactRpcRecord(compactCommand));
@@ -4578,13 +4589,24 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             });
             pendingPrompts.delete(String(requestInput.requestId));
             if (pending.expirationFiber !== null) yield* Fiber.interrupt(pending.expirationFiber);
+            const hasPrefixInput = requestInput.approvedCommandPrefix !== undefined;
+            const pendingTitle =
+              pending.turnItem.type === "approval_request" ? (pending.turnItem.title ?? "") : "";
+            const activeRuntimeMode =
+              threadState?.activeTurn?.turnInput.runtimePolicy.runtimeMode ?? currentRuntimeMode;
             if (
+              hasPrefixInput &&
               pending.method === "confirm" &&
               requestInput.decision === "acceptForSession" &&
-              requestInput.approvedCommandPrefix !== undefined
+              piIsShellCommandApprovalTitle(pendingTitle)
             ) {
-              sessionCommandPrefixes.allow("pi", requestInput.approvedCommandPrefix);
+              sessionCommandPrefixes.allow(
+                "pi",
+                requestInput.approvedCommandPrefix,
+                activeRuntimeMode,
+              );
             } else if (
+              !hasPrefixInput &&
               pending.method === "confirm" &&
               (requestInput.decision === "acceptForSession" ||
                 requestInput.decision === "acceptAlways")

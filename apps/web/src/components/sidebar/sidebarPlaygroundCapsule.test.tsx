@@ -81,8 +81,38 @@ describe("SidebarPlaygroundCapsule", () => {
 
     expect(html).toContain('data-testid="sidebar-playground-thread-thread-scratch-1"');
     expect(html).toContain("Quick prototype");
+    expect(html).toContain('data-agent-logo-breathing="0"');
     expect(html).toContain('data-testid="sidebar-playground-promote-thread-scratch-1"');
     expect(html).toContain('data-testid="sidebar-playground-delete-thread-scratch-1"');
+
+    // Completed scratch thread displays checkmark only without brand logo
+    const completedThread = {
+      ...makeScratchThread("thread-scratch-done", "Finished prototype"),
+      latestRun: {
+        id: "run-done",
+        status: "completed",
+        startedAt: "2026-12-24T00:00:00.000Z",
+        completedAt: "2026-12-24T00:01:00.000Z",
+      },
+    } as unknown as EnvironmentThreadShell;
+    const doneHtml = renderToStaticMarkup(
+      <GTProvider locale="zh" translations={{}}>
+        <TooltipProvider>
+          <ul>
+            <SidebarPlaygroundCapsule
+              threads={[completedThread]}
+              activeThreadKey={null}
+              scratchAvailable
+              initialExpanded
+              onStartNewScratch={vi.fn()}
+              onNavigateToThread={vi.fn()}
+            />
+          </ul>
+        </TooltipProvider>
+      </GTProvider>,
+    );
+    expect(doneHtml).toContain('data-orca-status="done"');
+    expect(doneHtml).not.toContain("data-agent-logo-breathing=");
   });
 
   it("renders nothing when scratch is unavailable and there are no threads", () => {

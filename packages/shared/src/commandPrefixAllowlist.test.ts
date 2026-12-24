@@ -18,9 +18,7 @@ describe("commandPrefixAllowlist", () => {
       expect(extractSafeCommandPrefix("pnpm run lint")).toBe("pnpm run lint");
       expect(extractSafeCommandPrefix("vp run build:desktop")).toBe("vp run build:desktop");
       expect(extractSafeCommandPrefix("git status --short")).toBe("git status");
-      expect(extractSafeCommandPrefix("git -C D:/Harbor/01_Core/Prismux diff --stat")).toBe(
-        "git diff",
-      );
+      expect(extractSafeCommandPrefix("git diff --stat")).toBe("git diff");
       expect(extractSafeCommandPrefix("cargo check --workspace")).toBe("cargo check");
       expect(extractSafeCommandPrefix("vitest run apps/web/src/foo.test.ts")).toBe("vitest");
       expect(extractSafeCommandPrefix("rg -n foo apps/web/src")).toBe("rg");
@@ -69,6 +67,39 @@ describe("commandPrefixAllowlist", () => {
       expect(extractSafeCommandPrefix("pnpm run")).toBeNull();
       expect(extractSafeCommandPrefix("docker rm -f abc")).toBeNull();
     });
+
+    it("rejects Windows cmd.exe single-quote injection, env expansion, git/tool RCE flags, and cross-directory breakouts", () => {
+      // Windows cmd.exe single-quote injection & %VAR% expansion
+      expect(extractSafeCommandPrefix("pnpm test 'a & calc.exe'")).toBeNull();
+      expect(extractSafeCommandPrefix("pnpm test 'a | whoami'")).toBeNull();
+      expect(extractSafeCommandPrefix('pnpm test "%COMSPEC% /c calc"')).toBeNull();
+
+      // Git attached -c, dangerous flags, and mutating/remote subcommands
+      expect(extractSafeCommandPrefix("git -ccore.pager=sh status")).toBeNull();
+      expect(extractSafeCommandPrefix("git -ccore.sshCommand=calc.exe fetch")).toBeNull();
+      expect(extractSafeCommandPrefix("git --exec-path=/tmp/evil status")).toBeNull();
+      expect(extractSafeCommandPrefix("git --upload-pack=sh fetch")).toBeNull();
+      expect(extractSafeCommandPrefix("git --config-env=core.pager=MYVAR diff")).toBeNull();
+      expect(extractSafeCommandPrefix("git diff --ext-diff --output=/tmp/pwned")).toBeNull();
+      expect(extractSafeCommandPrefix("git branch --delete=force main")).toBeNull();
+      expect(extractSafeCommandPrefix("git commit -m 'x' --amend")).toBeNull();
+
+      // Build/test/search arbitrary exec & file overwrite flags
+      expect(extractSafeCommandPrefix("go test -exec=/bin/sh ./...")).toBeNull();
+      expect(extractSafeCommandPrefix("go test -toolexec=/bin/sh ./...")).toBeNull();
+      expect(extractSafeCommandPrefix("npm --script-shell=/bin/sh test")).toBeNull();
+      expect(extractSafeCommandPrefix("rg --pre=/bin/sh foo")).toBeNull();
+      expect(extractSafeCommandPrefix("sort -o /tmp/overwritten foo")).toBeNull();
+      expect(extractSafeCommandPrefix("sort --compress-program=sh foo")).toBeNull();
+
+      // Cross-directory breakouts
+      expect(extractSafeCommandPrefix("pnpm --dir /tmp/evil test")).toBeNull();
+      expect(extractSafeCommandPrefix("npm --prefix /tmp/evil test")).toBeNull();
+      expect(
+        extractSafeCommandPrefix("cargo --manifest-path /tmp/evil/Cargo.toml test"),
+      ).toBeNull();
+      expect(extractSafeCommandPrefix("git -C C:\\Windows status")).toBeNull();
+    });
   });
 
   describe("normalizeCommandPrefix & matchesApprovedCommandPrefix", () => {
@@ -105,9 +136,13 @@ describe("commandPrefixAllowlist", () => {
         false,
       );
 
-      // Runtime mode change resets standing session prefixes automatically.
+      // Runtime mode change resets standing session prefixes automatically (including A -> B -> A via syncRuntimeMode).
       expect(store.matches("sess-1", "pnpm test", "auto-accept-edits")).toBe(false);
       expect(store.list("sess-1")).toEqual([]);
+
+      store.allow("sess-1", "pnpm test", "approval-required");
+      store.syncRuntimeMode("sess-1", "auto-accept-edits");
+      expect(store.matches("sess-1", "pnpm test", "approval-required")).toBe(false);
 
       // Explicit session end cleanup.
       store.allow("sess-1", "git status", "approval-required");

@@ -2782,14 +2782,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const onPermissionAsked = Effect.fnUntraced(function* (data: Permission.Request) {
-      const turn = threads.get(data.sessionID)?.active;
+      const threadState = threads.get(data.sessionID);
+      const turn = threadState?.active;
+      const runtimeMode = threadState ? rootOf(threadState).policy.runtimeMode : undefined;
       const toolName =
         data.source === undefined ? undefined : turn?.tools.get(data.source.id)?.name;
       const requestKind = openCodePermissionRequestKind(data.action, toolName);
       if (
         requestKind === "command" &&
         data.resources.length === 1 &&
-        sessionCommandPrefixes.matches(data.sessionID, data.resources[0])
+        sessionCommandPrefixes.matches(data.sessionID, data.resources[0], runtimeMode)
       ) {
         yield* deliver(
           client.permission
@@ -4577,10 +4579,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       ).pipe(Effect.timeout("5 seconds"), Effect.ignore({ log: true }));
 
     yield* Effect.addFinalizer(() =>
-      Effect.forEach(
-        [...threads.values()].flatMap((state) => (state.mcp === undefined ? [] : [state.mcp])),
-        removeMcp,
-        { concurrency: 8, discard: true },
+      Effect.sync(() => {
+        sessionCommandPrefixes.clearAll();
+      }).pipe(
+        Effect.andThen(
+          Effect.forEach(
+            [...threads.values()].flatMap((state) => (state.mcp === undefined ? [] : [state.mcp])),
+            removeMcp,
+            { concurrency: 8, discard: true },
+          ),
+        ),
       ),
     );
 
@@ -4589,6 +4597,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state: ThreadState,
       turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
     ) {
+      sessionCommandPrefixes.syncRuntimeMode(sessionId, turnInput.runtimePolicy.runtimeMode);
       const mcpSession = yield* mcpSessions.read(turnInput.threadId);
       const directory = turnInput.runtimePolicy.cwd ?? host.paths.cwd;
       const name = yield* mcpServerNameFor(turnInput.threadId);
@@ -5634,10 +5643,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           return;
         }
         threads.delete(nativeId);
+        sessionCommandPrefixes.clearSession(nativeId);
         for (const [child, owner] of childOwners) {
           if (owner !== state) continue;
           childOwners.delete(child);
           threads.delete(child);
+          sessionCommandPrefixes.clearSession(child);
         }
         if (state.mcp !== undefined) yield* removeMcp(state.mcp);
       }),
@@ -5661,13 +5672,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           entry.answering = true;
           // Native always grants persist in the asking subagent's project, not its parent's.
           const asker = threads.get(entry.sessionId) ?? entry.state;
+          const hasPrefixInput = requestInput.approvedCommandPrefix !== undefined;
           const isScopedPrefixGrant =
+            hasPrefixInput &&
             native.type === "permission" &&
-            decision === "acceptForSession" &&
-            requestInput.approvedCommandPrefix !== undefined;
+            entry.request.kind === "command" &&
+            decision === "acceptForSession";
           if (isScopedPrefixGrant) {
-            sessionCommandPrefixes.allow(entry.sessionId, requestInput.approvedCommandPrefix);
+            const runtimeMode = rootOf(asker).policy.runtimeMode;
+            sessionCommandPrefixes.allow(
+              entry.sessionId,
+              requestInput.approvedCommandPrefix,
+              runtimeMode,
+            );
           } else if (
+            !hasPrefixInput &&
             native.type === "permission" &&
             (decision === "acceptForSession" || decision === "acceptAlways")
           ) {

@@ -11,4 +11,21 @@ describe("isScratchProject", () => {
       expect(isScratchProject(project, scratchWorkspaceRoot)).toBe(true);
     },
   );
+
+  it("recognises historical migrated scratch projects via additionalScratchRoots", () => {
+    const legacyScratch = { workspaceRoot: "D:\\Harbor\\07_Playground\\old-scratch" };
+    expect(
+      isScratchProject(legacyScratch, "D:\\Harbor\\07_Playground\\new-scratch", [
+        "D:\\Harbor\\07_Playground\\new-scratch",
+        "D:\\Harbor\\07_Playground\\old-scratch",
+      ]),
+    ).toBe(true);
+    expect(
+      isScratchProject(
+        { workspaceRoot: "D:\\Harbor\\01_Core\\Prismux" },
+        "D:\\Harbor\\07_Playground\\new-scratch",
+        ["D:\\Harbor\\07_Playground\\old-scratch"],
+      ),
+    ).toBe(false);
+  });
 });

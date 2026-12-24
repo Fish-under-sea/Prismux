@@ -12338,5 +12338,22 @@
   "8eab6906f7207dcc": "Pasta padrão de novos projetos",
   "9c48c10e3d4b1c20": "criar novo projeto pasta raiz caminho armazenamento disco",
   "decff2604ac1be97": "Pasta sandbox de chat livre",
-  "b884e4e9686cb960": "scratch playground chat livre sem git pasta temporaria armazenamento"
+  "b884e4e9686cb960": "scratch playground chat livre sem git pasta temporaria armazenamento",
+  "4e581232e7a5e5dc": "{count, plural, one {Atenda ao seguinte comentário de revisão ({count}) e resuma as alterações:} other {Atenda aos seguintes {count} comentários de revisão e resuma as alterações:}}",
+  "02f04265721a12ba": "Falha ao enviar comentários de revisão",
+  "3b837612f22cb91d": "Não foi possível enviar os comentários de revisão ao agente.",
+  "a7a44a198d26ab7c": "{count, plural, one {{count} comentário de revisão enviado ao agente} other {{count} comentários de revisão enviados ao agente}}",
+  "73d4ddab9ea36fca": "Permitir \"{prefix} *\" nesta sessão",
+  "be441ef16c039569": "Permite automaticamente comandos simples e seguros de \"{prefix}\" apenas nesta sessão. Comandos encadeados, redirecionamentos e ações de alto risco continuarão solicitando aprovação.",
+  "8b4eabdfc58b5fa0": "Editar",
+  "2c33def0eea5f9b4": "{count, plural, one {{count} comentário de revisão} other {{count} comentários de revisão}}",
+  "8956f7a0db19f4f6": "{count} em outras visualizações",
+  "69b206bf4702f23b": "Enviar {count} ao agente",
+  "3f23c8b18523f136": "Limpar",
+  "f6f472cb4c09232e": "Instrução geral opcional, pressione Enter para enviar…",
+  "2c4053319d04f4aa": "Ir para a linha do diff",
+  "d40110faa76cb6a0": "Promover esta pasta de chat livre a um projeto completo no local, mantendo todo o histórico e tarefas",
+  "0586175e5fa0a41b": "Converter em projeto",
+  "72848f107eac518c": "Inicializar um repositório Git nesta pasta local para habilitar branches, worktrees e diffs do Git",
+  "79c52004e40911fe": "Inicializando Git…"
 }

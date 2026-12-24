@@ -643,12 +643,12 @@ describe("DelegatedSubthreadTree & SidebarThreadRow SSR rendering", () => {
     expect(html).toContain("#818cf8");
     expect(html).toContain("#c084fc");
 
-    // Child row states, brand logos, titles, models, and active route highlight
+    // Child row states: completed child shows checkmark only (no logo); running child shows breathing logo only (no spinner)
     expect(html).toContain('data-delegated-status="done"');
     expect(html).not.toContain('data-delegated-status="working"');
     expect(html).not.toContain("animate-spin");
     expect(html).toContain('data-agent-logo-breathing="1"');
-    expect(html).toContain('data-agent-brand="codex"');
+    expect(html).not.toContain('data-agent-brand="codex"');
     expect(html).toContain('data-agent-brand="dsh"');
     expect(html).toContain("Audit sidebar tree");
     expect(html).toContain("Inspect DSH bridge");
@@ -1500,7 +1500,7 @@ describe("DelegatedSubthreadTree & SidebarThreadRow SSR rendering", () => {
       providerInstanceId: localDshByModelId,
       modelSelection: { instanceId: localDshByModelId, model: "DeepSeek-V4.1-Flash" },
       latestRunId: RunId.make("run-dsh-1"),
-      status: "completed",
+      status: "running",
       lineage: {
         rootThreadId: parentId,
         parentThreadId: parentId,
@@ -1514,7 +1514,7 @@ describe("DelegatedSubthreadTree & SidebarThreadRow SSR rendering", () => {
       providerInstanceId: localDshByCmdId,
       modelSelection: { instanceId: localDshByCmdId, model: "custom-model" },
       latestRunId: RunId.make("run-dsh-2"),
-      status: "completed",
+      status: "running",
       lineage: {
         rootThreadId: parentId,
         parentThreadId: parentId,
@@ -1528,7 +1528,7 @@ describe("DelegatedSubthreadTree & SidebarThreadRow SSR rendering", () => {
       providerInstanceId: missingMapDshId,
       modelSelection: { instanceId: missingMapDshId, model: "DeepSeek-V4.1-Flash" },
       latestRunId: RunId.make("run-dsh-3"),
-      status: "completed",
+      status: "running",
       lineage: {
         rootThreadId: parentId,
         parentThreadId: parentId,
@@ -1594,7 +1594,7 @@ describe("DelegatedSubthreadTree & SidebarThreadRow SSR rendering", () => {
       providerInstanceId: opaqueDshId,
       modelSelection: { instanceId: opaqueDshId, model: "paid-group" },
       latestRunId: RunId.make("run-opaque-1"),
-      status: "completed",
+      status: "running",
       lineage: {
         rootThreadId: parentId,
         parentThreadId: parentId,
@@ -1740,7 +1740,7 @@ describe("DelegatedSubthreadTree & SidebarThreadRow SSR rendering", () => {
         providerInstanceId: instanceId,
         modelSelection: { instanceId, model },
         latestRunId: RunId.make(`run-${id}`),
-        status: "completed",
+        status: "running",
         lineage: {
           rootThreadId: parentId,
           parentThreadId: parentId,
@@ -1830,7 +1830,16 @@ describe("DelegatedSubthreadTree & SidebarThreadRow SSR rendering", () => {
       ],
     ]);
 
-    const parentThread = makeShell({
+    const runningParentThread = makeShell({
+      id: parentId,
+      title: "test111111",
+      providerInstanceId: dshId,
+      modelSelection: { instanceId: dshId, model: "deepseek-v4" },
+      providerInstanceHistory: [agyId, dshId],
+      latestRunId: RunId.make("run-parent-primary"),
+      status: "running",
+    });
+    const completedParentThread = makeShell({
       id: parentId,
       title: "test111111",
       providerInstanceId: dshId,
@@ -1854,10 +1863,10 @@ describe("DelegatedSubthreadTree & SidebarThreadRow SSR rendering", () => {
       },
     });
 
-    const html = wrap(
+    const runningHtml = wrap(
       <ul>
         <SidebarThreadRow
-          thread={parentThread}
+          thread={runningParentThread}
           variant="orca-compact"
           inWorkspaceCard
           variantAction="settle"
@@ -1899,12 +1908,61 @@ describe("DelegatedSubthreadTree & SidebarThreadRow SSR rendering", () => {
       "zh",
     );
 
-    // Must render exactly the single active primary provider icon (DSH fish) and never stack historical icons (Antigravity) into the 14px leading slot.
-    expect(html).toContain('data-dsh-brand-icon="true"');
-    expect(html).not.toContain("opacity-65");
-    const dshMatches = html.match(/data-dsh-brand-icon="true"/g) ?? [];
+    // Running row must render strictly the single active primary provider icon (DSH fish) and never stack historical icons (Antigravity).
+    expect(runningHtml).toContain('data-dsh-brand-icon="true"');
+    expect(runningHtml).not.toContain("opacity-65");
+    const dshMatches = runningHtml.match(/data-dsh-brand-icon="true"/g) ?? [];
     expect(dshMatches).toHaveLength(1);
-    const breathingMatches = html.match(/data-agent-logo-breathing="0"/g) ?? [];
+    const breathingMatches = runningHtml.match(/data-agent-logo-breathing="1"/g) ?? [];
     expect(breathingMatches).toHaveLength(1);
+
+    // Completed row renders strictly the completion/count icon without stacking the brand logo beside it.
+    const completedHtml = wrap(
+      <ul>
+        <SidebarThreadRow
+          thread={completedParentThread}
+          variant="orca-compact"
+          inWorkspaceCard
+          variantAction="settle"
+          settlementSupported
+          pinningSupported={false}
+          isPinned={false}
+          dropVerb={null}
+          dragOverPinned={false}
+          sweepAction={null}
+          isActive={false}
+          isRouteThread={false}
+          readOpensPullRequestsInRightPanel={() => true}
+          jumpLabel={null}
+          environmentLabel="Local"
+          environmentMachine="desktop"
+          project={null}
+          projectDisplayName="Prismux"
+          providerEntryByInstanceId={dualProviderMap}
+          timestampFormat="24-hour"
+          onThreadClick={vi.fn()}
+          onThreadActivate={vi.fn()}
+          onStartRename={vi.fn()}
+          onRenameTitleChange={vi.fn()}
+          onCommitRename={vi.fn()}
+          onCancelRename={vi.fn()}
+          isRenaming={false}
+          renamingTitle=""
+          onContextMenu={vi.fn()}
+          onSettle={vi.fn()}
+          onActionSweepStart={vi.fn()}
+          onUnsettle={vi.fn()}
+          onUnpin={vi.fn()}
+          delegatedChildren={[delegatedChild]}
+          delegatedTreeExpanded={false}
+          delegatedTreeHasRunning={false}
+          onToggleDelegatedTree={vi.fn()}
+        />
+      </ul>,
+      "zh",
+    );
+    expect(completedHtml).toContain('data-orca-status="done"');
+    expect(completedHtml).not.toContain('data-dsh-brand-icon="true"');
+    expect(completedHtml).not.toContain("data-agent-logo-breathing=");
   });
 });

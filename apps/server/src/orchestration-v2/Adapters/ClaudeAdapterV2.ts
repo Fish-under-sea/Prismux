@@ -7444,6 +7444,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : {}),
             ...(discoveredTools && discoveredTools.length > 0 ? { discoveredTools } : {}),
           });
+          sessionCommandPrefixes.syncRuntimeMode(
+            context.input.providerThread.id,
+            context.input.runtimePolicy.runtimeMode,
+          );
           if (observed.length === 0) return;
           const timestamp = occurredAt ?? (yield* DateTime.now);
           for (const injection of observed) {
@@ -13141,7 +13145,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               decisionClassification: "user_permanent",
             } satisfies PermissionResult;
           }
-          const prefixSessionKey = context.providerThread.id;
+          const prefixSessionKey = context.input.providerThread.id;
           if (
             standingGrantAllowed &&
             requestKind === "command" &&
@@ -13221,11 +13225,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ),
           );
           if (!(yield* Deferred.isDone(decision))) yield* cancelWithdrawnRequest(artifacts);
+          const hasPrefixInput = resolvedDecision.approvedCommandPrefix !== undefined;
           const isScopedPrefixGrant =
+            hasPrefixInput &&
             standingGrantAllowed &&
             requestKind === "command" &&
-            resolvedDecision.decision === "acceptForSession" &&
-            resolvedDecision.approvedCommandPrefix !== undefined;
+            resolvedDecision.decision === "acceptForSession";
           if (isScopedPrefixGrant) {
             sessionCommandPrefixes.allow(
               prefixSessionKey,
@@ -13233,6 +13238,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               context.input.runtimePolicy.runtimeMode,
             );
           } else if (
+            !hasPrefixInput &&
             standingGrantAllowed &&
             (resolvedDecision.decision === "acceptForSession" ||
               resolvedDecision.decision === "acceptAlways")
@@ -13248,8 +13254,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             toolName,
             ...resolvedDecision,
             // Never push a broad `{ toolName: "Bash" }` updatedPermissions grant to Claude SDK
-            // when the user only approved a narrow command prefix.
-            ...(isScopedPrefixGrant ? { decision: "accept" as const } : {}),
+            // when the response carried a narrow command prefix (fail-closed).
+            ...(hasPrefixInput && resolvedDecision.decision === "acceptForSession"
+              ? { decision: "accept" as const }
+              : {}),
             toolInput,
             toolUseID: callbackOptions.toolUseID,
             managedCeiling: context.input.runtimePolicy.maxRuntimeMode !== undefined,
@@ -14893,6 +14901,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         );
 
         const closeSession = Effect.fnUntraced(function* () {
+          sessionCommandPrefixes.clearAll();
           const existing = yield* Ref.get(queryContext);
           if (existing !== null) {
             // Marked first so a concurrent Stop skips or tolerates writes to the closing CLI;
@@ -14912,6 +14921,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         });
 
         const closeLiveQueryForNativeThread = Effect.fnUntraced(function* (nativeThreadId: string) {
+          sessionCommandPrefixes.clearSession(nativeThreadId);
           const existing = yield* Ref.get(queryContext);
           if (
             existing === null ||

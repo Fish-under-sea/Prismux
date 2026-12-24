@@ -3,7 +3,7 @@ import {
   type ProviderApprovalOption,
   type RuntimeRequestId,
 } from "@prismux/core-contracts";
-import { msg, useLocale, useMessages } from "gt-react";
+import { msg, useGT, useLocale, useMessages } from "gt-react";
 import { memo } from "react";
 import { ShieldCheckIcon, TriangleAlertIcon } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
@@ -114,6 +114,7 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
   commandPrefix = null,
   onRespondToApproval,
 }: ComposerPendingApprovalActionsProps) {
+  const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
   const isZhLocale = locale.toLowerCase().startsWith("zh");
@@ -209,12 +210,13 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
           button
         );
         if (isAccept && trimmedPrefix !== null) {
-          const prefixLabel = isZhLocale
-            ? `本会话允许「${trimmedPrefix} *」`
-            : `Allow "${trimmedPrefix} *" this session`;
-          const prefixTooltip = isZhLocale
-            ? `仅在本会话内自动放行以「${trimmedPrefix}」开头的单条安全命令；复合命令、重定向与高危操作仍会拦截，会话结束自动失效。`
-            : `Auto-allow single safe "${trimmedPrefix}" commands for this session only. Chained commands, redirections, and high-risk operations still prompt, and the grant clears when the session ends.`;
+          const prefixLabel = gt('Allow "{prefix} *" this session', {
+            prefix: trimmedPrefix,
+          });
+          const prefixTooltip = gt(
+            'Auto-allow single safe "{prefix}" commands for this session only. Chained commands, redirections, and high-risk operations still prompt, and the grant clears when the session ends.',
+            { prefix: trimmedPrefix },
+          );
           return (
             <span key="accept-with-prefix" className="contents">
               <Tooltip>

@@ -825,8 +825,10 @@ export const ComposerWorkspaceLocationBar = memo(function ComposerWorkspaceLocat
   const activeScratchRoot =
     activeEnvPresentation?.serverConfig?.scratchWorkspaceRoot ??
     scratchWorkspaceRootFor(activeEnvironmentId);
+  const activeScratchRoots = activeEnvPresentation?.serverConfig?.scratchWorkspaceRoots;
   const activeProjectIsScratch =
-    activeProject !== null && isScratchProject(activeProject, activeScratchRoot);
+    activeProject !== null &&
+    isScratchProject(activeProject, activeScratchRoot, activeScratchRoots);
   const activeProjectIsChief = activeProject !== null && isChiefWorkspaceProject(activeProject);
 
   const branchCwd =

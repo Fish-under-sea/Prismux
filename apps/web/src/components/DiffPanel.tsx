@@ -12,8 +12,10 @@ import {
   AuthSourceControlWriteScope,
   CHECKPOINT_DIFF_TRUNCATED_MARKER,
   type ReviewBranchCommitsResult,
+  RunId,
   type ScopedThreadRef,
-  type RunId,
+  ThreadId,
+  TurnItemId,
 } from "@prismux/core-contracts";
 import {
   ArrowRightIcon,
@@ -842,7 +844,7 @@ export default function DiffPanel({
     codeViewScroll.flush();
     codeViewReveal.flush();
   });
-  const revealDiffFile = (filePath: string) => {
+  const revealDiffFile = useStableCallback((filePath: string) => {
     const index = renderableFileEntries.findIndex(
       (candidate) => resolveFileDiffPath(candidate.fileDiff) === filePath,
     );
@@ -857,7 +859,7 @@ export default function DiffPanel({
     if (lazySource) requestFile(filePath);
     codeViewReveal.request(file.fileKey);
     return true;
-  };
+  });
 
   const composerReviewComments = useComposerDraftStore(
     (store) => store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
@@ -871,28 +873,122 @@ export default function DiffPanel({
     AuthOrchestrationOperateScope,
   );
   const [sendingReviewComments, setSendingReviewComments] = useState(false);
-  const isZhLocale = locale.toLowerCase().startsWith("zh");
+  const [commentJumpTick, setCommentJumpTick] = useState(0);
+  const pendingCommentJumpRef = useRef<{
+    readonly comment: ReviewCommentContext;
+    readonly threadKey: string | null;
+    readonly nonce: number;
+  } | null>(null);
+  const commentJumpNonceRef = useRef(0);
+
+  const switchToCommentSection = useStableCallback((sectionId: string): boolean => {
+    if (!routeThreadRef || !sectionId || sectionId === reviewSectionId) return false;
+    const store = useDiffPanelStore.getState();
+    if (sectionId === "branch" || sectionId === "unstaged") {
+      store.selectGitScope(routeThreadRef, sectionId);
+      return true;
+    }
+    if (sectionId.startsWith("commit:")) {
+      const sha = sectionId.slice("commit:".length);
+      if (sha.length > 0) {
+        store.selectCommit(routeThreadRef, sha);
+        return true;
+      }
+      return false;
+    }
+    if (sectionId.startsWith("turn:")) {
+      const runId = sectionId.slice("turn:".length);
+      if (runId.length > 0) {
+        store.selectTurn(routeThreadRef, RunId.make(runId));
+        return true;
+      }
+      return false;
+    }
+    if (sectionId.startsWith("tool-call:")) {
+      const rest = sectionId.slice("tool-call:".length);
+      const separator = rest.indexOf(":");
+      if (separator > 0 && separator < rest.length - 1) {
+        store.selectToolCall(routeThreadRef, {
+          threadId: ThreadId.make(rest.slice(0, separator)),
+          itemId: TurnItemId.make(rest.slice(separator + 1)),
+          revision: "",
+        });
+        return true;
+      }
+    }
+    return false;
+  });
 
   const jumpToReviewComment = useStableCallback((comment: ReviewCommentContext) => {
+    if (comment.sectionId && comment.sectionId !== reviewSectionId) {
+      switchToCommentSection(comment.sectionId);
+    }
+    commentJumpNonceRef.current += 1;
+    pendingCommentJumpRef.current = {
+      comment,
+      threadKey: activeThreadRefreshKey,
+      nonce: commentJumpNonceRef.current,
+    };
+    setCommentJumpTick(commentJumpNonceRef.current);
+  });
+
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- executes deferred jump after diff section switch, file uncollapse, and lazy patch hydration complete
+  useEffect(() => {
+    if (commentJumpTick === 0) return;
+    const pending = pendingCommentJumpRef.current;
+    if (!pending) return;
+    if (pending.threadKey !== activeThreadRefreshKey) {
+      pendingCommentJumpRef.current = null;
+      return;
+    }
+    const { comment, nonce } = pending;
+    if (comment.sectionId && comment.sectionId !== reviewSectionId) {
+      return;
+    }
     const fileEntry = renderableFileEntries.find(
       (candidate) => resolveFileDiffPath(candidate.fileDiff) === comment.filePath,
     );
     if (!fileEntry) {
+      if (!isRefreshingDiff && remainingFileCount === 0) {
+        pendingCommentJumpRef.current = null;
+      }
+      return;
+    }
+    const isCollapsed = collapsedDiffFileKeys.has(fileEntry.fileKey);
+    const isPendingPatch = fileEntry.fileDiff.cacheKey?.endsWith(":pending") === true;
+    if (isCollapsed || isPendingPatch) {
       revealDiffFile(comment.filePath);
       return;
     }
-    revealDiffFile(comment.filePath);
     const range = restoreDiffReviewCommentRange(fileEntry.fileDiff, comment);
-    if (range) {
-      codeViewHandleRef.current?.scrollTo({
-        type: "range",
-        id: fileEntry.fileKey,
-        range,
-        align: "center",
-        behavior: "smooth",
-      });
-    }
-  });
+    const frameId = requestAnimationFrame(() => {
+      if (range && codeViewHandleRef.current) {
+        codeViewHandleRef.current.scrollTo({
+          type: "range",
+          id: fileEntry.fileKey,
+          range,
+          align: "center",
+          behavior: "smooth",
+        });
+      } else {
+        codeViewReveal.request(fileEntry.fileKey);
+      }
+      if (pendingCommentJumpRef.current?.nonce === nonce) {
+        pendingCommentJumpRef.current = null;
+      }
+    });
+    return () => cancelAnimationFrame(frameId);
+  }, [
+    commentJumpTick,
+    activeThreadRefreshKey,
+    reviewSectionId,
+    renderableFileEntries,
+    collapsedDiffFileKeys,
+    isRefreshingDiff,
+    remainingFileCount,
+    codeViewReveal,
+    revealDiffFile,
+  ]);
 
   const handleClearReviewComments = useStableCallback(() => {
     if (diffReviewComments.all.length === 0) return;
@@ -908,10 +1004,15 @@ export default function DiffPanel({
       return false;
     }
     setSendingReviewComments(true);
+    const defaultLead = gt(
+      "{count, plural, one {Please address the {count} code review comment below and summarize the changes:} other {Please address the {count} code review comments below and summarize the changes:}}",
+      { count: pending.length },
+    );
     const payload = buildDiffReviewBatchPayload({
       comments: pending,
       summaryNote,
-      isZh: isZhLocale,
+      isZh: locale.toLowerCase().startsWith("zh"),
+      defaultLead,
     });
     const isWorking = activeThread.latestRun != null && activeThread.latestRun.completedAt === null;
     const result = await startThreadTurn({
@@ -937,13 +1038,11 @@ export default function DiffPanel({
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: isZhLocale ? "发送代码批注失败" : "Failed to send review comments",
+            title: gt("Failed to send review comments"),
             description:
               failure instanceof Error
                 ? failure.message
-                : isZhLocale
-                  ? "无法将批注发送给智能体，请稍后重试。"
-                  : "Could not send review comments to the agent.",
+                : gt("Could not send review comments to the agent."),
           }),
         );
       }
@@ -956,9 +1055,10 @@ export default function DiffPanel({
     toastManager.add(
       stackedThreadToast({
         type: "success",
-        title: isZhLocale
-          ? `已发送 ${pending.length} 条代码批注给智能体`
-          : `Sent ${pending.length} review ${pending.length === 1 ? "comment" : "comments"} to agent`,
+        title: gt(
+          "{count, plural, one {Sent {count} review comment to agent} other {Sent {count} review comments to agent}}",
+          { count: pending.length },
+        ),
       }),
     );
     return true;

@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { PendingApproval } from "../../session-logic";
+import zhTranslations from "../../i18n/translations/zh.json";
 import { TooltipProvider } from "../ui/tooltip";
 import { ComposerPendingApprovalCard } from "./ComposerPendingApprovalCard";
 
@@ -26,7 +27,10 @@ function makeApproval(overrides: Partial<PendingApproval> = {}): PendingApproval
 describe("ComposerPendingApprovalCard command prefix allowlist button", () => {
   it("offers a session-scoped prefix button for single safe commands", () => {
     const html = renderToStaticMarkup(
-      <GTProvider locale="zh" translations={{}}>
+      <GTProvider
+        locale="zh"
+        translations={{ zh: zhTranslations as unknown as Record<string, string> }}
+      >
         <TooltipProvider>
           <ComposerPendingApprovalCard
             approval={makeApproval()}

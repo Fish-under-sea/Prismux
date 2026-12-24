@@ -3,6 +3,7 @@ import type { EnvironmentThreadShell } from "@prismux/client-runtime/state/shell
 import type { ScopedThreadRef } from "@prismux/core-contracts";
 import {
   ChevronRightIcon,
+  CircleCheckIcon,
   FolderUpIcon,
   MessageSquareDashedIcon,
   PlusIcon,
@@ -17,6 +18,7 @@ import {
   resolveAgentBrandId,
 } from "../../prismux/agentBrand";
 import { ContinuityDisclosure } from "../../prismux/motion/ContinuityMotion";
+import { hasUnseenCompletion } from "../Sidebar.logic";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useOrcaProjectsCopy } from "./orcaProjects/orcaProjectsCopy";
 
@@ -231,6 +233,9 @@ export const SidebarPlaygroundCapsule = memo(function SidebarPlaygroundCapsule({
               const key = scopedThreadKey(ref);
               const isActive = activeThreadKey === key;
               const working = isThreadWorking(thread);
+              const hasRun = thread.latestRun !== null;
+              const isUnread = hasUnseenCompletion(thread);
+              const showCompletedCheckmark = !working && hasRun;
               const promotable = Boolean(onPromoteThread && canPromoteThread?.(ref));
 
               return (
@@ -251,26 +256,42 @@ export const SidebarPlaygroundCapsule = memo(function SidebarPlaygroundCapsule({
                     aria-label={thread.title}
                     className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   >
-                    <span
-                      data-agent-logo-breathing={working ? "1" : "0"}
-                      className="inline-flex shrink-0 items-center"
-                    >
-                      <AgentBrandLogo
-                        provider={(() => {
-                          const instanceId = thread.modelSelection.instanceId;
-                          const direct = resolveAgentBrandId(instanceId);
-                          if (direct !== "acp" && direct !== "custom") {
-                            return instanceId;
-                          }
-                          return (
-                            inferAgentBrandFromModel(thread.modelSelection.model) ?? instanceId
-                          );
-                        })()}
-                        online={working}
-                        breathing={false}
-                        size={14}
-                      />
-                    </span>
+                    {showCompletedCheckmark ? (
+                      <span
+                        aria-hidden
+                        className="inline-flex size-3.5 shrink-0 items-center justify-center"
+                      >
+                        <CircleCheckIcon
+                          aria-hidden
+                          data-orca-status={isUnread ? "unread" : "done"}
+                          className={cn(
+                            "size-3 shrink-0",
+                            isUnread ? "text-success" : "text-success/80",
+                          )}
+                        />
+                      </span>
+                    ) : (
+                      <span
+                        data-agent-logo-breathing={working ? "1" : "0"}
+                        className="inline-flex size-3.5 shrink-0 items-center justify-center"
+                      >
+                        <AgentBrandLogo
+                          provider={(() => {
+                            const instanceId = thread.modelSelection.instanceId;
+                            const direct = resolveAgentBrandId(instanceId);
+                            if (direct !== "acp" && direct !== "custom") {
+                              return instanceId;
+                            }
+                            return (
+                              inferAgentBrandFromModel(thread.modelSelection.model) ?? instanceId
+                            );
+                          })()}
+                          online={working}
+                          breathing={false}
+                          size={14}
+                        />
+                      </span>
+                    )}
                     <span className="min-w-0 flex-1 truncate text-xs font-medium">
                       {thread.title}
                     </span>

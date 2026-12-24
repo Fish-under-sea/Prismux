@@ -721,7 +721,11 @@ function SessionOverviewPanelContent(
   const isScratchThread =
     serverConfig !== undefined &&
     project !== null &&
-    isScratchProject(project, serverConfig.scratchWorkspaceRoot);
+    isScratchProject(
+      project,
+      serverConfig.scratchWorkspaceRoot,
+      serverConfig.scratchWorkspaceRoots,
+    );
   const offersGit =
     effectiveGitCwd !== null && serverConfig !== undefined && project !== null && !isScratchThread;
   const { turnThreadIntoProject } = useThreadActions();
@@ -1496,11 +1500,13 @@ function SessionOverviewPanelContent(
                 notifyBeforePanelAction();
                 void turnThreadIntoProject(activeThreadRef);
               }}
-              title="将该自由对话的独立沙箱目录原地转正为正式项目（保留全部历史与任务）"
+              title={gt(
+                "Promote this free-chat sandbox folder into a full project in place, keeping all history and tasks",
+              )}
               className="group flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left text-[13px] font-medium text-primary transition-colors hover:bg-primary/10"
             >
               <FolderUpIcon className="size-4 shrink-0 text-primary" aria-hidden />
-              <span className="min-w-0 flex-1 truncate">转为正式项目</span>
+              <span className="min-w-0 flex-1 truncate">{gt("Convert to project")}</span>
               <ChevronRightIcon
                 className="size-3.5 shrink-0 text-primary/70 transition-transform group-hover:translate-x-0.5"
                 aria-hidden
@@ -1517,7 +1523,9 @@ function SessionOverviewPanelContent(
                 notifyBeforePanelAction();
                 void overviewVcsInit.run();
               }}
-              title="在当前普通本地文件夹中初始化 Git 仓库，启用分支、Worktree 与 Git Diff"
+              title={gt(
+                "Initialize a Git repository in this local folder to enable branches, worktrees, and Git diffs",
+              )}
               className={cn(
                 "group flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left text-[13px] font-medium text-foreground/85 transition-colors hover:bg-black/[0.045] dark:hover:bg-white/[0.08]",
                 overviewVcsInit.isPending && "cursor-wait opacity-60",
@@ -1525,7 +1533,9 @@ function SessionOverviewPanelContent(
             >
               <FolderGit2Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
               <span className="min-w-0 flex-1 truncate">
-                {overviewVcsInit.isPending ? "正在初始化 Git..." : "初始化 Git 仓库"}
+                {overviewVcsInit.isPending
+                  ? gt("Initializing Git…")
+                  : gt("Initialize Git repository")}
               </span>
               <ChevronRightIcon
                 className="size-3.5 shrink-0 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5"

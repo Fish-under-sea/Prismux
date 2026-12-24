@@ -763,19 +763,7 @@ export function resolveOverviewDiffStats(input: {
     };
   }
 
-  if (
-    gitScope !== "unstaged" &&
-    input.branchDiffTotals &&
-    (input.branchDiffTotals.insertions > 0 || input.branchDiffTotals.deletions > 0)
-  ) {
-    return {
-      insertions: clampNonNegativeInt(input.branchDiffTotals.insertions),
-      deletions: clampNonNegativeInt(input.branchDiffTotals.deletions),
-      fileCount,
-    };
-  }
-
-  // 当实时 Git 状态已就绪且确认为 Git 仓库时，以实时 Git 为唯一真相源（不再回退历史 checkpoint），
+  // 当实时 Git 状态已就绪且确认为 Git 仓库时，以实时 Git 为唯一真相源（不再回退历史 checkpoint 或过期 branchDiffTotals），
   // 确保提交/推送/合入基准分支且工作区干净后审查计数自动清零，并与右侧 DiffPanel 视角保持一致。
   if (input.gitStatus?.isRepo) {
     const wtIns = clampNonNegativeInt(input.gitStatus.workingTree.insertions);
@@ -794,6 +782,18 @@ export function resolveOverviewDiffStats(input: {
       return { insertions: liveIns, deletions: liveDel, fileCount };
     }
     return { insertions: 0, deletions: 0, fileCount: wtFileCount };
+  }
+
+  if (
+    gitScope !== "unstaged" &&
+    input.branchDiffTotals &&
+    (input.branchDiffTotals.insertions > 0 || input.branchDiffTotals.deletions > 0)
+  ) {
+    return {
+      insertions: clampNonNegativeInt(input.branchDiffTotals.insertions),
+      deletions: clampNonNegativeInt(input.branchDiffTotals.deletions),
+      fileCount,
+    };
   }
 
   // 仅在非 Git 仓库或 gitStatus 尚在加载（null）时，使用会话历史 checkpoint / modifiedFiles 兜底。

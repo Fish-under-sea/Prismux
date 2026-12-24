@@ -247,14 +247,15 @@ function DelegatedChildStatusIcon(props: {
       />
     );
   }
+  if (!hasRun) {
+    // 尚未运行的子代理会话展示静态品牌 Logo，不提前展示完成对勾
+    return null;
+  }
   return (
     <CircleCheckIcon
       aria-hidden
-      data-delegated-status={isUnread ? "unread" : hasRun ? "done" : "idle"}
-      className={cn(
-        "size-3 shrink-0",
-        isUnread ? "text-success" : hasRun ? "text-success/80" : "text-sidebar-muted-foreground/45",
-      )}
+      data-delegated-status={isUnread ? "unread" : "done"}
+      className={cn("size-3 shrink-0", isUnread ? "text-success" : "text-success/80")}
     />
   );
 }
@@ -463,6 +464,16 @@ export const DelegatedSubthreadTree = memo(function DelegatedSubthreadTree(
           event.stopPropagation();
         };
 
+        const hasRun = child.latestRun !== null;
+        const isWorkingStatus = status === "working" || status === "preparing";
+        const isAlertStatus =
+          status === "approval" ||
+          status === "input" ||
+          status === "request" ||
+          status === "failed" ||
+          status === "limited";
+        const showLeadingBrandLogo = isWorkingStatus || (!isAlertStatus && !hasRun);
+
         return (
           <li
             key={childKey}
@@ -496,30 +507,34 @@ export const DelegatedSubthreadTree = memo(function DelegatedSubthreadTree(
                   : "text-sidebar-foreground/82 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
               )}
             >
-              <DelegatedChildStatusIcon
-                status={status}
-                isUnread={isUnread}
-                hasRun={child.latestRun !== null}
-              />
-              <span
-                aria-hidden
-                data-agent-brand={providerPresentation.brandId}
-                data-agent-logo-breathing={isChildActive ? "1" : "0"}
-                className="inline-flex size-4 shrink-0 items-center justify-center"
-              >
-                <ProviderInstanceIcon
-                  driverKind={providerPresentation.driverKind}
-                  displayName={providerPresentation.displayName}
-                  instanceId={providerPresentation.instanceId}
-                  accentColor={providerPresentation.accentColor}
-                  acpRegistryAgentId={providerPresentation.acpRegistryAgentId}
-                  acpRegistryIconUrl={providerPresentation.acpRegistryIconUrl}
-                  acpCommandPath={providerPresentation.acpCommandPath}
-                  model={providerPresentation.model}
-                  size="compact"
-                  iconClassName="size-3.5 opacity-92 text-sidebar-foreground/90"
-                />
-              </span>
+              {showLeadingBrandLogo ? (
+                <span
+                  aria-hidden
+                  data-agent-brand={providerPresentation.brandId}
+                  data-agent-logo-breathing={isChildActive ? "1" : "0"}
+                  className="inline-flex size-4 shrink-0 items-center justify-center"
+                >
+                  <ProviderInstanceIcon
+                    driverKind={providerPresentation.driverKind}
+                    displayName={providerPresentation.displayName}
+                    instanceId={providerPresentation.instanceId}
+                    accentColor={providerPresentation.accentColor}
+                    acpRegistryAgentId={providerPresentation.acpRegistryAgentId}
+                    acpRegistryIconUrl={providerPresentation.acpRegistryIconUrl}
+                    acpCommandPath={providerPresentation.acpCommandPath}
+                    model={providerPresentation.model}
+                    size="compact"
+                    iconClassName="size-3.5 opacity-92 text-sidebar-foreground/90"
+                  />
+                </span>
+              ) : (
+                <span
+                  aria-hidden
+                  className="inline-flex size-4 shrink-0 items-center justify-center"
+                >
+                  <DelegatedChildStatusIcon status={status} isUnread={isUnread} hasRun={hasRun} />
+                </span>
+              )}
               <span
                 data-testid="delegated-child-title"
                 className={cn(

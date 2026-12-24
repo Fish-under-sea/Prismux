@@ -2562,11 +2562,9 @@ function OpenCommandPaletteDialog(props: {
                 keepOpen: true,
                 checked: newProjectInitGit,
                 run: async () => {
-                  setNewProjectInitGit((prev) => {
-                    const next = !prev;
-                    if (!next) setNewProjectPublishes(false);
-                    return next;
-                  });
+                  const next = !newProjectInitGit;
+                  setNewProjectInitGit(next);
+                  if (!next) setNewProjectPublishes(false);
                 },
               },
               ...(newProjectInitGit &&

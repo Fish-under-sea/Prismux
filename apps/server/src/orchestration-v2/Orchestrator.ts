@@ -11751,10 +11751,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
 
-      const normalizedApprovedCommandPrefix =
-        runtimeRequest.kind === "command" && command.decision === "acceptForSession"
-          ? (normalizeCommandPrefix(command.approvedCommandPrefix) ?? undefined)
-          : undefined;
+      // Fail-closed: if the client supplied `approvedCommandPrefix`, never silently drop it while
+      // preserving `decision: "acceptForSession"` (which would escalate a narrow prefix grant into
+      // a broad session-wide allowlist across providers).
+      let normalizedApprovedCommandPrefix: string | undefined;
+      if (command.approvedCommandPrefix !== undefined) {
+        if (runtimeRequest.kind !== "command" || command.decision !== "acceptForSession") {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "approvedCommandPrefix is only valid for session-scoped command approvals.",
+          });
+        }
+        const validatedPrefix = normalizeCommandPrefix(command.approvedCommandPrefix);
+        if (validatedPrefix === null) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "Invalid or unsafe approvedCommandPrefix for session allowlist.",
+          });
+        }
+        normalizedApprovedCommandPrefix = validatedPrefix;
+      }
       const now = yield* DateTime.now;
       const resolvedRequest = {
         ...runtimeRequest,

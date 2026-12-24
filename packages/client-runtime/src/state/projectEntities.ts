@@ -31,12 +31,23 @@ export function findProjectByPath<T extends { workspaceRoot?: string; cwd?: stri
 export function isScratchProject(
   project: { readonly workspaceRoot: string; readonly isScratch?: true },
   scratchWorkspaceRoot: string | null | undefined,
+  additionalScratchRoots?: ReadonlyArray<string> | null | undefined,
 ): boolean {
-  return (
-    project.isScratch === true ||
-    (scratchWorkspaceRoot != null &&
-      findProjectByPath([project], scratchWorkspaceRoot) !== undefined)
-  );
+  if (project.isScratch === true) return true;
+  if (
+    scratchWorkspaceRoot != null &&
+    findProjectByPath([project], scratchWorkspaceRoot) !== undefined
+  ) {
+    return true;
+  }
+  if (additionalScratchRoots && additionalScratchRoots.length > 0) {
+    for (const root of additionalScratchRoots) {
+      if (findProjectByPath([project], root) !== undefined) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 const EMPTY_PROJECTS: ReadonlyArray<OrchestrationProjectShell> = Object.freeze([]);
@@ -49,7 +60,7 @@ export function createEnvironmentProjectAtoms(input: {
   ) => Atom.Atom<OrchestrationV2ShellSnapshot | null>;
   readonly serverConfigValueAtom?: (
     environmentId: EnvironmentId,
-  ) => Atom.Atom<Pick<ServerConfig, "scratchWorkspaceRoot"> | null>;
+  ) => Atom.Atom<Pick<ServerConfig, "scratchWorkspaceRoot" | "scratchWorkspaceRoots"> | null>;
 }) {
   const environmentProjectsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make(
@@ -90,14 +101,12 @@ export function createEnvironmentProjectAtoms(input: {
     let previousValue: EnvironmentProject | null = null;
     return Atom.make((get) => {
       const source = get(environmentProjectIndexAtom(ref.environmentId)).get(ref.projectId) ?? null;
+      const envConfig = input.serverConfigValueAtom
+        ? get(input.serverConfigValueAtom(ref.environmentId))
+        : null;
       const scratch =
         source !== null &&
-        isScratchProject(
-          source,
-          input.serverConfigValueAtom
-            ? get(input.serverConfigValueAtom(ref.environmentId))?.scratchWorkspaceRoot
-            : null,
-        );
+        isScratchProject(source, envConfig?.scratchWorkspaceRoot, envConfig?.scratchWorkspaceRoots);
       if (source === previousSource && scratch === previousIsScratch) {
         return previousValue;
       }

@@ -1293,4 +1293,17 @@ describe("sessionOverview.logic", () => {
       expect(call.toolName).not.toMatch(/t3[-_]?code|prismux[-_]?direct/i);
     }
   });
+
+  it("prioritizes live clean gitStatus over stale branchDiffTotals in branch scope", () => {
+    const cleanRepoStats = resolveOverviewDiffStats({
+      gitScope: "branch",
+      branchDiffTotals: { insertions: 999, deletions: 42 },
+      gitStatus: {
+        isRepo: true,
+        workingTree: { files: [], insertions: 0, deletions: 0 },
+        branchChanges: { insertions: 0, deletions: 0 },
+      } as never,
+    });
+    expect(cleanRepoStats).toEqual({ insertions: 0, deletions: 0, fileCount: 0 });
+  });
 });

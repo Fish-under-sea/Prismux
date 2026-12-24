@@ -12338,5 +12338,22 @@
   "8eab6906f7207dcc": "Dossier par défaut pour nouveaux projets",
   "9c48c10e3d4b1c20": "creer nouveau projet dossier racine chemin stockage disque",
   "decff2604ac1be97": "Dossier bac à sable de discussion libre",
-  "b884e4e9686cb960": "scratch playground discussion libre sans git dossier temporaire stockage"
+  "b884e4e9686cb960": "scratch playground discussion libre sans git dossier temporaire stockage",
+  "4e581232e7a5e5dc": "{count, plural, one {Veuillez traiter le commentaire de revue ({count}) ci-dessous et résumer les modifications :} other {Veuillez traiter les {count} commentaires de revue ci-dessous et résumer les modifications :}}",
+  "02f04265721a12ba": "Échec de l’envoi des commentaires de revue",
+  "3b837612f22cb91d": "Impossible d’envoyer les commentaires de revue à l’agent.",
+  "a7a44a198d26ab7c": "{count, plural, one {{count} commentaire de revue envoyé à l’agent} other {{count} commentaires de revue envoyés à l’agent}}",
+  "73d4ddab9ea36fca": "Autoriser « {prefix} * » pour cette session",
+  "be441ef16c039569": "Autorise automatiquement les commandes simples et sûres « {prefix} » uniquement pour cette session. Les commandes chaînées, redirections et opérations à risque restent soumises à validation.",
+  "8b4eabdfc58b5fa0": "Modifier",
+  "2c33def0eea5f9b4": "{count, plural, one {{count} commentaire de revue} other {{count} commentaires de revue}}",
+  "8956f7a0db19f4f6": "{count} dans d’autres vues",
+  "69b206bf4702f23b": "Envoyer {count} à l’agent",
+  "3f23c8b18523f136": "Effacer",
+  "f6f472cb4c09232e": "Instruction globale facultative, Entrée pour envoyer…",
+  "2c4053319d04f4aa": "Aller à la ligne du diff",
+  "d40110faa76cb6a0": "Convertir ce dossier bac à sable sur place en projet complet en conservant tout l’historique et les tâches",
+  "0586175e5fa0a41b": "Convertir en projet",
+  "72848f107eac518c": "Initialiser un dépôt Git dans ce dossier local pour activer les branches, worktrees et diffs Git",
+  "79c52004e40911fe": "Initialisation de Git…"
 }

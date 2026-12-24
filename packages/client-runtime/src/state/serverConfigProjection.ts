@@ -161,10 +161,18 @@ export function applyServerConfigProjection(
         const nextScratchWorkspaceRoot = hasScratchUpdate
           ? (event.payload.scratchWorkspaceRoot ?? undefined)
           : projection.config.scratchWorkspaceRoot;
+        const nextScratchWorkspaceRoots =
+          event.payload.scratchWorkspaceRoots !== undefined
+            ? reuseUnchanged(
+                projection.config.scratchWorkspaceRoots,
+                event.payload.scratchWorkspaceRoots,
+              )
+            : projection.config.scratchWorkspaceRoots;
         const unchanged =
           settings === projection.config.settings &&
           nextNewProjectsRoot === projection.config.newProjectsRoot &&
-          nextScratchWorkspaceRoot === projection.config.scratchWorkspaceRoot;
+          nextScratchWorkspaceRoot === projection.config.scratchWorkspaceRoot &&
+          nextScratchWorkspaceRoots === projection.config.scratchWorkspaceRoots;
         if (unchanged) {
           return {
             config: projection.config,
@@ -176,6 +184,9 @@ export function applyServerConfigProjection(
           ...projection.config,
           settings,
           ...(nextNewProjectsRoot !== undefined ? { newProjectsRoot: nextNewProjectsRoot } : {}),
+          ...(nextScratchWorkspaceRoots !== undefined
+            ? { scratchWorkspaceRoots: nextScratchWorkspaceRoots }
+            : {}),
         };
         if (nextScratchWorkspaceRoot !== undefined) {
           nextConfig.scratchWorkspaceRoot = nextScratchWorkspaceRoot;
