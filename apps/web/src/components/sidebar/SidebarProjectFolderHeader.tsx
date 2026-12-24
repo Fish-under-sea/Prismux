@@ -204,11 +204,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           <span className="h-0.5 flex-1 rounded-full bg-primary shadow-[0_0_8px_var(--pmx-accent,var(--color-primary))]" />
         </span>
       ) : null}
-      <button
-        type="button"
-        data-sidebar-row={rowId}
-        aria-expanded={!collapsed}
-        onClick={() => props.onToggle(group)}
+      <div
         onContextMenu={(event) => {
           event.preventDefault();
           props.onContextMenu(
@@ -218,7 +214,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           );
         }}
         className={cn(
-          "flex w-full cursor-pointer items-center gap-2 rounded-(--control-radius) px-2 text-left outline-none transition-[background-color,border-color,box-shadow,transform,scale,opacity] duration-150 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          "relative flex w-full items-center gap-1 rounded-(--control-radius) px-2 transition-[background-color,border-color,box-shadow,transform,scale,opacity] duration-150 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none hover:bg-sidebar-row-hover focus-within:has-[>[data-sidebar-row]:focus-visible]:ring-2 focus-within:has-[>[data-sidebar-row]:focus-visible]:ring-inset focus-within:has-[>[data-sidebar-row]:focus-visible]:ring-ring",
           props.compactMode ? "h-6" : "h-7",
           canReorder && "cursor-grab active:cursor-grabbing",
           isDragging &&
@@ -228,262 +224,298 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         )}
         {...dragHandlers}
       >
-        {isPinned ? (
-          props.onUnpin ? (
+        <button
+          type="button"
+          data-sidebar-row={rowId}
+          aria-expanded={!collapsed}
+          onClick={() => props.onToggle(group)}
+          className={cn(
+            "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none",
+            canReorder && "cursor-grab active:cursor-grabbing",
+          )}
+        >
+          {isPinned ? (
+            props.onUnpin ? (
+              <span
+                role="button"
+                tabIndex={0}
+                draggable={false}
+                data-testid={`sidebar-project-pin-button-${group.projectKey}`}
+                aria-label={gt("Unpin project")}
+                title={gt("Unpin project")}
+                onPointerDown={(event) => event.stopPropagation()}
+                onMouseDown={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                }}
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  props.onUnpin?.(group);
+                  if (event.detail > 0) event.currentTarget.blur();
+                }}
+                onKeyDown={(event) => {
+                  stopActivationKeyPropagation(event);
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    props.onUnpin?.(group);
+                  }
+                }}
+                className="group/pin relative -ml-1 inline-flex size-3 shrink-0 cursor-pointer items-center justify-center rounded-xs text-primary/85 transition-colors after:absolute after:-inset-1.5 after:content-[''] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <PinIcon
+                  aria-hidden
+                  className="size-3 shrink-0 group-hover/pin:hidden group-focus-visible/pin:hidden"
+                />
+                <PinOffIcon
+                  aria-hidden
+                  className="hidden size-3 shrink-0 group-hover/pin:block group-focus-visible/pin:block"
+                />
+              </span>
+            ) : (
+              <span
+                aria-hidden
+                data-testid={`sidebar-project-pin-indicator-${group.projectKey}`}
+                className="-ml-1 inline-flex size-3 shrink-0 items-center justify-center text-primary/80"
+              >
+                <PinIcon aria-hidden className="size-3 shrink-0" />
+              </span>
+            )
+          ) : canReorder ? (
+            <GripVerticalIcon
+              aria-hidden
+              data-testid={`sidebar-project-drag-handle-${group.projectKey}`}
+              className={cn(
+                "-ml-1 size-3 shrink-0 text-sidebar-muted-foreground/50 opacity-0 transition-[opacity,color] duration-150 group-hover/project-folder:opacity-100 group-focus-within/project-folder:opacity-100",
+                isDragging && "text-primary opacity-100",
+              )}
+            />
+          ) : (
+            <span
+              aria-hidden
+              data-testid={`sidebar-project-leading-spacer-${group.projectKey}`}
+              className="-ml-1 inline-flex size-3 shrink-0"
+            />
+          )}
+          <ProjectFavicon project={group} className="size-3.5 shrink-0" />
+          <span className="min-w-0 flex-1 truncate text-sm font-semibold text-sidebar-foreground/95">
+            {group.displayName}
+          </span>
+          {inlineBranch ? (
+            <span
+              data-testid="sidebar-project-inline-branch"
+              aria-label={inlineBranch}
+              className={cn(
+                "inline-flex max-w-24 shrink items-center gap-0.5 truncate rounded-sm px-1 py-0.5 font-mono text-3xs leading-none text-sidebar-muted-foreground/75 transition-opacity",
+                hasHoverActions &&
+                  "group-hover/project-folder:hidden group-has-[[data-sidebar-action-for]:focus]/project-folder:hidden pointer-coarse:hidden",
+              )}
+            >
+              <GitBranchIcon aria-hidden className="size-2.5 shrink-0 opacity-75" />
+              <span className="truncate">{inlineBranch}</span>
+            </span>
+          ) : null}
+          {activeClone && activeClone.phase !== "done" ? (
+            <span
+              data-testid={`sidebar-project-clone-badge-${group.projectKey}`}
+              data-clone-phase={activeClone.phase}
+              title={
+                activeClone.phase === "running"
+                  ? (activeClone.detail ?? orcaCopy.cloneRunningTooltip)
+                  : activeClone.phase === "failed"
+                    ? (activeClone.error ?? orcaCopy.cloneFailedTooltip)
+                    : orcaCopy.cloneCancelledTooltip
+              }
+              className={cn(
+                "inline-flex h-4 shrink-0 items-center gap-1 rounded-sm px-1.5 font-mono text-[10px] leading-none font-medium tabular-nums",
+                hasHoverActions &&
+                  "group-hover/project-folder:hidden group-has-[[data-sidebar-action-for]:focus]/project-folder:hidden pointer-coarse:hidden",
+                activeClone.phase === "running"
+                  ? "bg-primary/15 text-primary"
+                  : activeClone.phase === "failed"
+                    ? "bg-destructive/15 text-destructive-foreground"
+                    : "bg-warning/15 text-warning-foreground",
+              )}
+            >
+              {activeClone.phase === "running" ? (
+                <LoaderCircleIcon aria-hidden className="size-2.5 shrink-0 animate-spin" />
+              ) : (
+                <AlertCircleIcon aria-hidden className="size-2.5 shrink-0" />
+              )}
+              <span>
+                {activeClone.phase === "running"
+                  ? `${orcaCopy.cloneRunningBadge}${
+                      typeof activeClone.percent === "number" ? ` ${activeClone.percent}%` : ""
+                    }`
+                  : activeClone.phase === "failed"
+                    ? orcaCopy.cloneFailedBadge
+                    : orcaCopy.cloneCancelledBadge}
+              </span>
+            </span>
+          ) : null}
+          {folderPortLabel ? (
             <span
               role="button"
               tabIndex={0}
-              draggable={false}
-              data-testid={`sidebar-project-pin-button-${group.projectKey}`}
-              aria-label={gt("Unpin project")}
-              title={gt("Unpin project")}
-              onPointerDown={(event) => event.stopPropagation()}
-              onMouseDown={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-              }}
+              data-testid={`sidebar-folder-port-badge-${group.projectKey}`}
+              title={
+                folderPorts.length === 1 && folderPrimaryUrl
+                  ? gt("Click to open {url} · Shift+click to inspect ports", {
+                      url: folderPrimaryUrl,
+                    })
+                  : gt(
+                      "{count, plural, one {Click to inspect {count} listening workspace port} other {Click to inspect {count} listening workspace ports}}",
+                      { count: folderPorts.length },
+                    )
+              }
               onClick={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                props.onUnpin?.(group);
+                handleFolderPortClick(event);
                 if (event.detail > 0) event.currentTarget.blur();
               }}
               onKeyDown={(event) => {
                 stopActivationKeyPropagation(event);
                 if (event.key === "Enter" || event.key === " ") {
                   event.preventDefault();
-                  props.onUnpin?.(group);
+                  prismuxActions?.requestOpenPortsPopover(group.workspaceRoot);
                 }
               }}
-              className="group/pin relative -ml-1 inline-flex size-3 shrink-0 cursor-pointer items-center justify-center rounded-xs text-primary/85 transition-colors after:absolute after:-inset-1.5 after:content-[''] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              className={cn(
+                "inline-flex h-4 shrink-0 cursor-pointer items-center gap-0.5 rounded-sm bg-emerald-600/15 px-1 font-mono text-[10px] leading-none font-semibold text-emerald-800 tabular-nums transition-colors hover:bg-emerald-600/25 dark:bg-emerald-400/18 dark:text-emerald-200",
+                hasHoverActions &&
+                  "group-hover/project-folder:hidden group-has-[[data-sidebar-action-for]:focus]/project-folder:hidden pointer-coarse:hidden",
+              )}
             >
-              <PinIcon
-                aria-hidden
-                className="size-3 shrink-0 group-hover/pin:hidden group-focus-visible/pin:hidden"
-              />
-              <PinOffIcon
-                aria-hidden
-                className="hidden size-3 shrink-0 group-hover/pin:block group-focus-visible/pin:block"
-              />
+              <NetworkIcon aria-hidden className="size-2.5 shrink-0" />
+              <span>{folderPortLabel}</span>
             </span>
-          ) : (
+          ) : null}
+          {dot ? (
+            <span className={cn("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS_NAME[dot])}>
+              <span className="sr-only">{m(FOLDER_DOT_LABEL[dot])}</span>
+            </span>
+          ) : null}
+          {collapsed && hiddenThreads.length > 0 ? (
             <span
-              aria-hidden
-              data-testid={`sidebar-project-pin-indicator-${group.projectKey}`}
-              className="-ml-1 inline-flex size-3 shrink-0 items-center justify-center text-primary/80"
+              className={cn(
+                "shrink-0 text-xs tabular-nums text-sidebar-muted-foreground",
+                hasHoverActions &&
+                  "group-hover/project-folder:hidden group-has-[[data-sidebar-action-for]:focus]/project-folder:hidden pointer-coarse:hidden",
+              )}
             >
-              <PinIcon aria-hidden className="size-3 shrink-0" />
+              {hiddenThreads.length}
             </span>
-          )
-        ) : canReorder ? (
-          <GripVerticalIcon
+          ) : null}
+        </button>
+        {/* 悬停或键盘聚焦时切入正常 Flex 布局流，迫使长项目名自动收缩截断而非与按钮重叠 */}
+        {hasHoverActions ? (
+          <span
+            draggable={false}
+            data-testid="sidebar-project-hover-actions"
+            className="pointer-events-none absolute inset-y-0 right-6 flex shrink-0 items-center gap-0.5 opacity-0 focus-within:pointer-events-auto focus-within:static focus-within:opacity-100 group-hover/project-folder:pointer-events-auto group-hover/project-folder:static group-hover/project-folder:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:static pointer-coarse:opacity-100"
+          >
+            {canResetDefaultBranch ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      data-sidebar-action-for={rowId}
+                      data-testid="sidebar-project-reset-branch"
+                      size="icon-xs"
+                      variant="ghost-muted"
+                      disabled={props.isResettingBranch}
+                      aria-label={orcaCopy.resetToDefaultBranchAction}
+                      onClick={() => props.onResetDefaultBranch?.()}
+                    />
+                  }
+                >
+                  <RotateCcwIcon
+                    aria-hidden
+                    className={cn(
+                      props.isResettingBranch && "animate-spin motion-reduce:animate-none",
+                    )}
+                  />
+                </TooltipTrigger>
+                <TooltipPopup>{orcaCopy.resetToDefaultBranchTooltip}</TooltipPopup>
+              </Tooltip>
+            ) : null}
+            {props.onOpenWorkspaceFiles ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      data-sidebar-action-for={rowId}
+                      data-testid="sidebar-project-workspace-files"
+                      size="icon-xs"
+                      variant="ghost-muted"
+                      aria-label={orcaCopy.openWorkspaceFilesTooltip}
+                      onClick={() => props.onOpenWorkspaceFiles?.()}
+                    />
+                  }
+                >
+                  <FileTextIcon aria-hidden />
+                </TooltipTrigger>
+                <TooltipPopup>{orcaCopy.openWorkspaceFilesTooltip}</TooltipPopup>
+              </Tooltip>
+            ) : null}
+            {props.onNewThread && (!props.onCreateWorkspace || props.showQuickNewThreadAction) ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      data-sidebar-action-for={rowId}
+                      data-testid="sidebar-project-new-thread"
+                      size="icon-xs"
+                      variant="ghost-muted"
+                      aria-label={gt("New thread in {project}", { project: group.displayName })}
+                      onClick={() => props.onNewThread?.(group)}
+                    />
+                  }
+                >
+                  <SquarePenIcon aria-hidden />
+                </TooltipTrigger>
+                <TooltipPopup>
+                  <T>
+                    New thread in <Var>{group.displayName}</Var>
+                  </T>
+                </TooltipPopup>
+              </Tooltip>
+            ) : null}
+            {props.onCreateWorkspace ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      data-sidebar-action-for={rowId}
+                      data-testid="sidebar-project-new-workspace"
+                      size="icon-xs"
+                      variant="ghost-muted"
+                      aria-label={orcaCopy.newWorkspaceInProjectTooltip(group.displayName)}
+                      onClick={() => props.onCreateWorkspace?.(group)}
+                    />
+                  }
+                >
+                  <FolderGit2Icon aria-hidden />
+                </TooltipTrigger>
+                <TooltipPopup>
+                  {orcaCopy.newWorkspaceInProjectTooltip(group.displayName)}
+                </TooltipPopup>
+              </Tooltip>
+            ) : null}
+          </span>
+        ) : null}
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-hidden="true"
+          onClick={() => props.onToggle(group)}
+          className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center text-sidebar-muted-foreground outline-none"
+        >
+          <ChevronDownIcon
             aria-hidden
-            data-testid={`sidebar-project-drag-handle-${group.projectKey}`}
-            className={cn(
-              "-ml-1 size-3 shrink-0 text-sidebar-muted-foreground/50 opacity-0 transition-[opacity,color] duration-150 group-hover/project-folder:opacity-100 group-focus-within/project-folder:opacity-100",
-              isDragging && "text-primary opacity-100",
-            )}
+            className={cn("size-3 shrink-0 transition-transform", collapsed && "-rotate-90")}
           />
-        ) : (
-          <span
-            aria-hidden
-            data-testid={`sidebar-project-leading-spacer-${group.projectKey}`}
-            className="-ml-1 inline-flex size-3 shrink-0"
-          />
-        )}
-        <ProjectFavicon project={group} className="size-3.5 shrink-0" />
-        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-sidebar-foreground/95">
-          {group.displayName}
-        </span>
-        {inlineBranch ? (
-          <span
-            data-testid="sidebar-project-inline-branch"
-            aria-label={inlineBranch}
-            className="inline-flex max-w-24 shrink items-center gap-0.5 truncate rounded-sm px-1 py-0.5 font-mono text-3xs leading-none text-sidebar-muted-foreground/75 transition-opacity group-hover/project-folder:invisible group-has-[[data-sidebar-action-for]:focus]/project-folder:invisible pointer-coarse:invisible"
-          >
-            <GitBranchIcon aria-hidden className="size-2.5 shrink-0 opacity-75" />
-            <span className="truncate">{inlineBranch}</span>
-          </span>
-        ) : null}
-        {activeClone && activeClone.phase !== "done" ? (
-          <span
-            data-testid={`sidebar-project-clone-badge-${group.projectKey}`}
-            data-clone-phase={activeClone.phase}
-            title={
-              activeClone.phase === "running"
-                ? (activeClone.detail ?? orcaCopy.cloneRunningTooltip)
-                : activeClone.phase === "failed"
-                  ? (activeClone.error ?? orcaCopy.cloneFailedTooltip)
-                  : orcaCopy.cloneCancelledTooltip
-            }
-            className={cn(
-              "inline-flex h-4 shrink-0 items-center gap-1 rounded-sm px-1.5 font-mono text-[10px] leading-none font-medium tabular-nums group-hover/project-folder:invisible",
-              activeClone.phase === "running"
-                ? "bg-primary/15 text-primary"
-                : activeClone.phase === "failed"
-                  ? "bg-destructive/15 text-destructive-foreground"
-                  : "bg-warning/15 text-warning-foreground",
-            )}
-          >
-            {activeClone.phase === "running" ? (
-              <LoaderCircleIcon aria-hidden className="size-2.5 shrink-0 animate-spin" />
-            ) : (
-              <AlertCircleIcon aria-hidden className="size-2.5 shrink-0" />
-            )}
-            <span>
-              {activeClone.phase === "running"
-                ? `${orcaCopy.cloneRunningBadge}${
-                    typeof activeClone.percent === "number" ? ` ${activeClone.percent}%` : ""
-                  }`
-                : activeClone.phase === "failed"
-                  ? orcaCopy.cloneFailedBadge
-                  : orcaCopy.cloneCancelledBadge}
-            </span>
-          </span>
-        ) : null}
-        {folderPortLabel ? (
-          <span
-            role="button"
-            tabIndex={0}
-            data-testid={`sidebar-folder-port-badge-${group.projectKey}`}
-            title={
-              folderPorts.length === 1 && folderPrimaryUrl
-                ? gt("Click to open {url} · Shift+click to inspect ports", {
-                    url: folderPrimaryUrl,
-                  })
-                : gt(
-                    "{count, plural, one {Click to inspect {count} listening workspace port} other {Click to inspect {count} listening workspace ports}}",
-                    { count: folderPorts.length },
-                  )
-            }
-            onClick={(event) => {
-              handleFolderPortClick(event);
-              if (event.detail > 0) event.currentTarget.blur();
-            }}
-            onKeyDown={(event) => {
-              stopActivationKeyPropagation(event);
-              if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
-                prismuxActions?.requestOpenPortsPopover(group.workspaceRoot);
-              }
-            }}
-            className="inline-flex h-4 shrink-0 cursor-pointer items-center gap-0.5 rounded-sm bg-emerald-600/15 px-1 font-mono text-[10px] leading-none font-semibold text-emerald-800 tabular-nums transition-colors hover:bg-emerald-600/25 group-hover/project-folder:invisible dark:bg-emerald-400/18 dark:text-emerald-200"
-          >
-            <NetworkIcon aria-hidden className="size-2.5 shrink-0" />
-            <span>{folderPortLabel}</span>
-          </span>
-        ) : null}
-        {dot ? (
-          <span className={cn("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS_NAME[dot])}>
-            <span className="sr-only">{m(FOLDER_DOT_LABEL[dot])}</span>
-          </span>
-        ) : null}
-        {collapsed && hiddenThreads.length > 0 ? (
-          <span className="shrink-0 text-xs tabular-nums text-sidebar-muted-foreground group-hover/project-folder:invisible group-has-[[data-sidebar-action-for]:focus]/project-folder:invisible pointer-coarse:invisible">
-            {hiddenThreads.length}
-          </span>
-        ) : null}
-        <ChevronDownIcon
-          aria-hidden
-          className={cn(
-            "size-3 shrink-0 text-sidebar-muted-foreground transition-transform",
-            collapsed && "-rotate-90",
-          )}
-        />
-      </button>
-      {/* Sits over the inline branch / count, which hide on hover or focus, and left of the chevron. */}
-      {hasHoverActions ? (
-        <span className="absolute inset-y-0 right-6 flex items-center gap-0.5 opacity-0 focus-within:opacity-100 group-hover/project-folder:opacity-100 pointer-coarse:opacity-100">
-          {canResetDefaultBranch ? (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    data-sidebar-action-for={rowId}
-                    data-testid="sidebar-project-reset-branch"
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    disabled={props.isResettingBranch}
-                    aria-label={orcaCopy.resetToDefaultBranchAction}
-                    onClick={() => props.onResetDefaultBranch?.()}
-                  />
-                }
-              >
-                <RotateCcwIcon
-                  aria-hidden
-                  className={cn(
-                    props.isResettingBranch && "animate-spin motion-reduce:animate-none",
-                  )}
-                />
-              </TooltipTrigger>
-              <TooltipPopup>{orcaCopy.resetToDefaultBranchTooltip}</TooltipPopup>
-            </Tooltip>
-          ) : null}
-          {props.onOpenWorkspaceFiles ? (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    data-sidebar-action-for={rowId}
-                    data-testid="sidebar-project-workspace-files"
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    aria-label={orcaCopy.openWorkspaceFilesTooltip}
-                    onClick={() => props.onOpenWorkspaceFiles?.()}
-                  />
-                }
-              >
-                <FileTextIcon aria-hidden />
-              </TooltipTrigger>
-              <TooltipPopup>{orcaCopy.openWorkspaceFilesTooltip}</TooltipPopup>
-            </Tooltip>
-          ) : null}
-          {props.onNewThread && (!props.onCreateWorkspace || props.showQuickNewThreadAction) ? (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    data-sidebar-action-for={rowId}
-                    data-testid="sidebar-project-new-thread"
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    aria-label={gt("New thread in {project}", { project: group.displayName })}
-                    onClick={() => props.onNewThread?.(group)}
-                  />
-                }
-              >
-                <SquarePenIcon aria-hidden />
-              </TooltipTrigger>
-              <TooltipPopup>
-                <T>
-                  New thread in <Var>{group.displayName}</Var>
-                </T>
-              </TooltipPopup>
-            </Tooltip>
-          ) : null}
-          {props.onCreateWorkspace ? (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    data-sidebar-action-for={rowId}
-                    data-testid="sidebar-project-new-workspace"
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    aria-label={orcaCopy.newWorkspaceInProjectTooltip(group.displayName)}
-                    onClick={() => props.onCreateWorkspace?.(group)}
-                  />
-                }
-              >
-                <FolderGit2Icon aria-hidden />
-              </TooltipTrigger>
-              <TooltipPopup>
-                {orcaCopy.newWorkspaceInProjectTooltip(group.displayName)}
-              </TooltipPopup>
-            </Tooltip>
-          ) : null}
-        </span>
-      ) : null}
+        </button>
+      </div>
     </li>
   );
 });
