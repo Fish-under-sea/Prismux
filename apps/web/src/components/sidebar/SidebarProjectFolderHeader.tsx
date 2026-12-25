@@ -20,7 +20,12 @@ import {
   SquarePenIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { memo, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from "react";
+import {
+  memo,
+  useState,
+  type DragEvent as ReactDragEvent,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 
 import { cn } from "~/lib/utils";
 import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -77,6 +82,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   collapsed: boolean;
   hiddenThreads: readonly EnvironmentThreadShell[];
   onToggle: (group: SidebarProjectSnapshot) => void;
+  onPin?: ((group: SidebarProjectSnapshot) => void) | undefined;
   onUnpin?: ((group: SidebarProjectSnapshot) => void) | undefined;
   onCreateWorkspace?: (group: SidebarProjectSnapshot) => void;
   onNewThread?: (group: SidebarProjectSnapshot) => void;
@@ -153,6 +159,9 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
       )
     : null;
   const isPinned = group.pinned === true;
+  const [pinMotion, setPinMotion] = useState<"pin" | "unpin" | null>(null);
+  const canTogglePin = isPinned ? props.onUnpin !== undefined : props.onPin !== undefined;
+  const pinActionLabel = isPinned ? gt("Unpin project") : gt("Pin project");
   const canReorder = props.canReorder === true;
   const isDragging = canReorder && props.isDragging === true;
   const dropIndicator = canReorder ? (props.dropIndicator ?? null) : null;
@@ -224,39 +233,95 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         )}
         {...dragHandlers}
       >
-        {isPinned && props.onUnpin ? (
-          <button
-            type="button"
-            draggable={false}
-            data-testid={`sidebar-project-pin-button-${group.projectKey}`}
-            aria-label={gt("Unpin project")}
-            title={gt("Unpin project")}
-            onPointerDown={(event) => event.stopPropagation()}
-            onMouseDown={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-            }}
-            onClick={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              props.onUnpin?.(group);
-              if (event.detail > 0) event.currentTarget.blur();
-            }}
-            onKeyDown={(event) => {
-              stopActivationKeyPropagation(event);
-            }}
-            className="group/pin relative -ml-1 inline-flex size-3 shrink-0 cursor-pointer items-center justify-center rounded-xs text-primary/85 outline-none transition-colors after:absolute after:-inset-1.5 after:content-[''] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <PinIcon
+        {/* Unified fixed-width leading slot guarantees exact vertical alignment across pinned & unpinned rows */}
+        <span
+          data-testid={`sidebar-project-leading-slot-${group.projectKey}`}
+          className="-ml-1.5 inline-flex size-5 shrink-0 items-center justify-center"
+        >
+          {canTogglePin ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    draggable={false}
+                    data-testid={`sidebar-project-pin-button-${group.projectKey}`}
+                    data-pin-state={isPinned ? "pinned" : "unpinned"}
+                    data-pin-motion={pinMotion ?? undefined}
+                    aria-label={pinActionLabel}
+                    aria-pressed={isPinned}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onMouseDown={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                    }}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      if (isPinned) {
+                        setPinMotion("unpin");
+                        props.onUnpin?.(group);
+                      } else {
+                        setPinMotion("pin");
+                        props.onPin?.(group);
+                      }
+                      if (event.detail > 0) event.currentTarget.blur();
+                    }}
+                    onAnimationEnd={(event) => {
+                      if (
+                        event.animationName === "pmx-pin-tack" ||
+                        event.animationName === "pmx-pin-release"
+                      ) {
+                        setPinMotion(null);
+                      }
+                    }}
+                    onKeyDown={(event) => {
+                      stopActivationKeyPropagation(event);
+                    }}
+                    className="pmx-sidebar-pin-btn inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  />
+                }
+              >
+                <span className="pmx-sidebar-pin-glyph relative inline-flex size-3 items-center justify-center">
+                  <PinIcon
+                    aria-hidden
+                    className="pmx-sidebar-pin-icon absolute inset-0 size-3 shrink-0"
+                  />
+                  {isPinned ? (
+                    <PinOffIcon
+                      aria-hidden
+                      className="pmx-sidebar-pinoff-icon absolute inset-0 size-3 shrink-0"
+                    />
+                  ) : null}
+                </span>
+              </TooltipTrigger>
+              <TooltipPopup side="right">{pinActionLabel}</TooltipPopup>
+            </Tooltip>
+          ) : isPinned ? (
+            <span
               aria-hidden
-              className="size-3 shrink-0 group-hover/pin:hidden group-focus-visible/pin:hidden"
-            />
-            <PinOffIcon
+              data-testid={`sidebar-project-pin-indicator-${group.projectKey}`}
+              className="inline-flex size-5 shrink-0 items-center justify-center text-primary/80"
+            >
+              <PinIcon aria-hidden className="size-3 shrink-0" />
+            </span>
+          ) : canReorder ? (
+            <GripVerticalIcon
               aria-hidden
-              className="hidden size-3 shrink-0 group-hover/pin:block group-focus-visible/pin:block"
+              data-testid={`sidebar-project-drag-handle-${group.projectKey}`}
+              className={cn(
+                "size-3 shrink-0 text-sidebar-muted-foreground/50 opacity-0 transition-[opacity,color] duration-150 group-hover/project-folder:opacity-100 group-focus-within/project-folder:opacity-100",
+                isDragging && "text-primary opacity-100",
+              )}
             />
-          </button>
-        ) : null}
+          ) : (
+            <span
+              aria-hidden
+              data-testid={`sidebar-project-leading-spacer-${group.projectKey}`}
+              className="inline-flex size-5 shrink-0"
+            />
+          )}
+        </span>
         <button
           type="button"
           data-sidebar-row={rowId}
@@ -267,32 +332,6 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             canReorder && "cursor-grab active:cursor-grabbing",
           )}
         >
-          {isPinned ? (
-            props.onUnpin ? null : (
-              <span
-                aria-hidden
-                data-testid={`sidebar-project-pin-indicator-${group.projectKey}`}
-                className="-ml-1 inline-flex size-3 shrink-0 items-center justify-center text-primary/80"
-              >
-                <PinIcon aria-hidden className="size-3 shrink-0" />
-              </span>
-            )
-          ) : canReorder ? (
-            <GripVerticalIcon
-              aria-hidden
-              data-testid={`sidebar-project-drag-handle-${group.projectKey}`}
-              className={cn(
-                "-ml-1 size-3 shrink-0 text-sidebar-muted-foreground/50 opacity-0 transition-[opacity,color] duration-150 group-hover/project-folder:opacity-100 group-focus-within/project-folder:opacity-100",
-                isDragging && "text-primary opacity-100",
-              )}
-            />
-          ) : (
-            <span
-              aria-hidden
-              data-testid={`sidebar-project-leading-spacer-${group.projectKey}`}
-              className="-ml-1 inline-flex size-3 shrink-0"
-            />
-          )}
           <ProjectFavicon project={group} className="size-3.5 shrink-0" />
           <span className="min-w-0 flex-1 truncate text-sm font-semibold text-sidebar-foreground/95">
             {group.displayName}

@@ -962,7 +962,7 @@ describe("Orca Compact Sidebar UI components & Split Anything HTML5 drag bridge"
         ...overrides,
       }) as SidebarProjectSnapshot;
 
-    // Single pinned project folder renders clickable unpin icon on the left and stays non-draggable.
+    // Single pinned project folder renders clickable unpin button inside the shared leading slot before data-sidebar-row.
     const singlePinnedFolderHtml = wrap(
       <ul>
         <SidebarProjectFolderHeader
@@ -970,6 +970,7 @@ describe("Orca Compact Sidebar UI components & Split Anything HTML5 drag bridge"
           collapsed
           hiddenThreads={[]}
           onToggle={vi.fn()}
+          onPin={vi.fn()}
           onUnpin={vi.fn()}
           onContextMenu={vi.fn()}
           canReorder={false}
@@ -982,8 +983,15 @@ describe("Orca Compact Sidebar UI components & Split Anything HTML5 drag bridge"
     expect(singlePinnedFolderHtml).toContain('data-sidebar-reorderable="false"');
     expect(singlePinnedFolderHtml).toContain('draggable="false"');
     expect(singlePinnedFolderHtml).toContain(
+      'data-testid="sidebar-project-leading-slot-proj-pinned"',
+    );
+    expect(singlePinnedFolderHtml).toContain(
       'data-testid="sidebar-project-pin-button-proj-pinned"',
     );
+    expect(singlePinnedFolderHtml).toContain('data-pin-state="pinned"');
+    expect(singlePinnedFolderHtml).toContain('aria-pressed="true"');
+    expect(singlePinnedFolderHtml).toContain("pmx-sidebar-pin-btn");
+    expect(singlePinnedFolderHtml).toContain("pmx-sidebar-pinoff-icon");
     expect(singlePinnedFolderHtml).not.toContain(
       'data-testid="sidebar-project-drag-handle-proj-pinned"',
     );
@@ -991,7 +999,7 @@ describe("Orca Compact Sidebar UI components & Split Anything HTML5 drag bridge"
       'data-testid="sidebar-project-drop-indicator-before"',
     );
 
-    // Multiple pinned projects keep clickable unpin icon AND allow bounded drag with drop indicator & drag state.
+    // Multiple pinned projects keep clickable unpin button AND allow bounded drag with drop indicator & drag state.
     const multiPinnedFolderHtml = wrap(
       <ul>
         <SidebarProjectFolderHeader
@@ -999,6 +1007,7 @@ describe("Orca Compact Sidebar UI components & Split Anything HTML5 drag bridge"
           collapsed
           hiddenThreads={[]}
           onToggle={vi.fn()}
+          onPin={vi.fn()}
           onUnpin={vi.fn()}
           onContextMenu={vi.fn()}
           canReorder
@@ -1017,7 +1026,45 @@ describe("Orca Compact Sidebar UI components & Split Anything HTML5 drag bridge"
     );
     expect(multiPinnedFolderHtml).toContain('data-testid="sidebar-project-drop-indicator-before"');
 
-    // Unpinned project folder always keeps hover drag handle (preserving leading alignment gap) and drag state.
+    // Unpinned project folder with onPin renders ghost quick-pin button inside the exact same leading slot
+    // before data-sidebar-row (keeping pinned & unpinned favicons vertically aligned to 0px).
+    const unpinnedQuickPinHtml = wrap(
+      <ul>
+        <SidebarProjectFolderHeader
+          group={makeProjectGroup({ projectKey: "proj-quick-pin", pinned: false, pinnedAt: null })}
+          collapsed
+          hiddenThreads={[]}
+          onToggle={vi.fn()}
+          onPin={vi.fn()}
+          onUnpin={vi.fn()}
+          onContextMenu={vi.fn()}
+          canReorder
+        />
+      </ul>,
+      "zh",
+    );
+    expect(unpinnedQuickPinHtml).toContain('data-sidebar-pinned="false"');
+    expect(unpinnedQuickPinHtml).toContain('data-sidebar-reorderable="true"');
+    expect(unpinnedQuickPinHtml).toContain('draggable="true"');
+    expect(unpinnedQuickPinHtml).toContain(
+      'data-testid="sidebar-project-leading-slot-proj-quick-pin"',
+    );
+    expect(unpinnedQuickPinHtml).toContain(
+      'data-testid="sidebar-project-pin-button-proj-quick-pin"',
+    );
+    expect(unpinnedQuickPinHtml).toContain('data-pin-state="unpinned"');
+    expect(unpinnedQuickPinHtml).toContain('aria-pressed="false"');
+    expect(unpinnedQuickPinHtml).toContain("pmx-sidebar-pin-btn");
+    expect(unpinnedQuickPinHtml).not.toContain("pmx-sidebar-pinoff-icon");
+    // Leading slot sits before data-sidebar-row in BOTH pinned and unpinned states for identical favicon alignment.
+    expect(
+      singlePinnedFolderHtml.indexOf('data-testid="sidebar-project-leading-slot-proj-pinned"'),
+    ).toBeLessThan(singlePinnedFolderHtml.indexOf('data-sidebar-row="folder:proj-pinned"'));
+    expect(
+      unpinnedQuickPinHtml.indexOf('data-testid="sidebar-project-leading-slot-proj-quick-pin"'),
+    ).toBeLessThan(unpinnedQuickPinHtml.indexOf('data-sidebar-row="folder:proj-quick-pin"'));
+
+    // Unpinned project folder without onPin keeps hover drag handle inside the same leading slot.
     const unpinnedFolderHtml = wrap(
       <ul>
         <SidebarProjectFolderHeader
@@ -1035,10 +1082,11 @@ describe("Orca Compact Sidebar UI components & Split Anything HTML5 drag bridge"
     expect(unpinnedFolderHtml).toContain('data-sidebar-pinned="false"');
     expect(unpinnedFolderHtml).toContain('data-sidebar-reorderable="true"');
     expect(unpinnedFolderHtml).toContain('draggable="true"');
+    expect(unpinnedFolderHtml).toContain('data-testid="sidebar-project-leading-slot-proj-free"');
     expect(unpinnedFolderHtml).toContain('data-testid="sidebar-project-drag-handle-proj-free"');
     expect(unpinnedFolderHtml).not.toContain('data-testid="sidebar-project-pin-button-proj-free"');
 
-    // Even if rendered with canReorder=false, an unpinned row preserves the leading alignment spacer.
+    // Even if rendered with canReorder=false and no onPin, an unpinned row preserves the same leading alignment spacer.
     const unpinnedLockedFallbackHtml = wrap(
       <ul>
         <SidebarProjectFolderHeader
@@ -1051,6 +1099,9 @@ describe("Orca Compact Sidebar UI components & Split Anything HTML5 drag bridge"
         />
       </ul>,
       "zh",
+    );
+    expect(unpinnedLockedFallbackHtml).toContain(
+      'data-testid="sidebar-project-leading-slot-proj-spacer"',
     );
     expect(unpinnedLockedFallbackHtml).toContain(
       'data-testid="sidebar-project-leading-spacer-proj-spacer"',
