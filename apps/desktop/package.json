@@ -1,6 +1,6 @@
 {
   "name": "@prismux/desktop",
-  "version": "1.0.7",
+  "version": "1.0.8-beta.1",
   "private": true,
   "type": "module",
   "main": "dist-electron/boot.cjs",
