@@ -5286,6 +5286,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                           inlineBranch={flattenedPrimary?.branch ?? null}
                                           compactMode={orcaPrefs.compactMode}
                                           onToggle={toggleProjectFolder}
+                                          onPin={
+                                            canPinProject(folder.group)
+                                              ? (targetGroup) =>
+                                                  setProjectGroupPinned(targetGroup, true)
+                                              : undefined
+                                          }
                                           onUnpin={
                                             canPinProject(folder.group)
                                               ? (targetGroup) =>
@@ -5516,6 +5522,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                       collapsed={folder.collapsed}
                                       hiddenThreads={folder.hiddenThreads}
                                       onToggle={toggleProjectFolder}
+                                      onPin={
+                                        canPinProject(folder.group)
+                                          ? (targetGroup) =>
+                                              setProjectGroupPinned(targetGroup, true)
+                                          : undefined
+                                      }
                                       onUnpin={
                                         canPinProject(folder.group)
                                           ? (targetGroup) =>

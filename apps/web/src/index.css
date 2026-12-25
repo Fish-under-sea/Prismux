@@ -3850,6 +3850,218 @@ html[data-pmx-glass="1"] [data-slot="popover-popup"]:has([data-turn-usage-popove
   }
 }
 
+/* Sidebar project quick-pin / unpin tactile button & micro-interactions.
+   Shares one fixed leading slot so pinned and unpinned project icons align vertically. */
+.pmx-sidebar-pin-btn {
+  position: relative;
+  border: 1px solid transparent;
+  background-color: transparent;
+  transition:
+    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 220ms cubic-bezier(0.22, 1.36, 0.36, 1),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease,
+    box-shadow 200ms ease;
+}
+
+.pmx-sidebar-pin-btn::before {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: 9999px;
+  border: 1.5px solid color-mix(in srgb, var(--pmx-accent, var(--color-primary)) 65%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.65);
+}
+
+.pmx-sidebar-pin-btn[data-pin-motion="pin"]::before {
+  animation: pmx-pin-ripple 420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.pmx-sidebar-pin-btn[data-pin-state="unpinned"] {
+  opacity: 0;
+  color: color-mix(in srgb, var(--sidebar-foreground) 55%, transparent);
+  transform: scale(0.78) translateY(-1px);
+}
+
+:where([data-sidebar-project-key]:hover, [data-sidebar-project-key]:focus-within)
+  .pmx-sidebar-pin-btn[data-pin-state="unpinned"] {
+  opacity: 1;
+  transform: scale(1) translateY(0);
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--sidebar-foreground) 22%, transparent);
+  background-color: color-mix(in srgb, var(--sidebar-foreground) 6%, transparent);
+}
+
+:where([data-pmx-glass="1"])
+  :where([data-sidebar-project-key]:hover, [data-sidebar-project-key]:focus-within)
+  .pmx-sidebar-pin-btn[data-pin-state="unpinned"] {
+  border-color: color-mix(in srgb, var(--sidebar-foreground) 26%, transparent);
+  background-color: color-mix(in srgb, var(--sidebar-foreground) 9%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--sidebar-foreground) 12%, transparent);
+}
+
+.pmx-sidebar-pin-btn[data-pin-state="unpinned"]:hover,
+.pmx-sidebar-pin-btn[data-pin-state="unpinned"]:focus-visible {
+  opacity: 1;
+  transform: scale(1) translateY(0);
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--pmx-accent, var(--color-primary)) 48%, transparent);
+  background-color: color-mix(in srgb, var(--pmx-accent, var(--color-primary)) 16%, transparent);
+  color: var(--pmx-accent, var(--color-primary));
+  box-shadow: 0 0 10px -2px
+    color-mix(in srgb, var(--pmx-accent, var(--color-primary)) 52%, transparent);
+}
+
+.pmx-sidebar-pin-btn[data-pin-state="unpinned"]:active {
+  transform: scale(0.86) translateY(0.5px);
+}
+
+.pmx-sidebar-pin-btn[data-pin-state="pinned"] {
+  opacity: 1;
+  color: color-mix(in srgb, var(--pmx-accent, var(--color-primary)) 90%, transparent);
+}
+
+:where([data-sidebar-project-key]:hover, [data-sidebar-project-key]:focus-within)
+  .pmx-sidebar-pin-btn[data-pin-state="pinned"] {
+  background-color: color-mix(in srgb, var(--pmx-accent, var(--color-primary)) 10%, transparent);
+}
+
+.pmx-sidebar-pin-btn[data-pin-state="pinned"]:hover,
+.pmx-sidebar-pin-btn[data-pin-state="pinned"]:focus-visible {
+  border-color: color-mix(in srgb, var(--sidebar-foreground) 22%, transparent);
+  background-color: color-mix(in srgb, var(--sidebar-foreground) 11%, transparent);
+  color: var(--sidebar-foreground);
+  box-shadow: 0 1px 6px -2px color-mix(in srgb, var(--sidebar-foreground) 22%, transparent);
+}
+
+[data-pmx-glass="1"] .pmx-sidebar-pin-btn[data-pin-state="pinned"]:hover,
+[data-pmx-glass="1"] .pmx-sidebar-pin-btn[data-pin-state="pinned"]:focus-visible {
+  border-color: color-mix(in srgb, var(--sidebar-foreground) 28%, transparent);
+  background-color: color-mix(in srgb, var(--sidebar-foreground) 14%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--sidebar-foreground) 16%, transparent),
+    0 2px 8px -3px color-mix(in srgb, var(--sidebar-foreground) 24%, transparent);
+}
+
+.pmx-sidebar-pin-btn[data-pin-state="pinned"]:active {
+  transform: scale(0.86);
+}
+
+.pmx-sidebar-pin-icon,
+.pmx-sidebar-pinoff-icon {
+  transition:
+    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 240ms cubic-bezier(0.22, 1.36, 0.36, 1);
+}
+
+/* Ghost pin rests tilted and translucent, straightens & lifts on direct hover. */
+.pmx-sidebar-pin-btn[data-pin-state="unpinned"] .pmx-sidebar-pin-icon {
+  opacity: 0.68;
+  transform: rotate(-32deg) scale(0.92);
+}
+
+.pmx-sidebar-pin-btn[data-pin-state="unpinned"]:hover .pmx-sidebar-pin-icon,
+.pmx-sidebar-pin-btn[data-pin-state="unpinned"]:focus-visible .pmx-sidebar-pin-icon {
+  opacity: 1;
+  transform: rotate(-10deg) translateY(-0.5px) scale(1.06);
+}
+
+.pmx-sidebar-pin-btn[data-pin-state="unpinned"]:active .pmx-sidebar-pin-icon {
+  transform: rotate(0deg) translateY(0.5px) scale(0.92);
+}
+
+/* Pinned pin rests upright and cross-morphs rotationally into PinOff on hover. */
+.pmx-sidebar-pin-btn[data-pin-state="pinned"] .pmx-sidebar-pin-icon {
+  opacity: 1;
+  transform: rotate(0deg) scale(1);
+}
+
+.pmx-sidebar-pin-btn[data-pin-state="pinned"] .pmx-sidebar-pinoff-icon {
+  opacity: 0;
+  transform: rotate(-28deg) scale(0.62);
+}
+
+.pmx-sidebar-pin-btn[data-pin-state="pinned"]:hover .pmx-sidebar-pin-icon,
+.pmx-sidebar-pin-btn[data-pin-state="pinned"]:focus-visible .pmx-sidebar-pin-icon {
+  opacity: 0;
+  transform: rotate(24deg) scale(0.62);
+}
+
+.pmx-sidebar-pin-btn[data-pin-state="pinned"]:hover .pmx-sidebar-pinoff-icon,
+.pmx-sidebar-pin-btn[data-pin-state="pinned"]:focus-visible .pmx-sidebar-pinoff-icon {
+  opacity: 1;
+  transform: rotate(0deg) scale(1.02);
+}
+
+.pmx-sidebar-pin-btn[data-pin-motion="pin"] .pmx-sidebar-pin-glyph {
+  animation: pmx-pin-tack 380ms cubic-bezier(0.22, 1.36, 0.36, 1);
+}
+
+.pmx-sidebar-pin-btn[data-pin-motion="unpin"] .pmx-sidebar-pin-glyph {
+  animation: pmx-pin-release 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes pmx-pin-tack {
+  0% {
+    transform: translateY(-2.5px) rotate(-26deg) scale(1.16);
+  }
+  45% {
+    transform: translateY(1px) rotate(6deg) scale(0.86);
+  }
+  78% {
+    transform: translateY(-0.5px) rotate(-2deg) scale(1.04);
+  }
+  100% {
+    transform: translateY(0) rotate(0deg) scale(1);
+  }
+}
+
+@keyframes pmx-pin-release {
+  0% {
+    transform: scale(0.88) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-2px) rotate(-28deg) scale(1.08);
+  }
+  100% {
+    transform: translateY(0) rotate(0deg) scale(1);
+  }
+}
+
+@keyframes pmx-pin-ripple {
+  0% {
+    opacity: 0.72;
+    transform: scale(0.65);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.55);
+  }
+}
+
+@media (pointer: coarse) {
+  .pmx-sidebar-pin-btn[data-pin-state="unpinned"] {
+    opacity: 0.85;
+    transform: scale(1);
+    border-style: dashed;
+    border-color: color-mix(in srgb, var(--sidebar-foreground) 18%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pmx-sidebar-pin-btn,
+  .pmx-sidebar-pin-btn::before,
+  .pmx-sidebar-pin-icon,
+  .pmx-sidebar-pinoff-icon,
+  .pmx-sidebar-pin-glyph {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
 /* Rich text composer (Tiptap). The stored prompt stays markdown; only the
    surface renders styled text. Markers (** * ` ~~) appear as non-editable
    widgets while the caret is on styled text. */
