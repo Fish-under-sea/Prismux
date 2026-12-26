@@ -75,6 +75,12 @@ export const OFFICIAL_MODEL_PRICING_PRESETS: readonly OfficialModelPricingPreset
     cacheReadCostPerMillionTokens: 0.15,
     cacheWriteCostPerMillionTokens: 3,
   }),
+  globalPreset("gemini-4-helium", "Google", {
+    inputCostPerMillionTokens: 1.5,
+    outputCostPerMillionTokens: 7.5,
+    cacheReadCostPerMillionTokens: 0.075,
+    cacheWriteCostPerMillionTokens: 1.5,
+  }),
   globalPreset("gemini-4-hydrogen", "Google", {
     inputCostPerMillionTokens: 1.5,
     outputCostPerMillionTokens: 7.5,
@@ -125,6 +131,18 @@ export const OFFICIAL_MODEL_PRICING_PRESETS: readonly OfficialModelPricingPreset
     cacheReadCostPerMillionTokens: 0.2,
     cacheWriteCostPerMillionTokens: 10,
   }),
+  globalPreset("claude-opus-5-6", "Anthropic", {
+    inputCostPerMillionTokens: 4,
+    outputCostPerMillionTokens: 20,
+    cacheReadCostPerMillionTokens: 0.2,
+    cacheWriteCostPerMillionTokens: 5,
+  }),
+  globalPreset("claude-sonnet-5-6", "Anthropic", {
+    inputCostPerMillionTokens: 2,
+    outputCostPerMillionTokens: 10,
+    cacheReadCostPerMillionTokens: 0.1,
+    cacheWriteCostPerMillionTokens: 2.5,
+  }),
   globalPreset("claude-opus-5-5", "Anthropic", {
     inputCostPerMillionTokens: 4,
     outputCostPerMillionTokens: 20,
@@ -169,6 +187,18 @@ export const OFFICIAL_MODEL_PRICING_PRESETS: readonly OfficialModelPricingPreset
   }),
 
   // OpenAI / Codex (2026-12 official)
+  globalPreset("gpt-6.3-astra", "OpenAI", {
+    inputCostPerMillionTokens: 8,
+    outputCostPerMillionTokens: 40,
+    cacheReadCostPerMillionTokens: 0.4,
+    cacheWriteCostPerMillionTokens: 10,
+  }),
+  globalPreset("gpt-6.3-sol", "OpenAI", {
+    inputCostPerMillionTokens: 2,
+    outputCostPerMillionTokens: 10,
+    cacheReadCostPerMillionTokens: 0.1,
+    cacheWriteCostPerMillionTokens: 2.5,
+  }),
   globalPreset("gpt-6.2-astra", "OpenAI", {
     inputCostPerMillionTokens: 8,
     outputCostPerMillionTokens: 40,
@@ -296,7 +326,7 @@ export const OFFICIAL_MODEL_PRICING_PRESETS: readonly OfficialModelPricingPreset
     },
   ),
 
-  // MiniMax (2026-12 official — includes M4 & M3.1-Flash)
+  // MiniMax (2026-12 official — includes M4 / M4-Highspeed & M3.1-Flash)
   dualOfficialPreset(
     "minimax-m4",
     "MiniMax",
@@ -311,6 +341,22 @@ export const OFFICIAL_MODEL_PRICING_PRESETS: readonly OfficialModelPricingPreset
       outputCostPerMillionTokens: 20,
       cacheReadCostPerMillionTokens: 0.3,
       cacheWriteCostPerMillionTokens: 5,
+    },
+  ),
+  dualOfficialPreset(
+    "minimax-m4-highspeed",
+    "MiniMax",
+    {
+      inputCostPerMillionTokens: 1.6,
+      outputCostPerMillionTokens: 6.2,
+      cacheReadCostPerMillionTokens: 0.1,
+      cacheWriteCostPerMillionTokens: 1.6,
+    },
+    {
+      inputCostPerMillionTokens: 10,
+      outputCostPerMillionTokens: 40,
+      cacheReadCostPerMillionTokens: 0.6,
+      cacheWriteCostPerMillionTokens: 10,
     },
   ),
   dualOfficialPreset(
@@ -461,6 +507,12 @@ export const OFFICIAL_MODEL_PRICING_PRESETS: readonly OfficialModelPricingPreset
       cacheWriteCostPerMillionTokens: 4,
     },
   ),
+  globalPreset("qwen4-35b-a3b", "Alibaba Qwen", {
+    inputCostPerMillionTokens: 0.06,
+    outputCostPerMillionTokens: 0.36,
+    cacheReadCostPerMillionTokens: 0.006,
+    cacheWriteCostPerMillionTokens: 0.06,
+  }),
   dualOfficialPreset(
     "qwen3.8-max",
     "Alibaba Qwen",

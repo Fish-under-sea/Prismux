@@ -39,14 +39,21 @@ describe("official dual-currency pricing presets", () => {
     });
 
     for (const requiredModel of [
+      "gemini-4-helium",
       "gemini-4-hydrogen",
       "gemini-4-neon",
+      "claude-opus-5-6",
+      "claude-sonnet-5-6",
       "claude-opus-5-5",
+      "gpt-6.3-astra",
+      "gpt-6.3-sol",
       "gpt-6.2-astra",
+      "minimax-m4-highspeed",
       "deepseek-v4-pro",
       "deepseek-v4.1-flash",
       "glm-5.4-max",
       "qwen4-max",
+      "qwen4-35b-a3b",
       "kimi-k3.1-pro",
     ]) {
       expect(byModel.has(requiredModel), requiredModel).toBe(true);

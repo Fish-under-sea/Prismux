@@ -3,20 +3,20 @@
  * zero background requests are sent to GitHub on cold start or routine usage reads, and
  * merged underneath live LiteLLM refreshes as a guaranteed baseline for 2026-08 through
  * 2026-12 official vendor pricing across:
- *   - OpenAI GPT-6.2 / GPT-6 / GPT-5.6 / GPT-5.4 / GPT-5.x / GPT-4.x / o-series
+ *   - OpenAI GPT-6.3 / GPT-6.2 / GPT-6 / GPT-5.6 / GPT-5.4 / GPT-5.x / GPT-4.x / o-series
  *     (including >272k long-context 2x input/cache & 1.5x output + conservative long-context
  *     fallback when prompt length is unavailable + 30m/12h cache write & fast 2x)
- *   - Anthropic Claude Fable 5.2 / Opus 5.5 / Sonnet 5.5 / Haiku 5.5 / 4.x / 3.x
+ *   - Anthropic Claude Opus 5.6 / Sonnet 5.6 / Fable 5.2 / Opus 5.5 / Sonnet 5.5 / Haiku 5.5 / 4.x / 3.x
  *     (including 5m & 1h prompt cache write + >100k / >200k long-context + fast 2x)
- *   - Google Gemini 4 (Carbon/Argon/Neon/Hydrogen) / 3.8 / 3.7 / 3.6 / 3.5 / 3.1 / 2.x
+ *   - Google Gemini 4 (Carbon/Argon/Neon/Helium/Hydrogen) / 3.8 / 3.7 / 3.6 / 3.5 / 3.1 / 2.x
  *     (including >200k long-context tiers)
  *   - DeepSeek V4 Pro / V4.1 Flash / V3.2 / V3.1 / R1
  *     (including official Mon-Fri 01:00-04:00 & 06:00-10:00 UTC Peak vs Off-Peak 50% off,
  *     with conservative Peak default when timestamp is unavailable)
  *   - Zhipu GLM 5.4 / 5.3 / 5.2 / 5.1 / 5 / 4.x
- *   - Alibaba Qwen 4 / 3.8 / 3.7 (>256k tier) / 3.5 / 3-Coder / 3
+ *   - Alibaba Qwen 4 (Max / 35B-A3B) / 3.8 / 3.7 (>256k tier) / 3.5 / 3-Coder / 3
  *   - Moonshot Kimi K3.1 / K3 / K2.7 / K2.6 / K2.5 / K2
- *   - MiniMax M4 / M3.1 / M3.1-Flash / M3 (>512k tier) / M2.7 / M2.5 / M2.1 / M1
+ *   - MiniMax M4 / M4-Highspeed / M3.1 / M3.1-Flash / M3 (>512k tier) / M2.7 / M2.5 / M2.1 / M1
  *   - xAI Grok 4.7 / 4.6 / 4.5 / 4.3 / 4.20 / Build 0.1 / 4 / 3 (>200k tier)
  *   - ByteDance Doubao / Seed 2.1 / 2.0 / 1.6 / 1.5
  *   - Mistral Large 4 / Medium 3.5 / Large 3 / Small 4 / Ministral 3 / Devstral / Codestral
@@ -182,6 +182,21 @@ export const BUNDLED_LITELLM_RATES_DOCUMENT: Readonly<Record<string, BundledLite
     cache_creation_input_token_cost: 10e-6,
     cache_creation_input_token_cost_above_1hr: 16e-6,
   },
+  "claude-opus-5-6": {
+    input_cost_per_token: 4e-6,
+    output_cost_per_token: 20e-6,
+    cache_read_input_token_cost: 0.2e-6,
+    cache_creation_input_token_cost: 5e-6,
+    cache_creation_input_token_cost_above_1hr: 8e-6,
+    provider_specific_entry: { fast: 2 },
+  },
+  "claude-sonnet-5-6": {
+    input_cost_per_token: 2e-6,
+    output_cost_per_token: 10e-6,
+    cache_read_input_token_cost: 0.1e-6,
+    cache_creation_input_token_cost: 2.5e-6,
+    cache_creation_input_token_cost_above_1hr: 4e-6,
+  },
   "claude-opus-5-5": {
     input_cost_per_token: 4e-6,
     output_cost_per_token: 20e-6,
@@ -333,9 +348,24 @@ export const BUNDLED_LITELLM_RATES_DOCUMENT: Readonly<Record<string, BundledLite
   },
 
   // =========================================================================
-  // OpenAI / Codex (2026-08 ~ 2026-12 official GPT-6.2 / 6 / 5.6 / 5.4 / 5.x / 4.x / o-series)
+  // OpenAI / Codex (2026-08 ~ 2026-12 official GPT-6.3 / 6.2 / 6 / 5.6 / 5.4 / 5.x / 4.x / o-series)
   // >272k long-context: 2x input & cache, 1.5x output; unknown prompt defaults to long-context
   // =========================================================================
+  "gpt-6.3-astra": gptLongContext272k(8, 40, 0.4, {
+    cacheWritePerMillion: 10,
+    cacheWriteLongPerMillion: 20,
+    fastMultiple: 2,
+  }),
+  "gpt-6.3-sol": gptLongContext272k(2, 10, 0.1, {
+    cacheWritePerMillion: 2.5,
+    cacheWriteLongPerMillion: 5,
+    fastMultiple: 2,
+  }),
+  "gpt-6.3": gptLongContext272k(2, 10, 0.1, {
+    cacheWritePerMillion: 2.5,
+    cacheWriteLongPerMillion: 5,
+    fastMultiple: 2,
+  }),
   "gpt-6.2-astra": gptLongContext272k(8, 40, 0.4, {
     cacheWritePerMillion: 10,
     cacheWriteLongPerMillion: 20,
@@ -489,6 +519,12 @@ export const BUNDLED_LITELLM_RATES_DOCUMENT: Readonly<Record<string, BundledLite
     cache_read_input_token_cost: 0.2e-6,
     cache_creation_input_token_cost: 4e-6,
   },
+  "gemini-carbon": {
+    input_cost_per_token: 4e-6,
+    output_cost_per_token: 20e-6,
+    cache_read_input_token_cost: 0.2e-6,
+    cache_creation_input_token_cost: 4e-6,
+  },
   "gemini-4-argon": {
     input_cost_per_token: 4e-6,
     output_cost_per_token: 20e-6,
@@ -501,7 +537,31 @@ export const BUNDLED_LITELLM_RATES_DOCUMENT: Readonly<Record<string, BundledLite
     cache_read_input_token_cost: 0.15e-6,
     cache_creation_input_token_cost: 3e-6,
   },
+  "gemini-neon": {
+    input_cost_per_token: 3e-6,
+    output_cost_per_token: 15e-6,
+    cache_read_input_token_cost: 0.15e-6,
+    cache_creation_input_token_cost: 3e-6,
+  },
+  "gemini-4-helium": {
+    input_cost_per_token: 1.5e-6,
+    output_cost_per_token: 7.5e-6,
+    cache_read_input_token_cost: 0.075e-6,
+    cache_creation_input_token_cost: 1.5e-6,
+  },
+  "gemini-helium": {
+    input_cost_per_token: 1.5e-6,
+    output_cost_per_token: 7.5e-6,
+    cache_read_input_token_cost: 0.075e-6,
+    cache_creation_input_token_cost: 1.5e-6,
+  },
   "gemini-4-hydrogen": {
+    input_cost_per_token: 1.5e-6,
+    output_cost_per_token: 7.5e-6,
+    cache_read_input_token_cost: 0.075e-6,
+    cache_creation_input_token_cost: 1.5e-6,
+  },
+  "gemini-hydrogen": {
     input_cost_per_token: 1.5e-6,
     output_cost_per_token: 7.5e-6,
     cache_read_input_token_cost: 0.075e-6,
@@ -783,6 +843,12 @@ export const BUNDLED_LITELLM_RATES_DOCUMENT: Readonly<Record<string, BundledLite
     cache_read_input_token_cost: 0.075e-6,
     cache_creation_input_token_cost: 1.5e-6,
   },
+  "qwen4-35b-a3b": {
+    input_cost_per_token: 0.06e-6,
+    output_cost_per_token: 0.36e-6,
+    cache_read_input_token_cost: 0.006e-6,
+    cache_creation_input_token_cost: 0.06e-6,
+  },
   "qwen3.8-max": {
     input_cost_per_token: 2e-6,
     output_cost_per_token: 6e-6,
@@ -947,6 +1013,18 @@ export const BUNDLED_LITELLM_RATES_DOCUMENT: Readonly<Record<string, BundledLite
     output_cost_per_token: 3.1e-6,
     cache_read_input_token_cost: 0.05e-6,
     cache_creation_input_token_cost: 0.8e-6,
+  },
+  "minimax-m4-highspeed": {
+    input_cost_per_token: 1.6e-6,
+    output_cost_per_token: 6.2e-6,
+    cache_read_input_token_cost: 0.1e-6,
+    cache_creation_input_token_cost: 1.6e-6,
+  },
+  "MiniMax-M4-Highspeed": {
+    input_cost_per_token: 1.6e-6,
+    output_cost_per_token: 6.2e-6,
+    cache_read_input_token_cost: 0.1e-6,
+    cache_creation_input_token_cost: 1.6e-6,
   },
   "minimax-m3.1": {
     input_cost_per_token: 0.3e-6,

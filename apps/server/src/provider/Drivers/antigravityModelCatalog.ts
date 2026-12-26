@@ -86,15 +86,34 @@ export function antigravityRateModel(model: string): string {
   const cached = rateModelMemo.get(model);
   if (cached !== undefined) return cached;
   let result: string;
-  if (model === "gemini-pro-orchestrator") result = "gemini-4-carbon";
-  else if (model === "gemini-pro-orchestrator-neon") result = "gemini-4-neon";
-  else if (
+  if (
+    model === "gemini-pro-orchestrator" ||
+    model === "gemini-pro-orchestrator-carbon" ||
+    model === "gemini-carbon"
+  ) {
+    result = "gemini-4-carbon";
+  } else if (model === "gemini-pro-orchestrator-neon" || model === "gemini-neon") {
+    result = "gemini-4-neon";
+  } else if (
     model === "gemini-pro-orchestrator-argon" ||
     model === "gemini-pro-orchestrator-g1-pro"
   ) {
     result = "gemini-4-argon";
-  } else if (model === "gemini-4-hydrogen-orchestrator") result = "gemini-4-hydrogen";
-  else if (/^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model)) {
+  } else if (
+    model === "gemini-4-helium-orchestrator" ||
+    model === "gemini-pro-orchestrator-helium" ||
+    model === "gemini-helium-orchestrator" ||
+    model === "gemini-helium"
+  ) {
+    result = "gemini-4-helium";
+  } else if (
+    model === "gemini-4-hydrogen-orchestrator" ||
+    model === "gemini-pro-orchestrator-hydrogen" ||
+    model === "gemini-hydrogen-orchestrator" ||
+    model === "gemini-hydrogen"
+  ) {
+    result = "gemini-4-hydrogen";
+  } else if (/^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model)) {
     result = "gemini-3.5-flash";
   } else if (model === "gemini-3.7-flash-safety-le") {
     result = "gemini-3.7-flash";
@@ -132,8 +151,9 @@ export function normalizeAntigravityModelName(name: string): string {
 
 export function isConcreteAntigravityModel(model: string): boolean {
   return (
-    /^(?:gemini-\d|claude-(?:sonnet|opus|haiku)-\d|gpt-)/.test(model) &&
-    !/^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model)
+    /^(?:gemini-(?:\d|helium|neon|carbon|hydrogen|argon)|claude-(?:sonnet|opus|haiku|fable|mythos)-\d|gpt-)/.test(
+      model,
+    ) && !/^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model)
   );
 }
 
@@ -260,7 +280,7 @@ function modelName(name) {
 
 function isConcreteModel(model) {
   return (
-    /^(?:gemini-\\d|claude-(?:sonnet|opus|haiku)-\\d|gpt-)/.test(model) &&
+    /^(?:gemini-(?:\\d|helium|neon|carbon|hydrogen|argon)|claude-(?:sonnet|opus|haiku|fable|mythos)-\\d|gpt-)/.test(model) &&
     !/^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model)
   );
 }
