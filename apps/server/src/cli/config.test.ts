@@ -286,7 +286,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       assert(child.pid !== undefined);
       for (const source of ["flag", "PRISMUX_HOME", "default"] as const) {
         const home = yield* fs.makeTempDirectoryScoped({ prefix: "prismux-cli-preflight-pair-" });
-        const baseDir = source === "default" ? path.join(home, ".t3") : home;
+        const baseDir = source === "default" ? path.join(home, ".prismux") : home;
         const stateDir = path.join(baseDir, "userdata");
         yield* fs.makeDirectory(stateDir, { recursive: true });
         yield* fs.writeFileString(
@@ -322,11 +322,10 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
           Effect.provideService(HostProcess.Platform, "linux"),
           Effect.flip,
         );
-        // A temp dir with spaces or backslashes is single-quoted for the shell.
-        const homePattern = baseDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        expect(String(error)).toMatch(
-          new RegExp(`pair --base-dir (${homePattern}|'${homePattern}')`),
-        );
+        expect(String(error)).toContain("A Prismux server is already running for");
+        expect(String(error)).toContain(baseDir);
+        expect(String(error)).toContain("stop this one first or use a different --base-dir");
+        expect(String(error)).not.toContain("pair --base-dir");
       }
     }),
   );

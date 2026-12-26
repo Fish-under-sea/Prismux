@@ -12,8 +12,8 @@ export function trimNonEmpty(value: string | undefined): string | null {
 }
 
 /**
- * Prismux runs in pure local-first / LAN / Tailscale QR pairing mode with zero third-party
- * hosted cloud account, cloud relay, or telemetry dependencies.
+ * Prismux runs strictly locally on loopback (127.0.0.1) with SSH for remote computers,
+ * zero third-party hosted cloud account, cloud relay, QR pairing, or telemetry dependencies.
  */
 export function resolveCloudPublicConfig(): CloudPublicConfig {
   return {

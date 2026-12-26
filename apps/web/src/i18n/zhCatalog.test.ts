@@ -67,7 +67,7 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
     expect(m(SETTINGS_SECTION_LABELS["/settings/plugins"])).toBe("插件中心");
     expect(m(SETTINGS_SECTION_LABELS["/settings/memory"])).toBe("秘书与记忆");
     expect(m(SETTINGS_SECTION_LABELS["/settings/sync"])).toBe("远程同步");
-    expect(m(SETTINGS_SECTION_LABELS["/settings/connections"])).toBe("环境与远控");
+    expect(m(SETTINGS_SECTION_LABELS["/settings/connections"])).toBe("环境与连接");
     expect(m(SETTINGS_SECTION_LABELS["/settings/maintenance"])).toBe("维护与诊断");
     expect(m(SETTINGS_SECTION_LABELS["/settings/overnight-factory"])).toBe("夜间工场与邮箱");
     expect(m(SETTINGS_SECTION_LABELS["/settings/memory-sync"])).toBe("记忆与同步");
@@ -81,7 +81,7 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
     expect(m(SETTINGS_NAV_LABELS["/settings/plugins"])).toBe("插件中心");
     expect(m(SETTINGS_NAV_LABELS["/settings/memory"])).toBe("秘书与记忆");
     expect(m(SETTINGS_NAV_LABELS["/settings/sync"])).toBe("远程同步");
-    expect(m(SETTINGS_NAV_LABELS["/settings/connections"])).toBe("环境与远控");
+    expect(m(SETTINGS_NAV_LABELS["/settings/connections"])).toBe("环境与连接");
     expect(m(SETTINGS_NAV_LABELS["/settings/maintenance"])).toBe("维护与诊断");
     expect(m(SETTINGS_NAV_LABELS["/settings/overnight-factory"])).toBe("夜间工场与邮箱");
     expect(m(SETTINGS_NAV_LABELS["/settings/memory-sync"])).toBe("记忆与同步");
@@ -103,7 +103,7 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
       },
       {
         heading: "扩展与连接",
-        labels: ["插件中心", "远程同步", "环境与远控"],
+        labels: ["插件中心", "远程同步", "环境与连接"],
       },
       {
         heading: "系统与关于",
@@ -115,7 +115,10 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
     expect(m(msg("Archived threads"))).toBe("已归档线程");
     expect(m(msg("Projects and archive settings sections"))).toBe("项目与归档设置分区");
     expect(m(msg("Remote sync"))).toBe("远程同步");
-    expect(m(msg("Environments & remote"))).toBe("环境与远控");
+    expect(m(msg("Environments & SSH"))).toBe("环境与连接");
+    expect(m(msg("SSH computers"))).toBe("SSH 远程主机");
+    expect(m(msg("Add SSH computer"))).toBe("添加 SSH 主机");
+    expect(m(msg("Local loopback"))).toBe("本机回环");
     expect(m(msg("Prismux"))).toBe("Prismux");
     expect(m(msg("Wallpaper Engine"))).toBe("壁纸引擎");
     expect(m(msg("Plugin Center"))).toBe("插件中心");
@@ -263,7 +266,7 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
       ["工作步骤展示", "work-steps-display"],
       ["工作步骤收起时机", "work-steps-collapse-timing"],
       ["收起后显示的回复", "collapsed-assistant-reply-mode"],
-      ["二维码扫码配对", "mobile-qr-pairing"],
+      ["SSH 远程主机", "remote-environments"],
       ["软件更新", "prismux-updates"],
       ["双源", "prismux-updates"],
       ["Wallpaper Engine", "prismux-wallpaper"],

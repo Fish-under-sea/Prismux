@@ -6,7 +6,7 @@ export const Route = createFileRoute("/_chat/settings/access")({
     throw redirect({
       to: "/settings/connections",
       search: true,
-      hash: cleanHash || "remote-access",
+      ...(cleanHash ? { hash: cleanHash } : {}),
       replace: true,
     });
   },

@@ -11,10 +11,7 @@ import * as Electron from "electron";
 
 export const PRISMUX_TRAY_IDLE_TOOLTIP = "Prismux — 24h 守护待命中";
 export const PRISMUX_TRAY_IDLE_STATUS_LABEL = "暂无正在运行的智能体";
-export const PRISMUX_TRAY_CONNECT_MOBILE_LABEL = "连接到手机端";
-export const PRISMUX_TRAY_MOBILE_QR_LABEL = "手机端扫码连接与配对...";
 export const PRISMUX_TRAY_MOBILE_SIMULATOR_LABEL = "打开内置手机模拟器";
-export const PRISMUX_TRAY_COPY_MOBILE_URL_LABEL = "复制手机端访问地址";
 export const PRISMUX_TRAY_OPEN_APP_LABEL = "打开 Prismux";
 export const PRISMUX_TRAY_RELAUNCH_LABEL = "退出并重启";
 export const PRISMUX_TRAY_QUIT_LABEL = "退出";
@@ -84,7 +81,6 @@ export interface PrismuxTrayState {
   readonly active: boolean;
   readonly destroyed: boolean;
   readonly runningAgentsCount: number;
-  readonly mobileUrl: string | null;
   readonly tooltip: string;
   readonly statusLabel: string;
 }
@@ -96,7 +92,6 @@ export interface PrismuxTrayControllerOptions {
   readonly iconCandidatePaths?: ReadonlyArray<string>;
   readonly fileExists?: (filePath: string) => boolean;
   readonly initialRunningAgentsCount?: number;
-  readonly initialMobileUrl?: string | null;
 }
 
 export interface PrismuxTrayIconResolutionEnv {
@@ -110,25 +105,6 @@ export function normalizeRunningAgentsCount(count: number): number {
     return 0;
   }
   return Math.max(0, Math.floor(count));
-}
-
-export function normalizeMobileAccessUrl(url: string | null | undefined): string | null {
-  if (typeof url !== "string") {
-    return null;
-  }
-  const trimmed = url.trim();
-  if (trimmed.length === 0) {
-    return null;
-  }
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      return null;
-    }
-    return parsed.href.replace(/\/+$/u, "");
-  } catch {
-    return null;
-  }
 }
 
 export function formatPrismuxTrayTooltip(count: number): string {
@@ -273,7 +249,6 @@ export class PrismuxTrayController {
   private tray: PrismuxTrayLike | null = null;
   private destroyed = false;
   private runningAgentsCount: number;
-  private mobileUrl: string | null;
   private readonly handleIconActivate: () => void;
 
   constructor(options: PrismuxTrayControllerOptions) {
@@ -283,7 +258,6 @@ export class PrismuxTrayController {
     this.iconCandidatePaths = options.iconCandidatePaths ?? [];
     this.fileExists = options.fileExists ?? defaultFileExists;
     this.runningAgentsCount = normalizeRunningAgentsCount(options.initialRunningAgentsCount ?? 0);
-    this.mobileUrl = normalizeMobileAccessUrl(options.initialMobileUrl);
     this.handleIconActivate = () => {
       safeInvokeCallback(() => this.actions.openMainWindow());
     };
@@ -342,14 +316,12 @@ export class PrismuxTrayController {
       active: this.isActive(),
       destroyed: this.destroyed,
       runningAgentsCount: this.runningAgentsCount,
-      mobileUrl: this.mobileUrl,
       tooltip: formatPrismuxTrayTooltip(this.runningAgentsCount),
       statusLabel: formatPrismuxTrayStatusLabel(this.runningAgentsCount),
     };
   }
 
   getMenuTemplate(): readonly PrismuxTrayMenuItemTemplate[] {
-    const mobileUrl = this.mobileUrl;
     return [
       {
         id: "running-agents-status",
@@ -360,33 +332,11 @@ export class PrismuxTrayController {
         type: "separator",
       },
       {
-        id: "connect-mobile",
-        label: PRISMUX_TRAY_CONNECT_MOBILE_LABEL,
-        submenu: [
-          {
-            id: "mobile-qr-connect",
-            label: PRISMUX_TRAY_MOBILE_QR_LABEL,
-            click: () => {
-              safeInvokeCallback(() => this.actions.dispatchTrayAction("open-mobile-connect"));
-            },
-          },
-          {
-            id: "mobile-simulator",
-            label: PRISMUX_TRAY_MOBILE_SIMULATOR_LABEL,
-            click: () => {
-              safeInvokeCallback(() => this.actions.dispatchTrayAction("open-mobile-simulator"));
-            },
-          },
-          {
-            id: "copy-mobile-url",
-            label: PRISMUX_TRAY_COPY_MOBILE_URL_LABEL,
-            enabled: mobileUrl !== null,
-            click: () => {
-              if (mobileUrl === null) return;
-              safeInvokeCallback(() => this.actions.copyText(mobileUrl));
-            },
-          },
-        ],
+        id: "mobile-simulator",
+        label: PRISMUX_TRAY_MOBILE_SIMULATOR_LABEL,
+        click: () => {
+          safeInvokeCallback(() => this.actions.dispatchTrayAction("open-mobile-simulator"));
+        },
       },
       {
         id: "open-prismux",
@@ -414,19 +364,10 @@ export class PrismuxTrayController {
     ];
   }
 
-  setRunningAgentsCount(
-    count: number,
-    extra?: { readonly mobileUrl?: string | null },
-  ): PrismuxSetTrayRunningAgentsResult {
+  setRunningAgentsCount(count: number): PrismuxSetTrayRunningAgentsResult {
     const nextCount = normalizeRunningAgentsCount(count);
-    const hasMobileUrlUpdate = extra !== undefined && "mobileUrl" in extra;
-    const nextMobileUrl = hasMobileUrlUpdate
-      ? normalizeMobileAccessUrl(extra.mobileUrl)
-      : this.mobileUrl;
-
-    const changed = nextCount !== this.runningAgentsCount || nextMobileUrl !== this.mobileUrl;
+    const changed = nextCount !== this.runningAgentsCount;
     this.runningAgentsCount = nextCount;
-    this.mobileUrl = nextMobileUrl;
 
     if (changed && this.isActive()) {
       this.refreshPresentation();
@@ -436,17 +377,6 @@ export class PrismuxTrayController {
       ok: this.isActive(),
       count: this.runningAgentsCount,
     };
-  }
-
-  setMobileUrl(url: string | null): void {
-    const nextMobileUrl = normalizeMobileAccessUrl(url);
-    if (nextMobileUrl === this.mobileUrl) {
-      return;
-    }
-    this.mobileUrl = nextMobileUrl;
-    if (this.isActive()) {
-      this.refreshPresentation();
-    }
   }
 
   destroy(): void {
@@ -529,7 +459,6 @@ export function createElectronTrayController(options: {
   readonly iconCandidatePaths?: ReadonlyArray<string>;
   readonly fileExists?: (filePath: string) => boolean;
   readonly initialRunningAgentsCount?: number;
-  readonly initialMobileUrl?: string | null;
   readonly api?: PrismuxTrayElectronApi | null;
   readonly app?: PrismuxTrayQuitHookTarget | null;
 }): PrismuxTrayController | null {
@@ -545,7 +474,6 @@ export function createElectronTrayController(options: {
     iconCandidatePaths: options.iconCandidatePaths ?? [],
     ...(options.fileExists ? { fileExists: options.fileExists } : {}),
     initialRunningAgentsCount: options.initialRunningAgentsCount ?? 0,
-    initialMobileUrl: options.initialMobileUrl ?? null,
   });
 
   const appTarget: PrismuxTrayQuitHookTarget | null =
@@ -567,7 +495,6 @@ export function createElectronTrayController(options: {
 // Shared desktop tray singleton & buffered pre-start state so DesktopApp and IPC handlers stay decoupled.
 let sharedTrayController: PrismuxTrayController | null = null;
 let bufferedRunningAgentsCount = 0;
-let bufferedMobileUrl: string | null = null;
 let pendingTrayAction: PrismuxTrayActionPayload | null = null;
 
 export function initSharedPrismuxTrayController(options: {
@@ -587,7 +514,6 @@ export function initSharedPrismuxTrayController(options: {
   const controller = createElectronTrayController({
     ...options,
     initialRunningAgentsCount: bufferedRunningAgentsCount,
-    initialMobileUrl: bufferedMobileUrl,
   });
   if (controller === null) {
     return null;
@@ -607,27 +533,15 @@ export function getSharedPrismuxTrayController(): PrismuxTrayController | null {
 
 export function updateSharedPrismuxTrayRunningAgentsCount(
   count: number,
-  extra?: { readonly mobileUrl?: string | null },
 ): PrismuxSetTrayRunningAgentsResult {
   bufferedRunningAgentsCount = normalizeRunningAgentsCount(count);
-  if (extra !== undefined && "mobileUrl" in extra) {
-    bufferedMobileUrl = normalizeMobileAccessUrl(extra.mobileUrl);
-  }
   if (sharedTrayController !== null) {
-    return sharedTrayController.setRunningAgentsCount(
-      bufferedRunningAgentsCount,
-      extra !== undefined && "mobileUrl" in extra ? { mobileUrl: bufferedMobileUrl } : undefined,
-    );
+    return sharedTrayController.setRunningAgentsCount(bufferedRunningAgentsCount);
   }
   return {
     ok: false,
     count: bufferedRunningAgentsCount,
   };
-}
-
-export function updateSharedPrismuxTrayMobileUrl(url: string | null): void {
-  bufferedMobileUrl = normalizeMobileAccessUrl(url);
-  sharedTrayController?.setMobileUrl(bufferedMobileUrl);
 }
 
 export function queuePendingPrismuxTrayAction(payload: PrismuxTrayActionPayload): void {

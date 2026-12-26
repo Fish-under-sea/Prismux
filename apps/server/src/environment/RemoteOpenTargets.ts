@@ -1,11 +1,9 @@
 import { type RemoteOpenTarget } from "@prismux/core-contracts";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
 import * as NetService from "@prismux/core-shared/Net";
-import { readTailscaleSshEnabled, readTailscaleStatus } from "@prismux/tailscale";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { makeStaleWhileRevalidate } from "./staleWhileRevalidate.ts";
 
@@ -21,7 +19,6 @@ export class RemoteOpenTargets extends Context.Service<
 
 /** @public */
 export const make = Effect.gen(function* () {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const net = yield* NetService.NetService;
 
   const discoverTargets = Effect.gen(function* () {
@@ -31,48 +28,10 @@ export const make = Effect.gen(function* () {
       net.hasListenerOnHost(SSH_PORT, "::1"),
       (ipv4, ipv6) => ipv4 || ipv6,
     );
+    if (!sshdListening) return [] as ReadonlyArray<RemoteOpenTarget>;
+
     const username = yield* HostProcess.Username;
-
-    const tailscaleStatus = yield* readTailscaleStatus.pipe(
-      Effect.orElseSucceed(() => null),
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    );
-    const magicDnsName =
-      tailscaleStatus?.running === false ? null : (tailscaleStatus?.magicDnsName ?? null);
-
     const targets: Array<RemoteOpenTarget> = [];
-
-    if (!sshdListening) {
-      // sshd may listen only on the tailnet address (ListenAddress), and Tailscale SSH
-      // needs no local sshd; tailscaled alone does not prove an SSH route.
-      if (magicDnsName === null) return targets;
-      const tailnetSshdListening = yield* Effect.forEach(
-        tailscaleStatus?.tailnetIpv4Addresses ?? [],
-        (address) => net.hasListenerOnHost(SSH_PORT, address),
-      ).pipe(Effect.map((listening) => listening.includes(true)));
-      const sshRoute =
-        tailnetSshdListening ||
-        (yield* readTailscaleSshEnabled.pipe(
-          Effect.orElseSucceed(() => false),
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        ));
-      if (sshRoute) {
-        targets.push({
-          kind: "tailscale",
-          host: magicDnsName,
-          ...(username === null ? {} : { username }),
-        });
-      }
-      return targets;
-    }
-
-    if (magicDnsName !== null) {
-      targets.push({
-        kind: "tailscale",
-        host: magicDnsName,
-        ...(username === null ? {} : { username }),
-      });
-    }
 
     // hostname() may be an FQDN; mDNS always uses <first-label>.local.
     const hostname = yield* HostProcess.Hostname;
@@ -88,8 +47,8 @@ export const make = Effect.gen(function* () {
     return targets;
   });
 
-  // Advertised on every client connect; probing sshd and tailscaled is slow
-  // on a loaded host, so serve the last result while it refreshes.
+  // Advertised on every client connect; probing sshd is slow on a loaded host,
+  // so serve the last result while it refreshes.
   const resolveTargets = yield* makeStaleWhileRevalidate(discoverTargets, TARGETS_CACHE_TTL);
 
   return RemoteOpenTargets.of({

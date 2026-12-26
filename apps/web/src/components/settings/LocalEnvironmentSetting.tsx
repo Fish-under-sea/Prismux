@@ -81,7 +81,7 @@ export function LocalEnvironmentSetting() {
             <AlertDialogDescription>
               {enabled
                 ? gt(
-                    "Prismux will restart without running a server on this computer. Any agents and terminals running here will stop, and other devices will no longer be able to connect to this computer. Your projects, history, and remote environments are unaffected.",
+                    "Prismux will restart without running a server on this computer. Any agents and terminals running here will stop. Your projects, history, and SSH computers are unaffected.",
                   )
                 : gt("Prismux will restart and start running a server on this computer again.")}
             </AlertDialogDescription>

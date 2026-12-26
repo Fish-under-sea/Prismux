@@ -43,7 +43,7 @@ function UseInAnotherAppDialog({ requested }: { readonly requested: EnvironmentI
             </p>
             <p className="text-xs text-muted-foreground">
               {gt(
-                "Prismux runs strictly locally with zero cloud relay. Pair remote clients over LAN or Tailscale using the QR pairing dialog.",
+                "Prismux runs strictly locally on loopback with zero cloud relay. Connect remote computers over SSH in Settings → Environments & SSH.",
               )}
             </p>
           </div>

@@ -324,9 +324,6 @@ importers:
       '@prismux/ssh':
         specifier: workspace:*
         version: link:../../packages/ssh
-      '@prismux/tailscale':
-        specifier: workspace:*
-        version: link:../../packages/tailscale
       dbus-next:
         specifier: 0.10.2
         version: 0.10.2(patch_hash=00b44d3f7676a5f61ae23a0a5f51f7bd41fedf1c758cd8b7196b36b9252ee924)
@@ -533,9 +530,6 @@ importers:
       '@prismux/ssh':
         specifier: workspace:*
         version: link:../../packages/ssh
-      '@prismux/tailscale':
-        specifier: workspace:*
-        version: link:../../packages/tailscale
       '@prismux/web':
         specifier: workspace:*
         version: link:../web
@@ -1781,28 +1775,6 @@ importers:
 
   packages/sync-vault: {}
 
-  packages/tailscale:
-    dependencies:
-      '@prismux/core-contracts':
-        specifier: workspace:*
-        version: link:../contracts
-      '@prismux/core-shared':
-        specifier: workspace:*
-        version: link:../shared
-      effect:
-        specifier: 4.1.5
-        version: 4.1.5
-    devDependencies:
-      '@effect/vitest':
-        specifier: 4.1.5
-        version: 4.1.5(patch_hash=dd0bf2b1ae0f63aff0d620ebc67b82d19759b3fa69a608ef85e2a5b40b4d46c5)(@opentelemetry/api@1.10.0)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(effect@4.1.5)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.3(@noble/hashes@1.8.0))(playwright@1.64.1)(typescript@5.9.3)(yaml@2.9.1)
-      '@types/node':
-        specifier: 24.12.4
-        version: 24.12.4
-      vite-plus:
-        specifier: 1.5.1
-        version: 1.5.1(@opentelemetry/api@1.10.0)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.3(@noble/hashes@1.8.0))(playwright@1.64.1)(typescript@5.9.3)(yaml@2.9.1)
-
   plugins-official/plugin-atoll: {}
 
   plugins-official/plugin-composer-mascots:
@@ -1837,9 +1809,6 @@ importers:
       '@prismux/core-shared':
         specifier: workspace:*
         version: link:../packages/shared
-      '@prismux/tailscale':
-        specifier: workspace:*
-        version: link:../packages/tailscale
       e2e:
         specifier: 0.23.0
         version: 0.23.0

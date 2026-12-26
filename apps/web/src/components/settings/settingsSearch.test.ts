@@ -226,12 +226,18 @@ describe("searchSettings", () => {
       environmentOnly: true,
       scope: "environment-defaults",
     });
-    // Deduplicated mobile-app removed from /settings/about; mobile-qr-pairing kept under /settings/connections
+    // Removed QR pairing, LAN exposure, Tailscale HTTPS, and multi-machine remote-pairing entries
     expect(byId.has("mobile-app")).toBe(false);
     expect(byId.has("reopen-onboarding")).toBe(false);
-    expect(byId.get("mobile-qr-pairing")).toMatchObject({
+    expect(byId.has("mobile-qr-pairing")).toBe(false);
+    expect(byId.has("network-access")).toBe(false);
+    expect(byId.has("tailscale-https")).toBe(false);
+    expect(byId.has("preview-tunnel")).toBe(false);
+    expect(byId.has("linked-environments")).toBe(false);
+    expect(byId.has("load-balancing")).toBe(false);
+    expect(byId.has("pull-request-routing")).toBe(false);
+    expect(byId.get("remote-environments")).toMatchObject({
       to: "/settings/connections",
-      targetId: "mobile-qr-pairing",
     });
     // Unified personal-subscription risk waiver under /settings/providers#subscription-risk-waiver
     expect(searchSettings("Personal subscription risk waiver")[0]).toMatchObject({
@@ -250,11 +256,10 @@ describe("searchSettings", () => {
     expect(searchSettings("pairing remote", ITEMS).map((item) => item.id)).toEqual([
       "network-access",
     ]);
-    expect(
-      searchSettings("remote pairing")
-        .slice(0, 2)
-        .map((item) => item.id),
-    ).toEqual(["network-access", "connections-environment"]);
+    expect(searchSettings("ssh computer")[0]).toMatchObject({
+      id: "remote-environments",
+      to: "/settings/connections",
+    });
   });
 
   it("hides desktop-only settings from browser search", () => {
@@ -304,7 +309,7 @@ describe("searchSettings", () => {
     expect(available.map((item) => item.id).filter((id) => gatedIds.has(id))).toEqual([]);
   });
 
-  it("finds linked environments on a remote host without local maintenance access", () => {
+  it("keeps linked-environments permanently removed from search", () => {
     const availability = {
       hasCloudPublicConfig: false,
       hasEnvironment: true,
@@ -314,19 +319,12 @@ describe("searchSettings", () => {
       isWslSettingsRowVisible: false,
       hasThreadAutoSettlement: false,
     };
-    const results = (hasPeerLinkHost: boolean) =>
+    expect(
       searchSettings(
         "linked environments",
-        filterAvailableSettingsSearchItems({ ...availability, hasPeerLinkHost }),
-      );
-    expect(results(false).map((item) => item.id)).not.toContain("linked-environments");
-    expect(results(true)).toContainEqual(
-      expect.objectContaining({
-        id: "linked-environments",
-        to: "/settings/connections",
-        targetId: "linked-environments",
-      }),
-    );
+        filterAvailableSettingsSearchItems({ ...availability, hasPeerLinkHost: true }),
+      ).map((item) => item.id),
+    ).not.toContain("linked-environments");
   });
 
   it("finds the Welcome page only where a primary computer can open it", () => {

@@ -7,11 +7,8 @@ import {
   formatPrismuxTrayStatusLabel,
   formatPrismuxTrayTooltip,
   initSharedPrismuxTrayController,
-  PRISMUX_TRAY_CONNECT_MOBILE_LABEL,
-  PRISMUX_TRAY_COPY_MOBILE_URL_LABEL,
   PRISMUX_TRAY_IDLE_STATUS_LABEL,
   PRISMUX_TRAY_IDLE_TOOLTIP,
-  PRISMUX_TRAY_MOBILE_QR_LABEL,
   PRISMUX_TRAY_MOBILE_SIMULATOR_LABEL,
   PRISMUX_TRAY_OPEN_APP_LABEL,
   PRISMUX_TRAY_QUIT_LABEL,
@@ -20,7 +17,6 @@ import {
   queuePendingPrismuxTrayAction,
   resolvePrismuxTrayIconCandidatePaths,
   takePendingPrismuxTrayAction,
-  updateSharedPrismuxTrayMobileUrl,
   updateSharedPrismuxTrayRunningAgentsCount,
   type PrismuxTrayActions,
   type PrismuxTrayElectronApi,
@@ -176,14 +172,13 @@ function createFakeActions() {
 }
 
 describe("PrismuxTrayController", () => {
-  it("builds the exact 4-section context menu structure and updates dynamically between 0 and N running agents", () => {
+  it("builds the clean top-level context menu structure without QR pairing and updates dynamically between 0 and N running agents", () => {
     const harness = createFakeElectronTrayHarness();
     const fakeActions = createFakeActions();
     const controller = new PrismuxTrayController({
       api: harness.api,
       actions: fakeActions.actions,
       platform: "win32",
-      initialMobileUrl: "http://192.168.1.42:3773/",
     });
 
     assert.isTrue(controller.start());
@@ -199,16 +194,9 @@ describe("PrismuxTrayController", () => {
     assert.equal(idleTemplate[0]?.label, PRISMUX_TRAY_IDLE_STATUS_LABEL);
     assert.equal(idleTemplate[0]?.enabled, false);
     assert.equal(idleTemplate[1]?.type, "separator");
-    assert.equal(idleTemplate[2]?.label, PRISMUX_TRAY_CONNECT_MOBILE_LABEL);
-    assert.deepEqual(
-      idleTemplate[2]?.submenu?.map((item) => item.label),
-      [
-        PRISMUX_TRAY_MOBILE_QR_LABEL,
-        PRISMUX_TRAY_MOBILE_SIMULATOR_LABEL,
-        PRISMUX_TRAY_COPY_MOBILE_URL_LABEL,
-      ],
-    );
-    assert.equal(idleTemplate[2]?.submenu?.[2]?.enabled, true);
+    assert.equal(idleTemplate[2]?.id, "mobile-simulator");
+    assert.equal(idleTemplate[2]?.label, PRISMUX_TRAY_MOBILE_SIMULATOR_LABEL);
+    assert.isUndefined(idleTemplate[2]?.submenu);
     assert.equal(idleTemplate[3]?.label, PRISMUX_TRAY_OPEN_APP_LABEL);
     assert.equal(idleTemplate[4]?.id, "relaunch-prismux");
     assert.equal(idleTemplate[4]?.label, PRISMUX_TRAY_RELAUNCH_LABEL);
@@ -222,7 +210,7 @@ describe("PrismuxTrayController", () => {
     assert.equal(harness.getLatestTemplate()[0]?.label, "3 个正在运行的智能体");
     assert.equal(harness.getLatestTemplate()[0]?.enabled, false);
 
-    // Duplicate count + unchanged URL must not redundantly rebuild the tray menu.
+    // Duplicate count must not redundantly rebuild the tray menu.
     const rebuildCountBeforeDuplicate = harness.builtTemplates.length;
     const duplicate = controller.setRunningAgentsCount(3);
     assert.deepEqual(duplicate, { ok: true, count: 3 });
@@ -235,44 +223,22 @@ describe("PrismuxTrayController", () => {
     assert.equal(harness.getLatestTemplate()[0]?.label, "暂无正在运行的智能体");
   });
 
-  it("wires all 3 submenu actions under '连接到手机端' and disables copy when mobileUrl is absent", () => {
+  it("wires the top-level '打开内置手机模拟器' tray action directly without QR pairing submenu", () => {
     const harness = createFakeElectronTrayHarness();
     const fakeActions = createFakeActions();
     const controller = new PrismuxTrayController({
       api: harness.api,
       actions: fakeActions.actions,
       platform: "win32",
-      initialMobileUrl: null,
     });
 
     assert.isTrue(controller.start());
 
-    // Without mobileUrl, "复制手机端访问地址" is gracefully disabled.
-    const initialSubmenu = harness.getLatestTemplate()[2]?.submenu ?? [];
-    assert.equal(initialSubmenu.length, 3);
-    assert.equal(initialSubmenu[2]?.label, "复制手机端访问地址");
-    assert.equal(initialSubmenu[2]?.enabled, false);
-    initialSubmenu[2]?.click?.();
-    assert.deepEqual(fakeActions.copiedTexts, []);
-
-    // Trigger "手机端扫码连接与配对..." and "打开内置手机模拟器".
-    initialSubmenu[0]?.click?.();
-    initialSubmenu[1]?.click?.();
-    assert.deepEqual(fakeActions.dispatchedActions, [
-      "open-mobile-connect",
-      "open-mobile-simulator",
-    ]);
-
-    // Supply a valid LAN / Tailscale URL and verify copy action enables & copies normalized URL.
-    controller.setRunningAgentsCount(2, { mobileUrl: "https://prismux.tailnet.ts.net/" });
-    const activeSubmenu = harness.getLatestTemplate()[2]?.submenu ?? [];
-    assert.equal(activeSubmenu[2]?.enabled, true);
-    activeSubmenu[2]?.click?.();
-    assert.deepEqual(fakeActions.copiedTexts, ["https://prismux.tailnet.ts.net"]);
-
-    // Clearing mobileUrl re-disables the copy action.
-    controller.setRunningAgentsCount(2, { mobileUrl: null });
-    assert.equal(harness.getLatestTemplate()[2]?.submenu?.[2]?.enabled, false);
+    const simulatorItem = harness.getLatestTemplate()[2];
+    assert.equal(simulatorItem?.id, "mobile-simulator");
+    assert.equal(simulatorItem?.label, "打开内置手机模拟器");
+    simulatorItem?.click?.();
+    assert.deepEqual(fakeActions.dispatchedActions, ["open-mobile-simulator"]);
   });
 
   it("restores and focuses the main window on '打开 Prismux', tray click, and double-click", () => {
@@ -493,8 +459,7 @@ describe("PrismuxTrayController", () => {
     const harness = createFakeElectronTrayHarness();
     const fakeActions = createFakeActions();
 
-    // Pre-start buffered URL and count carry over as soon as the tray starts.
-    updateSharedPrismuxTrayMobileUrl("http://127.0.0.1:3773/");
+    // Pre-start buffered count carries over as soon as the tray starts.
     const preStartResult = updateSharedPrismuxTrayRunningAgentsCount(2);
     assert.deepEqual(preStartResult, { ok: false, count: 2 });
 
@@ -506,12 +471,11 @@ describe("PrismuxTrayController", () => {
     });
     assert.isNotNull(controller);
     assert.equal(harness.tooltips.at(-1), "Prismux — 2 个正在运行的智能体");
-    assert.equal(harness.getLatestTemplate()[2]?.submenu?.[2]?.enabled, true);
+    assert.equal(harness.getLatestTemplate()[2]?.id, "mobile-simulator");
 
-    const liveResult = updateSharedPrismuxTrayRunningAgentsCount(0, { mobileUrl: null });
+    const liveResult = updateSharedPrismuxTrayRunningAgentsCount(0);
     assert.deepEqual(liveResult, { ok: true, count: 0 });
     assert.equal(harness.tooltips.at(-1), "Prismux — 24h 守护待命中");
-    assert.equal(harness.getLatestTemplate()[2]?.submenu?.[2]?.enabled, false);
 
     // Pending action queue delivers exactly once.
     queuePendingPrismuxTrayAction({ action: "open-mobile-simulator" });

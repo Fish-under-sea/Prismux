@@ -179,7 +179,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     return yield* new CliError.UserError({
       cause: "connect",
       userMessage:
-        "Prismux Connect cloud relay is unavailable in local-first Prismux builds. Use --lan or Tailscale QR pairing instead.",
+        "Prismux Connect cloud relay is unavailable in local-first Prismux builds. Connect remote computers over SSH instead.",
     });
   }
 

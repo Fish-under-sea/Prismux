@@ -1,10 +1,4 @@
-import { SessionPermissions } from "./SessionPermissions";
-import {
-  ChevronRightIcon,
-  ChevronsLeftRightEllipsisIcon,
-  EllipsisIcon,
-  RouteIcon,
-} from "lucide-react";
+import { ChevronRightIcon, EllipsisIcon, PlusIcon, RouteIcon, TerminalIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import { type EnvironmentId, resolveEnvironmentMachineKind } from "@prismux/core-contracts";
@@ -115,7 +109,6 @@ export function SavedBackendListRow({
   const messages = useMessages();
   const gt = useGT();
   const [routesOpen, setRoutesOpen] = useState(initialRoutesOpen);
-  const [permissionsOpen, setPermissionsOpen] = useState(false);
   const [diagnosisOpen, setDiagnosisOpen] = useState(false);
   const environmentId = environment.environmentId;
   const unsupported = environment.connection.phase === "unsupported";
@@ -292,25 +285,6 @@ export function SavedBackendListRow({
               )}
             />
           </button>
-          <span aria-hidden className="shrink-0">
-            ·
-          </span>
-          <button
-            type="button"
-            aria-expanded={permissionsOpen}
-            aria-controls={`remote-permissions-${environmentId}`}
-            onClick={() => setPermissionsOpen((open) => !open)}
-            className="inline-flex shrink-0 items-center gap-0.5 rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-          >
-            <T>Permissions</T>
-            <ChevronRightIcon
-              aria-hidden
-              className={cn(
-                "size-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
-                permissionsOpen && "rotate-90",
-              )}
-            />
-          </button>
         </span>
       }
       below={
@@ -346,18 +320,6 @@ export function SavedBackendListRow({
               environment={environment}
               onAddRoute={() => onAddRoute(environment)}
             />
-          )}
-          {permissionsOpen && (
-            <div
-              id={`remote-permissions-${environmentId}`}
-              className="mt-2 border-t border-border/50"
-            >
-              <SessionPermissions
-                environmentId={environmentId}
-                connected={isConnected}
-                routeContext
-              />
-            </div>
           )}
         </>
       }
@@ -454,21 +416,29 @@ export function SavedBackendListRow({
   );
 }
 
-export function EmptyRemoteEnvironments() {
+export function EmptyRemoteEnvironments({ onAdd }: { readonly onAdd?: () => void } = {}) {
   const gt = useGT();
   return (
-    <Empty className="min-h-52">
+    <Empty className="min-h-48">
       <EmptyMedia variant="icon">
-        <ChevronsLeftRightEllipsisIcon />
+        <TerminalIcon />
       </EmptyMedia>
       <EmptyHeader>
         <EmptyTitle>
-          <T>No saved remote environments</T>
+          <T>No SSH computers yet</T>
         </EmptyTitle>
         <EmptyDescription>
-          {gt("Click “Add environment” to pair another environment.")}
+          {gt(
+            "Connect to another computer using your local ~/.ssh/config and known_hosts to run remote workspaces over SSH.",
+          )}
         </EmptyDescription>
       </EmptyHeader>
+      {onAdd ? (
+        <Button type="button" size="sm" variant="outline" onClick={onAdd} className="mt-4">
+          <PlusIcon className="size-3.5" />
+          <T>Add SSH computer</T>
+        </Button>
+      ) : null}
     </Empty>
   );
 }

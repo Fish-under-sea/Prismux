@@ -163,18 +163,37 @@ describe("Wave 2 Compliance & Security Static Regression Suite (All 24 P0/P1/P2 
       false,
       "apps/server/src/relay directory must be excised",
     );
-    // Tailscale & LAN QR pairing MUST be preserved!
+    // QR remote control, Pocket Review, LAN/Tailscale exposure, and remote pairing MUST remain excised!
     assert.equal(
       NodeFS.existsSync(NodePath.join(REPO_ROOT, "packages/tailscale/package.json")),
-      true,
-      "packages/tailscale must remain intact",
+      false,
+      "packages/tailscale must remain permanently deleted",
     );
     assert.equal(
       NodeFS.existsSync(
         NodePath.join(REPO_ROOT, "apps/web/src/components/cloud/PrismuxRemoteConnectDialog.tsx"),
       ),
-      true,
-      "LAN/private-network PrismuxRemoteConnectDialog must remain intact",
+      false,
+      "PrismuxRemoteConnectDialog (QR remote control) must remain permanently deleted",
+    );
+    assert.equal(
+      NodeFS.existsSync(NodePath.join(REPO_ROOT, "apps/web/src/routes/pocket.tsx")),
+      false,
+      "Pocket Review route must remain permanently deleted",
+    );
+    assert.equal(
+      NodeFS.existsSync(
+        NodePath.join(REPO_ROOT, "apps/web/src/components/pocket/PocketReviewPage.tsx"),
+      ),
+      false,
+      "PocketReviewPage must remain permanently deleted",
+    );
+    assert.equal(
+      NodeFS.existsSync(
+        NodePath.join(REPO_ROOT, "apps/desktop/src/backend/tailscaleEndpointProvider.ts"),
+      ),
+      false,
+      "tailscaleEndpointProvider must remain permanently deleted",
     );
 
     // P0-6: No LGPL-3.0 heic-to anywhere in runtime source or manifests

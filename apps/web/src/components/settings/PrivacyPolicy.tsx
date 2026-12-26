@@ -50,7 +50,7 @@ const PRIVACY_SECTIONS: readonly PrivacyCommitmentCard[] = [
       "AI 模型与智能体提供方：当你发送消息或委派任务时，请求直接经由你本地配置的官方 CLI（如 Claude Code、Codex、DSH、Antigravity、Gemini CLI、OpenCode、Pi）或自定义 API 端点发送，其数据处理受对应服务商隐私条款约束。",
       "端到端加密同步（可选）：仅在你手动启用并设置主口令后启用；数据在本机通过 Argon2id + AEAD 加密密封后再同步至你自选的 WebDAV / S3 / Git 仓库，远端仅存储密文。",
       "按需下载与更新（可选）：仅当你点击检查更新、安装独立插件（如 QQBot / NeroNet 运行时）或下载离线翻译模型（Mozilla Bergamot）时才会访问 GitHub / Gitee 或对应上游发布源，并强制执行 SHA-256 校验。",
-      "局域网与私网远控（可选）：手机配对仅通过局域网或你本机已登录的 Tailscale 私网直连二维码完成，不经由任何第三方中继云服务。",
+      "纯本地回环与 SSH 跨机连接（可选）：本机后端严格绑定 127.0.0.1 回环地址，无扫码远控、局域网暴露或第三方中继云服务；如需连接其他电脑，仅通过你本机配置的 SSH 隧道直连。",
     ],
   },
   {

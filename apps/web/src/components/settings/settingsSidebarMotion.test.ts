@@ -143,7 +143,7 @@ describe("settings sidebar navigation grouping, deduplication & conflict cleanup
     expect(decodeMsg(SETTINGS_NAV_LABELS["/settings/source-control"])).toBe(
       "Source control & worktrees",
     );
-    expect(decodeMsg(SETTINGS_NAV_LABELS["/settings/connections"])).toBe("Environments & remote");
+    expect(decodeMsg(SETTINGS_NAV_LABELS["/settings/connections"])).toBe("Environments & SSH");
     expect(decodeMsg(SETTINGS_NAV_LABELS["/settings/maintenance"])).toBe(
       "Maintenance & diagnostics",
     );
@@ -160,7 +160,7 @@ describe("settings sidebar navigation grouping, deduplication & conflict cleanup
     expect(decodeMsg(settingsBreadcrumbLabel("/settings/plugins") ?? "")).toBe("Plugin center");
     expect(decodeMsg(settingsBreadcrumbLabel("/settings/sync") ?? "")).toBe("Remote sync");
     expect(decodeMsg(settingsBreadcrumbLabel("/settings/connections") ?? "")).toBe(
-      "Environments & remote",
+      "Environments & SSH",
     );
     expect(decodeMsg(settingsBreadcrumbLabel("/settings/chat") ?? "")).toBe("Chat");
     expect(decodeMsg(settingsBreadcrumbLabel("/settings/about") ?? "")).toBe("About & Updates");
@@ -178,7 +178,7 @@ describe("settings sidebar navigation grouping, deduplication & conflict cleanup
 
     expect(byId.get("prompt-suggestions-beta")?.to).toBe("/settings/chat");
     expect(byId.get("worktree-fast-checkout")?.to).toBe("/settings/source-control");
-    expect(byId.get("linked-environments-beta")?.to).toBe("/settings/connections");
+    expect(byId.get("connections-environment")?.to).toBe("/settings/connections");
     expect(byId.get("provider-update-checks")?.to).toBe("/settings/providers");
     expect(byId.get("prismux-updates")?.to).toBe("/settings/about");
   });
@@ -211,9 +211,6 @@ describe("settings sidebar navigation grouping, deduplication & conflict cleanup
     expect(movedSettingsPath("/settings/labs", "prompt-suggestions-beta")).toBe("/settings/chat");
     expect(movedSettingsPath("/settings/labs", "worktree-fast-checkout")).toBe(
       "/settings/source-control",
-    );
-    expect(movedSettingsPath("/settings/labs", "linked-environments-beta")).toBe(
-      "/settings/connections",
     );
     expect(movedSettingsPath("/settings/beta", "")).toBe("/settings/general");
     // Merged legacy paths resolve to their consolidated parent sidebar nav entries

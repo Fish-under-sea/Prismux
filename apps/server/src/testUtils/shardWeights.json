@@ -12,7 +12,6 @@
   "src/checkpointing/CheckpointStore.test.ts": 0.9,
   "src/cli/app.test.ts": 2.4,
   "src/cli/config.test.ts": 0.6,
-  "src/cli/pair.test.ts": 2.4,
   "src/cli/project.test.ts": 2.4,
   "src/cli/service.test.ts": 0.5,
   "src/cli/theme.test.ts": 2.1,

@@ -81,7 +81,6 @@
     "@prismux/secret-provider-onepassword": "workspace:*",
     "@prismux/source-control-testing": "workspace:*",
     "@prismux/ssh": "workspace:*",
-    "@prismux/tailscale": "workspace:*",
     "@prismux/web": "workspace:*",
     "@types/node": "catalog:",
     "@types/proper-lockfile": "^4.1.4",

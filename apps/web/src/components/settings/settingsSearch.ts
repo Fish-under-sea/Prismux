@@ -117,7 +117,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
   "/settings/source-control": msg("Source control & worktrees"),
   "/settings/worktrees": msg("Worktrees"),
-  "/settings/connections": msg("Environments & remote"),
+  "/settings/connections": msg("Environments & SSH"),
   "/settings/access": msg("Sharing & access"),
   "/settings/secrets": msg("Secrets"),
   "/settings/maintenance": msg("Maintenance & diagnostics"),
@@ -141,7 +141,7 @@ export const SETTINGS_NAV_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/source-control": msg("Source control & worktrees", {
     $context: "settings navigation item",
   }),
-  "/settings/connections": msg("Environments & remote", {
+  "/settings/connections": msg("Environments & SSH", {
     $context: "settings navigation item",
   }),
   "/settings/access": msg("Sharing & access", { $context: "settings navigation item" }),
@@ -592,13 +592,6 @@ export const SETTINGS_SEARCH_ITEMS = [
         "accessibility a11y screen reader nvda jaws voiceover orca narrator window title tab title alt tab taskbar thread status order working approval",
       ),
     ],
-  },
-  {
-    id: "linked-environments-beta",
-    title: msg("Enable linked environments"),
-    to: "/settings/connections",
-    scope: "environment",
-    searchTerms: [msg("beta link another machine vps peer agents work there delegate")],
   },
   {
     id: "prompt-suggestions-beta",
@@ -1476,25 +1469,8 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "local-environment",
     title: msg("Local environment"),
     to: "/settings/connections",
-    searchTerms: [msg("turn off on disable enable local server agents remote only restart")],
+    searchTerms: [msg("turn off on disable enable local server agents ssh only restart")],
     desktopOnly: true,
-  },
-  {
-    id: "network-access",
-    title: msg("Network access"),
-    to: "/settings/connections",
-    targetId: "connections-environment",
-    searchTerms: [msg("expose backend remote pairing local machine interfaces host restart")],
-    localBackendManagementOnly: true,
-  },
-  {
-    id: "tailscale-https",
-    title: msg("Tailscale HTTPS"),
-    to: "/settings/connections",
-    targetId: "connections-environment",
-    searchTerms: [msg("serve magicdns endpoint remote secure network")],
-    desktopOnly: true,
-    localBackendManagementOnly: true,
   },
   {
     id: "wsl-backend",
@@ -1511,62 +1487,16 @@ export const SETTINGS_SEARCH_ITEMS = [
     wslAvailableOnly: true,
   },
   {
-    id: "preview-tunnel",
-    title: msg("Preview tunnel"),
-    to: "/settings/connections",
-    targetId: "connections-environment",
-    searchTerms: [
-      msg("localhost loopback port forwarding open on this device browser tabs stream security"),
-    ],
-  },
-  {
     id: "connections-environment",
     title: msg("This machine"),
     to: "/settings/connections",
-    searchTerms: [
-      msg(
-        "connections server backend local remote access administrative permissions scope pairing links qr code authorized clients sessions revoke endpoint",
-      ),
-    ],
-  },
-  {
-    id: "mobile-qr-pairing",
-    title: msg("QR code pairing"),
-    to: "/settings/connections",
-    targetId: "mobile-qr-pairing",
-    searchTerms: [msg("qr code scan phone mobile lan tailscale pairing remote access")],
-  },
-  {
-    id: "linked-environments",
-    peerLinksOnly: true,
-    title: msg("Linked environments"),
-    to: "/settings/connections",
-    targetId: "linked-environments",
-    searchTerms: [msg("link peer another machine vps agents work there handoff pairing code")],
+    searchTerms: [msg("connections server backend local loopback version environment icon")],
   },
   {
     id: "remote-environments",
-    title: msg("Environments"),
+    title: msg("SSH computers"),
     to: "/settings/connections",
-    searchTerms: [msg("add pair backend host code ssh config agent tunnel saved")],
-  },
-  {
-    id: "load-balancing",
-    title: msg("Load balancing"),
-    to: "/settings/connections",
-    searchTerms: [
-      msg(
-        "automatic machine environment resources cpu memory capacity preference weight shared projects",
-      ),
-    ],
-  },
-  {
-    id: "pull-request-routing",
-    title: msg("Pull request sharing"),
-    to: "/settings/connections",
-    searchTerms: [
-      `pull request routing trusted environments shared credentials permissions read actions source control ${SOURCE_CONTROL_HOST_LABELS}`,
-    ],
+    searchTerms: [msg("add ssh computer remote host config agent tunnel saved routes")],
   },
   {
     id: "secret-providers",

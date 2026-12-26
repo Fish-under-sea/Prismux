@@ -4,15 +4,9 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@prismux/client-runtime/environment";
-import type {
-  AdvertisedEndpoint,
-  DesktopBridge,
-  DesktopServerExposureState,
-  PrismuxTrayActionPayload,
-  ScopedThreadRef,
-} from "@prismux/core-contracts";
+import type { PrismuxTrayActionPayload, ScopedThreadRef } from "@prismux/core-contracts";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 
@@ -20,7 +14,6 @@ import {
   getAppModalReturnThreadTarget,
   isAppModalPage,
 } from "~/components/sidebar/mainAppLocation";
-import { openPrismuxRemoteConnectDialog } from "~/components/cloud/prismuxRemoteConnect.logic";
 import { toastManager } from "~/components/ui/toast";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import {
@@ -59,78 +52,6 @@ export function resolveTrayRunningAgentsCount(input: {
   return Math.max(threads, processes);
 }
 
-export function selectPreferredMobileAccessUrl(input: {
-  readonly advertisedEndpoints?: ReadonlyArray<AdvertisedEndpoint> | null;
-  readonly serverExposureState?: Pick<DesktopServerExposureState, "endpointUrl"> | null;
-  readonly fallbackHttpUrl?: string | null;
-}): string | null {
-  const endpoints = input.advertisedEndpoints ?? [];
-  const availableRemote = endpoints.filter(
-    (endpoint) => endpoint.status !== "unavailable" && endpoint.reachability !== "loopback",
-  );
-
-  const rankedRemote =
-    availableRemote.find((endpoint) => endpoint.isDefault) ??
-    availableRemote.find((endpoint) => endpoint.reachability === "private-network") ??
-    availableRemote.find((endpoint) => endpoint.reachability === "public") ??
-    availableRemote.find((endpoint) => endpoint.reachability === "lan") ??
-    availableRemote[0];
-
-  const candidates = [
-    rankedRemote?.httpBaseUrl,
-    input.serverExposureState?.endpointUrl,
-    endpoints.find((endpoint) => endpoint.reachability === "loopback")?.httpBaseUrl,
-    input.fallbackHttpUrl,
-  ];
-
-  for (const candidate of candidates) {
-    if (typeof candidate !== "string") continue;
-    const trimmed = candidate.trim();
-    if (trimmed.length === 0) continue;
-    try {
-      const parsed = new URL(trimmed);
-      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-        return parsed.href.replace(/\/+$/u, "");
-      }
-    } catch {
-      // Ignore malformed candidate URLs.
-    }
-  }
-
-  return null;
-}
-
-async function resolveDesktopMobileAccessUrl(bridge: DesktopBridge): Promise<string | null> {
-  const [exposureResult, endpointsResult] = await Promise.allSettled([
-    typeof bridge.getServerExposureState === "function"
-      ? bridge.getServerExposureState()
-      : Promise.resolve(null),
-    typeof bridge.getAdvertisedEndpoints === "function"
-      ? bridge.getAdvertisedEndpoints()
-      : Promise.resolve([] as readonly AdvertisedEndpoint[]),
-  ]);
-
-  const serverExposureState = exposureResult.status === "fulfilled" ? exposureResult.value : null;
-  const advertisedEndpoints = endpointsResult.status === "fulfilled" ? endpointsResult.value : [];
-
-  let fallbackHttpUrl: string | null = null;
-  try {
-    const bootstraps =
-      typeof bridge.getLocalEnvironmentBootstraps === "function"
-        ? bridge.getLocalEnvironmentBootstraps()
-        : [];
-    fallbackHttpUrl = bootstraps.find((item) => Boolean(item.httpBaseUrl))?.httpBaseUrl ?? null;
-  } catch {
-    fallbackHttpUrl = null;
-  }
-
-  return selectPreferredMobileAccessUrl({
-    advertisedEndpoints,
-    serverExposureState,
-    fallbackHttpUrl,
-  });
-}
-
 function resolveDraftThreadRef(draftId: string): ScopedThreadRef | null {
   const draftStore = useComposerDraftStore.getState();
   const typedDraftId = DraftId.make(draftId);
@@ -160,9 +81,9 @@ function openMobileSimulatorForRef(targetRef: ScopedThreadRef): void {
 }
 
 /**
- * Synchronizes active running-agent count and mobile access URL to the Electron System Tray
- * (deduplicated + throttled) and handles tray context-menu actions ("open-mobile-connect" &
- * "open-mobile-simulator"). Safely no-ops outside Electron desktop.
+ * Synchronizes active running-agent count to the Electron System Tray (deduplicated + throttled)
+ * and handles the tray context-menu action ("open-mobile-simulator"). Safely no-ops outside
+ * Electron desktop.
  */
 export function usePrismuxTraySync(): void {
   const telemetry = useOptionalPrismuxTelemetry();
@@ -202,42 +123,8 @@ export function usePrismuxTraySync(): void {
     structuralSharing: true,
   });
 
-  const [mobileUrl, setMobileUrl] = useState<string | null | undefined>(undefined);
-
-  // Resolve current LAN / Tailscale / local T3 Server access URL via Electron IPC (no HTTP fetch).
-  useEffect(() => {
-    const desktopBridge = typeof window !== "undefined" ? window.desktopBridge : undefined;
-    const prismuxBridge = desktopBridge?.prismux;
-    if (!desktopBridge || typeof prismuxBridge?.setTrayRunningAgentsCount !== "function") {
-      return;
-    }
-
-    let cancelled = false;
-    const refreshMobileUrl = () => {
-      void resolveDesktopMobileAccessUrl(desktopBridge)
-        .then((nextUrl) => {
-          if (!cancelled) {
-            setMobileUrl(nextUrl);
-          }
-        })
-        .catch(() => {
-          // Keep previous mobileUrl on transient IPC read errors.
-        });
-    };
-
-    refreshMobileUrl();
-    window.addEventListener("focus", refreshMobileUrl);
-    return () => {
-      cancelled = true;
-      window.removeEventListener("focus", refreshMobileUrl);
-    };
-  }, []);
-
-  // Deduplicated & throttled sync of running agent count + mobile URL to Electron main tray.
-  const lastSentRef = useRef<{
-    readonly count: number;
-    readonly mobileUrl: string | null | undefined;
-  } | null>(null);
+  // Deduplicated & throttled sync of running agent count to Electron main tray.
+  const lastSentRef = useRef<number | null>(null);
   const lastSentAtRef = useRef<number>(0);
   const throttleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -249,20 +136,15 @@ export function usePrismuxTraySync(): void {
     }
 
     const lastSent = lastSentRef.current;
-    if (
-      lastSent !== null &&
-      lastSent.count === runningAgentsCount &&
-      lastSent.mobileUrl === mobileUrl
-    ) {
+    if (lastSent === runningAgentsCount) {
       return;
     }
 
     const flush = () => {
       throttleTimerRef.current = null;
-      lastSentRef.current = { count: runningAgentsCount, mobileUrl };
+      lastSentRef.current = runningAgentsCount;
       lastSentAtRef.current = Date.now();
-      const extra = mobileUrl !== undefined ? { mobileUrl } : undefined;
-      void syncTray(runningAgentsCount, extra).catch(() => {
+      void syncTray(runningAgentsCount).catch(() => {
         // Allow retry on next state change if IPC momentarily failed.
         lastSentRef.current = null;
       });
@@ -286,15 +168,10 @@ export function usePrismuxTraySync(): void {
         throttleTimerRef.current = null;
       }
     };
-  }, [mobileUrl, runningAgentsCount]);
+  }, [runningAgentsCount]);
 
   // Handle tray menu action callbacks from Electron main process.
   const handleTrayAction = useStableCallback((payload: PrismuxTrayActionPayload) => {
-    if (payload.action === "open-mobile-connect") {
-      openPrismuxRemoteConnectDialog();
-      return;
-    }
-
     if (payload.action === "open-mobile-simulator") {
       const snapshot = routeSnapshot;
       const onModalPage = isAppModalPage(snapshot.pathname);

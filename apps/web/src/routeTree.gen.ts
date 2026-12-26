@@ -15,7 +15,6 @@ import { Route as ConnectRouteImport } from './routes/connect'
 import { Route as ConnectAgentRouteImport } from './routes/connect-agent'
 import { Route as GuestRouteImport } from './routes/guest'
 import { Route as PairRouteImport } from './routes/pair'
-import { Route as PocketRouteImport } from './routes/pocket'
 import { Route as WelcomeRouteImport } from './routes/welcome'
 import { Route as ChatIndexRouteImport } from './routes/_chat.index'
 import { Route as ChatDiagnosticsRouteImport } from './routes/_chat.diagnostics'
@@ -99,11 +98,6 @@ const GuestRoute = GuestRouteImport.update({
 const PairRoute = PairRouteImport.update({
   id: '/pair',
   path: '/pair',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const PocketRoute = PocketRouteImport.update({
-  id: '/pocket',
-  path: '/pocket',
   getParentRoute: () => rootRouteImport,
 } as any)
 const WelcomeRoute = WelcomeRouteImport.update({
@@ -401,7 +395,6 @@ export interface FileRoutesByFullPath {
   '/connect-agent': typeof ConnectAgentRoute
   '/guest': typeof GuestRoute
   '/pair': typeof PairRoute
-  '/pocket': typeof PocketRoute
   '/welcome': typeof WelcomeRoute
   '/diagnostics': typeof ChatDiagnosticsRoute
   '/issues': typeof ChatIssuesRoute
@@ -463,7 +456,6 @@ export interface FileRoutesByTo {
   '/connect-agent': typeof ConnectAgentRoute
   '/guest': typeof GuestRoute
   '/pair': typeof PairRoute
-  '/pocket': typeof PocketRoute
   '/welcome': typeof WelcomeRoute
   '/diagnostics': typeof ChatDiagnosticsRoute
   '/issues': typeof ChatIssuesRoute
@@ -528,7 +520,6 @@ export interface FileRoutesById {
   '/connect-agent': typeof ConnectAgentRoute
   '/guest': typeof GuestRoute
   '/pair': typeof PairRoute
-  '/pocket': typeof PocketRoute
   '/welcome': typeof WelcomeRoute
   '/_chat/diagnostics': typeof ChatDiagnosticsRoute
   '/_chat/issues': typeof ChatIssuesRoute
@@ -594,7 +585,6 @@ export interface FileRouteTypes {
     | '/connect-agent'
     | '/guest'
     | '/pair'
-    | '/pocket'
     | '/welcome'
     | '/diagnostics'
     | '/issues'
@@ -656,7 +646,6 @@ export interface FileRouteTypes {
     | '/connect-agent'
     | '/guest'
     | '/pair'
-    | '/pocket'
     | '/welcome'
     | '/diagnostics'
     | '/issues'
@@ -720,7 +709,6 @@ export interface FileRouteTypes {
     | '/connect-agent'
     | '/guest'
     | '/pair'
-    | '/pocket'
     | '/welcome'
     | '/_chat/diagnostics'
     | '/_chat/issues'
@@ -785,7 +773,6 @@ export interface RootRouteChildren {
   ConnectAgentRoute: typeof ConnectAgentRoute
   GuestRoute: typeof GuestRoute
   PairRoute: typeof PairRoute
-  PocketRoute: typeof PocketRoute
   WelcomeRoute: typeof WelcomeRoute
   ProjectsProjectKeyRoute: typeof ProjectsProjectKeyRoute
   ThreadsEnvironmentIdThreadIdRoute: typeof ThreadsEnvironmentIdThreadIdRoute
@@ -833,13 +820,6 @@ declare module '@tanstack/react-router' {
       path: '/pair'
       fullPath: '/pair'
       preLoaderRoute: typeof PairRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/pocket': {
-      id: '/pocket'
-      path: '/pocket'
-      fullPath: '/pocket'
-      preLoaderRoute: typeof PocketRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/welcome': {
@@ -1360,7 +1340,6 @@ const rootRouteChildren: RootRouteChildren = {
   ConnectAgentRoute: ConnectAgentRoute,
   GuestRoute: GuestRoute,
   PairRoute: PairRoute,
-  PocketRoute: PocketRoute,
   WelcomeRoute: WelcomeRoute,
   ProjectsProjectKeyRoute: ProjectsProjectKeyRoute,
   ThreadsEnvironmentIdThreadIdRoute: ThreadsEnvironmentIdThreadIdRoute,

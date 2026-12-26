@@ -766,10 +766,7 @@ export const setPrismuxTrayRunningAgentsCount = DesktopIpc.makeIpcMethod({
   result: PrismuxSetTrayRunningAgentsResultSchema,
   handler: Effect.fn("desktop.ipc.prismux.setTrayRunningAgentsCount")(function* (request) {
     const result = yield* Effect.sync(() =>
-      updateSharedPrismuxTrayRunningAgentsCount(
-        request.count,
-        request.mobileUrl !== undefined ? { mobileUrl: request.mobileUrl } : undefined,
-      ),
+      updateSharedPrismuxTrayRunningAgentsCount(request.count),
     );
     const pendingAction = yield* Effect.sync(() => takePendingPrismuxTrayAction());
     if (pendingAction !== null) {

@@ -14,7 +14,6 @@
     "@electron/osx-sign": "2.7.0",
     "@prismux/core-contracts": "workspace:*",
     "@prismux/core-shared": "workspace:*",
-    "@prismux/tailscale": "workspace:*",
     "e2e": "0.23.0",
     "effect": "catalog:",
     "playwright-core": "1.64.1",

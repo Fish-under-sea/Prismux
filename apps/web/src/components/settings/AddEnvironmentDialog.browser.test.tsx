@@ -32,10 +32,6 @@ vi.mock(import("~/state/query"), async (original) => ({
     refresh: mocks.refresh,
   })) as never,
 }));
-vi.mock(import("~/state/environments"), async (original) => ({
-  ...(await original()),
-  useRelayEnvironmentDiscovery: (() => ({ environments: new Map() })) as never,
-}));
 vi.mock(import("~/state/server"), async (original) => ({
   ...(await original()),
   primaryServerKeybindingsAtom: Atom.make([]) as never,
@@ -53,7 +49,10 @@ function Owner() {
         routeTarget={null}
         error={error}
         savedEnvironments={[]}
-        onOpenChange={setOpen}
+        onOpenChange={(nextOpen) => {
+          setOpen(nextOpen);
+          if (!nextOpen) setError(null);
+        }}
         onErrorChange={setError}
       />
     </AppAtomRegistryProvider>
@@ -65,74 +64,36 @@ function setup() {
   return stubGlobal("desktopBridge", {});
 }
 
-const remoteCard = () => page.getByRole("button", { name: /Remote link/ });
-const sshCard = () => page.getByRole("button", { name: /^SSH/ });
-
-async function openDialogOnSsh() {
-  await userEvent.click(page.getByRole("button", { name: "Add environment" }));
-  await userEvent.click(sshCard());
-  await expect.element(sshCard()).toHaveAttribute("aria-pressed", "true");
-}
-
-async function expectDefaultModeAfterReopen() {
-  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
-  await userEvent.click(page.getByRole("button", { name: "Add environment" }));
-  await expect.element(remoteCard()).toHaveAttribute("aria-pressed", "true");
-  await expect.element(sshCard()).toHaveAttribute("aria-pressed", "false");
-  await expect.element(page.getByPlaceholder("backend.example.com")).toBeInTheDocument();
-}
-
-describe("AddEnvironmentDialog", () => {
-  it("reopens on Remote link after adding an SSH environment", async () => {
+describe("AddEnvironmentDialog (SSH-only)", () => {
+  it("opens directly to SSH fields without any remote pairing tab and connects cleanly", async () => {
     using _bridge = setup();
     await using _screen = await render(<Owner />);
 
-    await openDialogOnSsh();
+    await userEvent.click(page.getByRole("button", { name: "Add SSH computer" }));
+    await expect.element(page.getByRole("dialog")).toBeInTheDocument();
+    await expect.element(page.getByPlaceholder("backend.example.com")).not.toBeInTheDocument();
+    await expect.element(page.getByPlaceholder("PAIRCODE")).not.toBeInTheDocument();
+
     await userEvent.fill(page.getByPlaceholder("Search hosts or type devbox"), "devbox");
     await userEvent.click(
-      page.getByRole("dialog").getByRole("button", { name: "Add environment" }),
+      page.getByRole("dialog").getByRole("button", { name: "Connect via SSH" }),
     );
     expect(mocks.connectSshEnvironment).toHaveBeenCalledOnce();
-
-    await expectDefaultModeAfterReopen();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("drops an SSH error when switching to Remote link", async () => {
+  it("clears form inputs and ignores dismissed in-flight SSH failures", async () => {
     using _bridge = setup();
     await using _screen = await render(<Owner />);
 
-    mocks.connectSshEnvironment.mockResolvedValueOnce(
-      AsyncResult.failure(Cause.fail(new Error("ssh: connection refused"))),
-    );
-    await openDialogOnSsh();
-    await userEvent.type(page.getByPlaceholder("Search hosts or type devbox"), "devbox");
-    await userEvent.click(
-      page.getByRole("dialog").getByRole("button", { name: "Add environment" }),
-    );
-    await expect.element(page.getByText(/connection refused/)).toBeInTheDocument();
-
-    await userEvent.click(remoteCard());
-    await expect.element(page.getByText(/connection refused/)).not.toBeInTheDocument();
-  });
-
-  it("clears the form after dismissing it on SSH", async () => {
-    using _bridge = setup();
-    await using _screen = await render(<Owner />);
-
-    await openDialogOnSsh();
-    await userEvent.click(remoteCard());
-    await userEvent.fill(page.getByPlaceholder("backend.example.com"), "devbox.example.com");
-    await userEvent.fill(page.getByPlaceholder("PAIRCODE"), "PAIRCODE");
-    await userEvent.click(sshCard());
+    await userEvent.click(page.getByRole("button", { name: "Add SSH computer" }));
     await userEvent.fill(page.getByPlaceholder("Search hosts or type devbox"), "devbox");
     await userEvent.fill(page.getByPlaceholder("root"), "maria");
     await userEvent.fill(page.getByPlaceholder("22"), "2222");
     await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
 
-    await expectDefaultModeAfterReopen();
-    await expect.element(page.getByPlaceholder("backend.example.com")).toHaveValue("");
-    await expect.element(page.getByPlaceholder("PAIRCODE")).toHaveValue("");
-    await userEvent.click(sshCard());
+    await userEvent.click(page.getByRole("button", { name: "Add SSH computer" }));
     await expect.element(page.getByPlaceholder("Search hosts or type devbox")).toHaveValue("");
     await expect.element(page.getByPlaceholder("root")).toHaveValue("");
     await expect.element(page.getByPlaceholder("22")).toHaveValue("");
@@ -144,13 +105,15 @@ describe("AddEnvironmentDialog", () => {
     mocks.connectSshEnvironment.mockImplementationOnce(() => pending);
     await userEvent.fill(page.getByPlaceholder("Search hosts or type devbox"), "devbox");
     await userEvent.click(
-      page.getByRole("dialog").getByRole("button", { name: "Add environment" }),
+      page.getByRole("dialog").getByRole("button", { name: "Connect via SSH" }),
     );
     await userEvent.keyboard("{Escape}");
-    await expectDefaultModeAfterReopen();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+
+    await userEvent.click(page.getByRole("button", { name: "Add SSH computer" }));
     finishConnection(AsyncResult.failure(Cause.fail(new Error("dismissed SSH attempt"))));
     await expect
-      .element(page.getByRole("dialog").getByRole("button", { name: "Add environment" }))
+      .element(page.getByRole("dialog").getByRole("button", { name: "Connect via SSH" }))
       .toBeEnabled();
     await expect.element(page.getByText(/dismissed SSH attempt/)).not.toBeInTheDocument();
   });

@@ -365,16 +365,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
   resolveSshPasswordPrompt: (requestId, password) =>
     ipcRenderer.invoke(IpcChannels.RESOLVE_SSH_PASSWORD_PROMPT_CHANNEL, { requestId, password }),
-  getServerExposureState: () => ipcRenderer.invoke(IpcChannels.GET_SERVER_EXPOSURE_STATE_CHANNEL),
-  setServerExposureMode: (mode) => {
-    invalidateLocalEnvironmentBootstrapsCache();
-    return ipcRenderer.invoke(IpcChannels.SET_SERVER_EXPOSURE_MODE_CHANNEL, mode);
-  },
-  setTailscaleServeEnabled: (input) => {
-    invalidateLocalEnvironmentBootstrapsCache();
-    return ipcRenderer.invoke(IpcChannels.SET_TAILSCALE_SERVE_ENABLED_CHANNEL, input);
-  },
-  getAdvertisedEndpoints: () => ipcRenderer.invoke(IpcChannels.GET_ADVERTISED_ENDPOINTS_CHANNEL),
   getWslState: () => ipcRenderer.invoke(IpcChannels.GET_WSL_STATE_CHANNEL),
   setWslBackendEnabled: (enabled) => {
     invalidateLocalEnvironmentBootstrapsCache();
@@ -796,18 +786,16 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     setKeepAwake: (enabled) =>
       ipcRenderer.invoke(IpcChannels.PRISMUX_SET_KEEP_AWAKE_CHANNEL, enabled),
     getKeepAwakeState: () => ipcRenderer.invoke(IpcChannels.PRISMUX_GET_KEEP_AWAKE_STATE_CHANNEL),
-    setTrayRunningAgentsCount: (count, extra) =>
+    setTrayRunningAgentsCount: (count) =>
       ipcRenderer.invoke(IpcChannels.PRISMUX_SET_TRAY_RUNNING_AGENTS_CHANNEL, {
         count: Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0,
-        ...(extra && "mobileUrl" in extra ? { mobileUrl: extra.mobileUrl ?? null } : {}),
       }),
     onTrayAction: (listener) => {
       const wrappedListener = (_event: Electron.IpcRendererEvent, payload: unknown) => {
         if (
           typeof payload !== "object" ||
           payload === null ||
-          ((payload as { action?: unknown }).action !== "open-mobile-connect" &&
-            (payload as { action?: unknown }).action !== "open-mobile-simulator")
+          (payload as { action?: unknown }).action !== "open-mobile-simulator"
         ) {
           return;
         }

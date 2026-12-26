@@ -52,7 +52,6 @@ import {
   queuePendingPrismuxTrayAction,
   resolvePrismuxTrayIconCandidatePaths,
   takePendingPrismuxTrayAction,
-  updateSharedPrismuxTrayMobileUrl,
 } from "../prismux/PrismuxTrayController.ts";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
 import { msg } from "gt-i18n";
@@ -237,7 +236,6 @@ const startLocalBackend = Effect.gen(function* () {
   );
 
   if (!settings.localEnvironmentEnabled) {
-    updateSharedPrismuxTrayMobileUrl(null);
     yield* Effect.forkScoped(prismuxDaemon.start());
     yield* logBootstrapInfo("bootstrap skipping local environment (disabled in settings)");
     return false;
@@ -280,31 +278,11 @@ const startLocalBackend = Effect.gen(function* () {
     },
   );
 
-  if (settings.serverExposureMode !== environment.defaultDesktopSettings.serverExposureMode) {
-    yield* logBootstrapInfo("bootstrap restoring persisted server exposure mode", {
-      mode: settings.serverExposureMode,
-    });
-  }
-  const serverExposureState = yield* serverExposure.configureFromSettings({ port: backendPort });
+  yield* serverExposure.configureFromSettings({ port: backendPort });
   const backendConfig = yield* serverExposure.backendConfig;
-  updateSharedPrismuxTrayMobileUrl(
-    serverExposureState.endpointUrl ?? backendConfig.httpBaseUrl.href,
-  );
   yield* logBootstrapInfo("bootstrap resolved backend endpoint", {
     baseUrl: backendConfig.httpBaseUrl.href,
   });
-  if (serverExposureState.endpointUrl) {
-    yield* logBootstrapInfo("bootstrap enabled network access", {
-      endpointUrl: serverExposureState.endpointUrl,
-    });
-  } else if (
-    settings.serverExposureMode === "network-accessible" &&
-    serverExposureState.mode === "local-only"
-  ) {
-    yield* logBootstrapWarning(
-      "bootstrap fell back to local-only because no advertised network host was available",
-    );
-  }
 
   if (yield* Ref.get(state.quitting)) {
     return false;

@@ -15,7 +15,6 @@ import { authCommand } from "./cli/auth.ts";
 import { environmentCommand } from "./cli/environment.ts";
 import { appCommand } from "./cli/app.ts";
 import { browserCommand } from "./cli/browser.ts";
-import { pairCommand } from "./cli/pair.ts";
 import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
 import { extendConnectionAttemptTimeout, keepOutboundFetchOnHttp1 } from "./outboundHttp.ts";
 import { sharedServerCommandFlags } from "./cli/config.ts";
@@ -67,7 +66,7 @@ const connectUnavailableCommand = Command.make("connect", {
   ),
 );
 
-export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
+export const makeCli = ({ cloudEnabled: _cloudEnabled = hasCloudPublicConfig } = {}) =>
   Command.make("prismux", { ...sharedServerCommandFlags }).pipe(
     Command.withDescription(
       "Run Prismux in this terminal and open it in your browser. To use it from your other devices, run `prismux up`.",
@@ -85,7 +84,6 @@ export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
       startCommand,
       serveCommand,
       appCommand,
-      pairCommand,
       authCommand,
       environmentCommand,
       browserCommand,

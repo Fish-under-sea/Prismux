@@ -25,7 +25,6 @@ import { DesktopWebLinkCoordinator } from "../components/desktop/DesktopWebLinkC
 import { RunningThreadKeepAlive } from "../components/desktop/RunningThreadKeepAlive";
 import { ReopenClosedViewShortcut } from "../components/ReopenClosedViewShortcut";
 import { ProjectCloneToastCoordinator } from "../components/ProjectCloneToastCoordinator";
-import { ConnectDeviceApprovalCoordinator } from "../components/ConnectDeviceApprovalCoordinator";
 import { ChatGptWelcomeCoordinator } from "../components/settings/ChatGptWelcomeCoordinator";
 import { SshPasswordPromptDialog } from "../components/desktop/SshPasswordPromptDialog";
 import { UseInAnotherAppDialogHost } from "../components/mcp/UseInAnotherAppDialog";
@@ -37,11 +36,6 @@ const AddProjectToMachineDialogHost = lazy(() =>
 );
 const DevReplayHost = lazy(() =>
   import("../components/DevReplayHost").then((m) => ({ default: m.DevReplayHost })),
-);
-const PrismuxRemoteConnectDialogHost = lazy(() =>
-  import("../components/cloud/PrismuxRemoteConnectDialog").then((m) => ({
-    default: m.PrismuxRemoteConnectDialogHost,
-  })),
 );
 const ThemeEditorHost = lazy(() =>
   import("../components/settings/ThemeEditorHost").then((m) => ({ default: m.ThemeEditorHost })),
@@ -214,9 +208,7 @@ function RootRouteBranch() {
       <ConfirmDialogHost />
       <ProjectCloneToastCoordinator />
       <ThreadUndoToast />
-      <ConnectDeviceApprovalCoordinator />
       <Suspense fallback={null}>
-        <PrismuxRemoteConnectDialogHost />
         <SshPasswordPromptDialog />
         <AddProjectToMachineDialogHost />
         <UseInAnotherAppDialogHost />

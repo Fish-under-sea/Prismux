@@ -17,7 +17,6 @@
     "@prismux/core-contracts": "workspace:*",
     "@prismux/core-shared": "workspace:*",
     "@prismux/ssh": "workspace:*",
-    "@prismux/tailscale": "workspace:*",
     "dbus-next": "0.10.2",
     "effect": "catalog:",
     "electron": "44.10.1",

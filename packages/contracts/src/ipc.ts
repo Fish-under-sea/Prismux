@@ -5,7 +5,6 @@ import { SnapShotSource } from "./chatAttachment.ts";
 import { EnvironmentId, PortSchema, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { BrowserProfileId } from "./browserProfile.ts";
 import { AuthAccessTokenResult, AuthSessionState } from "./auth.ts";
-import { AdvertisedEndpoint } from "./remoteAccess.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import { type ClientSettings, type QuitConfirmationMode, SnapShotShortcut } from "./settings.ts";
 import type { EditorId } from "./editor.ts";
@@ -1146,10 +1145,7 @@ export const PrismuxKeepAwakeStateSchema = Schema.Struct({
 });
 export type PrismuxKeepAwakeState = typeof PrismuxKeepAwakeStateSchema.Type;
 
-export const PrismuxTrayActionSchema = Schema.Literals([
-  "open-mobile-connect",
-  "open-mobile-simulator",
-]);
+export const PrismuxTrayActionSchema = Schema.Literals(["open-mobile-simulator"]);
 export type PrismuxTrayAction = typeof PrismuxTrayActionSchema.Type;
 
 export const PrismuxTrayActionPayloadSchema = Schema.Struct({
@@ -1159,7 +1155,6 @@ export type PrismuxTrayActionPayload = typeof PrismuxTrayActionPayloadSchema.Typ
 
 export const PrismuxSetTrayRunningAgentsRequestSchema = Schema.Struct({
   count: Schema.Number,
-  mobileUrl: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export type PrismuxSetTrayRunningAgentsRequest =
   typeof PrismuxSetTrayRunningAgentsRequestSchema.Type;
@@ -1328,10 +1323,7 @@ export interface PrismuxDesktopBridge {
   ) => Promise<PrismuxInstallDownloadedUpdateResult>;
   setKeepAwake?: (enabled: boolean) => Promise<PrismuxKeepAwakeState>;
   getKeepAwakeState?: () => Promise<PrismuxKeepAwakeState>;
-  setTrayRunningAgentsCount?: (
-    count: number,
-    extra?: { readonly mobileUrl?: string | null },
-  ) => Promise<PrismuxSetTrayRunningAgentsResult>;
+  setTrayRunningAgentsCount?: (count: number) => Promise<PrismuxSetTrayRunningAgentsResult>;
   onTrayAction?: (listener: (payload: PrismuxTrayActionPayload) => void) => () => void;
   reloadWindow?: () => Promise<void>;
   forceReloadWindow?: () => Promise<void>;
@@ -1416,13 +1408,6 @@ export interface DesktopBridge {
   /** Fires with a prompt's request id once it is answered, cancelled, expired or abandoned. */
   onSshPasswordPromptSettled: (listener: (requestId: string) => void) => () => void;
   resolveSshPasswordPrompt: (requestId: string, password: string | null) => Promise<void>;
-  getServerExposureState: () => Promise<DesktopServerExposureState>;
-  setServerExposureMode: (mode: DesktopServerExposureMode) => Promise<DesktopServerExposureState>;
-  setTailscaleServeEnabled: (input: {
-    readonly enabled: boolean;
-    readonly port?: number;
-  }) => Promise<DesktopServerExposureState>;
-  getAdvertisedEndpoints: () => Promise<readonly AdvertisedEndpoint[]>;
   getWslState: () => Promise<DesktopWslState>;
   setWslBackendEnabled: (enabled: boolean) => Promise<DesktopWslState>;
   setWslDistro: (distro: string | null) => Promise<DesktopWslState>;

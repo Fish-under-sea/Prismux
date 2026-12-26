@@ -29,7 +29,7 @@
 > 机械可检规则（循环依赖、品牌纯净、热路径阻塞、私有端点、零冷启动外联、插件零运行期 `@prismux/*` 导入、许可与供应链 SHA、文档断链）已由 `pnpm test:scripts`、`oxlint-plugin-prismux`（`pnpm lint`）与 [`.github/workflows/pr-ci.yml`](./.github/workflows/pr-ci.yml) 自动兜底；以下为开发与评审必须守住的架构与合规边界：
 
 1. **纯本地零遥测与独立底座**
-   - 彻底切断一切静默遥测、远端云账号绑定与冷启动外联；远控仅保留局域网 / Tailscale 纯二维码配对，严禁恢复云端登录或付费导流。
+   - 彻底切断一切静默遥测、远端云账号绑定、冷启动外联与扫码远控/口袋审查/Tailscale 暴露；本机后端严格回环（`127.0.0.1`），跨机连接仅保留本机 SSH 隧道，严禁恢复云端登录、远程配对或付费导流。
 2. **禁止回流 4 项已裁撤冗余模块**
    - 禁建脱离会话的重型项目看板（Task Board）、AgentTeam DAG、Skill Lens、Visual Companion 及自建重型归档后端；统一以五大原语替代（`PersistentPtyPool`、`HandoffEngine`、`CollectorAndGuard`、`LifecycleHookBus`、`WorktreeSandbox`）。
    - **保留并持续打磨**：原生轻量线程归档（`/settings/archived`）、Orca 轻量工作区板（`/workspace-board`）与任务（`/tasks`）。
