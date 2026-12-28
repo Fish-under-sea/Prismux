@@ -245,6 +245,7 @@ it.effect.each([
   { case: "no tunnel URL", host: "127.0.0.1", tunnel: "none" },
   { case: "an unreachable tunnel endpoint", host: "localhost", tunnel: "unreachable" },
   { case: "another OS user's client", host: "localhost", tunnel: "other-user" },
+  { case: "无法确定本地用户与连接归属", host: "localhost", tunnel: "unknown-user" },
   { case: "a TCP row whose client address differs", host: "localhost", tunnel: "moved-client" },
   { case: "a TCP row whose listener address differs", host: "localhost", tunnel: "moved-listener" },
 ] as const)("fails the SOCKS request for $case without dialling locally", ({ host, tunnel }) =>
@@ -256,17 +257,23 @@ it.effect.each([
     const proxyPort = yield* routeThroughTunnel(
       tunnel === "none" ? null : `ws://127.0.0.1:${endpointPort}/api/preview/tunnel`,
       // This process owns the client, so a different user id here makes it another user's.
-      tunnel === "other-user"
+      tunnel === "unknown-user"
         ? Layer.mergeAll(
             Layer.succeed(HostProcess.Platform, "linux"),
-            Layer.succeed(HostProcess.UserId, (process.getuid?.() ?? 0) + 1),
+            Layer.succeed(HostProcess.UserId, undefined),
+            FileSystem.layerNoop({ readFileString: () => Effect.succeed("") }),
           )
-        : tunnel === "moved-client" || tunnel === "moved-listener"
+        : tunnel === "other-user"
           ? Layer.mergeAll(
               Layer.succeed(HostProcess.Platform, "linux"),
-              tcpTablesWithMovedAddress(tunnel === "moved-client" ? 1 : 2),
+              Layer.succeed(HostProcess.UserId, (process.getuid?.() ?? 0) + 1),
             )
-          : undefined,
+          : tunnel === "moved-client" || tunnel === "moved-listener"
+            ? Layer.mergeAll(
+                Layer.succeed(HostProcess.Platform, "linux"),
+                tcpTablesWithMovedAddress(tunnel === "moved-client" ? 1 : 2),
+              )
+            : undefined,
     );
     const { reply } = yield* socksConnect(proxyPort, host, addressPort(decoy.server));
     expect(reply[1]).not.toBe(0);
