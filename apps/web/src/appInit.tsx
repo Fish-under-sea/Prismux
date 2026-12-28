@@ -50,7 +50,9 @@ import { syncBrowserChromeTheme } from "./hooks/useTheme";
 import { startThreadVisitedMigration } from "./hooks/useThreadVisitedMigration";
 import { installDesktopPasteAsText } from "./lib/desktopPasteAsText";
 import {
+  syncDocumentDesktopWindowState,
   syncDocumentElectronPlatformClasses,
+  syncDocumentPlatformAttribute,
   syncDocumentWindowControlsOverlayClass,
 } from "./lib/windowControlsOverlay";
 import { startProviderAuthDelivery } from "./providerAuthDelivery";
@@ -251,9 +253,11 @@ export function startAppServices(): AppRouter {
   // Electron loads the app from a file-backed shell, so hash history avoids path resolution issues.
   const router = getRouter(isElectron ? createHashHistory() : createBrowserHistory());
 
+  syncDocumentPlatformAttribute(navigator.platform);
   if (isElectron) {
     syncDocumentElectronPlatformClasses(navigator.platform);
     syncDocumentWindowControlsOverlayClass();
+    syncDocumentDesktopWindowState(window.desktopBridge);
   }
 
   installDesktopPasteAsText(window.desktopBridge, window);

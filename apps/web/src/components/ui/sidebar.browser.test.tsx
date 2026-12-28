@@ -277,3 +277,53 @@ it("does not thrash or rewrite unchanged sky CSS variables when inner child styl
     setPropertySpy.mockRestore();
   }
 });
+
+it("auto-collapses in 768-1199px without overwriting wide-screen preference and restores on widening", async () => {
+  await page.viewport(1280, 800);
+  const storageKey = "sidebar_responsive_auto_collapse_test";
+  localStorage.removeItem(storageKey);
+
+  try {
+    await using screen = await render(
+      <SidebarProvider defaultOpen storageKey={storageKey}>
+        <Sidebar collapsible="icon">
+          <span>Sidebar body</span>
+        </Sidebar>
+        <SidebarTrigger />
+      </SidebarProvider>,
+      { router: false },
+    );
+    const wrapper = screen.container.querySelector<HTMLElement>('[data-slot="sidebar-wrapper"]')!;
+    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
+
+    // Shrink into 960-1199px laptop band: sidebar auto-collapses without mutating saved wide preference
+    await page.viewport(1040, 800);
+    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
+    expect(wrapper.getAttribute("data-sidebar-auto-collapsed")).toBe("true");
+    expect(localStorage.getItem(storageKey)).toBeNull();
+
+    // User can still temporarily expand while in the narrow band without corrupting wide preference
+    await userEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
+    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
+    expect(localStorage.getItem(storageKey)).toBeNull();
+
+    // Re-collapse in narrow band and widen back to >= 1200px: restores saved wide-screen expanded state
+    await userEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
+    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
+    await page.viewport(1280, 800);
+    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
+    expect(wrapper.getAttribute("data-sidebar-auto-collapsed")).toBe("false");
+
+    // Manual collapse in wide screen persists across narrow -> wide round trip
+    await userEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
+    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
+    expect(localStorage.getItem(storageKey)).toBe("false");
+
+    await page.viewport(1040, 800);
+    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
+    await page.viewport(1280, 800);
+    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
+  } finally {
+    localStorage.removeItem(storageKey);
+  }
+});

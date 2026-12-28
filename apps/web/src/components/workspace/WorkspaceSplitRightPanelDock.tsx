@@ -53,6 +53,7 @@ const PrismuxWallpaperQuickPanel = lazy(() =>
     default: module.PrismuxWallpaperQuickPanel,
   })),
 );
+import { DESKTOP_TOPBAR_OVERFLOW_QUERY } from "../../lib/desktopResponsiveLayout";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../../rightPanelLayout";
 import {
   selectActiveRightPanel,
@@ -91,6 +92,7 @@ import { recallCheckoutIsRepo } from "../ChatView.logic";
 import { deriveBtwThreadTitle, normalizeBtwDisplayTitle } from "../chat/btwMode";
 import { DeviceSetupDialogHost } from "../chat/ChatOverlayHosts";
 import { ChatRightPanel } from "../chat/ChatRightPanel";
+import { CompactTopbarOverflowMenu } from "../chat/CompactTopbarOverflowMenu";
 import {
   PanelLayoutControls,
   RightPanelMaximizeControl,
@@ -1113,6 +1115,7 @@ export const WorkspaceSplitRightPanelDock = memo(function WorkspaceSplitRightPan
 }: WorkspaceSplitRightPanelDockProps) {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const prefersSheet = useMediaQuery(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
+  const isCompactTopbarOverflow = useMediaQuery(DESKTOP_TOPBAR_OVERFLOW_QUERY);
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
 
@@ -1257,8 +1260,29 @@ export const WorkspaceSplitRightPanelDock = memo(function WorkspaceSplitRightPan
             inlineRightPanelOwnsTitleBar={dockInlineOpen}
             onToggleWallpaper={handleToggleWallpaper}
             onOpenChiefSettings={onOpenChiefSettings}
+            hideSecondaryToggles={isCompactTopbarOverflow}
           />
-          <PanelLayoutControls {...panelToggleControlProps} showThreadPanelControl={false} />
+          <PanelLayoutControls
+            {...panelToggleControlProps}
+            showThreadPanelControl={false}
+            showTerminalControl={!isCompactTopbarOverflow}
+          />
+          {isCompactTopbarOverflow ? (
+            <CompactTopbarOverflowMenu
+              wallpaperOpen={splitGlobalWallpaperOpen}
+              wallpaperAvailable
+              onToggleWallpaper={handleToggleWallpaper}
+              overviewOpen={focusedContext.isConversationTab ? focusedPaneOverviewOpen : false}
+              overviewShortcutLabel={panelToggleControlProps.threadPanelShortcutLabel}
+              onToggleOverview={
+                focusedContext.isConversationTab ? handleToggleFocusedOverview : undefined
+              }
+              terminalOpen={panelToggleControlProps.terminalOpen}
+              terminalAvailable={panelToggleControlProps.terminalAvailable}
+              terminalShortcutLabel={panelToggleControlProps.terminalShortcutLabel}
+              onToggleTerminal={handleToggleBottomTerminal}
+            />
+          ) : null}
           {dockInlineOpen ? (
             <RightPanelMaximizeControl
               maximized={effectiveMaximized}

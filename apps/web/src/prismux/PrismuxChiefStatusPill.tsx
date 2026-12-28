@@ -152,6 +152,8 @@ export interface PrismuxChiefStatusPillProps {
   readonly agentsMdPath?: string | null;
   readonly online?: boolean;
   readonly isGlassActive?: boolean;
+  /** 默认在 <= 1439px 紧凑宽屏及以下自动隐藏文字仅留呼吸灯图标 + Tooltip；置为 true 时始终显示文字。 */
+  readonly alwaysShowLabel?: boolean;
   readonly className?: string;
 }
 
@@ -172,6 +174,7 @@ export const PrismuxChiefStatusPill = memo(function PrismuxChiefStatusPill({
   agentsMdPath: agentsMdPathProp,
   online: onlineProp,
   isGlassActive: isGlassActiveProp,
+  alwaysShowLabel = false,
   className,
 }: PrismuxChiefStatusPillProps) {
   const runtime = useOptionalPrismuxRuntime();
@@ -346,6 +349,7 @@ export const PrismuxChiefStatusPill = memo(function PrismuxChiefStatusPill({
             onClick={onClick}
             className={cn(
               "inline-flex h-7 max-w-44 cursor-pointer items-center gap-1.5 rounded-full border border-border/75 bg-muted/55 px-2.5 text-[11.5px] font-medium text-foreground transition-colors hover:bg-muted/85 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [-webkit-app-region:no-drag]",
+              !alwaysShowLabel && "max-[1439px]:gap-0 max-[1439px]:px-1.5",
               isGlassActive &&
                 "border-foreground/15 bg-background/72 text-foreground hover:bg-background/88 dark:border-white/22 dark:bg-black/42 dark:text-white/95 dark:hover:bg-black/58",
               !effectiveOnline && "text-foreground/75 dark:text-foreground/75",
@@ -364,8 +368,10 @@ export const PrismuxChiefStatusPill = memo(function PrismuxChiefStatusPill({
               <BanIcon className="size-3.5 shrink-0 text-destructive" aria-hidden />
             )}
             <span
+              data-pmx-chief-label="1"
               className={cn(
                 "truncate tracking-tight",
+                !alwaysShowLabel && "max-[1439px]:hidden",
                 !effectiveEnabled && "line-through opacity-75",
               )}
             >

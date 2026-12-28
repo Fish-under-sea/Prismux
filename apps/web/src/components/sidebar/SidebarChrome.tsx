@@ -50,6 +50,8 @@ import {
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn, isMacPlatform } from "../../lib/utils";
+import { shouldDeferSidebarRailToggleBelowMacosTrafficLights } from "../../lib/desktopResponsiveLayout";
+import { useIsWindowFullscreen } from "../../lib/windowControlsOverlay";
 import { prismuxDaemonClient } from "../../prismux/daemonClient";
 import {
   useOptionalPrismuxActions,
@@ -237,14 +239,22 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
 }) {
   const { isMobile, isIconRail, isTextHidden } = useSidebar();
   const gt = useGT();
+  const isWindowFullscreen = useIsWindowFullscreen();
   const backdropVariant = resolveSidebarStageBackdropVariant();
   const railCompact = !isMobile && isIconRail;
   const onBackdrop = backdropVariant !== null;
+  const deferRailToggleBelowTrafficLights = shouldDeferSidebarRailToggleBelowMacosTrafficLights({
+    isElectron,
+    platform: typeof navigator === "undefined" ? "" : navigator.platform,
+    isWindowFullscreen,
+    railCompact,
+  });
 
   return (
     <div
       data-sidebar-chrome-header="true"
       data-sidebar-rail-compact={railCompact ? "true" : "false"}
+      data-macos-traffic-light-safe-zone={deferRailToggleBelowTrafficLights ? "true" : undefined}
       className={cn(
         "relative flex h-[var(--workspace-topbar-height)] shrink-0 flex-row items-center",
         railCompact ? "justify-center px-0" : "gap-1.5 pl-[var(--workspace-controls-left)] pr-2.5",
@@ -260,9 +270,11 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
         />
       </div>
       {railCompact ? (
-        <div className="relative z-10 hidden items-center justify-center md:flex">
-          <SidebarHeaderToggleButton railCompact onBackdrop={onBackdrop} />
-        </div>
+        deferRailToggleBelowTrafficLights ? null : (
+          <div className="relative z-10 hidden items-center justify-center md:flex">
+            <SidebarHeaderToggleButton railCompact onBackdrop={onBackdrop} />
+          </div>
+        )
       ) : (
         <div
           className={cn(
@@ -379,6 +391,37 @@ export function SidebarHeaderToggleButton({
     </Tooltip>
   );
 }
+
+/**
+ * macOS 非全屏 54px 窄轨模式下，将展开侧栏按钮下移至红绿灯安全区正下方，
+ * 避免与系统原生红绿灯重叠并保障一键可点。其余平台与模式不渲染。
+ */
+export const SidebarMacosDeferredRailToggle = memo(function SidebarMacosDeferredRailToggle({
+  isElectron,
+}: {
+  isElectron: boolean;
+}) {
+  const { isMobile, isIconRail } = useSidebar();
+  const isWindowFullscreen = useIsWindowFullscreen();
+  const backdropVariant = resolveSidebarStageBackdropVariant();
+  const railCompact = !isMobile && isIconRail;
+  const shouldRender = shouldDeferSidebarRailToggleBelowMacosTrafficLights({
+    isElectron,
+    platform: typeof navigator === "undefined" ? "" : navigator.platform,
+    isWindowFullscreen,
+    railCompact,
+  });
+  if (!shouldRender) return null;
+
+  return (
+    <div
+      data-macos-deferred-rail-toggle="true"
+      className="hidden shrink-0 items-center justify-center py-1 md:flex"
+    >
+      <SidebarHeaderToggleButton railCompact onBackdrop={backdropVariant !== null} />
+    </div>
+  );
+});
 
 function HistoryNavigationButton({
   direction,

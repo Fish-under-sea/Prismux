@@ -226,6 +226,7 @@ import { copyThreadReference } from "../lib/copyThreadReference";
 import { subscribeSnapShotComposerFocus } from "../lib/desktopSnapShot";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { FileMetadataThreadProvider } from "../hooks/FileMetadataThreadProvider";
+import { DESKTOP_TOPBAR_OVERFLOW_QUERY } from "../lib/desktopResponsiveLayout";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
 import {
   selectActiveRightPanel,
@@ -399,6 +400,7 @@ import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
 import { useRemoteOpenState } from "~/remoteOpen";
 import { shouldShowOpenInPicker } from "./chat/OpenInPicker.logic";
 import { useOpenFavoriteEditorShortcut } from "./chat/OpenInPickerShortcut";
+import { CompactTopbarOverflowMenu } from "./chat/CompactTopbarOverflowMenu";
 import {
   PanelLayoutControls,
   type PanelLayoutControlsProps,
@@ -910,6 +912,7 @@ export default function ChatView(props: ChatViewProps) {
     return () => window.removeEventListener("dragend", clearWorkspaceFileDrag);
   }, [isWorkspaceFileDragActive]);
   const prefersPlanSidebarSheet = useMediaQuery(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
+  const isCompactTopbarOverflow = useMediaQuery(DESKTOP_TOPBAR_OVERFLOW_QUERY);
   const isMobileViewport = useMediaQuery("max-sm");
   // Focusing the composer without a tap raises the on-screen keyboard on touch devices.
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
@@ -4714,7 +4717,7 @@ export default function ChatView(props: ChatViewProps) {
     topbarManaged && topbarPortal.slotElement
       ? createPortal(
           <>
-            {continuationHeaderControls}
+            {!isCompactTopbarOverflow ? continuationHeaderControls : null}
             <PrismuxTopbarControls
               overviewOpen={threadPanelOpen}
               overviewPresentation={threadPanelPresentation}
@@ -4725,8 +4728,29 @@ export default function ChatView(props: ChatViewProps) {
               inlineRightPanelOwnsTitleBar={inlineRightPanelOwnsTitleBar}
               onToggleWallpaper={toggleWallpaperSurfaceStable}
               onOpenChiefSettings={openChiefSettingsStable}
+              hideSecondaryToggles={isCompactTopbarOverflow}
             />
-            <PanelLayoutControls {...panelToggleControlProps} showThreadPanelControl={false} />
+            <PanelLayoutControls
+              {...panelToggleControlProps}
+              showThreadPanelControl={false}
+              showTerminalControl={!isCompactTopbarOverflow}
+            />
+            {isCompactTopbarOverflow ? (
+              <CompactTopbarOverflowMenu
+                wallpaperOpen={rightPanelOpen && activeRightPanelSurface?.kind === "wallpaper"}
+                wallpaperAvailable={activeThreadRef !== null}
+                onToggleWallpaper={toggleWallpaperSurfaceStable}
+                overviewOpen={threadPanelOpen}
+                overviewShortcutLabel={panelToggleControlProps.threadPanelShortcutLabel}
+                onToggleOverview={toggleThreadPanelStable}
+                terminalOpen={panelToggleControlProps.terminalOpen}
+                terminalAvailable={panelToggleControlProps.terminalAvailable}
+                terminalShortcutLabel={panelToggleControlProps.terminalShortcutLabel}
+                onToggleTerminal={toggleTerminalVisibilityStable}
+                showReturnToChat={Boolean(continueInTerminalPlan && isTerminalHosted)}
+                onReturnToChat={handleReturnToChatViewStable}
+              />
+            ) : null}
             {rightPanelOpen && !shouldUsePlanSidebarSheet ? (
               <RightPanelMaximizeControl
                 maximized={rightPanelMaximized}

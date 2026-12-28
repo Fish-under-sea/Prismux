@@ -305,6 +305,7 @@ import { SidebarEmptyProjectWorkspaceCard } from "./sidebar/SidebarEmptyProjectW
 import {
   SidebarChromeFooter,
   SidebarChromeHeader,
+  SidebarMacosDeferredRailToggle,
   SidebarRailMonogramButton,
 } from "./sidebar/SidebarChrome";
 import {
@@ -5107,6 +5108,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     >
       <SidebarFolderDrop>
         <SidebarChromeHeader isElectron={isElectron} />
+        <SidebarMacosDeferredRailToggle isElectron={isElectron} />
         <SidebarContent
           ref={sidebarContentRef}
           className="min-h-full"

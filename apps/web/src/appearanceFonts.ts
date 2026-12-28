@@ -11,11 +11,11 @@ import {
 } from "@prismux/core-contracts";
 
 export const DEFAULT_SANS_FONT_STACK =
-  '-apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif';
+  '-apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Inter Variable", "Inter", "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", system-ui, sans-serif';
 
-// Some engines map `ui-monospace` to a proportional font, so prefer concrete names.
+// 部分渲染引擎会将 `ui-monospace` 映射到比例字体，优先使用跨三端明确等宽字体及 CJK 等宽回退。
 export const DEFAULT_CODE_FONT_STACK =
-  '"SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace';
+  '"JetBrains Mono", "Cascadia Code", "SF Mono", "SFMono-Regular", "Fira Code", Menlo, Consolas, "Noto Sans Mono CJK SC", "Liberation Mono", monospace';
 
 export const TYPOGRAPHY_ADVANCED_STORAGE_KEY = "prismux:typography-advanced";
 
@@ -206,9 +206,14 @@ export function isMonospaceFamily(family: string): boolean {
 }
 
 const SANS_GENERIC_CANDIDATES = [
+  "Segoe UI Variable",
   "Segoe UI",
   "Roboto",
+  "Noto Sans CJK SC",
+  "Source Han Sans SC",
   "Noto Sans",
+  "PingFang SC",
+  "Microsoft YaHei",
   "Ubuntu",
   "Cantarell",
   "DejaVu Sans",
@@ -217,9 +222,13 @@ const SANS_GENERIC_CANDIDATES = [
   "Arial",
 ] as const;
 const MONO_GENERIC_CANDIDATES = [
+  "JetBrains Mono",
+  "Cascadia Code",
+  "Cascadia Mono",
   "Menlo",
   "Consolas",
-  "Cascadia Mono",
+  "Fira Code",
+  "Noto Sans Mono CJK SC",
   "DejaVu Sans Mono",
   "Ubuntu Mono",
   "Liberation Mono",

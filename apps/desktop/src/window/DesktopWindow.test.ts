@@ -52,7 +52,13 @@ import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
-import { PRISMUX_WINDOW_OCCLUSION_CHANNEL, SNAP_SHOT_EVENT_CHANNEL } from "../ipc/channels.ts";
+import {
+  PRISMUX_WINDOW_OCCLUSION_CHANNEL,
+  SNAP_SHOT_EVENT_CHANNEL,
+  WINDOW_FULLSCREEN_STATE_CHANNEL,
+  WINDOW_MAXIMIZED_STATE_CHANNEL,
+} from "../ipc/channels.ts";
+import { isLinuxTilingWindowManagerEnv } from "../ipc/methods/window.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 import {
@@ -2416,4 +2422,60 @@ describe("DesktopWindow", () => {
       }).pipe(Effect.provide(layer));
     }),
   );
+
+  it.effect("broadcasts maximized and fullscreen window state updates to the renderer", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount,
+        mainWindow,
+        platform: "linux",
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+        fakeWindow.windowListeners.get("maximize")?.();
+        fakeWindow.windowListeners.get("unmaximize")?.();
+        fakeWindow.windowListeners.get("enter-full-screen")?.();
+        fakeWindow.windowListeners.get("leave-full-screen")?.();
+
+        const sent = fakeWindow.send.mock.calls.map(([channel, payload]) => [channel, payload]);
+        assert.deepEqual(
+          sent.filter(([channel]) => channel === WINDOW_MAXIMIZED_STATE_CHANNEL),
+          [
+            [WINDOW_MAXIMIZED_STATE_CHANNEL, true],
+            [WINDOW_MAXIMIZED_STATE_CHANNEL, false],
+          ],
+        );
+        assert.deepEqual(
+          sent.filter(([channel]) => channel === WINDOW_FULLSCREEN_STATE_CHANNEL),
+          [
+            [WINDOW_FULLSCREEN_STATE_CHANNEL, true],
+            [WINDOW_FULLSCREEN_STATE_CHANNEL, false],
+          ],
+        );
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it("detects Linux tiling window managers strictly from active XDG desktop names", () => {
+    assert.isTrue(isLinuxTilingWindowManagerEnv("linux", { XDG_CURRENT_DESKTOP: "Hyprland" }));
+    assert.isTrue(isLinuxTilingWindowManagerEnv("linux", { XDG_CURRENT_DESKTOP: "sway:wlroots" }));
+    assert.isTrue(isLinuxTilingWindowManagerEnv("linux", { XDG_SESSION_DESKTOP: "i3" }));
+    assert.isTrue(isLinuxTilingWindowManagerEnv("linux", { XDG_CURRENT_DESKTOP: "niri" }));
+    assert.isFalse(
+      isLinuxTilingWindowManagerEnv("linux", {
+        XDG_CURRENT_DESKTOP: "KDE",
+        HYPRLAND_INSTANCE_SIGNATURE: "stale-sig",
+      }),
+    );
+    assert.isFalse(isLinuxTilingWindowManagerEnv("linux", { XDG_CURRENT_DESKTOP: "ubuntu:GNOME" }));
+    assert.isFalse(isLinuxTilingWindowManagerEnv("darwin", { XDG_CURRENT_DESKTOP: "Hyprland" }));
+    assert.isFalse(isLinuxTilingWindowManagerEnv("win32", { XDG_CURRENT_DESKTOP: "Hyprland" }));
+  });
 });
