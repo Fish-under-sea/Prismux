@@ -238,9 +238,9 @@ const setShown = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PREVIEW_SET_SHOWN_CHANNEL,
   payload: DesktopPreviewSetShownInputSchema,
   result: Schema.Void,
-  handler: Effect.fn("desktop.ipc.preview.setShown")(function* ({ tabId, shown }) {
+  handler: Effect.fn("desktop.ipc.preview.setShown")(function* ({ tabId, shown, revealRequestId }) {
     const manager = yield* PreviewManager.PreviewManager;
-    yield* manager.setShown(tabId, shown);
+    yield* manager.setShown(tabId, shown, revealRequestId);
   }),
 });
 const setCaptureDrawn = DesktopIpc.makeIpcMethod({

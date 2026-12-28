@@ -40,6 +40,7 @@ import {
   type PreviewAutomationUploadInput,
   type PreviewAutomationWaitForInput,
   PreviewClearProfileError,
+  type PreviewControlOwner,
   type PreviewEvent,
   type PreviewNavStatus,
   type PreviewSessionSnapshot,
@@ -275,6 +276,7 @@ export class ServerBrowser extends Context.Service<
       readonly tabId: string;
       readonly maxWidth: number;
       readonly maxHeight: number;
+      readonly fillSize?: { readonly width: number; readonly height: number };
       readonly quality: number;
       readonly canOperate: boolean;
     }) => Effect.Effect<
@@ -353,6 +355,8 @@ interface ServerTab {
   readonly networkEntries: Array<PreviewAutomationNetworkEntry>;
   readonly actionTimeline: Array<PreviewAutomationActionEvent>;
   readonly control: SessionControl;
+  // agentId 决定谁有权操作。用户创建的标签交还给 Agent 后也需要显示当前操作者。
+  agentControlling: boolean;
   agentOperating: boolean;
   fileChooserIntercepted: boolean;
   readonly onFileChooser: (chooser: FileChooser) => void;
@@ -372,6 +376,8 @@ interface ServerTab {
   } | null;
   dialog: Dialog | null;
   setting: PreviewViewportSetting;
+  directViewportRevision: number;
+  lastFillSize: { readonly width: number; readonly height: number };
   colorScheme: PreviewAppearancePreference;
   zoomFactor: number;
   /** Last usable CSS size measured on the desktop. */
@@ -441,6 +447,20 @@ const PAGE_CLOSE_GRACE_MS = 5_000;
 const DOWNLOAD_MAX_BYTES = 1024 * 1024 * 1024;
 
 const tabKey = (threadId: string, tabId: string) => `${threadId}\u0000${tabId}`;
+
+// 诊断历史会随快照重复返回，只保留请求路径，避免回显认证信息和一次性查询参数。
+const diagnosticUrl = (raw: string) => {
+  const url = URL.parse(raw);
+  if (!url) return "the requested page";
+  if (url.protocol === "http:" || url.protocol === "https:") {
+    return `${url.origin}${url.pathname}`.slice(0, 2048);
+  }
+  url.username = "";
+  url.password = "";
+  url.search = "";
+  url.hash = "";
+  return ServerBrowserPage.withoutDataPayload(url.href).slice(0, 2048);
+};
 
 const pushBounded = <A>(
   buffer: Array<A>,
@@ -599,7 +619,11 @@ const make = Effect.gen(function* () {
   const tabs = new Map<string, ServerTab>();
   const pendingTabs = new Map<
     string,
-    { readonly agentId: string | null; promise?: Promise<ServerTab> }
+    {
+      readonly agentId: string | null;
+      promise?: Promise<ServerTab>;
+      controlOwner?: PreviewControlOwner;
+    }
   >();
 
   const closedPendingTabs = new Set<string>();
@@ -716,13 +740,37 @@ const make = Effect.gen(function* () {
             ? "you"
             : tab.control.controller !== null
               ? "another-viewer"
-              : tab.control.agentId !== null
+              : tab.agentControlling
                 ? "agent"
                 : "unclaimed",
         generation: tab.control.generation,
         dialog: dialogStatus(tab),
       });
   };
+
+  const DESKTOP_HUMAN_VIEWER_ID = "desktop-human";
+
+  // take/release 会同步锁定代次，交接前的输入仍由该标签自己的队列排空。
+  const reserveDesktopControl = (tab: ServerTab, owner: PreviewControlOwner) => {
+    const current = tab.control.controller;
+    if (current !== null && current !== DESKTOP_HUMAN_VIEWER_ID) return false;
+    tab.agentControlling = owner === "agent";
+    if (owner === "human" && current === null) {
+      void tab.control.take(DESKTOP_HUMAN_VIEWER_ID).catch(constVoid);
+    } else if (owner !== "human" && current === DESKTOP_HUMAN_VIEWER_ID) {
+      void tab.control.release(DESKTOP_HUMAN_VIEWER_ID).catch(constVoid);
+    }
+    broadcastControl(tab);
+    return true;
+  };
+  yield* manager.registerBeforeControl((threadId, tabId, owner) => {
+    const key = tabKey(threadId, tabId);
+    const tab = tabs.get(key);
+    if (tab) return reserveDesktopControl(tab, owner);
+    const pending = pendingTabs.get(key);
+    if (pending) pending.controlOwner = owner;
+    return true;
+  });
 
   const resolveDialog = async (tab: ServerTab, input: PreviewAutomationDialogInput) => {
     const dialog = tab.dialog;
@@ -927,9 +975,35 @@ const make = Effect.gen(function* () {
     for (const viewer of tab.viewers) viewer.push({ _tag: "viewport", ...size });
   };
 
+  const panelSize = (request: { readonly width?: unknown; readonly height?: unknown }) => {
+    const width = Math.min(Math.round(num(request.width)), 3840);
+    const height = Math.min(Math.round(num(request.height)), 2160);
+    return width < 100 || height < 100 ? null : { width, height, order: ++viewerResizeOrder };
+  };
+
+  const applyPageSize = async (tab: ServerTab, size: { width: number; height: number }) => {
+    const current = tab.page.viewportSize();
+    if (current?.width !== size.width || current.height !== size.height) {
+      await tab.page.setViewportSize({ width: size.width, height: size.height });
+      // setViewportSize 已复位设备度量，原始倍率无需再发一遍相同的命令。
+      if (tab.zoomFactor !== 1) await applyZoom(tab);
+      await broadcastViewport(tab);
+    }
+    if (tab.setting._tag === "fill") tab.lastFillSize = size;
+  };
+
+  const applyViewerSize = async (
+    tab: ServerTab,
+    viewer: ViewerState,
+    size: ViewerState["requestedSize"],
+  ) => {
+    if (!size || tab.closing || !tab.viewers.has(viewer)) return;
+    viewer.requestedSize = size;
+    if (tab.setting._tag === "fill" && !tab.desktop) await applyPageSize(tab, size);
+  };
+
   const applySetting = async (tab: ServerTab, setting: PreviewViewportSetting) => {
     tab.setting = setting;
-
     if (tab.desktop) return;
     const size =
       fixedViewportSize(setting) ??
@@ -937,10 +1011,22 @@ const make = Effect.gen(function* () {
         .map((viewer) => viewer.requestedSize)
         .filter((requested) => requested !== null)
         .sort((left, right) => right.order - left.order)[0] ??
-      UNATTACHED_FILL_VIEWPORT;
-    await tab.page.setViewportSize({ width: size.width, height: size.height });
-    await applyZoom(tab);
-    await broadcastViewport(tab);
+      tab.lastFillSize;
+    await applyPageSize(tab, size);
+  };
+
+  const commitSetting = async (tab: ServerTab, setting: PreviewViewportSetting) => {
+    await runPromise(
+      manager.resize({
+        threadId: tab.threadId,
+        tabId: tab.tabId,
+        viewport: setting,
+        beforePublish: (revision) => {
+          tab.directViewportRevision = revision;
+        },
+      }),
+    );
+    await applySetting(tab, setting);
   };
 
   const applyRendering = async (tab: ServerTab, snapshot: PreviewSessionSnapshot) => {
@@ -1169,6 +1255,7 @@ const make = Effect.gen(function* () {
       networkEntries: [],
       actionTimeline: [],
       control,
+      agentControlling: snapshot.controlOwner === "agent",
       agentOperating: false,
       fileChooserIntercepted: false,
       onFileChooser: (chooser) => {
@@ -1184,6 +1271,8 @@ const make = Effect.gen(function* () {
       fileChooser: null,
       dialog: null,
       setting: snapshot.viewport ?? FILL_PREVIEW_VIEWPORT,
+      directViewportRevision: 0,
+      lastFillSize: UNATTACHED_FILL_VIEWPORT,
       colorScheme: "system",
       zoomFactor: 1,
       desktopViewport: null,
@@ -1299,7 +1388,7 @@ const make = Effect.gen(function* () {
     page.on("requestfailed", (request) => {
       const errorText = request.failure()?.errorText ?? "";
       pushBounded(tab.networkEntries, {
-        url: ServerBrowserPage.withoutDataPayload(request.url()),
+        url: diagnosticUrl(request.url()),
         method: request.method(),
         status: null,
         failed: true,
@@ -1338,7 +1427,7 @@ const make = Effect.gen(function* () {
     });
     page.on("response", (response) => {
       pushBounded(tab.networkEntries, {
-        url: ServerBrowserPage.withoutDataPayload(response.url()),
+        url: diagnosticUrl(response.url()),
         method: response.request().method(),
         status: response.status(),
         failed: false,
@@ -1376,6 +1465,9 @@ const make = Effect.gen(function* () {
     }
     page.on("close", () => dropTab(tab, true));
     page.on("crash", () => reopenCrashedTab(tab));
+    const reserved =
+      pendingTabs.get(key)?.controlOwner ?? (desktop ? snapshot.controlOwner : undefined);
+    if (reserved !== undefined) reserveDesktopControl(tab, reserved);
     tabs.set(key, tab);
     reportLiveTabs();
     // A desktop page navigates on its own and can finish loading before these listeners attach.
@@ -1911,7 +2003,7 @@ const make = Effect.gen(function* () {
   const tabOwner = (tab: ServerTab) =>
     tab.control.controller !== null
       ? ("human" as const)
-      : tab.control.agentId !== null
+      : tab.agentControlling
         ? ("agent" as const)
         : ("unclaimed" as const);
 
@@ -2072,16 +2164,7 @@ const make = Effect.gen(function* () {
   const assertNavigationSucceeded = (tab: ServerTab) => {
     const failure = loadErrorOf(tab);
     if (failure) {
-      const diagnosticUrl = URL.parse(failure.url);
-      if (diagnosticUrl) {
-        diagnosticUrl.username = "";
-        diagnosticUrl.password = "";
-        diagnosticUrl.search = "";
-        diagnosticUrl.hash = "";
-      }
-      const url = diagnosticUrl
-        ? ServerBrowserPage.withoutDataPayload(diagnosticUrl.href)
-        : "the requested page";
+      const url = diagnosticUrl(failure.url);
       throw new ServerBrowserPage.ServerBrowserOperationError({
         tag: "PreviewAutomationExecutionError",
         message: `Navigation to ${url} failed: ${failure.description}`,
@@ -2120,7 +2203,7 @@ const make = Effect.gen(function* () {
       // A late measurement still lands in desktopViewport for the next status.
       tab.desktop
         ? withinStatusDeadline(desktopStatusViewport(tab), () => tab.desktopViewport)
-        : tab.page.viewportSize(),
+        : layoutSize(tab),
       statusUrl === null || tab.dialog
         ? null
         : withinStatusDeadline(
@@ -2215,13 +2298,13 @@ const make = Effect.gen(function* () {
       if (message.includes("Download is starting")) {
         throw new ServerBrowserPage.ServerBrowserOperationError({
           tag: "PreviewAutomationExecutionError",
-          message: `${url} is a file this browser cannot show, so it was downloaded instead. preview_status lists it under downloads.`,
+          message: `${diagnosticUrl(url)} is a file this browser cannot show, so it was downloaded instead. preview_status lists it under downloads.`,
         });
       }
       if (/ERR_[A-Z_]+/.test(message)) {
         throw new ServerBrowserPage.ServerBrowserOperationError({
           tag: "PreviewAutomationExecutionError",
-          message: `Navigation to ${url} failed: ${ServerBrowserPage.parseNetError(message).description}`,
+          message: `Navigation to ${diagnosticUrl(url)} failed: ${ServerBrowserPage.parseNetError(message).description}`,
         });
       }
       throw ServerBrowserPage.toOperationError(cause, timeout);
@@ -2461,6 +2544,11 @@ const make = Effect.gen(function* () {
           )
           .catch(constVoid);
       };
+      // 实时面板在本地插值，仅录屏编码器需要预留移动和按下的帧。
+      if (!encoder) {
+        show(phase);
+        return;
+      }
       show("move");
       await sleepUntil(Date.now() + AGENT_CURSOR_MOVE_MS);
       if (phase !== "click") return;
@@ -2468,7 +2556,11 @@ const make = Effect.gen(function* () {
       await sleepUntil(Date.now() + AGENT_CURSOR_CLICK_LEAD_MS);
     };
 
-  const recordAction = <A>(tab: ServerTab, action: string, run: () => Promise<A>): Promise<A> => {
+  const recordAction = async <A>(
+    tab: ServerTab,
+    action: string,
+    run: () => Promise<A>,
+  ): Promise<A> => {
     const event: {
       -readonly [K in keyof PreviewAutomationActionEvent]: PreviewAutomationActionEvent[K];
     } = {
@@ -2478,19 +2570,19 @@ const make = Effect.gen(function* () {
       startedAt: new Date().toISOString(),
     };
     pushBounded(tab.actionTimeline, event, ACTION_TIMELINE_LIMIT);
-    return run().then(
-      (result) => {
-        event.status = "succeeded";
-        event.completedAt = new Date().toISOString();
-        return result;
-      },
-      (cause: unknown) => {
-        event.status = "failed";
-        event.completedAt = new Date().toISOString();
-        event.error = cause instanceof Error ? cause.message.split("\n")[0] : String(cause);
-        throw cause;
-      },
-    );
+    try {
+      const result = await run();
+      event.status = "succeeded";
+      return result;
+    } catch (cause) {
+      // 原始报错可能包含选择器、输入或文件路径。调用者仍收到具体原因，历史只留错误分类。
+      event.error = ServerBrowserPage.toOperationError(cause).tag;
+      event.status =
+        event.error === "PreviewAutomationControlInterruptedError" ? "interrupted" : "failed";
+      throw cause;
+    } finally {
+      event.completedAt = new Date().toISOString();
+    }
   };
 
   const requireTab = async (request: PreviewAutomationRequest) => {
@@ -2528,7 +2620,6 @@ const make = Effect.gen(function* () {
     return tab;
   };
 
-  const DESKTOP_HUMAN_VIEWER_ID = "desktop-human";
   const PREVIEW_OPERATION_LABELS: Readonly<Record<string, string>> = {
     open: "打开网页",
     navigate: "导航页面",
@@ -2552,12 +2643,19 @@ const make = Effect.gen(function* () {
   };
   const markAgentTabControl = (tab: ServerTab, operation: string) => {
     if (tab.control.controller !== null) return;
+    if (!tab.agentControlling) {
+      tab.agentControlling = true;
+      broadcastControl(tab);
+    }
+    const generation = tab.control.generation;
     runFork(
       manager
         .setControl({
           threadId: tab.threadId,
           tabId: tab.tabId,
           owner: "agent",
+          isCurrent: () =>
+            !tab.closing && tab.agentControlling && tab.control.generation === generation,
           action: PREVIEW_OPERATION_LABELS[operation] ?? operation,
         })
         .pipe(Effect.ignore),
@@ -2665,6 +2763,7 @@ const make = Effect.gen(function* () {
         return tab.control.agent(
           request.agentSessionId,
           async () => {
+            const generation = tab.control.generation;
             markAgentTabControl(tab, request.operation);
             if (tab.dialog)
               throw new BrowserControlInterrupted({
@@ -2696,29 +2795,47 @@ const make = Effect.gen(function* () {
                 });
             }
             const reveal = open.open ?? open.show;
-            let shown: Promise<void> | undefined;
             if (reveal !== false) {
-              await runPromise(
+              const needsDesktopLayout = tab.desktop && (!existing || !desktopChannel.isShown(tab));
+              const revealRequestId = await runPromise(
                 manager.requestReveal({
                   threadId: tab.threadId,
                   tabId: tab.tabId,
                   force: reveal === true,
                 }),
               );
-              // Only an explicit show is sure to reach a client; desktop tabs are visible without a viewer.
-              const remainingMs = deadlineMs - performance.now();
-              if (reveal === true && tab.viewers.size === 0 && tab.desktop === null)
-                shown = awaitViewer(tab, Math.min(REVEAL_VIEWER_WAIT_MS, remainingMs));
-              // A desktop panel reports the revealed tab shown a few hops after the reveal.
-              else if (reveal === true && !isVisible(tab))
-                shown = runPromise(
+              const remainingMs = Math.max(0, deadlineMs - performance.now());
+              if (
+                reveal === true &&
+                tab.desktop === null &&
+                ![...tab.viewers].some((viewer) => viewer.canOperate)
+              )
+                await awaitViewer(tab, Math.min(REVEAL_VIEWER_WAIT_MS, remainingMs));
+              else if (needsDesktopLayout) {
+                // 自动展示尊重本机偏好，隐藏回执到达即可返回，旧客户端只占用状态读取预算。
+                const shown = await runPromise(
                   desktopChannel.awaitShown(
                     tab,
-                    Math.max(0, Math.min(REVEAL_DESKTOP_SHOWN_WAIT_MS, remainingMs)),
+                    Math.min(
+                      reveal === true ? REVEAL_DESKTOP_SHOWN_WAIT_MS : STATUS_READ_MS,
+                      remainingMs,
+                    ),
+                    reveal === true ? undefined : revealRequestId,
                   ),
-                ).then(constVoid);
+                );
+                if (shown && tab.setting._tag === "fill") tab.desktopViewportStale = true;
+              }
             }
-            await shown;
+            // 首帧可以直接用握手中的 CSS 尺寸，避免让同一个控制队列等待自己的 resize。
+            if (
+              reveal !== false &&
+              tab.viewers.size > 0 &&
+              !tab.desktop &&
+              !tab.closing &&
+              tab.setting._tag === "fill" &&
+              generation === tab.control.generation
+            )
+              await applySetting(tab, tab.setting);
             return statusWithTitle(tab, request.agentSessionId);
           },
           deadlineMs,
@@ -2835,6 +2952,16 @@ const make = Effect.gen(function* () {
     deadlineMs: number,
   ) => {
     const input = request.input;
+    // 每个动作都扣除已在标签队列里等待的时间，不能到页面层再领一遍时限。
+    const remainingBudget = () => {
+      const remaining = Math.ceil(deadlineMs - performance.now());
+      if (remaining <= 0) throw new DOMException("操作在等待执行时超时。", "TimeoutError");
+      return remaining;
+    };
+    const timedInput = <A extends { readonly timeoutMs?: number | undefined }>() => ({
+      ...(input as A),
+      timeoutMs: Math.min((input as A)?.timeoutMs ?? request.timeoutMs, remainingBudget()),
+    });
     switch (request.operation) {
       case "navigate": {
         const navigateInput = input as PreviewAutomationNavigateInput;
@@ -2853,19 +2980,23 @@ const make = Effect.gen(function* () {
         const from = fixedViewportSize(tab.setting);
         const to = fixedViewportSize(setting);
         const drawn = tab.desktopResize.promise;
-        await runPromise(
-          manager.resize({ threadId: tab.threadId, tabId: tab.tabId, viewport: setting }),
-        );
-        await applySetting(tab, setting);
+        await commitSetting(tab, setting);
         if (!tab.desktop) {
           return {
             tabId: tab.tabId,
             setting,
-            viewport: tab.page.viewportSize() ?? UNATTACHED_FILL_VIEWPORT,
+            viewport: (await layoutSize(tab)) ?? UNATTACHED_FILL_VIEWPORT,
           };
         }
+        // 从填充切换到相同尺寸时 Chromium 不产生 frameResized，仍需执行下方的实际布局复核。
+        const alreadyDrawn =
+          to !== null &&
+          !tab.desktopViewportStale &&
+          tab.desktopViewport?.width === to.width &&
+          tab.desktopViewport.height === to.height;
         const changed =
-          tab.desktopResizeUndrawn || from?.width !== to?.width || from?.height !== to?.height;
+          tab.desktopResizeUndrawn ||
+          (!alreadyDrawn && (from?.width !== to?.width || from?.height !== to?.height));
         const remainingMs = () => Math.max(0, deadlineMs - performance.now());
         const within = <A>(promise: Promise<A>, ms: number) =>
           runPromise(
@@ -2879,22 +3010,14 @@ const make = Effect.gen(function* () {
         // because a page can keep another size than the one asked for.
         let undrawn = false;
         if (changed) {
-          // Electron resizes no hidden guest it does not paint; a pending capture makes the desktop paint it.
-          const paintLoop = { active: true };
-          void (async () => {
-            while (paintLoop.active && !tab.closing) {
-              await tab.cdp.send("Page.captureScreenshot", DESKTOP_PAINT_CAPTURE);
-            }
-          })().catch(constVoid);
-          try {
-            undrawn =
-              (await within(
-                drawn.then(() => true),
-                Math.min(DESKTOP_RESIZE_WAIT_MS, remainingMs() / 2),
-              )) === null;
-          } finally {
-            paintLoop.active = false;
-          }
+          // 隐藏 guest 需要一次绘制唤醒。宿主在首帧绘制前持有该请求，连续截图会抢占事件队列。
+          if (!desktopChannel.isShown(tab) && !tab.closing)
+            void tab.cdp.send("Page.captureScreenshot", DESKTOP_PAINT_CAPTURE).catch(constVoid);
+          undrawn =
+            (await within(
+              drawn.then(() => true),
+              Math.min(DESKTOP_RESIZE_WAIT_MS, remainingMs() / 2),
+            )) === null;
         }
         const changes = tab.desktopViewportChanges;
         const measured = await within(measureDesktopViewport(tab), remainingMs());
@@ -2932,62 +3055,75 @@ const make = Effect.gen(function* () {
           ...tab,
           renderScale: tab.desktop ? "display" : RENDER_SCALE,
           fullScreenshot: snapshotInput?.fullScreenshot,
+          viewportOnly: snapshotInput?.viewportOnly === true,
         } as const;
-        const snapshot = await withScreencastsPaused(tab, () =>
-          snapshotInput?.pixelsRequired === false
-            ? ServerBrowserPage.snapshotMetadata(rendering)
-            : ServerBrowserPage.snapshot(rendering),
-        );
+        const metadataOnly = snapshotInput?.pixelsRequired === false;
+        // 视口模式只读布局与可访问性树，画面流可继续绘制。
+        const snapshot =
+          metadataOnly && rendering.viewportOnly
+            ? await ServerBrowserPage.snapshotMetadata(rendering)
+            : await withScreencastsPaused(tab, () =>
+                metadataOnly
+                  ? ServerBrowserPage.snapshotMetadata(rendering)
+                  : ServerBrowserPage.snapshot(rendering),
+              );
         const loadError = loadErrorOf(tab);
         return loadError ? { ...snapshot, url: loadError.url, loadError } : snapshot;
       }
       case "click": {
-        // Time spent queued behind other work on this tab counts against the broker's deadline.
-        const clickInput = {
-          ...(input as PreviewAutomationClickInput),
-          timeoutMs: Math.max(1, Math.floor(deadlineMs - performance.now())),
-        };
         await recordAction(tab, "click", () =>
-          ServerBrowserPage.click(tab.page, clickInput, pointerFor(tab)),
+          ServerBrowserPage.click(
+            tab.page,
+            timedInput<PreviewAutomationClickInput>(),
+            pointerFor(tab),
+          ),
         );
         return undefined;
       }
       case "hover":
         return recordAction(tab, "hover", () =>
-          ServerBrowserPage.hover(tab.page, input as PreviewAutomationHoverInput, pointerFor(tab)),
+          ServerBrowserPage.hover(
+            tab.page,
+            timedInput<PreviewAutomationHoverInput>(),
+            pointerFor(tab),
+          ),
         );
       case "select":
         return recordAction(tab, "select", () =>
-          ServerBrowserPage.select(tab.page, input as PreviewAutomationSelectInput),
+          ServerBrowserPage.select(tab.page, timedInput<PreviewAutomationSelectInput>()),
         );
       case "drag":
         return recordAction(tab, "drag", () =>
-          ServerBrowserPage.drag(tab.page, input as PreviewAutomationDragInput, pointerFor(tab)),
+          ServerBrowserPage.drag(
+            tab.page,
+            timedInput<PreviewAutomationDragInput>(),
+            pointerFor(tab),
+          ),
         );
       case "upload":
         return recordAction(tab, "upload", () =>
-          uploadFiles(tab, input as PreviewAutomationUploadInput),
+          uploadFiles(tab, timedInput<PreviewAutomationUploadInput>()),
         );
       case "type":
         return recordAction(tab, "type", () =>
-          ServerBrowserPage.type(tab.page, input as PreviewAutomationTypeInput),
+          ServerBrowserPage.type(tab.page, timedInput<PreviewAutomationTypeInput>()),
         );
       case "press":
         return recordAction(tab, "press", () =>
-          ServerBrowserPage.press(tab.page, input as PreviewAutomationPressInput),
+          ServerBrowserPage.press(tab.page, timedInput<PreviewAutomationPressInput>()),
         );
       case "scroll":
         return recordAction(tab, "scroll", () =>
-          ServerBrowserPage.scroll(tab.page, input as PreviewAutomationScrollInput),
+          ServerBrowserPage.scroll(tab.page, timedInput<PreviewAutomationScrollInput>()),
         );
       case "evaluate":
         return ServerBrowserPage.evaluate(
           tab.cdp,
           input as PreviewAutomationEvaluateInput,
-          request.timeoutMs,
+          remainingBudget(),
         );
       case "waitFor":
-        return ServerBrowserPage.waitFor(tab.page, input as PreviewAutomationWaitForInput);
+        return ServerBrowserPage.waitFor(tab.page, timedInput<PreviewAutomationWaitForInput>());
       case "recordingStart": {
         const recording = await startRecording(tab);
         return { tabId: tab.tabId, recording: true, startedAt: recording.startedAt };
@@ -3044,27 +3180,14 @@ const make = Effect.gen(function* () {
         return;
       }
       if (event.type === "resized") {
-        // Mirror explicit desktop 「接管控制 / 交还 Agent」 clicks into SessionControl so AI pauses cleanly.
-        if (
-          event.snapshot.controlOwner === "human" &&
-          tab.control.controller !== DESKTOP_HUMAN_VIEWER_ID
-        ) {
-          await tab.control.take(DESKTOP_HUMAN_VIEWER_ID).catch(constVoid);
-          broadcastControl(tab);
-        } else if (
-          (event.snapshot.controlOwner === "agent" ||
-            event.snapshot.controlOwner === "unclaimed" ||
-            event.snapshot.controlOwner === undefined) &&
-          tab.control.controller === DESKTOP_HUMAN_VIEWER_ID
-        ) {
-          await tab.control.release(DESKTOP_HUMAN_VIEWER_ID).catch(constVoid);
-          broadcastControl(tab);
-        }
+        // 调整尺寸和动作说明可能携带旧的控制状态，不能借此接管或释放标签。
         // Desktop tabs only record the setting, so status need not wait behind an agent action.
-        if (tab.desktop) tab.setting = event.snapshot.viewport ?? FILL_PREVIEW_VIEWPORT;
+        if (tab.desktop && event.revision > tab.directViewportRevision)
+          tab.setting = event.snapshot.viewport ?? FILL_PREVIEW_VIEWPORT;
         await tab.control
           .system(async () => {
             if (
+              event.revision > tab.directViewportRevision &&
               !viewportSettingsEqual(event.snapshot.viewport ?? FILL_PREVIEW_VIEWPORT, tab.setting)
             ) {
               await applySetting(tab, event.snapshot.viewport ?? FILL_PREVIEW_VIEWPORT);
@@ -3102,7 +3225,6 @@ const make = Effect.gen(function* () {
         .catch(constVoid);
     }
     viewer.pressedButtons.clear();
-    viewer.requestedSize = null;
   };
 
   const dispatchViewerInput = async (
@@ -3196,24 +3318,12 @@ const make = Effect.gen(function* () {
         }
         return;
       case "resize": {
-        const width = Math.min(Math.round(num(message.width)), 3840);
-        const height = Math.min(Math.round(num(message.height)), 2160);
-        if (width < 100 || height < 100) return;
-        viewer.requestedSize = { width, height, order: ++viewerResizeOrder };
-        if (tab.setting._tag !== "fill" || tab.desktop) return;
-        const current = tab.page.viewportSize();
-        if (current?.width === width && current.height === height) return;
-        await tab.page.setViewportSize({ width, height });
-        await applyZoom(tab);
-        await broadcastViewport(tab);
+        await applyViewerSize(tab, viewer, panelSize(message));
         return;
       }
       case "viewport": {
         const setting = decodeViewportSetting(message.setting);
-        await runPromise(
-          manager.resize({ threadId: tab.threadId, tabId: tab.tabId, viewport: setting }),
-        );
-        await applySetting(tab, setting);
+        await commitSetting(tab, setting);
         return;
       }
       // A stalled navigation must not block a corrected URL or further viewer input; only the
@@ -3328,17 +3438,30 @@ const make = Effect.gen(function* () {
         if (next._tag === "frame") runFork(next.ack);
         // State a stalled viewer cannot miss compacts its backlog. It runs
         // synchronously so an older compaction can never land after a newer one.
-        else if (["gone", "reconnect", "control", "viewport", "fileChooser"].includes(next._tag)) {
+        else if (next._tag !== "probe" && (next._tag !== "pointer" || next.phase === "click")) {
           const dropped = runSyncExit(Queue.clear(output));
           if (dropped._tag === "Failure") return;
           const items = [...dropped.value, next];
-          // Without its latest size and control the viewer cannot map input at all.
-          const state = (["control", "viewport"] as const).flatMap(
-            (tag) => items.findLast((item) => item._tag === tag) ?? [],
-          );
-          // Everything else is one-time; if it no longer fits, the oldest goes first.
+          const control = items.findLast((item) => item._tag === "control");
+          const viewport = items.findLast((item) => item._tag === "viewport");
+          // 过载时丢弃移动轨迹，最新控制和尺寸必须先于点击送达，接管前的点击不可重播。
+          const click = items.findLast((item) => item._tag === "pointer" && item.phase === "click");
+          const state: ServerBrowserViewerOutput[] = [];
+          if (control) state.push(control);
+          if (viewport) state.push(viewport);
+          if (
+            click &&
+            (!control ||
+              (control.controller === "agent" && items.indexOf(click) > items.indexOf(control)))
+          )
+            state.push(click);
           const rest = items.filter(
-            (item) => item._tag !== "frame" && item._tag !== "control" && item._tag !== "viewport",
+            (item) =>
+              item._tag !== "frame" &&
+              item._tag !== "control" &&
+              item._tag !== "viewport" &&
+              item._tag !== "pointer" &&
+              item._tag !== "probe",
           );
           for (const item of [...rest.slice(state.length - VIEWER_OUTPUT_LIMIT), ...state])
             Queue.offerUnsafe(output, item);
@@ -3355,22 +3478,63 @@ const make = Effect.gen(function* () {
       scrolledAt: 0,
       requestedSize: null,
     };
+    const releaseControl = async () => {
+      if (tab.control.controller !== viewer.id) return;
+      const releasing = tab.control.release(viewer.id, () => releaseViewerInput(viewer, session));
+      const generation = tab.control.generation;
+      const [, active] = await Promise.all([
+        releasing,
+        runPromise(agentActivity.active(tab.threadId)),
+      ]);
+      if (tab.closing || generation !== tab.control.generation || tab.agentControlling) return;
+      tab.agentControlling = active;
+      broadcastControl(tab);
+      await runPromise(
+        manager.setControl({
+          threadId: tab.threadId,
+          tabId: tab.tabId,
+          owner: active ? "agent" : "unclaimed",
+          isCurrent: () =>
+            !tab.closing &&
+            generation === tab.control.generation &&
+            tab.agentControlling === active,
+        }),
+      );
+    };
     yield* Effect.acquireRelease(
       Effect.sync(() => {
+        if (input.canOperate && input.fillSize && tab.control.controller === null && !tab.desktop)
+          viewer.requestedSize = panelSize(input.fillSize);
         tab.viewers.add(viewer);
-        tab.viewerAttached?.resolve();
-        tab.viewerAttached = null;
+        if (viewer.canOperate) {
+          tab.viewerAttached?.resolve();
+          tab.viewerAttached = null;
+        }
         reportLiveTabs();
       }),
       () =>
         Effect.promise(async () => {
-          await tab.control.disconnect(viewer.id, () => releaseViewerInput(viewer, session));
+          if (!tab.closing) await releaseControl().catch(constVoid);
           tab.viewers.delete(viewer);
           broadcastControl(tab);
           reportLiveTabs();
+          // 退出时恢复剩余面板的最新测量。没有观看者时保留最后一次填充尺寸。
+          if (viewer.requestedSize && !tab.closing && !tab.desktop && tab.viewers.size) {
+            void tab.control
+              .system(async () => {
+                if (tab.setting._tag === "fill" && tab.control.controller === null)
+                  await applySetting(tab, tab.setting);
+              })
+              .catch(constVoid);
+          }
         }),
     );
-    if (input.canOperate && tab.control.agentId === null && tab.control.controller === null) {
+    if (
+      input.canOperate &&
+      tab.control.agentId === null &&
+      !tab.agentControlling &&
+      tab.control.controller === null
+    ) {
       yield* Effect.promise(() => tab.control.take(viewer.id));
     }
     broadcastControl(tab);
@@ -3457,30 +3621,22 @@ const make = Effect.gen(function* () {
           try {
             if (message.type === "takeControl") {
               const taking = tab.control.take(viewer.id);
-              broadcastControl(tab);
-              runFork(
-                manager
-                  .setControl({ threadId: tab.threadId, tabId: tab.tabId, owner: "human" })
-                  .pipe(Effect.ignore),
-              );
+              if (tab.control.controller === viewer.id) {
+                tab.agentControlling = false;
+                broadcastControl(tab);
+                runFork(
+                  manager.setControl({
+                    threadId: tab.threadId,
+                    tabId: tab.tabId,
+                    owner: "human",
+                    isCurrent: () => !tab.closing && tab.control.controller === viewer.id,
+                  }),
+                );
+              }
               await taking;
               pushFileChooser(tab);
             } else if (message.type === "releaseControl") {
-              const releasing = tab.control.release(viewer.id, () =>
-                releaseViewerInput(viewer, session),
-              );
-              broadcastControl(tab);
-              const turnActive = await runPromise(agentActivity.active(tab.threadId));
-              runFork(
-                manager
-                  .setControl({
-                    threadId: tab.threadId,
-                    tabId: tab.tabId,
-                    owner: turnActive ? "agent" : "unclaimed",
-                  })
-                  .pipe(Effect.ignore),
-              );
-              await releasing;
+              await releaseControl();
             } else if (
               message.type === "dialog" &&
               tab.control.controller === viewer.id &&
@@ -3497,6 +3653,18 @@ const make = Effect.gen(function* () {
                 await dispatchViewerInput(tab, session, viewer, input);
               };
               if (
+                message.type === "resize" &&
+                tab.control.agentId !== null &&
+                tab.control.controller === null &&
+                !tab.desktop
+              ) {
+                // 仅同步面板测量。沿用当前队列和代次，人工接管后丢弃排队中的尺寸。
+                const size = panelSize(message);
+                if (size)
+                  await tab.control.agent(tab.control.agentId, () =>
+                    applyViewerSize(tab, viewer, size),
+                  );
+              } else if (
                 message.type === "mouse" &&
                 message.action === "move" &&
                 message.button === "none" &&
@@ -3561,26 +3729,25 @@ const make = Effect.gen(function* () {
     Effect.forkScoped,
   );
   // The desktop keeps the tabs an agent uses focused until its turn ends, not just per command.
-  // When the turn finishes, clear the agent control overlay & release desktop human takeover holds.
+  // 回合结束只收起 Agent 的提示，人工接管保留到用户主动交还。
   yield* Stream.fromSubscription(agentTurns).pipe(
     Stream.runForEach((change) =>
       Effect.gen(function* () {
         yield* desktopChannel.turn(change.threadId, change.active);
         if (!change.active) {
           for (const tab of tabs.values()) {
-            if (
-              tab.threadId === change.threadId &&
-              tab.control.controller === DESKTOP_HUMAN_VIEWER_ID
-            ) {
-              yield* Effect.promise(() =>
-                tab.control.release(DESKTOP_HUMAN_VIEWER_ID).catch(constVoid),
-              );
-              broadcastControl(tab);
-            }
+            if (tab.threadId !== change.threadId || !tab.agentControlling) continue;
+            tab.agentControlling = false;
+            broadcastControl(tab);
           }
-          yield* manager
-            .setControl({ threadId: change.threadId, owner: "unclaimed" })
-            .pipe(Effect.ignore);
+          yield* manager.setControl({
+            threadId: change.threadId,
+            owner: "unclaimed",
+            isCurrent: (id) => {
+              const tab = tabs.get(tabKey(change.threadId, id));
+              return !tab || (!tab.agentControlling && tab.control.controller === null);
+            },
+          });
         }
       }),
     ),

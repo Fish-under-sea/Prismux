@@ -404,6 +404,7 @@ export type PreviewAutomationTypeInput = typeof PreviewAutomationTypeInput.Type;
 
 export const PreviewAutomationPressInput = Schema.Struct({
   ...PreviewAutomationTabTargetFields,
+  timeoutMs: OptionalTimeoutMs,
   key: Schema.String.check(Schema.isTrimmed()).check(Schema.isNonEmpty()),
   modifiers: Schema.optional(Schema.Array(Schema.Literals(["Alt", "Control", "Meta", "Shift"]))),
 });
@@ -411,6 +412,7 @@ export type PreviewAutomationPressInput = typeof PreviewAutomationPressInput.Typ
 
 export const PreviewAutomationScrollInput = Schema.Struct({
   ...PreviewAutomationTabTargetFields,
+  timeoutMs: OptionalTimeoutMs,
   deltaX: Schema.optional(Schema.Finite),
   deltaY: Schema.optional(Schema.Finite),
   selector: Schema.optional(LegacySelector),
@@ -534,6 +536,8 @@ export const PreviewAutomationActionEvent = Schema.Struct({
 export type PreviewAutomationActionEvent = typeof PreviewAutomationActionEvent.Type;
 
 export const PreviewAutomationSnapshot = Schema.Struct({
+  /** 实际 CSS 坐标范围。截图可能含显示缩放和宽度上限，不能直接用其像素点击。 */
+  viewport: Schema.optional(PreviewRenderedViewportSize),
   url: Schema.String,
   title: Schema.String,
   loading: Schema.Boolean,
@@ -560,6 +564,8 @@ export type PreviewAutomationSnapshot = typeof PreviewAutomationSnapshot.Type;
 export const PreviewAutomationSnapshotInput = Schema.Struct({
   fullScreenshot: Schema.optional(Schema.Boolean),
   pixelsRequired: Schema.optional(Schema.Boolean),
+  /** 优先保留当前视口，避免长页面前部挤掉滚动后的操作目标。 */
+  viewportOnly: Schema.optional(Schema.Boolean),
 });
 export type PreviewAutomationSnapshotInput = typeof PreviewAutomationSnapshotInput.Type;
 

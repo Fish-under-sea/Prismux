@@ -28,6 +28,7 @@ import { writeAllToFileDescriptor } from "../resourceTelemetry/DesktopTelemetryR
 
 const decodeEvent = Schema.decodeUnknownEffect(DesktopBrowserEvent);
 const encodeCommand = Schema.encodeEffect(Schema.fromJsonString(DesktopBrowserCommand));
+type ShownReport = Extract<DesktopBrowserEvent, { type: "shown" }>;
 
 export interface DesktopTabKey {
   readonly threadId: string;
@@ -47,8 +48,12 @@ export class DesktopBrowserChannel extends Context.Service<
     readonly isAttached: (key: DesktopTabKey) => Effect.Effect<boolean>;
     /** Whether a desktop window draws the tab on screen, which no streamed viewer counts. */
     readonly isShown: (key: DesktopTabKey) => boolean;
-    /** Resolves true once the tab is shown, or false on timeout. */
-    readonly awaitShown: (key: DesktopTabKey, timeout: Duration.Input) => Effect.Effect<boolean>;
+    /** 自动显示可按偏好拒绝，仅本次请求的隐藏回执能提前结束等待。 */
+    readonly awaitShown: (
+      key: DesktopTabKey,
+      timeout: Duration.Input,
+      revealRequestId?: string,
+    ) => Effect.Effect<boolean>;
     /** A load failure the desktop saw, possibly before the server connected to the tab. */
     readonly loadFailure: (key: DesktopTabKey) => PreviewAutomationLoadError | undefined;
     readonly endpoint: (key: DesktopTabKey) => Effect.Effect<string, never, Scope.Scope>;
@@ -68,8 +73,8 @@ const make = Effect.gen(function* () {
   const changes = yield* PubSub.unbounded<{ key: DesktopTabKey; attached: boolean }>();
   const attachedTabs = new Set<string>();
   // Missing reports protect desktop tabs until the renderer explicitly marks them hidden.
-  const shownTabs = new Map<string, boolean>();
-  const shownReports = yield* PubSub.unbounded<string>();
+  const shownTabs = new Map<string, ShownReport>();
+  const shownReports = yield* PubSub.unbounded<ShownReport>();
   const loadFailures = new Map<string, PreviewAutomationLoadError>();
   const inbound = new Map<string, Queue.Queue<string>>();
   const writeLock = yield* Semaphore.make(1);
@@ -154,8 +159,8 @@ const make = Effect.gen(function* () {
           );
         }
         case "shown":
-          shownTabs.set(id, event.shown);
-          return event.shown ? PubSub.publish(shownReports, id) : Effect.void;
+          shownTabs.set(id, event);
+          return PubSub.publish(shownReports, event);
       }
     }),
     Effect.catchCause((cause) => Effect.logWarning("desktop browser channel stopped", { cause })),
@@ -230,7 +235,7 @@ const make = Effect.gen(function* () {
     return `ws://127.0.0.1:${address.port}/${secret}`;
   });
 
-  const isShown = (key: DesktopTabKey) => shownTabs.get(keyOf(key)) ?? true;
+  const isShown = (key: DesktopTabKey) => shownTabs.get(keyOf(key))?.shown ?? true;
 
   return DesktopBrowserChannel.of({
     available: true,
@@ -261,21 +266,29 @@ const make = Effect.gen(function* () {
       return Effect.sync(() => attachedTabs.has(keyOf(key)));
     }),
     isShown,
-    awaitShown: Effect.fn("DesktopBrowserChannel.awaitShown")(function (key, timeout) {
-      return Effect.scoped(
-        Effect.gen(function* () {
-          const subscription = yield* PubSub.subscribe(shownReports);
-          if (isShown(key)) return true;
-          return yield* Stream.fromSubscription(subscription).pipe(
-            Stream.filter((id) => id === keyOf(key)),
-            Stream.runHead,
-            Effect.map(Option.isSome),
-            Effect.timeoutOption(timeout),
-            Effect.map((result) => Option.getOrElse(result, () => false)),
-          );
-        }),
-      );
-    }),
+    awaitShown: Effect.fn("DesktopBrowserChannel.awaitShown")(
+      function (key, timeout, revealRequestId) {
+        return Effect.scoped(
+          Effect.gen(function* () {
+            const subscription = yield* PubSub.subscribe(shownReports);
+            const id = keyOf(key);
+            const matches = (report: ShownReport) =>
+              report.shown ||
+              (revealRequestId !== undefined && report.revealRequestId === revealRequestId);
+            const latest = shownTabs.get(id);
+            // isShown 对未知状态采取保留策略，这里只能依据真实的展示回执。
+            if (latest && matches(latest)) return latest.shown;
+            return yield* Stream.fromSubscription(subscription).pipe(
+              Stream.filter((report) => keyOf(report) === id && matches(report)),
+              Stream.runHead,
+              Effect.map((report) => Option.isSome(report) && report.value.shown),
+              Effect.timeoutOption(timeout),
+              Effect.map((result) => Option.getOrElse(result, () => false)),
+            );
+          }),
+        );
+      },
+    ),
     loadFailure: (key) => loadFailures.get(keyOf(key)),
     endpoint,
     turn: Effect.fn("DesktopBrowserChannel.turn")(function (threadId, active) {

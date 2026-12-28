@@ -55,15 +55,24 @@ export class PreviewManager extends Context.Service<
     ) => Effect.Effect<void, PreviewError>;
     readonly requestReveal: (
       input: PreviewCloseInput & { readonly tabId: string; readonly force: boolean },
-    ) => Effect.Effect<void, PreviewError>;
+    ) => Effect.Effect<string, PreviewError>;
     readonly resize: (
-      input: PreviewResizeInput,
+      input: PreviewResizeInput & {
+        /** 直接操控页面时，先标记本次修订，避免队列中更早的展示提示回放旧尺寸。 */
+        readonly beforePublish?: (revision: number) => void;
+      },
     ) => Effect.Effect<PreviewSessionSnapshot, PreviewError>;
     readonly adjust: (
       input: PreviewAdjustInput,
     ) => Effect.Effect<PreviewSessionSnapshot, PreviewError>;
+    /** 仅显式交接会触发。先向实际控制队列预留归属，再发布给面板。 */
+    readonly registerBeforeControl: (
+      handler: (threadId: string, tabId: string, owner: PreviewControlOwner) => boolean,
+    ) => Effect.Effect<void, never, Scope.Scope>;
     readonly setControl: (input: {
       readonly threadId: ThreadId;
+      /** 确认排队中的旧回执仍对应当前控制代次。 */
+      readonly isCurrent?: (tabId: string) => boolean;
       readonly tabId?: PreviewTabId | undefined;
       readonly owner: PreviewControlOwner;
       readonly agentName?: string | undefined;
@@ -151,6 +160,15 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       () => Effect.sync(() => beforeClose.delete(handler)),
     ).pipe(Effect.asVoid);
 
+  const beforeControl = new Set<
+    Parameters<PreviewManager["Service"]["registerBeforeControl"]>[0]
+  >();
+  const registerBeforeControl: PreviewManager["Service"]["registerBeforeControl"] = (handler) =>
+    Effect.acquireRelease(
+      Effect.sync(() => beforeControl.add(handler)),
+      () => Effect.sync(() => beforeControl.delete(handler)),
+    ).pipe(Effect.asVoid);
+
   /** Publish inside the lock to preserve state-transition order. */
   const mutateExistingSession = <R, E>(
     threadId: string,
@@ -158,6 +176,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     mutator: (
       session: PreviewSessionState,
     ) => Effect.Effect<{ next: PreviewSessionState; emit: PreviewEventDraft | null; result: R }, E>,
+    beforePublish?: (revision: number) => void,
   ): Effect.Effect<R, E | PreviewSessionLookupError> => {
     type ModifyResult =
       | { kind: "fail"; error: PreviewSessionLookupError }
@@ -176,6 +195,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
           Effect.fn("PreviewManager.commitMutation")(function* ({ next, emit, result }) {
             const revision = emit ? state.revision + 1 : state.revision;
             if (emit) {
+              beforePublish?.(revision);
               yield* PubSub.publish(eventsPubSub, {
                 ...emit,
                 revision,
@@ -372,6 +392,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
             result: snapshot,
           };
         }),
+        input.beforePublish,
       );
     },
   );
@@ -383,6 +404,12 @@ export const make = Effect.gen(function* PreviewManagerMake() {
         input.tabId,
         Effect.fn("PreviewManager.adjustSession")(function* (session) {
           const updatedAt = yield* currentIsoTimestamp;
+          if (input.controlOwner !== undefined) {
+            for (const reserve of beforeControl) {
+              if (!reserve(input.threadId, input.tabId, input.controlOwner))
+                return yield* new PreviewControlRequiredError({ tabId: input.tabId });
+            }
+          }
           const nextControlOwner = input.controlOwner ?? session.snapshot.controlOwner;
           const {
             controlAction: _prevAction,
@@ -448,6 +475,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       const sessions = new Map(state.sessions);
       let revision = state.revision;
       for (const target of targets) {
+        if (input.isCurrent && !input.isCurrent(target.tabId)) continue;
         const prevOwner = target.snapshot.controlOwner ?? "unclaimed";
         const nextOwner = input.owner;
         const nextAgentName =
@@ -559,7 +587,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
   const requestReveal: PreviewManager["Service"]["requestReveal"] = Effect.fn(
     "PreviewManager.requestReveal",
   )(function* (input) {
-    yield* mutateExistingSession(
+    return yield* mutateExistingSession(
       input.threadId,
       input.tabId,
       Effect.fn("PreviewManager.revealSession")(function* (session) {
@@ -581,7 +609,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
             createdAt: snapshot.updatedAt,
             snapshot,
           },
-          result: undefined,
+          result: snapshot.revealRequest.id,
         };
       }),
     );
@@ -598,6 +626,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     setControl,
     close,
     registerBeforeClose,
+    registerBeforeControl,
     list,
     events,
     subscribeEvents: PubSub.subscribe(eventsPubSub),

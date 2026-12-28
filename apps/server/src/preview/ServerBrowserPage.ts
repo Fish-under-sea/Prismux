@@ -25,6 +25,7 @@ import * as Schema from "effect/Schema";
 import type { CDPSession, ConsoleMessage, Frame, Locator, Page } from "playwright-core";
 import * as NodeCrypto from "node:crypto";
 import * as NodeUtil from "node:util";
+import { TREE_LINE, viewportSnapshot } from "./ServerBrowserViewportSnapshot.ts";
 import { BrowserControlInterrupted } from "./SessionControl.ts";
 
 const isBrowserControlInterrupted = Schema.is(BrowserControlInterrupted);
@@ -34,6 +35,8 @@ const MAX_VISIBLE_TEXT_LENGTH = 20_000;
 const MAX_SCREENSHOT_WIDTH = 1280;
 // Two attempts must fit in a snapshot's 10-second deadline.
 const SCREENSHOT_TIMEOUT_MS = 3_000;
+// 首个 100 毫秒内尽快捕捉交互后的变化，长等待仍按原频率检查。
+const WAIT_EARLY_POLLS_MS = [10, 15, 25, 50] as const;
 const WAIT_POLL_MS = 100;
 export const DIAGNOSTIC_BUFFER_LIMIT = 200;
 
@@ -102,7 +105,10 @@ const DEFAULT_TIMEOUT_MS = 15_000;
 const TARGET_COUNT_MS = 250;
 const MAX_TARGET_CHARS = 200;
 
-const pageRefs = new WeakMap<Page, { generation: string; refs: Map<string, string> }>();
+const pageRefs = new WeakMap<
+  Page,
+  { generation: string; refs: Map<string, string>; typing?: AbortController }
+>();
 // A compact runtime namespace prevents old refs from aliasing after a server restart.
 const refNamespace = NodeCrypto.randomUUID().slice(0, 8);
 let snapshotSequence = 0;
@@ -114,6 +120,8 @@ export const invalidateRefs = (page: Page) => {
   if (state) {
     state.generation = nextRefGeneration();
     state.refs.clear();
+    state.typing?.abort();
+    delete state.typing;
   }
 };
 
@@ -128,6 +136,16 @@ const refsFor = (page: Page) => {
   return state;
 };
 
+const directRef = (selector: string) => /^\s*aria-ref\s*=\s*(\S+)\s*$/.exec(selector)?.[1];
+
+const staleRefError = () =>
+  new ServerBrowserOperationError({
+    tag: "PreviewAutomationInvalidSelectorError",
+    message:
+      "This element ref is stale or belongs to another tab. Take a fresh snapshot and use its locator.",
+    detail: { staleRef: true },
+  });
+
 const targetLocator = (
   page: Page,
   input: { readonly locator?: string | undefined; readonly selector?: string | undefined },
@@ -139,16 +157,9 @@ const targetLocator = (
     " ",
   );
   if (/(?:^|>>)\s*\*?aria-ref\s*=/.test(engines)) {
-    const ref = /^\s*aria-ref\s*=\s*(\S+)\s*$/.exec(selector)?.[1];
+    const ref = directRef(selector);
     const nativeRef = ref === undefined ? undefined : pageRefs.get(page)?.refs.get(ref);
-    if (nativeRef === undefined) {
-      throw new ServerBrowserOperationError({
-        tag: "PreviewAutomationInvalidSelectorError",
-        message:
-          "This element ref is stale or belongs to another tab. Take a fresh snapshot and use its locator.",
-        detail: { staleRef: true },
-      });
-    }
+    if (nativeRef === undefined) throw staleRefError();
     return page.locator(`aria-ref=${nativeRef}`);
   }
   // Playwright's strict locators reject ambiguous controls rather than acting on row one.
@@ -178,30 +189,336 @@ const scrollIntoView = async (locator: Locator, timeout: number) => {
   }
 };
 
-const targetPoint = async (
-  page: Page,
-  locator: Locator | null,
-  input: { readonly x?: number | undefined; readonly y?: number | undefined },
-  timeout: () => number,
-) => {
-  if (locator === null) return { x: input.x ?? 0, y: input.y ?? 0 };
-  await scrollIntoView(locator, timeout());
+// 只用于判断是否需要为指针预滚动。坐标仍由 Playwright 读取，真正的输入仍做完整可操作性检查。
+const pointerTargetInView = async (locator: Locator, timeout: number) => {
+  // evaluate 的 timeout 仅约束定位阶段，页面脚本本身也要有上限。
+  const budget = Math.min(100, Math.max(1, Math.floor(timeout / 2)));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), budget);
+  });
+  try {
+    const visible = locator.evaluate(
+      async (element) => {
+        try {
+          const view = element.ownerDocument.defaultView;
+          // 子框架坐标相对自身视口，交给原有的跨框架滚动流程。
+          if (!view || view !== view.top || !element.isConnected) return false;
+          if (element.getClientRects().length !== 1) return false;
+          const { left, top, right, bottom, width, height } = element.getBoundingClientRect();
+          if (
+            width < 2 ||
+            height < 2 ||
+            left < 0 ||
+            top < 0 ||
+            right > view.innerWidth ||
+            bottom > view.innerHeight
+          )
+            return false;
+
+          // 边框可能在主视口内，却被嵌套滚动容器裁切。在元素所属的根上检查，兼容 Shadow DOM。
+          const root = element.getRootNode();
+          const hits = (x: number, y: number) => element.contains(root.elementFromPoint(x, y));
+          const x = left + width / 2;
+          const y = top + height / 2;
+          if (
+            !hits(x, y) ||
+            !hits(left + 0.5, y) ||
+            !hits(right - 0.5, y) ||
+            !hits(x, top + 0.5) ||
+            !hits(x, bottom - 0.5)
+          )
+            return false;
+          // 平滑滚动、脚本或祖先动画都可能移动目标，跨一帧复核后再上报录制指针。
+          await new Promise<void>((resolve) => view.requestAnimationFrame(() => resolve()));
+          const current = element.getBoundingClientRect();
+          return (
+            element.isConnected &&
+            current.left === left &&
+            current.top === top &&
+            current.width === width &&
+            current.height === height
+          );
+        } catch {
+          // 页面可覆写 DOM 方法。异常可能含表单值，只回退到 Playwright。
+          return false;
+        }
+      },
+      undefined,
+      { timeout: budget },
+    );
+    return (await Promise.race([visible, expired])) === true;
+  } catch (cause) {
+    if (isTimeout(cause)) return false;
+    throw cause;
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+const locatorPoint = async (page: Page, locator: Locator, timeout: () => number) => {
   const box = await locator.boundingBox({ timeout: timeout() });
   if (box) return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   const viewport = page.viewportSize();
   return { x: (viewport?.width ?? 0) / 2, y: (viewport?.height ?? 0) / 2 };
 };
 
-const SNAPSHOT_SCRIPT = `(() => {
+const preparePointer = async (
+  page: Page,
+  locator: Locator | null,
+  input: PreviewAutomationHoverInput,
+  phase: "move" | "click",
+  pointer?: PointerReporter,
+) => {
+  const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const deadline = Date.now() + timeoutMs;
+  // 全部步骤共享同一截止时间。Playwright 将 0 视作永不超时。
+  const remaining = () => Math.max(1, deadline - Date.now());
+  if (locator !== null && !(await pointerTargetInView(locator, remaining()))) {
+    await scrollIntoView(locator, remaining());
+  }
+  const point =
+    locator === null
+      ? { x: input.x ?? 0, y: input.y ?? 0 }
+      : await locatorPoint(page, locator, remaining);
+  if (pointer) {
+    // 录制回调须在交接控制权前排空，超时后不能再向页面派发输入。
+    await pointer(point, phase);
+    if (Date.now() >= deadline) {
+      throw new ServerBrowserOperationError({
+        tag: "PreviewAutomationTimeoutError",
+        message: "指针就绪前操作已超时，未向页面发送输入。",
+        detail: { timeoutMs },
+      });
+    }
+  }
+  return { point, timeout: remaining() };
+};
+
+type TextRun = readonly [text: string, start: number, end: number];
+type FrameViewport = {
+  readonly index: number;
+  readonly scope: string;
+  readonly context: number;
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+};
+type ViewportLayout = {
+  readonly index: number;
+  readonly runs: TextRun[];
+  readonly visibleBoxes: string[];
+  readonly overlaps: Array<[key: string, index: number]>;
+  readonly frames: Record<number, FrameViewport>;
+};
+
+// Playwright 会把整段正文合并到一个矩形，甚至把多段合成没有矩形的 text 行。
+// 存在密码时只额外保留可见区间两侧有限的上下文，供 visibleRun 先脱敏再裁切。
+const VIEWPORT_LAYOUT = `((viewport) => {
+  if (!viewport) return;
+  const runs = [];
+  const frames = {};
+  const range = document.createRange();
+  const intersects = (r, clip) => r.width > 0 && r.height > 0 &&
+    Math.max(r.left, clip.left) < Math.min(r.right, clip.right) &&
+    Math.max(r.top, clip.top) < Math.min(r.bottom, clip.bottom);
+  // 可访问性树可能折叠滚动容器。用实际 DOM 祖先计算裁剪区，子元素可溢出普通父框。
+  const clips = new WeakMap();
+  const parentOf = (node) => node.assignedSlot || node.parentElement || node.getRootNode().host;
+  // 滚动区不含边框和滚动条，iframe 的子页还要扣除内边距。
+  const clientBox = (node, rect, padding) => {
+    const sx = node.offsetWidth ? rect.width / node.offsetWidth : 1;
+    const sy = node.offsetHeight ? rect.height / node.offsetHeight : 1;
+    const x = rect.left + node.clientLeft * sx, y = rect.top + node.clientTop * sy;
+    return {
+      sx, sy,
+      left: x + (padding ? parseFloat(padding.paddingLeft) * sx : 0),
+      top: y + (padding ? parseFloat(padding.paddingTop) * sy : 0),
+      right: x + (node.clientWidth - (padding ? parseFloat(padding.paddingRight) : 0)) * sx,
+      bottom: y + (node.clientHeight - (padding ? parseFloat(padding.paddingBottom) : 0)) * sy,
+    };
+  };
+  const clipOf = (node) => {
+    if (!node || node === document.documentElement) return viewport;
+    if (clips.has(node)) return clips.get(node);
+    const style = getComputedStyle(node);
+    let clip = style.position === "fixed" ? viewport : clipOf(parentOf(node));
+    const x = style.overflowX !== "visible";
+    const y = style.overflowY !== "visible";
+    if (x || y) {
+      const rect = clientBox(node, node.getBoundingClientRect());
+      clip = {
+        left: x ? Math.max(clip.left, rect.left) : clip.left,
+        top: y ? Math.max(clip.top, rect.top) : clip.top,
+        right: x ? Math.min(clip.right, rect.right) : clip.right,
+        bottom: y ? Math.min(clip.bottom, rect.bottom) : clip.bottom,
+      };
+    }
+    clips.set(node, clip);
+    return clip;
+  };
+  const ambiguous = new Set(), visible = new Map();
+  const context = viewport.context;
+  let previous, prefix = "", remaining = 0;
+  // 穿过屏幕边缘或祖先裁切边缘时，下一行和上一行都可能是同一口令的一部分。
+  // 只拼接可渲染的非空字符，不把屏外节点加入输出区间。
+  const outside = (text) => {
+    previous = undefined;
+    if (!context) return;
+    const fragment = text.replace(/[\\s\\u200b\\u00ad]+/gu, "");
+    if (!fragment) return;
+    if (remaining > 0) {
+      runs.at(-1)[0] += "\\n" + fragment.slice(0, remaining);
+      remaining -= fragment.length;
+    }
+    prefix = (prefix + fragment).slice(-context);
+  };
+  const visit = (root) => {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    for (let node = root === document.body ? root : walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        if (node.shadowRoot) visit(node.shadowRoot);
+        const rect = node.getBoundingClientRect();
+        if (!intersects(rect, viewport)) continue;
+        const key = viewport.scope + [rect.x, rect.y, rect.width, rect.height].map(Math.round).join(",");
+        const style = getComputedStyle(node);
+        const clip = style.position === "fixed" ? viewport : clipOf(parentOf(node));
+        if (style.visibility !== "visible" || !intersects(rect, clip)) {
+          ambiguous.add(key);
+          continue;
+        }
+        const same = visible.get(key);
+        if (same) same.push(node);
+        else visible.set(key, [node]);
+        if (node.localName === "iframe" && node.contentWindow) {
+          if (same?.some((other) => other !== node && other.localName === "iframe")) ambiguous.add(key);
+          // 以内容区为原点，把祖先的裁切区换算为子页 CSS 坐标。
+          const index = Array.prototype.indexOf.call(window, node.contentWindow);
+          const box = clientBox(node, rect, style);
+          const left = Math.max(0, (clip.left - box.left) / box.sx);
+          const top = Math.max(0, (clip.top - box.top) / box.sy);
+          const right = (Math.min(clip.right, box.right) - box.left) / box.sx;
+          const bottom = (Math.min(clip.bottom, box.bottom) - box.top) / box.sy;
+          if (index >= 0 && right > left && bottom > top)
+            frames[index] = { index, scope: key + "/", context, left, top, right, bottom };
+        }
+        continue;
+      }
+      if (!node.data.trim()) continue;
+      range.selectNodeContents(node);
+      const rect = range.getBoundingClientRect();
+      if (!rect.width || !rect.height) continue;
+      const parent = parentOf(node);
+      const clip = intersects(rect, viewport) ? clipOf(parent) : undefined;
+      const onScreen = clip && intersects(rect, clip);
+      if (!onScreen && !context) continue;
+      const style = getComputedStyle(parent);
+      if (style.visibility !== "visible" || style.webkitTextSecurity !== "none") continue;
+      if (!onScreen) {
+        outside(node.data);
+        continue;
+      }
+      // 单一文本节点可能跨越数千行。只在发生换行和越界时二分定位首尾可见行。
+      const boundary = (past) => {
+        let low = 0, high = node.length;
+        while (low < high) {
+          const mid = Math.floor((low + high) / 2);
+          range.setStart(node, mid);
+          range.setEnd(node, mid + 1);
+          if (past(range.getBoundingClientRect())) high = mid;
+          else low = mid + 1;
+        }
+        return low;
+      };
+      let start = 0, end = node.length;
+      if ((rect.left < clip.left || rect.right > clip.right) && range.getClientRects().length === 1) {
+        const rtl = style.direction === "rtl";
+        start = boundary((box) => rtl ? box.left < clip.right : box.right > clip.left);
+        end = boundary((box) => rtl ? box.right <= clip.left : box.left >= clip.right);
+      } else {
+        if (rect.top < clip.top) start = boundary((box) => box.bottom > clip.top);
+        if (rect.bottom > clip.bottom) end = boundary((box) => box.top >= clip.bottom);
+      }
+      if (start >= end) {
+        outside(node.data);
+        continue;
+      }
+      if (start > 0) outside(node.data.slice(0, start));
+      const part = node.data.slice(start, end);
+      const inline = previous && Math.abs(previous.right - rect.left) < 1 &&
+        previous.bottom > rect.top && previous.top < rect.bottom;
+      if (inline || (context && previous)) {
+        const last = runs.at(-1);
+        last[0] += (inline ? "" : "\\n") + part;
+        last[2] = last[0].length;
+      } else {
+        const head = prefix ? prefix + "\\n" : "";
+        runs.push([head + part, head.length, head.length + part.length]);
+      }
+      previous = rect;
+      prefix = "";
+      remaining = context;
+      if (end < node.length) outside(node.data.slice(end));
+    }
+  };
+  if (document.body) visit(document.body);
+  const overlaps = [], positions = new Map();
+  // 只在矩形发生冲突时，按 Playwright 的 CSS * 顺序编号，先当前文档再逐个开放影子根。
+  const number = (root) => {
+    const elements = root.querySelectorAll("*");
+    for (const node of elements) positions.set(node, positions.size);
+    for (const node of elements) if (node.shadowRoot) number(node.shadowRoot);
+  };
+  for (const key of ambiguous) {
+    const nodes = visible.get(key);
+    if (!nodes) continue;
+    visible.delete(key);
+    if (!positions.size) number(document);
+    for (const node of nodes) {
+      const index = positions.get(node);
+      if (index === undefined) continue;
+      overlaps.push([key, index]);
+      if (node.localName !== "iframe") continue;
+      const frame = frames[Array.prototype.indexOf.call(window, node.contentWindow)];
+      if (frame) frame.scope = key + "#" + index + "/";
+    }
+  }
+  return { index: viewport.index ?? 0, runs, visibleBoxes: [...visible.keys()], overlaps, frames };
+})`;
+
+const snapshotScript = (
+  viewport: { width: number; height: number } | undefined,
+  context: number,
+) => `(() => {
   return {
     url: location.href,
     title: document.title,
     loading: document.readyState !== "complete",
-    visibleText: document.body?.innerText || "",
+    visibleText: ${
+      viewport
+        ? `${VIEWPORT_LAYOUT}({scope:"",context:${context},left:0,top:0,right:${viewport.width},bottom:${viewport.height}})`
+        : 'document.body?.innerText || ""'
+    },
   };
 })()`;
 
 const MASKED_VALUE = "••••••••";
+
+// 先替换完整内容，再把原始边界换算到脱敏文本中。跨边界的密码始终只显示整组圆点。
+const visibleRun = ([text, from, to]: TextRun, dotted: DottedPattern | undefined) => {
+  // 未裁剪的节点留到拼接后统一处理，避免先遮住较短密码而漏出跨节点长密码的后半段。
+  if (!dotted || (from === 0 && to === text.length)) return text.slice(from, to).trim();
+  let start = from;
+  let end = to;
+  const masked = maskRanges(text, dottedRanges(text, dotted), (match, offset) => {
+    if (offset < from)
+      start += offset + match.length <= from ? MASKED_VALUE.length - match.length : offset - from;
+    if (offset < to) end += MASKED_VALUE.length - Math.min(to - offset, match.length);
+    return MASKED_VALUE;
+  });
+  return masked.slice(start, end).trim();
+};
 
 /**
  * A `data:` URL carries its content, which can be a whole file, and URLs and diagnostics
@@ -422,60 +739,167 @@ const openReaders = async (page: Page, cdp: CDPSession) => {
   };
 };
 
-/** Short values need word boundaries to avoid masking unrelated text. */
+// 对密码及回显使用同一种空白规则，兼容密码自身的空格、换行和可访问文本省略的字符。
+const TEXT_GAPS = /[\s\u200b\u00ad]+/gu;
+type DottedPattern = { pattern: RegExp; words: ReadonlySet<string> };
+type TextRange = readonly [from: number, to: number];
+
 const dottedPattern = (values: ReadonlyArray<string>) => {
-  const sources = values
-    .flatMap((value) => {
-      const json = JSON.stringify(value).slice(1, -1);
-      // Playwright writes control characters like JSON does, with \xNN for the unnamed ones.
-      const quoted = value.replace(/[\\"\p{Cc}]/gu, (char) =>
-        '\\"\b\f\n\r\t'.includes(char)
-          ? JSON.stringify(char).slice(1, -1)
-          : `\\x${char.charCodeAt(0).toString(16).padStart(2, "0")}`,
-      );
-      const forms = [value, json, quoted].flatMap((form) => [form, form.replaceAll("'", "''")]);
-      return [...new Set(forms)].map((form) => ({ form, word: value.length < 4 }));
-    })
-    // Longest first, so a form inside another never leaves the rest showing.
-    .toSorted((a, b) => b.form.length - a.form.length)
-    .map(({ form, word }) => {
-      const literal = form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      return word ? `(?<![\\p{L}\\p{N}_])${literal}(?![\\p{L}\\p{N}_])` : literal;
-    });
-  if (sources.length === 0) return undefined;
-  const pattern = new RegExp(sources.join("|"), "gu");
+  const forms = new Set<string>();
+  const words = new Set<string>();
+  for (const value of values) {
+    const json = JSON.stringify(value).slice(1, -1);
+    // Playwright 的控制字符转义与 JSON 相近，未命名字符用 \xNN 表示。
+    const quoted = value.replace(/[\\"\p{Cc}]/gu, (char) =>
+      '\\"\b\f\n\r\t'.includes(char)
+        ? JSON.stringify(char).slice(1, -1)
+        : `\\x${char.charCodeAt(0).toString(16).padStart(2, "0")}`,
+    );
+    for (const source of [value, json, quoted]) {
+      const joined = source.replace(TEXT_GAPS, "");
+      if (!joined) continue;
+      for (const form of [joined, joined.replaceAll("'", "''")]) {
+        forms.add(form);
+        if (value.length < 4 || joined.length < 4) words.add(form);
+      }
+    }
+  }
+  if (!forms.size) return undefined;
+  // 相同前缀优先匹配长值，字面量之间没有可变长度的正则分支。
+  const sources = [...forms]
+    .sort((a, b) => b.length - a.length)
+    .map((form) => form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   try {
-    // Force regex compilation for one-byte and two-byte strings now; size errors name every value.
+    // 构造和编译错误可能包含密码，统一转成无原文的失败结果。
+    const pattern = new RegExp(sources.join("|"), "gu");
     pattern.test("");
     pattern.test("\u2022");
+    pattern.lastIndex = 0;
+    return { pattern, words };
   } catch {
     throw new ServerBrowserOperationError({
       tag: "PreviewAutomationExecutionError",
       message: VALUE_TOO_LONG,
     });
   }
-  return pattern;
 };
 
-// Playwright single-quotes keys containing ': ' and leaves /.../ names unquoted. Recognize only its attributes so name text cannot spoof them.
-const TREE_LINE =
-  /^(\s*- '?[^\s"':]+)( "(?:[^"\\]|\\.)*"| \/(?:.*?\/)?)?((?: \[(?:active|checked(?:=mixed)?|disabled|expanded|level=\d+|pressed(?:=mixed)?|selected|ref=(?:f\d+)?e\d+|cursor=pointer|box=-?\d+,-?\d+,\d+,\d+)\])*'?)(:.*)?$/;
+// 布局、换行和可访问名称会在同一个值中插入空白。只在匹配时忽略这些间隔，
+// 不给密码逐字插入可回溯的正则分支，也不替换未能拼成完整值的片段。
+function* dottedRanges(text: string, { pattern, words }: DottedPattern): Generator<TextRange> {
+  const joined = text.replace(TEXT_GAPS, "");
+  // 两个游标只前进，按命中位置换算原文偏移，大文档无需为每个字符保存索引。
+  const gaps = text.matchAll(TEXT_GAPS);
+  let gap = gaps.next().value;
+  let skipped = 0;
+  pattern.lastIndex = 0;
+  for (let match = pattern.exec(joined); match; match = pattern.exec(joined)) {
+    while (gap && gap.index <= match.index + skipped) {
+      skipped += gap[0].length;
+      gap = gaps.next().value;
+    }
+    const from = match.index + skipped;
+    const form = match[0];
+    const short = words.has(form);
+    let to = from + form.length;
+    if (short || (gap && gap.index < to)) {
+      // 短值以原文判断词边界。多个短值前缀相同时，选择边界有效的最长一个。
+      to = from;
+      if (!short || !/[\p{L}\p{N}_]$/u.test(text.slice(Math.max(0, from - 2), from))) {
+        let matched = 0;
+        for (let i = from; i < text.length && matched < form.length; i++) {
+          if (text[i] !== form[matched]) continue;
+          matched++;
+          if (short) {
+            const prefix = form.slice(0, matched);
+            if (!words.has(prefix) || (matched < form.length && !prefix.isWellFormed())) continue;
+            if (/^[\p{L}\p{N}_]/u.test(text.slice(i + 1, i + 3))) continue;
+            pattern.lastIndex = match.index + matched;
+          }
+          to = i + 1;
+        }
+      }
+    }
+    if (to === from) {
+      // 无效的短值不能吞掉从下一个码点开始的密码。
+      pattern.lastIndex = match.index + (form.codePointAt(0)! > 0xffff ? 2 : 1);
+      continue;
+    }
+    yield [from, to];
+  }
+}
 
-/** Preserve roles and attributes so refs work; unquoted /.../ names can make matches cross boundaries. */
-const maskTree = (tree: string, dotted: RegExp) =>
-  tree
-    .split("\n")
-    .map((line) => {
-      const node = TREE_LINE.exec(line);
-      const name = node?.[1]?.length ?? 0;
-      const attributes = name + (node?.[2]?.length ?? 0);
-      const end = attributes + (node?.[3]?.length ?? 0);
-      const kept = (from: number, to: number) => to <= name || (from >= attributes && to <= end);
-      return line.replace(dotted, (match: string, offset: number) =>
-        kept(offset, offset + match.length) ? match : MASKED_VALUE,
-      );
-    })
-    .join("\n");
+const maskRanges = (
+  text: string,
+  ranges: Iterable<TextRange>,
+  replace: (match: string, offset: number) => string = () => MASKED_VALUE,
+) => {
+  const parts: string[] = [];
+  let cursor = 0;
+  for (const [from, to] of ranges) {
+    if (from >= cursor) parts.push(text.slice(cursor, from), replace(text.slice(from, to), from));
+    cursor = Math.max(cursor, to);
+  }
+  return cursor ? parts.join("") + text.slice(cursor) : text;
+};
+
+// 单个值也可能分散在多条 ARIA 节点中。只连接名称和正文，角色、引用、坐标与引号原样保留。
+const maskTree = (tree: string, dotted: DottedPattern) => {
+  const names: TextRange[] = [];
+  const bodies: TextRange[] = [];
+  const field = (from: number, to: number): TextRange | undefined =>
+    from < to ? [from, to] : undefined;
+  let offset = 0;
+  for (const line of tree.split("\n")) {
+    const node = TREE_LINE.exec(line);
+    const end = offset + line.length;
+    let label: TextRange | undefined;
+    let value: TextRange | undefined;
+    if (!node) {
+      value = field(offset, end);
+    } else {
+      const [, heading = "", name = "", , body = ""] = node;
+      const start = offset + heading.length;
+      if (name) label = field(start + 2, start + name.length - 1);
+      if (body.length > 2) {
+        const quote = body[2];
+        const quoted = (quote === '"' || quote === "'") && body.endsWith(quote);
+        value = field(end - body.length + 2 + Number(quoted), end - Number(quoted));
+      }
+    }
+    // 控件同时含名称和正文时，分别校验两列，避免一列打断另一列里的完整回显。
+    if (label !== undefined || value !== undefined) {
+      names.push(label ?? value!);
+      bodies.push(value ?? label!);
+    }
+    offset = end + 1;
+  }
+  // 两列都从原文收集区间，再合并重叠命中，避免短密码的圆点打断另一列的长密码。
+  const ranges: TextRange[] = [];
+  const collect = (fields: TextRange[]) => {
+    const text = fields.map(([from, to]) => tree.slice(from, to)).join("\n");
+    let index = 0;
+    let start = 0;
+    for (const [from, to] of dottedRanges(text, dotted)) {
+      while (index < fields.length) {
+        const [left, right] = fields[index]!;
+        const end = start + right - left;
+        if (from < end) {
+          ranges.push([left + Math.max(0, from - start), left + Math.min(end, to) - start]);
+        }
+        if (to <= end) break;
+        start = end + 1;
+        index++;
+      }
+    }
+  };
+  collect(bodies);
+  if (names.some((name, i) => name !== bodies[i])) {
+    collect(names);
+    ranges.sort(([a], [b]) => a - b);
+  }
+  return maskRanges(tree, ranges);
+};
 
 /** Chromium sizes the capture, so the reported size is read from the PNG header. */
 const pngSize = (base64: string) => {
@@ -514,11 +938,39 @@ const scaledSize = (size: { readonly width: number; readonly height: number }, s
     ? { width: Math.round(size.width * scale), height: Math.round(size.height * scale) }
     : size;
 
+type CssMetrics = {
+  readonly width: number;
+  readonly height: number;
+  readonly ratio: number;
+  readonly contextId?: number;
+  readonly pixels?: { readonly width: number; readonly height: number };
+};
+
+// 桌面原生缩放后，innerWidth/Height 丢掉不足一个 CSS 像素的小数，而视觉视口不含滚动条。
+// 媒体查询包含滚动条，在这一小段区间内按半个设备像素的分界查出 Chromium 的实际取整值。
+const DISPLAY_METRICS = `(() => {
+  const ratio = devicePixelRatio;
+  const pixels = (axis, size) => {
+    let low = Math.floor((size - 1) * ratio);
+    let high = Math.ceil((size + 1) * ratio);
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (matchMedia("(min-" + axis + ": " + ((mid + 0.5) / ratio) + "px)").matches) low = mid + 1;
+      else high = mid;
+    }
+    return low;
+  };
+  return {
+    ratio, width: innerWidth, height: innerHeight,
+    pixels: { width: pixels("width", innerWidth), height: pixels("height", innerHeight) },
+  };
+})()`;
+
 /**
  * A page's display ratio and CSS viewport, read in an isolated world since page script can
  * reassign `devicePixelRatio`, `innerWidth`, and `innerHeight` in its own, and its page zoom.
  */
-const readPageMetrics = async (cdp: CDPSession) => {
+const readPageMetrics = async (cdp: CDPSession, measureDisplay = false) => {
   const { frameTree } = await cdp.send("Page.getFrameTree");
   const { executionContextId } = await cdp.send("Page.createIsolatedWorld", {
     frameId: frameTree.frame.id,
@@ -528,19 +980,18 @@ const readPageMetrics = async (cdp: CDPSession) => {
   // Desktop zoom applies asynchronously; bracket the CSS metrics to reject a torn read.
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const zoom = cssVisualViewport.zoom ?? 1;
-    const { result } = await cdp.send("Runtime.evaluate", {
-      expression: "({ ratio: devicePixelRatio, width: innerWidth, height: innerHeight })",
+    const { result, exceptionDetails } = await cdp.send("Runtime.evaluate", {
+      expression: measureDisplay
+        ? DISPLAY_METRICS
+        : "({ ratio: devicePixelRatio, width: innerWidth, height: innerHeight })",
       contextId: executionContextId,
       returnByValue: true,
     });
+    if (exceptionDetails) throw pageChanged();
     ({ cssVisualViewport } = await cdp.send("Page.getLayoutMetrics"));
     if ((cssVisualViewport.zoom ?? 1) === zoom) {
-      const { ratio, width, height } = result.value as {
-        readonly ratio: number;
-        readonly width: number;
-        readonly height: number;
-      };
-      return { ratio, width, height, zoom };
+      const metrics = result.value as CssMetrics;
+      return { ...metrics, zoom, contextId: executionContextId };
     }
   }
   throw new Error(
@@ -639,20 +1090,28 @@ type SnapshotInput = {
   /** Headless pages render at the scale the server set; a desktop page at its display's. */
   readonly renderScale: number | "display";
   readonly fullScreenshot?: boolean | undefined;
+  readonly viewportOnly?: boolean | undefined;
   readonly consoleEntries: ReadonlyArray<PreviewAutomationConsoleEntry>;
   readonly networkEntries: ReadonlyArray<PreviewAutomationNetworkEntry>;
   readonly actionTimeline: PreviewAutomationSnapshot["actionTimeline"];
 };
 
 /** The scale a page renders at and its viewport in device-independent pixels. */
-const renderingOf = async (input: SnapshotInput) => {
+const renderingOf = async (input: SnapshotInput, measurePixels: boolean) => {
   if (input.renderScale !== "display") {
     const viewport = input.page.viewportSize() ?? { width: 1280, height: 800 };
-    return { renderScale: input.renderScale, viewport };
+    // 无头缩放通过 CDP 覆盖了 CSS 尺寸与像素比，Playwright 仍报告覆盖前的面板尺寸。
+    const metrics = input.viewportOnly === true ? await readPageMetrics(input.cdp) : undefined;
+    const css: CssMetrics =
+      metrics?.width && metrics.height && metrics.ratio
+        ? metrics
+        : { ...viewport, ratio: input.renderScale };
+    return { renderScale: input.renderScale, viewport, css };
   }
   // The display ratio a desktop page reports includes its page zoom, and its sizes are CSS pixels.
-  const page = await readPageMetrics(input.cdp);
+  const page = await readPageMetrics(input.cdp, measurePixels);
   return {
+    css: page,
     renderScale: page.ratio / page.zoom,
     viewport: {
       width: Math.round(page.width * page.zoom),
@@ -661,11 +1120,128 @@ const renderingOf = async (input: SnapshotInput) => {
   };
 };
 
+type SnapshotPageState = Pick<PreviewAutomationSnapshot, "url" | "title" | "loading"> & {
+  readonly visibleText: string | ViewportLayout;
+};
+
+// 跨域子页可能与主页面共用进程，也可能有独立会话。复用已打开的会话，只在隔离环境中测量。
+const includeFrameLayouts = async (input: SnapshotInput, root: ViewportLayout) => {
+  if (!Object.keys(root.frames).length) return root;
+  const children = new Map<string, Array<{ id: string; session: CDPSession }>>();
+  const sessions = [Promise.resolve(input.cdp)];
+  for (const frame of input.page.frames()) {
+    const session = frameSessions.get(frame);
+    if (session) sessions.push(session);
+  }
+  let rootId = "";
+  await Promise.all(
+    sessions.map(async (pending) => {
+      const session = await pending;
+      const reply = await answered(session.send("Page.getFrameTree"));
+      if (!reply) return;
+      const { frameTree } = reply;
+      if (session === input.cdp) rootId = frameTree.frame.id;
+      const visit = (node: typeof frameTree) => {
+        const { id, parentId } = node.frame;
+        if (parentId) {
+          const siblings = children.get(parentId) ?? [];
+          siblings.push({ id, session });
+          children.set(parentId, siblings);
+        }
+        node.childFrames?.forEach(visit);
+      };
+      visit(frameTree);
+    }),
+  );
+  const collect = async (id: string, layout: ViewportLayout): Promise<ViewportLayout[]> => {
+    if (!Object.keys(layout.frames).length) return [layout];
+    const frames = JSON.stringify(layout.frames);
+    const nested: ViewportLayout[][] = [];
+    await Promise.all(
+      (children.get(id) ?? []).map(async ({ id: childId, session }) => {
+        // CDP 的子树顺序不一定等于 DOM 顺序。跨源窗口也能比较身份，无须读取其页面内容。
+        const measure = async () => {
+          const { executionContextId } = await session.send("Page.createIsolatedWorld", {
+            frameId: childId,
+            worldName: "prismux-preview-metrics",
+          });
+          const { result } = await session.send("Runtime.evaluate", {
+            contextId: executionContextId,
+            expression: `${VIEWPORT_LAYOUT}(${frames}[Array.prototype.indexOf.call(parent, window)])`,
+            returnByValue: true,
+          });
+          return result.value as ViewportLayout | undefined;
+        };
+        const child = await answered(measure());
+        if (child) nested[child.index] = await collect(childId, child);
+      }),
+    );
+    return [layout, ...nested.flat()];
+  };
+  const layouts = await collect(rootId, root);
+  return {
+    index: root.index,
+    runs: layouts.flatMap((layout) => layout.runs),
+    visibleBoxes: layouts.flatMap((layout) => layout.visibleBoxes),
+    overlaps: layouts.flatMap((layout) => layout.overlaps),
+    frames: {},
+  };
+};
+
+// 只在矩形冲突时核对 DOM 身份。限制额外查询次数，无法确认的目标保守省略。
+const MAX_OVERLAP_CHECKS = 32;
+const checkViewportOverlaps = async (page: Page, tree: string, layout: ViewportLayout) => {
+  const byBox = Map.groupBy(layout.overlaps, ([key]) => key.slice(key.lastIndexOf("/") + 1));
+  const checks: Array<Promise<readonly [string, string] | undefined>> = [];
+  for (const line of tree.split("\n")) {
+    if (checks.length >= MAX_OVERLAP_CHECKS) break;
+    const attributes = TREE_LINE.exec(line)?.[3] ?? "";
+    const match = /\[ref=((?:f\d+)?e\d+)\].*\[box=([-\d,]+)\]/.exec(attributes);
+    if (!match) continue;
+    const [, ref, box] = match;
+    for (const [key, index] of byBox.get(box!) ?? []) {
+      // 只核对隔离环境中的位置和 Playwright 原生引用，不按名称猜测或读取页面的 _ariaRef。
+      if (checks.length >= MAX_OVERLAP_CHECKS) break;
+      const target = page.locator(`aria-ref=${ref}`).and(page.locator("*").nth(index));
+      checks.push(
+        target
+          .count()
+          .then((count) =>
+            count === 1 ? ([`${key}#${ref}`, `${key}#${index}`] as const) : undefined,
+          ),
+      );
+    }
+  }
+  const confirmed = await answered(Promise.all(checks));
+  return new Map(confirmed?.filter((match) => match !== undefined));
+};
+
+const readSnapshotPage = async (input: SnapshotInput, css: CssMetrics, context: number) => {
+  const viewport = input.viewportOnly === true ? css : undefined;
+  const expression = snapshotScript(viewport, context);
+  if (viewport?.contextId === undefined) {
+    const state = await input.page.evaluate<SnapshotPageState>(expression);
+    // 缺少隔离环境时，页面脚本能篡改几何数据，不能据此授予视口引用。
+    return viewport ? { ...state, visibleText: "" } : state;
+  }
+  // 复用读取 CSS 尺寸的隔离环境，避免页面覆写 Range 或滚动容器的测量方法。
+  const { result, exceptionDetails } = await input.cdp.send("Runtime.evaluate", {
+    contextId: viewport.contextId,
+    expression,
+    returnByValue: true,
+  });
+  if (exceptionDetails) throw pageChanged();
+  const state = result.value as SnapshotPageState;
+  if (typeof state.visibleText === "string") return state;
+  return { ...state, visibleText: await includeFrameLayouts(input, state.visibleText) };
+};
+
 const capture = async (
   input: SnapshotInput,
   deadline: number,
   stages: SnapshotStages,
   metadataOnly: boolean,
+  turn: number,
 ) => {
   const { running } = stages;
   const track = async <A>(stage: SnapshotStage, operation: () => Promise<A>) => {
@@ -683,40 +1259,50 @@ const capture = async (
       else running.set(stage, count);
     }
   };
-  const { renderScale, viewport } = await track("metrics", () => renderingOf(input));
+  const measurePixels = metadataOnly && input.viewportOnly === true;
+  const { renderScale, viewport, css } = await track("metrics", () =>
+    renderingOf(input, measurePixels),
+  );
   // A late metrics reply must not begin a capture after viewers have resumed.
   if (Date.now() >= deadline) throw snapshotTimedOut();
+  // 观察者允许并发读取。过期的测量不能注销新快照已经交给调用者的引用。
+  if (snapshotTurns.get(input.page) !== turn) throw pageChanged();
   const scale = Math.min(1, MAX_SCREENSHOT_WIDTH / (viewport.width * renderScale));
   const state = refsFor(input.page);
   invalidateRefs(input.page);
   const generation = state.generation;
   const { readers, read } = await track("frames", () => openReaders(input.page, input.cdp));
   const before = await track("frames", () => read());
+  if (snapshotTurns.get(input.page) !== turn || state.generation !== generation)
+    throw pageChanged();
   // Bracket the tree with value reads to detect changes; await tree completion before retrying failed captures.
   const pageAndScreenshot = Promise.all([
-    track(
-      "page state",
-      () =>
-        input.page.evaluate(SNAPSHOT_SCRIPT) as Promise<
-          Pick<PreviewAutomationSnapshot, "url" | "title" | "loading" | "visibleText">
-        >,
-    ),
-    // A cheap real frame still sizes the screenshot; computing it from metrics drifted from the PNG.
-    track("screenshot", () =>
-      metadataOnly
-        ? captureViewport(input.cdp, { format: "jpeg", quality: 10 }).then((data) => ({
-            data,
-            full: undefined,
-          }))
-        : captureViewport(input.cdp, { format: "png" }).then(async (full) =>
-            scale < 1
-              ? {
-                  data: await shrinkPng(input.cdp, full, scale),
-                  full: input.fullScreenshot ? full : undefined,
-                }
-              : { data: full, full: undefined },
-          ),
-    ),
+    track("page state", () => {
+      // 对转义形式也保留两侧的词边界，隔离环境只需要长度，无需传回密码原文。
+      let context = 0;
+      for (const values of before) {
+        for (const value of values ?? []) context = Math.max(context, value.length * 6 + 2);
+      }
+      return readSnapshotPage(input, css, context);
+    }),
+    // 旧请求仍按实际 JPEG 计量。纯文本视口快照不提交任何截帧命令。
+    measurePixels
+      ? undefined
+      : track("screenshot", () =>
+          metadataOnly
+            ? captureViewport(input.cdp, { format: "jpeg", quality: 10 }).then((data) => ({
+                data,
+                full: undefined,
+              }))
+            : captureViewport(input.cdp, { format: "png" }).then(async (full) =>
+                scale < 1
+                  ? {
+                      data: await shrinkPng(input.cdp, full, scale),
+                      full: input.fullScreenshot ? full : undefined,
+                    }
+                  : { data: full, full: undefined },
+              ),
+        ),
   ]);
   void pageAndScreenshot.catch(constVoid);
   // Leaves time for the second read; a frame that never loads holds the tree until then.
@@ -744,33 +1330,74 @@ const capture = async (
     void iframe.dispose().catch(constVoid);
     if (frame && unread.includes(frame)) throw frameUnanswered();
   }
-  const [page, { full, data }] = await pageAndScreenshot;
-  if (state.generation !== generation) throw pageChanged();
-  const mask = (text: string) => (dotted ? text.replace(dotted, MASKED_VALUE) : text);
+  const [page, frame] = await pageAndScreenshot;
+  const layout = page.visibleText;
+  const confirmed =
+    typeof layout !== "string" && layout.overlaps.length
+      ? await track("page state", () => checkViewportOverlaps(input.page, tree, layout))
+      : undefined;
+  if (snapshotTurns.get(input.page) !== turn || state.generation !== generation)
+    throw pageChanged();
+  const mask = (text: string) => (dotted ? maskRanges(text, dottedRanges(text, dotted)) : text);
   // Redacted before the cut, so a payload crossing it can't leave its start showing, and before
   // masking, which could hide the `data:` scheme behind a password value's dots.
   const redacted = withoutTreeDataPayloads(tree);
-  const accessibilityTree = (dotted ? maskTree(redacted, dotted) : redacted)
-    .slice(0, MAX_VISIBLE_TEXT_LENGTH)
-    .replace(/\[ref=((?:f\d+)?e\d+)\]/g, (_match, nativeRef: string) => {
-      const ref = `prismux-${generation}-${nativeRef}`;
-      state.refs.set(ref, nativeRef);
-      return `[ref=${ref}]`;
-    });
+  const masked = dotted ? maskTree(redacted, dotted) : redacted;
+  const prefix = `prismux-${generation}-`;
+  const rendered = mask(
+    typeof page.visibleText === "string"
+      ? page.visibleText
+      : page.visibleText.runs
+          .map((run) => visibleRun(run, dotted))
+          .filter(Boolean)
+          .join("\n"),
+  );
+  const current =
+    input.viewportOnly === true
+      ? viewportSnapshot(masked, {
+          rendered,
+          visibleBoxes: new Set(typeof layout === "string" ? [] : layout.visibleBoxes),
+          confirmed,
+          refPrefix: prefix,
+          limit: MAX_VISIBLE_TEXT_LENGTH,
+        })
+      : undefined;
+  for (const ref of current?.refs ?? []) state.refs.set(prefix + ref, ref);
+  const accessibilityTree =
+    current?.tree ??
+    masked
+      .slice(0, MAX_VISIBLE_TEXT_LENGTH)
+      .replace(/\[ref=((?:f\d+)?e\d+)\]/g, (_match, nativeRef: string) => {
+        const ref = prefix + nativeRef;
+        state.refs.set(ref, nativeRef);
+        return `[ref=${ref}]`;
+      });
   return {
     ...page,
     url: withoutDataPayload(page.url),
+    title: mask(page.title),
+    ...(current ? { viewport: { width: css.width, height: css.height } } : {}),
     // Mask text before truncating so a value crossing the cut cannot leak its prefix.
-    visibleText: mask(page.visibleText).slice(0, MAX_VISIBLE_TEXT_LENGTH),
+    visibleText: current?.visibleText ?? rendered.slice(0, MAX_VISIBLE_TEXT_LENGTH),
     accessibilityTree,
     consoleEntries: [...input.consoleEntries],
     networkEntries: [...input.networkEntries],
     actionTimeline: [...input.actionTimeline],
-    // Reports the size the PNG path would have shrunk to.
-    screenshot: metadataOnly
-      ? scaledSize(jpegSize(data), scale)
-      : { mimeType: "image/png" as const, data, ...pngSize(data) },
-    ...(full !== undefined ? { fullScreenshot: { data: full, ...pngSize(full) } } : {}),
+    // Chromium 先把 CSS 尺寸乘以实际像素比并取整，再由 PNG 路径按原面板宽度缩小。
+    screenshot: !frame
+      ? scaledSize(
+          css.pixels ?? {
+            width: Math.round(css.width * css.ratio),
+            height: Math.round(css.height * css.ratio),
+          },
+          scale,
+        )
+      : metadataOnly
+        ? scaledSize(jpegSize(frame.data), scale)
+        : { mimeType: "image/png" as const, data: frame.data, ...pngSize(frame.data) },
+    ...(frame?.full !== undefined
+      ? { fullScreenshot: { data: frame.full, ...pngSize(frame.full) } }
+      : {}),
   };
 };
 
@@ -787,11 +1414,11 @@ const runSnapshot = async (input: SnapshotInput, metadataOnly: boolean) => {
   const turn = (snapshotTurns.get(input.page) ?? 0) + 1;
   snapshotTurns.set(input.page, turn);
   // Retry only before the deadline and the next snapshot, whose refs a later retry would revoke.
-  const captured = capture(input, deadline, stages, metadataOnly).catch((cause: unknown) =>
+  const captured = capture(input, deadline, stages, metadataOnly, turn).catch((cause: unknown) =>
     Date.now() < deadline &&
     snapshotTurns.get(input.page) === turn &&
     !(cause instanceof Error && cause.message === VALUE_TOO_LONG)
-      ? capture(input, deadline, stages, metadataOnly)
+      ? capture(input, deadline, stages, metadataOnly, turn)
       : Promise.reject(cause),
   );
   try {
@@ -813,14 +1440,11 @@ export const snapshotMetadata = (input: SnapshotInput) =>
 export const click = async (
   page: Page,
   input: PreviewAutomationClickInput,
-  pointer: PointerReporter = noPointer,
+  pointer?: PointerReporter,
 ): Promise<{ readonly x: number; readonly y: number }> => {
-  // One deadline across steps keeps the reply inside the broker's grace; Playwright reads 0 as none.
-  const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-  const remaining = () => Math.max(1, deadline - Date.now());
   const locator = targetLocator(page, input);
   try {
-    return await clickTarget(page, locator, input, remaining, pointer);
+    return await clickTarget(page, locator, input, pointer);
   } catch (cause) {
     throw locator === null ? cause : await namedTargetTimeout(locator, input, cause);
   }
@@ -869,16 +1493,14 @@ const clickTarget = async (
   page: Page,
   locator: Locator | null,
   input: PreviewAutomationClickInput,
-  timeout: () => number,
-  pointer: PointerReporter,
+  pointer?: PointerReporter,
 ) => {
-  const point = await targetPoint(page, locator, input, timeout);
-  await pointer(point, "click");
+  const { point, timeout } = await preparePointer(page, locator, input, "click", pointer);
   const options = { button: input.button ?? "left", clickCount: input.clickCount ?? 1 } as const;
   const clicked =
     locator === null
       ? page.mouse.click(point.x, point.y, options)
-      : locator.click({ ...options, timeout: timeout() });
+      : locator.click({ ...options, timeout });
   let onDialog = constVoid;
   const dialogOpened = new Promise<"dialog">((resolve) => {
     onDialog = () => resolve("dialog");
@@ -900,6 +1522,8 @@ type FocusCandidate = {
   readonly isContentEditable?: boolean;
   readonly shadowRoot?: { readonly activeElement: FocusCandidate | null } | null;
   readonly focus?: () => void;
+  matches(selector: string): boolean;
+  closest(selector: string): FocusCandidate | null;
   getRootNode(): { readonly activeElement?: FocusCandidate | null };
   contains(other: FocusCandidate): boolean;
 };
@@ -933,73 +1557,155 @@ const focusTextTarget = (target: FocusCandidate | null) => {
   const textControl =
     element.tagName === "TEXTAREA" ||
     (element.tagName === "INPUT" && !nonText.includes(element.type ?? "text"));
-  if (!(textControl || element.isContentEditable) || element.disabled || element.readOnly) {
-    return false;
+  // 颜色等非文本控件只能交给原生 fill 校验，不能向当前焦点派发文本。
+  if (!(textControl || element.isContentEditable)) return "nontext" as const;
+  // :disabled 包括外层 fieldset 的禁用状态，最近的 aria-disabled 声明可覆盖祖先的声明。
+  if (
+    element.disabled ||
+    element.matches(":disabled") ||
+    element.closest("[aria-disabled]")?.matches('[aria-disabled="true" i]')
+  ) {
+    return "disabled" as const;
   }
+  if (element.readOnly) return "readonly" as const;
   element.focus?.();
   const active = element.getRootNode().activeElement;
   return active != null && (active === element || element.contains(active));
 };
 
-// A `*:focus` locator needs Playwright's utility world, which some desktop tabs never get.
-const focusedTextField = async (page: Page, timeout: number) => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const expired = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () =>
-        reject(
-          new ServerBrowserOperationError({
-            tag: "PreviewAutomationTimeoutError",
-            message: `The page did not report its focused element within ${timeout}ms, so no text was typed.`,
-            detail: { timeoutMs: timeout },
-          }),
-        ),
-      timeout,
-    );
+const textTargetReasons = {
+  disabled: "输入框已禁用（disabled）。请等待输入框启用后再试，或选择其他可编辑的输入框。",
+  readonly: "输入框为只读（readonly）。请先进入编辑模式，或选择其他可编辑的输入框。",
+};
+
+const typeTimedOut = (timeoutMs: number, reason: string) =>
+  new ServerBrowserOperationError({
+    tag: "PreviewAutomationTimeoutError",
+    message: reason,
+    detail: { timeoutMs, reason },
   });
-  return await Promise.race([page.evaluate(focusTextTarget, null), expired]).finally(() =>
-    clearTimeout(timer),
-  );
+
+const typeFailure = (cause: unknown, timeoutMs: number) => {
+  if (isServerBrowserOperationError(cause) || isBrowserControlInterrupted(cause)) return cause;
+  // fill 日志可能含输入值、密码框原值和定位符。只识别固定的状态行，不转发日志或原始异常。
+  if (cause instanceof Error && isTimeout(cause)) {
+    const state = NodeUtil.stripVTControlCharacters(cause.message)
+      .match(/^[ \t]*- element is not (?:enabled|editable|visible)\r?$/gm)
+      ?.at(-1)
+      ?.trim();
+    if (state === "- element is not enabled")
+      return typeTimedOut(timeoutMs, textTargetReasons.disabled);
+    if (state === "- element is not editable")
+      return typeTimedOut(timeoutMs, textTargetReasons.readonly);
+    return typeTimedOut(
+      timeoutMs,
+      "未能及时定位可见的输入框。请重新获取快照，确认目标可见且可编辑。",
+    );
+  }
+  return new ServerBrowserOperationError({
+    tag: toOperationError(cause).tag,
+    message: "无法输入文本。请重新获取快照，确认目标是唯一可编辑的输入框，并检查输入格式。",
+  });
+};
+
+const focusedTextField = async (
+  page: Page,
+  locator: Locator | null,
+  timeout: number,
+  signal: AbortSignal | undefined,
+  fill: boolean,
+) => {
+  const deadline = Date.now() + timeout;
+  let reason = "未能及时确认输入焦点。请重新获取快照，点击可编辑的输入框后重试。";
+  let pollTimer: ReturnType<typeof setTimeout> | undefined;
+  const { promise: expired, reject } = Promise.withResolvers<never>();
+  const timer = setTimeout(() => reject(typeTimedOut(timeout, reason)), timeout);
+  const onAbort = () => reject(signal?.reason);
+  signal?.addEventListener("abort", onAbort);
+  try {
+    // 未指定目标时只检查当前焦点，避免重试时把内容发给其他输入框。部分桌面页没有可用的隔离世界。
+    if (locator === null)
+      return await Promise.race([page.evaluate(focusTextTarget, null), expired]);
+    if (fill && signal) {
+      // 覆盖输入保留原生 fill 的可见性等待，与后续聚焦共用同一超时。
+      await Promise.race([locator.waitFor({ state: "visible", timeout, signal }), expired]);
+    }
+    for (let attempt = 0; ; attempt++) {
+      signal?.throwIfAborted();
+      const focused = await Promise.race([
+        locator.evaluate(focusTextTarget, undefined, {
+          timeout: Math.max(1, deadline - Date.now()),
+          ...(signal && { signal }),
+        }),
+        expired,
+      ]);
+      if (focused !== "disabled" && focused !== "readonly") return focused;
+      reason = textTargetReasons[focused];
+      const poll = new Promise<void>((resolve) => {
+        pollTimer = setTimeout(resolve, WAIT_EARLY_POLLS_MS[attempt] ?? WAIT_POLL_MS);
+      });
+      await Promise.race([poll, expired]);
+    }
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+    clearTimeout(pollTimer);
+    clearTimeout(timer);
+  }
 };
 
 export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
   const timeout = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const locator = targetLocator(page, input);
-  if (locator !== null && input.clear) {
-    await locator.fill(input.text, { timeout });
-    return;
+  // 只给已验证的快照引用绑定本代信号。撤销时同时打断轮询和 Playwright 内部的等待。
+  const state = directRef(input.locator ?? input.selector ?? "") ? pageRefs.get(page) : undefined;
+  const signal = state && (state.typing ??= new AbortController()).signal;
+  try {
+    const deadline = Date.now() + timeout;
+    const fill = locator !== null && input.clear === true;
+    // 快照目标聚焦时可能触发同页导航或转移焦点，须在 fill 或 insertText 前复核。
+    const focused =
+      fill && !signal ? true : await focusedTextField(page, locator, timeout, signal, fill);
+    signal?.throwIfAborted();
+    if (fill && (focused === true || focused === "nontext")) {
+      await locator.fill(input.text, {
+        timeout: Math.max(1, deadline - Date.now()),
+        ...(signal && { signal }),
+      });
+      return;
+    }
+    if (focused !== true) {
+      throw new ServerBrowserOperationError({
+        tag: "PreviewAutomationTargetNotEditableError",
+        message:
+          focused === "disabled" || focused === "readonly"
+            ? textTargetReasons[focused]
+            : "请先聚焦可编辑的输入框，再输入文本。",
+        ...(locator === null ? { detail: { selectorKind: "focused-element" } } : {}),
+      });
+    }
+    if (input.clear) {
+      await page.keyboard.press("ControlOrMeta+A");
+      await page.keyboard.press("Delete");
+    }
+    await page.keyboard.insertText(input.text);
+  } catch (cause) {
+    if (signal?.aborted) throw staleRefError();
+    throw typeFailure(cause, timeout);
   }
-  const focused =
-    locator === null
-      ? await focusedTextField(page, timeout)
-      : await locator.evaluate(focusTextTarget, undefined, { timeout });
-  if (focused !== true) {
-    throw new ServerBrowserOperationError({
-      tag: "PreviewAutomationTargetNotEditableError",
-      message: "The target is not an enabled text field, so no text was typed.",
-    });
-  }
-  if (input.clear) {
-    await page.keyboard.press("ControlOrMeta+A");
-    await page.keyboard.press("Delete");
-  }
-  await page.keyboard.insertText(input.text);
 };
 
 export const hover = async (
   page: Page,
   input: PreviewAutomationHoverInput,
-  pointer: PointerReporter = noPointer,
+  pointer?: PointerReporter,
 ) => {
-  const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-  const remaining = () => Math.max(1, deadline - Date.now());
   const locator = targetLocator(page, input);
-  await pointer(await targetPoint(page, locator, input, remaining), "move");
+  const { point, timeout } = await preparePointer(page, locator, input, "move", pointer);
   if (locator === null) {
-    await page.mouse.move(input.x ?? 0, input.y ?? 0);
+    await page.mouse.move(point.x, point.y);
     return;
   }
-  await locator.hover({ timeout: remaining() });
+  await locator.hover({ timeout });
 };
 
 export const select = async (
@@ -1008,6 +1714,7 @@ export const select = async (
 ): Promise<PreviewAutomationSelectResult> => {
   const locator = targetLocator(page, input)!;
   const timeout = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const deadline = Date.now() + timeout;
   const options = await locator.evaluate(
     (element) =>
       element.tagName === "SELECT"
@@ -1034,7 +1741,16 @@ export const select = async (
       tag: "PreviewAutomationTargetNotEditableError",
       message: "This element is not a <select>. Click a custom dropdown, then click its option.",
     });
-  return { selected: await locator.selectOption(values, { timeout }) };
+  // 选项读取与实际选择共享预算。0 会关闭 Playwright 的超时保护。
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) {
+    throw new ServerBrowserOperationError({
+      tag: "PreviewAutomationTimeoutError",
+      message: "读取下拉框后操作已超时，未更改选项。",
+      detail: { timeoutMs: timeout },
+    });
+  }
+  return { selected: await locator.selectOption(values, { timeout: remaining }) };
 };
 
 export const drag = async (
@@ -1046,7 +1762,8 @@ export const drag = async (
   const remaining = () => Math.max(1, deadline - Date.now());
   const source = targetLocator(page, { locator: input.source })!;
   const target = targetLocator(page, { locator: input.target })!;
-  await pointer(await targetPoint(page, source, {}, remaining), "move");
+  await scrollIntoView(source, remaining());
+  await pointer(await locatorPoint(page, source, remaining), "move");
   // Observe drag rejection immediately; an unhandled rejection during cursor movement exits the server.
   // Chromium delivers a single move before dragstart; steps give the page mousemoves during the drag.
   const dragFailure = source.dragTo(target, { timeout: remaining(), steps: 5 }).then(
@@ -1067,7 +1784,25 @@ export const setInputFiles = async (page: Page, input: PreviewAutomationUploadIn
 };
 
 export const press = async (page: Page, input: PreviewAutomationPressInput) => {
-  await page.keyboard.press([...(input.modifiers ?? []), input.key].join("+"));
+  const held: string[] = [];
+  let key = "";
+  try {
+    // 沿用 Playwright 的组合键语法，键名开头的「+」表示加号本身（如 Control++）。
+    for (const char of [...(input.modifiers ?? []), input.key].join("+")) {
+      if (char === "+" && key) {
+        await page.keyboard.down(key);
+        held.push(key);
+        key = "";
+      } else {
+        key += char;
+      }
+    }
+    await page.keyboard.press(key);
+    while (held.length) await page.keyboard.up(held.pop()!);
+  } finally {
+    // 未知键会中断原生 press。只逆序松开本次已按下的键，清理失败也保留原始错误。
+    for (const pressed of held.reverse()) await page.keyboard.up(pressed).catch(constVoid);
+  }
 };
 
 export const scroll = async (page: Page, input: PreviewAutomationScrollInput) => {
@@ -1078,7 +1813,9 @@ export const scroll = async (page: Page, input: PreviewAutomationScrollInput) =>
     await page.evaluate(`scrollBy(${delta[0]}, ${delta[1]})`);
     return;
   }
-  await locator.evaluate((element, [x, y]) => element.scrollBy(x, y), delta);
+  await locator.evaluate((element, [x, y]) => element.scrollBy(x, y), delta, {
+    timeout: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+  });
 };
 
 const UNRESPONSIVE_SCRIPT_PROBE_MS = 1_000;
@@ -1178,7 +1915,10 @@ export const waitFor = async (page: Page, input: PreviewAutomationWaitForInput) 
   }
   if (urlIncludes !== undefined) checks.push(async () => page.url().includes(urlIncludes));
   // `count()` and `evaluate()` take no timeout; a stalled check would hold the tab's control queue.
+  let nextPollAt = performance.now();
+  let earlyPoll = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let pollTimer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_, reject) => {
     timer = setTimeout(
       () =>
@@ -1195,9 +1935,21 @@ export const waitFor = async (page: Page, input: PreviewAutomationWaitForInput) 
     for (;;) {
       const results = await Promise.race([Promise.all(checks.map((check) => check())), expired]);
       if (results.every(Boolean)) return;
-      await Promise.race([new Promise((resolve) => setTimeout(resolve, WAIT_POLL_MS)), expired]);
+      // 从等待开始时计时，跳过已错过的检查点，避免叠加跨进程耗时或集中补发。
+      const now = performance.now();
+      while (earlyPoll < WAIT_EARLY_POLLS_MS.length && nextPollAt <= now) {
+        nextPollAt += WAIT_EARLY_POLLS_MS[earlyPoll++]!;
+      }
+      const poll = new Promise<void>((resolve) => {
+        pollTimer = setTimeout(
+          resolve,
+          nextPollAt > now ? Math.ceil(nextPollAt - now) : WAIT_POLL_MS,
+        );
+      });
+      await Promise.race([poll, expired]);
     }
   } finally {
+    clearTimeout(pollTimer);
     clearTimeout(timer);
   }
 };

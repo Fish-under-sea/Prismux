@@ -2815,9 +2815,13 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     yield* syncGuestScrollbarCss(wc, colorScheme);
   });
 
-  const setShown = Effect.fn("PreviewManager.setShown")(function* (tabId: string, shown: boolean) {
+  const setShown = Effect.fn("PreviewManager.setShown")(function* (
+    tabId: string,
+    shown: boolean,
+    revealRequestId?: string,
+  ) {
     const serverTab = (yield* SynchronizedRef.get(tabsRef)).get(tabId)?.serverTab;
-    if (serverTab) browserHost.setShown(serverTab, shown);
+    if (serverTab) browserHost.setShown(serverTab, shown, revealRequestId);
   });
 
   const setCaptureDrawn = Effect.fn("PreviewManager.setCaptureDrawn")(function* (
@@ -4190,7 +4194,11 @@ export class PreviewManager extends Context.Service<
       tabId: string,
       audioMuted: boolean,
     ) => Effect.Effect<void, PreviewManagerError>;
-    readonly setShown: (tabId: string, shown: boolean) => Effect.Effect<void>;
+    readonly setShown: (
+      tabId: string,
+      shown: boolean,
+      revealRequestId?: string,
+    ) => Effect.Effect<void>;
     readonly setCaptureDrawn: (tabId: string, drawn: boolean) => Effect.Effect<void>;
     readonly openDevTools: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
     readonly clearCookies: (
