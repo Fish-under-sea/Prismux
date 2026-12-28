@@ -5802,6 +5802,19 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
   }
 }
 
+/* 窄面板下方留给控制条。名牌先滑到箭头侧面，进入接管区后再翻到上方。 */
+@container (width <= 420px) and (height >= 168px) {
+  .pmx-ego-pointer {
+    --pmx-flip-y: max(0, sign(var(--pmx-pointer-y) - 100cqh + 66px));
+  }
+  .pmx-ego-pointer-label {
+    left: 24px;
+    max-width: min(114px, 50cqw - 27px);
+    top: min(19px, 100cqh - 90px - var(--pmx-pointer-y) + 109px * var(--pmx-flip-y));
+    translate: calc((-100% - 48px) * var(--pmx-flip-x)) calc((-100% - 38px) * var(--pmx-flip-y));
+  }
+}
+
 @container (height < 168px) {
   .pmx-ego-pointer-label {
     top: clamp(16px - var(--pmx-pointer-y), 0px, 100cqh - var(--pmx-pointer-y) - 16px);
@@ -5978,6 +5991,17 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
   to {
     opacity: 0;
   }
+}
+
+[data-device-ai-touch-ripple][data-gesture="swipe"] {
+  --pmx-ego-trail-start: color-mix(in oklab, var(--pmx-ego-accent) 62%, var(--pmx-ego-ink));
+}
+
+.pmx-ego-swipe-origin {
+  fill: var(--pmx-ego-accent);
+  stroke: var(--pmx-ego-ink);
+  animation: pmx-ego-trail-fade 440ms ease-out
+    calc(var(--pmx-touch-duration) + var(--pmx-touch-delay)) forwards;
 }
 
 .pmx-ego-touch-trail {

@@ -389,6 +389,22 @@ it("滑动起点与落点按横屏视口映射，快速重复触控重启动画�
   expect(gradient?.getAttribute("gradientUnits")).toBe("userSpaceOnUse");
   expect(gradient?.getAttribute("y2")).toBe("0%");
   expect(path?.getAttribute("stroke")).toBe(`url(#${gradient?.id})`);
+  const origin = ripple!.querySelector("circle")!;
+  expect(origin?.getAttribute("cx")).toBe("25%");
+  expect(origin?.getAttribute("cy")).toBe("75%");
+  for (const [accent, ink] of [
+    ["black", "white"],
+    ["white", "black"],
+  ] as const) {
+    const overlay = ripple!.closest<HTMLElement>("[data-agent-control-overlay]")!;
+    overlay.style.setProperty("--pmx-accent", accent);
+    overlay.style.setProperty("--pmx-accent-ink", ink);
+    expect(getComputedStyle(origin).fill).toBe(
+      accent === "black" ? "rgb(0, 0, 0)" : "rgb(255, 255, 255)",
+    );
+    expect(getComputedStyle(origin).stroke).not.toBe(getComputedStyle(origin).fill);
+  }
+  expect(getComputedStyle(origin).animationName).toContain("pmx-ego-trail-fade");
   const contact = ripple?.querySelector<HTMLElement>(".pmx-ego-touch-contact");
   expect(contact?.style.left).toBe("75%");
   expect(contact?.style.top).toBe("0%");

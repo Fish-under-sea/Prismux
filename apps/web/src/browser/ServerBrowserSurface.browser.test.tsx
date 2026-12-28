@@ -389,6 +389,26 @@ describe("流式指针的边缘和动效偏好", () => {
     expectToggleHit();
   });
 
+  it("窄屏靠近接管条时，优先使用下方空隙，名牌不跳到刚离开的上一行", async () => {
+    setup();
+    const { screen, canvas, handlers } = await renderSurface("agent");
+    await using _screen = screen;
+    const host = canvas.parentElement!;
+    host.dataset.pmxReducedMotion = "1";
+    const pill = host.querySelector(".pmx-ego-control-pill")!;
+    const bounds = canvas.getBoundingClientRect();
+    let sequence = 0;
+    for (const y of [188, 199, 205, 213, 222]) {
+      await act(() => handlers.onPointer?.({ phase: "move", x: 250, y, sequence: ++sequence }));
+      const label = host.querySelector("[data-agent-cursor-label]")!.getBoundingClientRect();
+      expect.soft(label.top).toBeGreaterThanOrEqual(bounds.top + y - 15);
+      expect.soft(label.bottom).toBeLessThan(pill.getBoundingClientRect().top);
+      expect
+        .soft(label.right < bounds.left + 250 - 6 || label.left > bounds.left + 250 + 6)
+        .toBe(true);
+    }
+  });
+
   it("纯黑强调色仍保留无色偏的外晕，指针本体保持纯黑", async () => {
     setup();
     const { screen, canvas, handlers } = await renderSurface("agent");

@@ -110,7 +110,7 @@ function DeviceTouchFeedback(props: {
               x2={`${endX}%`}
               y2={`${endY}%`}
             >
-              <stop stopColor="currentColor" stopOpacity="0.16" />
+              <stop stopColor="var(--pmx-ego-trail-start)" stopOpacity="0.62" />
               <stop offset="0.6" stopColor="currentColor" stopOpacity="0.76" />
               <stop offset="1" stopColor="var(--pmx-ego-cool)" />
             </linearGradient>
@@ -126,6 +126,13 @@ function DeviceTouchFeedback(props: {
             strokeWidth="3"
             strokeLinecap="round"
             vectorEffect="non-scaling-stroke"
+          />
+          <circle
+            className="pmx-ego-swipe-origin"
+            cx={`${x}%`}
+            cy={`${y}%`}
+            r="3.5"
+            strokeWidth="1.5"
           />
         </svg>
       ) : null}
