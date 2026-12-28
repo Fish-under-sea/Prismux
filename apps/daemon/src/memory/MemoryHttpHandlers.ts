@@ -413,7 +413,7 @@ export class MemoryHttpService {
       );
     }
     const deletedAt = Date.now();
-    const deleted = await this.memoryStore.softDelete(id, deletedAt);
+    const deleted = await this.memoryStore.softDelete(id, deletedAt, trustedCallerScope);
     return {
       ok: true,
       id,

@@ -1230,7 +1230,7 @@ export class DaemonBusinessService {
       );
     }
     const deletedAt = Date.now();
-    const deleted = await this.ctx.memoryStore.softDelete(id, deletedAt);
+    const deleted = await this.ctx.memoryStore.softDelete(id, deletedAt, trustedCallerScope);
     if (!deleted) {
       throw new BusinessRouteError(
         404,

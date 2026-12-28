@@ -1253,7 +1253,17 @@ export class DaemonRpcServer {
         throw new RpcDispatchError("forbidden", "调用方无权覆写此记忆", 403);
       }
     }
-    return this.memoryStore.upsert(input, embedding);
+    try {
+      return await this.memoryStore.upsert(input, embedding, trustedCallerScope);
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        /not authorized|cross-namespace|forbidden/i.test(error.message)
+      ) {
+        throw new RpcDispatchError("forbidden", error.message, 403);
+      }
+      throw error;
+    }
   }
 
   private parseRpcEnvelope(raw: unknown): RpcPayloadEnvelope {
