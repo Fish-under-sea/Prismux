@@ -8,6 +8,7 @@ import {
 import { memo, useEffect, useId, useRef, useState } from "react";
 import type { OrchestrationV2PlanArtifact } from "@prismux/core-contracts";
 import { cn } from "~/lib/utils";
+import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import type { WorkLogEntry } from "../../session-logic";
 import {
   AGY_TODO_AUTO_COLLAPSE_IDLE_MS,
@@ -119,12 +120,18 @@ export function AgyRgbSpinRing() {
   const gradId = useId();
   return (
     <span
+      ref={observeVisibleAnimation}
       aria-hidden="true"
       data-agy-step-indicator="in_progress"
       data-agy-rgb-ring="1"
       className="pmx-todo-rgb-ring"
     >
-      <svg viewBox="0 0 16 16" fill="none" aria-hidden="true" className="pmx-todo-rgb-ring-svg">
+      <svg
+        viewBox="0 0 16 16"
+        fill="none"
+        aria-hidden="true"
+        className="pmx-todo-rgb-ring-svg motion-safe:visible-animate-spin"
+      >
         <defs>
           <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stopColor="#ff4d8d" />
@@ -700,11 +707,7 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
               ) : null}
               <ul role="list" className="max-h-52 space-y-0.5 overflow-y-auto px-2.5 py-2">
                 {snapshot.steps.map((step) => (
-                  <AgyStepRow
-                    key={`${step.id}:${step.title}`}
-                    step={step}
-                    isStale={snapshot.isStale}
-                  />
+                  <AgyStepRow key={step.id} step={step} isStale={snapshot.isStale} />
                 ))}
               </ul>
               {autoCollapseActive && autoCollapseState ? (

@@ -1053,6 +1053,40 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(prismux-
   will-change: var(--visible-animation-will-change, auto);
 }
 
+/* 并排窗口失焦仍然可见。老图标与共用加载圈遵循同一套暂停、恢复和降级规则。 */
+html[data-pmx-occluded="1"]
+  :is(
+    .animate-spin,
+    .motion-safe\:visible-animate-spin,
+    .live-tool-shine,
+    .live-activity-focus,
+    .live-activity-focus-counter,
+    .pmx-running-shimmer-beam,
+    .pmx-running-shimmer-counter
+  ) {
+  animation-play-state: paused;
+  will-change: auto;
+}
+html:is([data-pmx-reduced-motion="1"], [data-pmx-gpu="0"], [data-prismux-gpu="0"]) {
+  :is(.animate-spin, .motion-safe\:visible-animate-spin, .live-tool-shine) {
+    animation: none;
+    will-change: auto;
+  }
+  :is(.live-activity-focus, .pmx-running-shimmer-track) {
+    display: none;
+  }
+  .live-tool-shine {
+    background-image: none;
+    color: inherit;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-spin {
+    animation: none;
+    will-change: auto;
+  }
+}
+
 @keyframes live-activity-focus {
   from {
     transform: translateX(0);

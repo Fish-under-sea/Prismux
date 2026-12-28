@@ -17,7 +17,6 @@ import {
   ArrowUpRightIcon,
   CheckCircle2Icon,
   CornerDownLeftIcon,
-  Loader2Icon,
   MessageSquarePlusIcon,
   RefreshCwIcon,
   SparklesIcon,
@@ -28,7 +27,7 @@ import {
 import { useCallback, useEffect, useInsertionEffect, useRef, useState } from "react";
 
 import { m } from "~/i18n/messages";
-import { cn, newMessageId, newThreadId } from "~/lib/utils";
+import { newMessageId, newThreadId } from "~/lib/utils";
 import { prismuxDaemonClient } from "~/prismux/daemonClient";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { readThreadShell, useThreadProjection, waitForThreadShell } from "~/state/entities";
@@ -52,6 +51,7 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
+import { Spinner } from "../ui/spinner";
 import {
   buildSideQuestionContextSummary,
   buildSideQuestionPrompt,
@@ -542,12 +542,13 @@ export function SideQuestionComposer(props: {
           size="xs"
           variant="default"
           disabled={props.submitting || draft.trim().length === 0}
+          aria-busy={props.submitting}
           onClick={() => void submit()}
           data-side-question-submit="1"
           className="h-6 gap-1 rounded-md px-2 text-[11px]"
         >
           {props.submitting ? (
-            <Loader2Icon className="size-3 animate-spin" aria-hidden />
+            <Spinner size="xs" aria-hidden />
           ) : (
             <CornerDownLeftIcon className="size-3" aria-hidden />
           )}
@@ -602,10 +603,9 @@ function LiveSideThreadReply(props: {
   if (!effectiveText) {
     return (
       <div className="flex items-center gap-2 rounded-lg border border-border/60 bg-foreground/[0.03] px-3 py-2.5 text-xs text-muted-foreground">
-        <Loader2Icon
-          className="size-3.5 animate-spin text-primary motion-reduce:animate-none"
-          aria-hidden
-        />
+        <span className="shrink-0 text-primary">
+          <Spinner size="sm" aria-hidden />
+        </span>
         <span>支线模型正在结合主会话上下文生成只读回复…</span>
       </div>
     );
@@ -633,7 +633,7 @@ function SideQuestionStatusBadge({ status }: { readonly status: SideQuestionStat
     case "pending":
       return (
         <span className="inline-flex items-center gap-1 rounded-full bg-primary/15 px-2 py-0.5 text-[10.5px] font-medium text-primary">
-          <Loader2Icon className="size-3 animate-spin" aria-hidden />
+          <Spinner size="xs" aria-hidden />
           回答中
         </span>
       );
@@ -779,12 +779,14 @@ export function SideQuestionDetailDialog(props: {
                   size="xs"
                   variant="outline"
                   disabled={props.submitting}
+                  aria-busy={props.submitting}
                   onClick={() => void props.onRetry(item.id)}
                 >
-                  <RefreshCwIcon
-                    className={cn("size-3.5", props.submitting && "animate-spin")}
-                    aria-hidden
-                  />
+                  {props.submitting ? (
+                    <Spinner size="sm" aria-hidden />
+                  ) : (
+                    <RefreshCwIcon className="size-3.5" aria-hidden />
+                  )}
                   重试发送
                 </Button>
               ) : null}

@@ -61,6 +61,28 @@ describe("observeIntersection", () => {
     expect(shared!.disconnected).toBe(true);
   });
 
+  it("主窗和独立窗口各自复用本地观察器，独立窗口关闭时单独释放", () => {
+    using _globals = setup();
+    class PopupObserver extends FakeIntersectionObserver {}
+    const ownerDocument = { defaultView: { IntersectionObserver: PopupObserver } };
+    const main = observeIntersection(element("main"), vi.fn());
+    const first = observeIntersection({ ownerDocument } as unknown as Element, vi.fn());
+    const second = observeIntersection({ ownerDocument } as unknown as Element, vi.fn());
+    try {
+      expect(FakeIntersectionObserver.instances).toHaveLength(2);
+      expect(FakeIntersectionObserver.instances[1]).toBeInstanceOf(PopupObserver);
+      second();
+      expect(FakeIntersectionObserver.instances[1]!.disconnected).toBe(false);
+      first();
+      expect(FakeIntersectionObserver.instances[1]!.disconnected).toBe(true);
+      expect(FakeIntersectionObserver.instances[0]!.disconnected).toBe(false);
+    } finally {
+      first();
+      second();
+      main();
+    }
+  });
+
   it("gives a late subscriber the current state without repeating it to earlier ones", () => {
     using _globals = setup();
     const target = element("row");

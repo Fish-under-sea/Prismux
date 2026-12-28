@@ -6621,6 +6621,41 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
     );
   });
 
+  describe("侧栏会话动效", () => {
+    const rules = fs
+      .readFileSync(new URL("../../src/styles/prismux-glass-bridge.css", import.meta.url), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\s+/g, " ")
+      .split("}");
+    const title = "[data-sidebar-row] :is(.live-activity-focus, .live-activity-focus-counter)";
+
+    it("宿主遮挡时同时暂停标题扫光和反向位移，保留原时间线", () => {
+      const rule = rules.find((css) => css.includes(`html[data-pmx-occluded="1"] ${title}`));
+      assert.ok(rule, "标题两层高光都应响应宿主遮挡");
+      assert.match(rule, /animation-play-state: paused !important;/);
+      assert.match(rule, /will-change: auto !important;/);
+      assert.doesNotMatch(rule, /animation: none/);
+    });
+
+    it("根元素单独开启减动效时停用行与卡片的边框、呼吸图标和标题高光", () => {
+      const root = 'html[data-pmx-reduced-motion="1"]';
+      for (const target of [
+        ':is([data-sidebar-card="1"], [data-sidebar-row])[data-sidebar-agent-active="1"]::before',
+        '[data-agent-logo-breathing="1"]',
+        title,
+      ]) {
+        const rule = rules.find((css) => css.includes(`${root} ${target}`));
+        assert.ok(rule, `缺少减动效规则 ${target}`);
+        assert.match(rule, /animation: none !important;/);
+        assert.match(rule, /will-change: auto !important;/);
+      }
+      const overlay = rules.find((css) =>
+        css.includes(`${root} [data-sidebar-row] .live-activity-focus {`),
+      );
+      assert.match(overlay ?? "", /opacity: 0;/);
+    });
+  });
+
   it("supports Codex persistent effort tier with dense layout and never fabricates stops when options is explicitly empty", () => {
     const emptyResolved = normalizeReasoningEffortOptions([], "openai");
     assert.deepEqual(emptyResolved, []);

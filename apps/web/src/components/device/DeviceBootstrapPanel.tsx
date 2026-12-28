@@ -15,7 +15,6 @@ import {
   CircleAlert,
   Download,
   FolderOpen,
-  Loader2,
   RefreshCw,
   ShieldCheck,
   Smartphone,
@@ -51,7 +50,7 @@ function stepStatusVariant(
 function StepIcon({ status }: { readonly status: DeviceBootstrapStepStatus }) {
   if (status === "done") return <CheckCircle2 className="size-3.5 shrink-0 text-success" />;
   if (status === "running") {
-    return <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />;
+    return <Spinner size="sm" aria-hidden className="shrink-0" />;
   }
   if (status === "failed") return <CircleAlert className="size-3.5 shrink-0 text-destructive" />;
   return <Circle className="size-3.5 shrink-0 text-muted-foreground/60" />;
