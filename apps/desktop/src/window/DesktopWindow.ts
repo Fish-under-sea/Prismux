@@ -18,6 +18,7 @@ import { msg } from "gt-i18n";
 
 import { type DesktopSnapShotEvent, DEFAULT_CLIENT_SETTINGS } from "@prismux/core-contracts";
 
+import { previewPopoutOptions, restrictPreviewPopout } from "./PreviewPopout.ts";
 import * as DesktopAssets from "../app/DesktopAssets.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopPrimaryPaste from "../app/DesktopPrimaryPaste.ts";
@@ -966,7 +967,21 @@ export const make = Effect.gen(function* () {
       void runPromise(previewManager.prepareWebview(contents));
     });
 
-    window.webContents.setWindowOpenHandler(({ url }) => {
+    window.webContents.on("did-create-window", (popup, details) => {
+      restrictPreviewPopout(popup, details.url);
+    });
+    window.webContents.setWindowOpenHandler((details) => {
+      const { url } = details;
+      const options = previewPopoutOptions(applicationUrl, details);
+      if (
+        options &&
+        isSameOriginRendererNavigation({
+          applicationUrl,
+          navigationUrl: window.webContents.getURL(),
+        })
+      ) {
+        return { action: "allow", outlivesOpener: false, overrideBrowserWindowOptions: options };
+      }
       if (Option.isSome(ElectronShell.parseSafeExternalUrl(url))) {
         void runPromise(electronShell.openExternal(url));
       }

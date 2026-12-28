@@ -18,7 +18,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as Electron from "electron";
-import { vi } from "vite-plus/test";
+import { expect, vi } from "vite-plus/test";
 
 vi.mock("electron", async (importOriginal) => ({
   ...(await importOriginal<typeof import("electron")>()),
@@ -61,6 +61,7 @@ import {
 import { isLinuxTilingWindowManagerEnv } from "../ipc/methods/window.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
+import { previewPopoutOptions, restrictPreviewPopout } from "./PreviewPopout.ts";
 import {
   PASSKEY_BRIDGE_ARGUMENT,
   PRIMARY_PASTE_DISABLED_ARGUMENT,
@@ -576,6 +577,59 @@ describe("DesktopWindow", () => {
       { x: 0, y: 0, width: 1366, height: 728 },
     );
     assert.deepEqual(laptop, { x: 43, y: 24, width: 1280, height: 680 });
+  });
+
+  it("只给本应用的独立浏览器空壳置顶，禁止附带参数、表单和跨源请求", () => {
+    for (const origin of ["prismux://app/", "prismux-dev://app/"]) {
+      const blank = {
+        url: origin + "preview-window.html",
+        frameName: "prismux-preview-8c539729-2083-4618-a65e-d19f36fd2b92",
+        disposition: "new-window" as const,
+        features: "popup",
+      };
+      const result = previewPopoutOptions(origin, blank);
+      assert.equal(result?.alwaysOnTop, true);
+      assert.equal(result?.show, false);
+      assert.equal(result?.webPreferences?.sandbox, true);
+      assert.equal(result?.webPreferences?.webviewTag, false);
+      assert.equal(result?.webPreferences?.nodeIntegration, false);
+      assert.equal(result?.webPreferences?.contextIsolation, true);
+      for (const bad of [
+        { url: "about:blank" },
+        { url: "https://example.org/preview-window.html" },
+        { url: origin.replace("app/", "other/") + "preview-window.html" },
+        { url: origin + "preview-window.html?url=https://example.com" },
+        { url: origin + "preview-window.html#extra" },
+        { url: origin },
+        { frameName: "_blank" },
+        { frameName: "prismux-preview-not-a-window" },
+        { disposition: "foreground-tab" as const },
+        { postBody: {} },
+      ])
+        assert.isUndefined(previewPopoutOptions(origin, { ...blank, ...bad }));
+    }
+  });
+
+  it("置顶空壳只允许第一次精确导航，后续弹窗和网页挂载均被拒绝", () => {
+    const events = new Map<string, (event: { preventDefault: () => void }, url: string) => void>();
+    const open = vi.fn();
+    const popup = {
+      webContents: {
+        on: (name: string, fn: never) => events.set(name, fn),
+        setWindowOpenHandler: open,
+      },
+      once: vi.fn(),
+    };
+    const url = "prismux://app/preview-window.html";
+    restrictPreviewPopout(popup as never, url);
+    const e = { preventDefault: vi.fn() };
+    events.get("will-navigate")!(e, url);
+    expect(e.preventDefault).not.toHaveBeenCalled();
+    events.get("will-navigate")!(e, url);
+    events.get("will-redirect")!(e, "https://example.org");
+    events.get("will-attach-webview")!(e, url);
+    expect(e.preventDefault).toHaveBeenCalledTimes(3);
+    assert.deepEqual(open.mock.calls[0]![0](), { action: "deny" });
   });
 
   it("rejects renderer navigations whose origin only serializes as null", () => {

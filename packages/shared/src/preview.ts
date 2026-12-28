@@ -3,6 +3,10 @@ import * as Schema from "effect/Schema";
 
 import { isLocalLoopbackHost } from "./hostClassification.ts";
 
+/** 独立浏览器窗口只装载这个无脚本的同源容器，网页仍由原来的标签承载。 */
+export const PREVIEW_WINDOW_PATH = "/preview-window.html";
+export const PREVIEW_WINDOW_NAME_PREFIX = "prismux-preview-";
+
 const TAB_ID_PREFIX = "tab_";
 let nextPreviewTabSequence = 0;
 
