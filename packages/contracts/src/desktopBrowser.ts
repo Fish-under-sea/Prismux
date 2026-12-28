@@ -7,8 +7,16 @@ const TabKey = {
   tabId: TrimmedNonEmptyString,
 };
 
+export const DesktopBrowserViewerChallenge = Schema.String.check(Schema.isUUID(4));
+
 export const DesktopBrowserEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("attached"), ...TabKey }),
+  /** 仅经宿主管道回传本次观看连接的确认码，不随标签状态重放。 */
+  Schema.Struct({
+    type: Schema.Literal("confirmViewer"),
+    ...TabKey,
+    challenge: DesktopBrowserViewerChallenge,
+  }),
   /** Its `<webview>` went away: closed, crashed, swapped, or devtools took the debugger. */
   Schema.Struct({ type: Schema.Literal("detached"), ...TabKey }),
   Schema.Struct({ type: Schema.Literal("cdp"), ...TabKey, message: Schema.String }),

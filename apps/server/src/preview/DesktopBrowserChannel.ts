@@ -29,6 +29,7 @@ import { writeAllToFileDescriptor } from "../resourceTelemetry/DesktopTelemetryR
 const decodeEvent = Schema.decodeUnknownEffect(DesktopBrowserEvent);
 const encodeCommand = Schema.encodeEffect(Schema.fromJsonString(DesktopBrowserCommand));
 type ShownReport = Extract<DesktopBrowserEvent, { type: "shown" }>;
+type ConfirmedViewer = Extract<DesktopBrowserEvent, { type: "confirmViewer" }>;
 
 export interface DesktopTabKey {
   readonly threadId: string;
@@ -45,6 +46,8 @@ export class DesktopBrowserChannel extends Context.Service<
     readonly awaitAttached: (key: DesktopTabKey, timeout: Duration.Input) => Effect.Effect<boolean>;
     readonly detached: Stream.Stream<DesktopTabKey>;
     readonly attached: Stream.Stream<DesktopTabKey>;
+    /** 主窗口仅证明标签归属，确认码的核销与控制权判断由服务层负责。 */
+    readonly confirmedViewers?: Stream.Stream<ConfirmedViewer>;
     readonly isAttached: (key: DesktopTabKey) => Effect.Effect<boolean>;
     /** Whether a desktop window draws the tab on screen, which no streamed viewer counts. */
     readonly isShown: (key: DesktopTabKey) => boolean;
@@ -71,7 +74,7 @@ const make = Effect.gen(function* () {
   const inputFd = config.desktopBrowserFd;
   const controlFd = config.desktopBrowserControlFd;
   const changes = yield* PubSub.unbounded<{ key: DesktopTabKey; attached: boolean }>();
-  const attachedTabs = new Set<string>();
+  const attachedTabs = new Map<string, DesktopTabKey>();
   // Missing reports protect desktop tabs until the renderer explicitly marks them hidden.
   const shownTabs = new Map<string, ShownReport>();
   const shownReports = yield* PubSub.unbounded<ShownReport>();
@@ -87,6 +90,7 @@ const make = Effect.gen(function* () {
       }),
       detached: Stream.empty,
       attached: Stream.empty,
+      confirmedViewers: Stream.empty,
       isAttached: Effect.fn("DesktopBrowserChannel.isAttached")(function () {
         return Effect.succeed(false);
       }),
@@ -106,6 +110,8 @@ const make = Effect.gen(function* () {
       loadFailure: () => undefined,
     });
   }
+
+  const confirmedViewers = yield* PubSub.unbounded<ConfirmedViewer>();
 
   const command = (message: DesktopBrowserCommandType) =>
     writeLock.withPermits(1)(
@@ -140,8 +146,15 @@ const make = Effect.gen(function* () {
           return queue ? Queue.offer(queue, event.message).pipe(Effect.asVoid) : Effect.void;
         }
         case "attached":
-          attachedTabs.add(id);
+          attachedTabs.set(id, key);
           return PubSub.publish(changes, { key, attached: true });
+        case "confirmViewer": {
+          const attached = attachedTabs.get(id);
+          if (attached?.threadId !== event.threadId || attached.tabId !== event.tabId) {
+            return Effect.void;
+          }
+          return PubSub.publish(confirmedViewers, event);
+        }
         case "loadFailed":
           loadFailures.set(id, {
             url: event.url.slice(0, 2048),
@@ -163,6 +176,10 @@ const make = Effect.gen(function* () {
           return PubSub.publish(shownReports, event);
       }
     }),
+    // JSON 解析异常可能截取原文，不能把观看者确认码带入日志。
+    Effect.catchIf(Ndjson.isNdjsonError, (error) =>
+      Effect.logWarning("desktop browser channel stopped", { reason: error.reason }),
+    ),
     Effect.catchCause((cause) => Effect.logWarning("desktop browser channel stopped", { cause })),
     Effect.ensuring(
       Effect.sync(() => {
@@ -262,6 +279,7 @@ const make = Effect.gen(function* () {
       Stream.filter((change) => change.attached),
       Stream.map((change) => change.key),
     ),
+    confirmedViewers: Stream.fromPubSub(confirmedViewers),
     isAttached: Effect.fn("DesktopBrowserChannel.isAttached")(function (key) {
       return Effect.sync(() => attachedTabs.has(keyOf(key)));
     }),

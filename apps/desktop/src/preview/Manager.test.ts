@@ -3,6 +3,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type {
   DesktopPreviewFindResultEvent,
+  DesktopPreviewMirrorFrame,
   DesktopPreviewRecordingInputEvent,
   PreviewAnnotationPayload,
   PreviewAnnotationRect,
@@ -29,6 +30,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import { PREVIEW_MIRROR_FRAME_CHANNEL } from "../ipc/channels.ts";
 import * as BrowserSession from "./BrowserSession.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import * as PreviewManager from "./Manager.ts";
@@ -602,6 +604,74 @@ const makeTestPictureInPictureWindow = (loadURL: () => Promise<void> = async () 
   return { pictureInPictureWindow, send, webContentsListeners };
 };
 
+const setupMirror = (manager: PreviewManager.PreviewManager["Service"], server = false) =>
+  Effect.gen(function* () {
+    const frame = {
+      frameTreeNodeId: 7,
+      isDestroyed: () => false,
+      send: vi.fn<(_channel: string, _frame: DesktopPreviewMirrorFrame) => void>(),
+    };
+    const host = {
+      ...makeTestHostWebContents(),
+      mainFrame: frame,
+      setBackgroundThrottling: vi.fn(),
+    };
+    const closed = new Map<string, () => void>();
+    yield* manager.setMainWindow({
+      isDestroyed: () => false,
+      once: (name: string, listener: () => void) => closed.set(name, listener),
+      webContents: host,
+    } as unknown as Electron.BrowserWindow);
+    const image = {
+      toBitmap: vi.fn(() => Buffer.from("pixels")),
+      toJPEG: vi.fn(() => Buffer.from([0xff, 0xd8, 0xff, 0xd9])),
+      getSize: () => ({ width: 1600, height: 900 }),
+    };
+    const viewport = vi.fn(async () => ({ width: 800, height: 450 }));
+    const capturePage = vi.fn(async () => image);
+    const guest = (id: number) =>
+      Object.assign(makeTestPreviewWebContents(capturePage, id, host), {
+        isDevToolsOpened: () => false,
+        getUserAgent: () => "Electron",
+        focusedFrame: {},
+        executeJavaScriptInIsolatedWorld: viewport,
+      });
+    const wc = guest(42);
+    const replacement = guest(43);
+    fromId.mockImplementation((id) => (id === 42 ? wc : id === 43 ? replacement : null));
+    const states: PreviewManager.PreviewTabState[] = [];
+    yield* manager.subscribeStateChanges((_id, state) =>
+      Effect.sync(() => {
+        states.push(state);
+      }),
+    );
+    yield* manager.createTab("tab", server ? { serverTab: { threadId: "t", tabId: "s" } } : {});
+    yield* manager.registerWebview("tab", wc.id);
+    yield* flushMicrotasks();
+    return { wc, replacement, guest, frame, host, closed, states, image, capturePage, viewport };
+  });
+
+const mirrorKey = {
+  type: "key",
+  action: "down",
+  key: "a",
+  code: "KeyA",
+  keyCode: 65,
+  text: "a",
+  modifiers: 0,
+} as const;
+
+const mirrorPress = {
+  type: "mouse",
+  action: "down",
+  x: 24,
+  y: 36,
+  button: "left",
+  buttons: 1,
+  clickCount: 1,
+  modifiers: 0,
+} as const;
+
 describe("PreviewManager", () => {
   beforeEach(() => {
     browserWindowConstructor.mockReset();
@@ -684,6 +754,7 @@ describe("PreviewManager", () => {
               Layer.mock(DesktopBrowserHost.DesktopBrowserHost)({
                 attach: () => {},
                 detach: () => {},
+                confirmViewer: () => false,
                 setShown: () => {},
                 setCaptureDrawn: () => {},
                 loadFailed: () => {},
@@ -2402,6 +2473,83 @@ describe("PreviewManager", () => {
     ),
   );
 
+  effectIt.effect("观看者确认从运行时标签解析服务端归属，并在发送前复核主帧和注册对象", () =>
+    Effect.gen(function* () {
+      const manager = yield* PreviewManager.PreviewManager;
+      const browser = yield* DesktopBrowserHost.DesktopBrowserHost;
+      const lines = yield* Queue.unbounded<string>();
+      yield* browser.events.pipe(
+        Stream.runForEach((line) => Queue.offer(lines, new TextDecoder().decode(line))),
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      const { frame, host, wc, guest, closed, capturePage } = yield* setupMirror(manager, true);
+      const serverTab = { threadId: "t", tabId: "s" };
+      expect(JSON.parse(yield* Queue.take(lines))).toEqual({ type: "attached", ...serverTab });
+      Object.assign(wc.debugger, { isAttached: () => true, detach: vi.fn() });
+      const challenge = "cc06f0bf-e0e7-4308-933f-fcfad129d166";
+      const confirm = manager.confirmViewer("tab", challenge, frame);
+      yield* manager.createTab("pending", { serverTab });
+      expect(yield* Effect.isFailure(manager.confirmViewer("pending", challenge, frame))).toBe(
+        true,
+      );
+      expect(yield* Effect.isFailure(manager.confirmViewer("s", challenge, frame))).toBe(true);
+      expect(yield* Effect.isFailure(manager.confirmViewer("tab", challenge, { ...frame }))).toBe(
+        true,
+      );
+      expect(yield* Effect.isFailure(manager.confirmViewer("tab", "invalid", frame))).toBe(true);
+      fromId.mockReturnValueOnce(guest(wc.id));
+      expect(yield* Effect.isFailure(confirm)).toBe(true);
+      Object.assign(wc, { hostWebContents: { ...host } });
+      expect(yield* Effect.isFailure(confirm)).toBe(true);
+      Object.assign(wc, { hostWebContents: host });
+      frame.isDestroyed = () => true;
+      expect(yield* Effect.isFailure(confirm)).toBe(true);
+      frame.isDestroyed = () => false;
+      yield* confirm;
+      expect(JSON.parse(yield* Queue.take(lines))).toEqual({
+        type: "confirmViewer",
+        ...serverTab,
+        challenge,
+      });
+      closed.get("closed")!();
+      expect(yield* Effect.isFailure(confirm)).toBe(true);
+      yield* manager.closeTab("tab");
+      expect(yield* Effect.isFailure(confirm)).toBe(true);
+      expect(JSON.parse(yield* Queue.take(lines))).toEqual({ type: "detached", ...serverTab });
+      expect(capturePage).not.toHaveBeenCalled();
+      expect(frame.send).not.toHaveBeenCalled();
+    }).pipe(Effect.provide(managerLayer())),
+  );
+
+  effectIt.effect("本地标签不能确认观看者，即使已经注册主窗口的 guest", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const { frame } = yield* setupMirror(manager);
+        const challenge = "f69a94fb-07c8-426b-bc8b-626155446812";
+        expect(yield* Effect.isFailure(manager.confirmViewer("tab", challenge, frame))).toBe(true);
+      }),
+    ),
+  );
+
+  effectIt.effect("同一 guest 被其他标签复用后拒绝观看者确认，错误不回显确认码", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const { frame, wc } = yield* setupMirror(manager, true);
+        Object.assign(wc.debugger, { isAttached: () => true, detach: vi.fn() });
+        yield* manager.confirmViewer("tab", "32572e38-433c-407e-934e-a98913367582", frame);
+        yield* manager.createTab("alias");
+        yield* manager.registerWebview("alias", wc.id);
+        const challenge = "c68daa37-b65f-4f6a-ad14-1f62bc1fd228";
+        const result = yield* manager.confirmViewer("tab", challenge, frame).pipe(Effect.result);
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "PreviewOperationError" },
+        });
+        expect(JSON.stringify(result)).not.toContain(challenge);
+      }),
+    ),
+  );
+
   effectIt.effect("tells the server when a tab it renders natively closes", () =>
     Effect.gen(function* () {
       const host = yield* DesktopBrowserHost.DesktopBrowserHost;
@@ -3094,6 +3242,377 @@ describe("PreviewManager", () => {
           [false],
           [true],
         ]);
+      }),
+    ),
+  );
+
+  effectIt.effect("镜像只向主帧发送去重的 JPEG 字节，视口随缩放变化并和画中画共用捕获", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const { frame, wc, image, host, capturePage, states, viewport } =
+          yield* setupMirror(manager);
+        yield* manager.startMirror("tab", "one", frame);
+        yield* TestClock.adjust(200);
+        expect(states.at(-1)).toMatchObject({ capturing: true, pictureInPicture: false });
+        expect(frame.send.mock.calls).toEqual([
+          [
+            PREVIEW_MIRROR_FRAME_CHANNEL,
+            {
+              tabId: "tab",
+              id: "one",
+              jpeg: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
+              width: 800,
+              height: 450,
+            },
+          ],
+        ]);
+        expect(image.toJPEG).toHaveBeenCalledOnce();
+        expect(browserWindowConstructor).not.toHaveBeenCalled();
+        const pip = makeTestPictureInPictureWindow();
+        browserWindowConstructor.mockImplementation(function () {
+          return pip.pictureInPictureWindow;
+        });
+        yield* manager.openPictureInPicture("tab");
+        const previousCaptures = capturePage.mock.calls.length;
+        const previousEncodes = image.toJPEG.mock.calls.length;
+        viewport.mockResolvedValue({ width: 640, height: 360 });
+        image.toBitmap.mockReturnValue(Buffer.from("changed"));
+        yield* TestClock.adjust(84);
+        expect(capturePage).toHaveBeenCalledTimes(previousCaptures + 1);
+        expect(image.toJPEG).toHaveBeenCalledTimes(previousEncodes + 1);
+        expect(frame.send.mock.calls.at(-1)?.[1]).toMatchObject({ width: 640, height: 360 });
+        expect(pip.send).toHaveBeenCalledTimes(2);
+        yield* manager.closePictureInPicture("tab");
+        viewport.mockResolvedValue({ width: 1280, height: 720 });
+        yield* TestClock.adjust(84);
+        expect(frame.send.mock.calls.at(-1)?.[1]).toMatchObject({ width: 1280, height: 720 });
+        expect(wc.setBackgroundThrottling.mock.calls).toEqual([[false]]);
+        yield* manager.stopMirror("tab", "one");
+        const stoppedAt = capturePage.mock.calls.length;
+        yield* TestClock.adjust(200);
+        expect(capturePage).toHaveBeenCalledTimes(stoppedAt);
+        expect(states.at(-1)?.capturing).toBe(false);
+        expect(host.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
+        expect(wc.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
+      }),
+    ),
+  );
+
+  effectIt.effect("镜像换代释放按键与鼠标，迟到的停止和输入不会影响新会话", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const { wc, frame } = yield* setupMirror(manager);
+        yield* manager.startMirror("tab", "old", frame);
+        yield* manager.sendMirror("tab", "old", mirrorKey);
+        yield* manager.sendMirror("tab", "old", mirrorPress);
+        yield* manager.startMirror("tab", "new", frame);
+        yield* manager.stopMirror("tab", "old");
+        expect(yield* Effect.isFailure(manager.sendMirror("tab", "old", mirrorKey))).toBe(true);
+        yield* manager.sendMirror("tab", "new", { type: "text", text: "新会话" });
+        yield* manager.sendMirror("tab", "new", {
+          type: "wheel",
+          x: 30,
+          y: 40,
+          deltaX: 0,
+          deltaY: -100,
+          modifiers: 0,
+        });
+        const events = vi
+          .mocked(wc.debugger.sendCommand)
+          .mock.calls.filter(([name]) => name.startsWith("Input."))
+          .map(([name, params]) => [name, params]);
+        expect(events).toEqual([
+          [
+            "Input.dispatchKeyEvent",
+            expect.objectContaining({
+              type: "keyDown",
+              key: "a",
+              text: "a",
+              windowsVirtualKeyCode: 65,
+            }),
+          ],
+          [
+            "Input.dispatchMouseEvent",
+            expect.objectContaining({ type: "mousePressed", button: "left", x: 24, y: 36 }),
+          ],
+          ["Input.dispatchKeyEvent", expect.objectContaining({ type: "keyUp", code: "KeyA" })],
+          [
+            "Input.dispatchMouseEvent",
+            expect.objectContaining({ type: "mouseReleased", button: "left", buttons: 0 }),
+          ],
+          ["Input.insertText", { text: "新会话" }],
+          [
+            "Input.dispatchMouseEvent",
+            { type: "mouseWheel", x: 30, y: 40, deltaX: 0, deltaY: -100, modifiers: 0 },
+          ],
+        ]);
+        yield* manager.closeTab("tab");
+        expect(yield* Effect.isFailure(manager.sendMirror("tab", "new", mirrorKey))).toBe(true);
+        expect(wc.setBackgroundThrottling.mock.calls.at(-1)).toEqual([true]);
+      }),
+    ),
+  );
+
+  effectIt.effect("镜像拒绝服务端标签和非发起主帧，且不持有任何捕获", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const { frame, wc, replacement, capturePage } = yield* setupMirror(manager, true);
+        yield* manager.createTab("other");
+        yield* manager.registerWebview("other", replacement.id);
+        expect(yield* Effect.isFailure(manager.startMirror("tab", "a", frame))).toBe(true);
+        expect(yield* Effect.isFailure(manager.startMirror("other", "a", {}))).toBe(true);
+        expect(yield* Effect.isFailure(manager.sendMirror("tab", "a", mirrorPress))).toBe(true);
+        yield* TestClock.adjust(200);
+        expect(capturePage).not.toHaveBeenCalled();
+        expect(wc.setBackgroundThrottling).not.toHaveBeenCalled();
+        expect(replacement.setBackgroundThrottling).not.toHaveBeenCalled();
+      }),
+    ),
+  );
+
+  effectIt.effect("镜像在替换页面和关闭主窗时失效，迟到的帧不再转发", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const { frame, wc, replacement, capturePage, closed, image } = yield* setupMirror(manager);
+        const pending = Promise.withResolvers<typeof image>();
+        capturePage.mockImplementationOnce(() => pending.promise);
+        yield* manager.startMirror("tab", "a", frame);
+        yield* TestClock.adjust(90);
+        yield* manager.registerWebview("tab", replacement.id);
+        pending.resolve(image);
+        yield* TestClock.adjust(100);
+        expect(frame.send).not.toHaveBeenCalled();
+        expect(yield* Effect.isFailure(manager.sendMirror("tab", "a", mirrorKey))).toBe(true);
+        expect(wc.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
+        expect(replacement.setBackgroundThrottling).not.toHaveBeenCalled();
+        yield* manager.startMirror("tab", "b", frame);
+        yield* manager.sendMirror("tab", "b", mirrorKey);
+        closed.get("closed")!();
+        yield* flushMicrotasks();
+        expect(yield* Effect.isFailure(manager.sendMirror("tab", "b", mirrorKey))).toBe(true);
+        expect(replacement.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
+        expect(replacement.debugger.sendCommand).toHaveBeenCalledWith(
+          "Input.dispatchKeyEvent",
+          expect.objectContaining({ type: "keyUp" }),
+        );
+      }),
+    ),
+  );
+
+  effectIt.effect("旧网页销毁后复用相同编号不会让新网页接收过期帧、节流或输入", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const { wc, guest, frame, viewport } = yield* setupMirror(manager);
+        const retry = Promise.withResolvers<{ width: number; height: number }>();
+        viewport.mockImplementationOnce(() => retry.promise);
+        yield* manager.startMirror("tab", "a", frame);
+        yield* manager.sendMirror("tab", "a", mirrorKey);
+        yield* TestClock.adjust(90);
+        expect(viewport).toHaveBeenCalledOnce();
+        const reused = guest(wc.id);
+        Object.assign(wc, { isDestroyed: () => true });
+        fromId.mockReturnValue(reused);
+        yield* manager.registerWebview("tab", reused.id);
+        retry.resolve({ width: 100, height: 80 });
+        yield* TestClock.adjust(100);
+        expect(yield* Effect.isFailure(manager.sendMirror("tab", "a", mirrorPress))).toBe(true);
+        expect(frame.send).not.toHaveBeenCalled();
+        expect(reused.setBackgroundThrottling).not.toHaveBeenCalled();
+        expect(
+          vi
+            .mocked(reused.debugger.sendCommand)
+            .mock.calls.some(([method]) => method.startsWith("Input.")),
+        ).toBe(false);
+      }),
+    ),
+  );
+
+  effectIt.effect("镜像失去控制权时拒绝后续输入，释放已按键和捕获", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const { wc, frame, states } = yield* setupMirror(manager);
+        yield* manager.startMirror("tab", "a", frame);
+        yield* manager.sendMirror("tab", "a", mirrorKey);
+        // 模拟注册表在两次输入之间切换为代理控制。
+        states.at(-1)!.controller = "agent";
+        expect(yield* Effect.isFailure(manager.sendMirror("tab", "a", mirrorPress))).toBe(true);
+        expect(yield* Effect.isFailure(manager.startMirror("tab", "b", frame))).toBe(true);
+        expect(wc.debugger.sendCommand).toHaveBeenCalledWith(
+          "Input.dispatchKeyEvent",
+          expect.objectContaining({ type: "keyUp", key: "a" }),
+        );
+        expect(
+          vi
+            .mocked(wc.debugger.sendCommand)
+            .mock.calls.some(([method]) => method === "Input.dispatchMouseEvent"),
+        ).toBe(false);
+        expect(wc.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
+        expect(states.at(-1)?.capturing).toBe(false);
+      }),
+    ),
+  );
+
+  effectIt.effect("镜像换代丢弃排队输入，并在无像素变化时为新会话补发首帧", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const { frame, host, wc, image } = yield* setupMirror(manager);
+        const ready = Promise.withResolvers<void>();
+        const resume = Promise.withResolvers<void>();
+        Object.assign(wc, { focusedFrame: null });
+        host.executeJavaScript.mockImplementationOnce(async () => {
+          ready.resolve();
+          await resume.promise;
+          return true;
+        });
+        yield* manager.startMirror("tab", "a", frame);
+        yield* TestClock.adjust(90);
+        const press = yield* manager.sendMirror("tab", "a", mirrorPress).pipe(Effect.forkChild);
+        yield* Effect.promise(() => ready.promise);
+        const key = yield* manager
+          .sendMirror("tab", "a", mirrorKey)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* manager.startMirror("tab", "b", frame);
+        resume.resolve();
+        expect(Exit.isFailure(yield* Fiber.await(press))).toBe(true);
+        expect(Exit.isFailure(yield* Fiber.await(key))).toBe(true);
+        expect(
+          vi
+            .mocked(wc.debugger.sendCommand)
+            .mock.calls.some(([method]) => method.startsWith("Input.")),
+        ).toBe(false);
+        yield* TestClock.adjust(100);
+        expect(frame.send.mock.calls.map(([, value]) => value.id)).toEqual(["a", "b"]);
+        expect(image.toJPEG).toHaveBeenCalledTimes(2);
+      }),
+    ),
+  );
+
+  effectIt.effect("失焦检查卡住超时后可以继续输入，旧检查迟到时不能补发文字", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const { frame, wc } = yield* setupMirror(manager);
+        const delayed = Promise.withResolvers<{ result: { value: boolean } }>();
+        const insert = vi.fn(async () => {});
+        Object.assign(wc, { focusedFrame: null, insertText: insert });
+        vi.mocked(wc.debugger.sendCommand)
+          .mockImplementationOnce(() => delayed.promise)
+          .mockResolvedValue({ result: { value: true } });
+        yield* manager.startMirror("tab", "a", frame);
+        const type = (text: string) =>
+          manager
+            .sendMirror("tab", "a", { type: "text", text })
+            .pipe(Effect.forkChild({ startImmediately: true }));
+        const first = yield* type("旧输入");
+        yield* TestClock.adjust(1001);
+        expect(Exit.isFailure(yield* Fiber.await(first))).toBe(true);
+        const next = yield* type("新输入");
+        yield* TestClock.adjust(1001);
+        delayed.resolve({ result: { value: true } });
+        yield* flushMicrotasks();
+        expect(Exit.isSuccess(yield* Fiber.await(next))).toBe(true);
+        expect(insert.mock.calls).toEqual([["新输入"]]);
+      }),
+    ),
+  );
+
+  effectIt.effect("启动镜像在发布捕获状态时被取消也会完整归还捕获", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const { frame, wc, states, capturePage } = yield* setupMirror(manager);
+        const publishing = yield* Deferred.make<void>();
+        yield* manager.subscribeStateChanges((_tabId, state) =>
+          state.capturing
+            ? Deferred.succeed(publishing, undefined).pipe(Effect.andThen(Effect.never))
+            : Effect.void,
+        );
+        const opening = yield* manager.startMirror("tab", "a", frame).pipe(Effect.forkChild);
+        yield* Deferred.await(publishing);
+        yield* Fiber.interrupt(opening);
+        yield* TestClock.adjust(200);
+        expect(wc.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
+        expect(states.at(-1)?.capturing).toBe(false);
+        expect(capturePage).not.toHaveBeenCalled();
+        expect(yield* Effect.isFailure(manager.sendMirror("tab", "a", mirrorKey))).toBe(true);
+      }),
+    ),
+  );
+
+  effectIt.effect("关闭镜像在释放按键时被取消也会清除捕获状态", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const { frame, wc, states } = yield* setupMirror(manager);
+        yield* manager.startMirror("tab", "a", frame);
+        yield* manager.sendMirror("tab", "a", mirrorKey);
+        const releasing = Promise.withResolvers<void>();
+        const delayed = Promise.withResolvers<unknown>();
+        vi.mocked(wc.debugger.sendCommand).mockImplementationOnce(() => {
+          releasing.resolve();
+          return delayed.promise;
+        });
+        const closing = yield* manager.stopMirror("tab", "a").pipe(Effect.forkChild);
+        yield* Effect.promise(() => releasing.promise);
+        const cancel = yield* Fiber.interrupt(closing).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* TestClock.adjust(1100);
+        delayed.resolve(undefined);
+        yield* Fiber.join(cancel);
+        expect(wc.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
+        expect(states.at(-1)?.capturing).toBe(false);
+      }),
+    ),
+  );
+
+  effectIt.effect("旧镜像的按键释放无响应时，新会话在清理超时后仍可接管", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const { frame, wc } = yield* setupMirror(manager);
+        yield* manager.startMirror("tab", "a", frame);
+        yield* manager.sendMirror("tab", "a", mirrorKey);
+        const delayed = Promise.withResolvers<unknown>();
+        vi.mocked(wc.debugger.sendCommand).mockImplementationOnce(() => delayed.promise);
+        const replacing = yield* manager
+          .startMirror("tab", "b", frame)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* TestClock.adjust(1100);
+        const completed = replacing.pollUnsafe();
+        delayed.resolve(undefined);
+        yield* Fiber.join(replacing);
+        expect(completed).toBeDefined();
+        yield* manager.sendMirror("tab", "b", mirrorKey);
+        yield* manager.stopMirror("tab", "b");
+      }),
+    ),
+  );
+
+  effectIt.effect("网页卡在已提交的鼠标按下时，关闭镜像仍会补发释放", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const { frame, wc } = yield* setupMirror(manager);
+        const delayed = Promise.withResolvers<unknown>();
+        const sent = Promise.withResolvers<void>();
+        const command = vi.mocked(wc.debugger.sendCommand);
+        command.mockImplementationOnce(() => {
+          sent.resolve();
+          return delayed.promise;
+        });
+        yield* manager.startMirror("tab", "a", frame);
+        const pressing = yield* manager.sendMirror("tab", "a", mirrorPress).pipe(Effect.forkChild);
+        yield* Effect.promise(() => sent.promise);
+        try {
+          const closing = yield* manager.stopMirror("tab", "a").pipe(Effect.forkChild);
+          yield* TestClock.adjust(1100);
+          yield* Fiber.join(closing);
+          expect(command).toHaveBeenCalledWith(
+            "Input.dispatchMouseEvent",
+            expect.objectContaining({ type: "mouseReleased", buttons: 0 }),
+            undefined,
+          );
+          expect(wc.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
+        } finally {
+          delayed.resolve(undefined);
+          yield* Fiber.await(pressing);
+        }
       }),
     ),
   );

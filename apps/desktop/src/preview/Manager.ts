@@ -25,11 +25,13 @@ import type {
   DesktopPreviewTabDefaults,
   PreviewForwardedShortcut,
   PreviewAutomationLoadError,
+  PreviewStreamPageInput,
 } from "@prismux/core-contracts";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
 import { matchesKeybindingShortcut } from "@prismux/core-shared/keybindings";
 import { normalizePreviewUrl } from "@prismux/core-shared/preview";
 import { buildGuestScrollbarCss } from "./GuestScrollbarCss.ts";
+import { makeGuestMirrors, type GuestMirrors } from "./GuestMirror.ts";
 import {
   BrowserWindow,
   ClipboardItem,
@@ -488,13 +490,14 @@ interface ManagedListeners {
 }
 
 // Each still-image request owns a separate, short-lived rendering lease.
-type FrameCaptureConsumer = "picture-in-picture" | "recording" | symbol;
+type FrameCaptureConsumer = "picture-in-picture" | "mirror" | "recording" | symbol;
 
 interface FrameCaptureSession {
   readonly recordingInputOptions?: RecordingInputOptions;
   readonly scope: Scope.Closeable | null;
   readonly consumers: ReadonlySet<FrameCaptureConsumer>;
-  readonly unthrottledWebContentsIds: ReadonlySet<number>;
+  // 编号可被后继页面复用，只向真正取消过节流的实例归还捕获。
+  readonly unthrottledWebContents: ReadonlySet<Electron.WebContents>;
   readonly lastPictureInPictureFingerprint: string | null;
 }
 
@@ -864,13 +867,13 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     );
   });
   const restoreFrameCaptureWebContentsBackgroundThrottling = Effect.fnUntraced(function* (
-    webContentsIds: ReadonlySet<number>,
+    contents: ReadonlySet<Electron.WebContents>,
   ) {
     yield* Effect.forEach(
-      webContentsIds,
-      (webContentsId) => {
-        const wc = webContents.fromId(webContentsId);
-        if (!wc || wc.isDestroyed()) return Effect.void;
+      contents,
+      (wc) => {
+        if (wc.isDestroyed()) return Effect.void;
+        const webContentsId = wc.id;
         return setFrameCaptureWebContentsBackgroundThrottling(wc, true).pipe(
           Effect.retry({ times: 2 }),
           Effect.catch((error) =>
@@ -890,7 +893,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   ) {
     yield* SynchronizedRef.modifyEffect(frameCaptureSessionsRef, (sessions) => {
       const current = sessions.get(tabId);
-      if (!current || current.unthrottledWebContentsIds.has(wc.id)) {
+      if (!current || current.unthrottledWebContents.has(wc)) {
         return Effect.succeed([undefined, sessions] as const);
       }
       return setFrameCaptureWebContentsBackgroundThrottling(wc, false).pipe(
@@ -915,7 +918,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
               replaceMap(sessions, (copy) => {
                 copy.set(tabId, {
                   ...current,
-                  unthrottledWebContentsIds: new Set([...current.unthrottledWebContentsIds, wc.id]),
+                  unthrottledWebContents: new Set(
+                    [...current.unthrottledWebContents, wc].filter((entry) => !entry.isDestroyed()),
+                  ),
                 });
               }),
             ] as const,
@@ -934,23 +939,24 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           return [undefined, sessions] as const;
         }
         if (consumer === "recording") {
-          yield* Effect.forEach(current.unthrottledWebContentsIds, (id) =>
-            attempt({ operation: "recording.cursor", tabId, webContentsId: id }, () => {
-              const contents = webContents.fromId(id);
-              if (contents && !contents.isDestroyed())
-                contents.send(RECORDING_CURSOR_CHANNEL, false);
-            }).pipe(Effect.ignore),
-          );
+          yield* Effect.forEach(current.unthrottledWebContents, (contents) => {
+            if (contents.isDestroyed()) return Effect.void;
+            return attempt(
+              { operation: "recording.cursor", tabId, webContentsId: contents.id },
+              () => contents.send(RECORDING_CURSOR_CHANNEL, false),
+            ).pipe(Effect.ignore);
+          });
         }
         const consumers = new Set(current.consumers);
         consumers.delete(consumer);
         if (consumers.size > 0) {
+          const keepLoop = consumers.has("picture-in-picture") || consumers.has("mirror");
           return [
-            consumer === "picture-in-picture" ? current.scope : undefined,
+            keepLoop ? undefined : current.scope,
             replaceMap(sessions, (copy) => {
               copy.set(tabId, {
                 ...current,
-                scope: consumer === "picture-in-picture" ? null : current.scope,
+                scope: keepLoop ? current.scope : null,
                 consumers,
                 lastPictureInPictureFingerprint:
                   consumer === "picture-in-picture"
@@ -963,9 +969,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         const remainingSessions = replaceMap(sessions, (copy) => {
           copy.delete(tabId);
         });
-        yield* restoreFrameCaptureWebContentsBackgroundThrottling(
-          current.unthrottledWebContentsIds,
-        );
+        yield* restoreFrameCaptureWebContentsBackgroundThrottling(current.unthrottledWebContents);
         if (remainingSessions.size === 0) {
           yield* setFrameCaptureBackgroundThrottling(true).pipe(
             Effect.retry({ times: 2 }),
@@ -1874,6 +1878,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       yield* Fiber.join(mainWindowCleanupFiber);
       mainWindowCleanupFiber = undefined;
     }
+    if (currentMainWindow && currentMainWindow !== window) yield* mirrors.stopAll();
     yield* SynchronizedRef.modifyEffect(frameCaptureSessionsRef, (sessions) =>
       Effect.gen(function* () {
         // Cleanup or lock acquisition can outlive the replacement window.
@@ -1889,7 +1894,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           currentMainWindow = undefined;
           frameCaptureWindowOpen = false;
           mainWindowCleanupFiber = runFork(
-            Effect.all([closeAllPictureInPicture(), stopAllRecordings()], {
+            Effect.all([closeAllPictureInPicture(), stopAllRecordings(), mirrors.stopAll()], {
               concurrency: "unbounded",
               discard: true,
             }).pipe(Effect.ignore),
@@ -1960,6 +1965,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     }
     clearPendingRecording(tabId);
     annotationSendEnabled.delete(tabId);
+    yield* mirrors.stopUnlocked(tabId);
     yield* Effect.all(
       [
         cancelPickElement(tabId),
@@ -2061,6 +2067,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const attached = yield* Ref.get(attachedRef);
     const annotationTheme = yield* Ref.get(annotationThemeRef);
     const currentAttachment = attached.get(webContentsId);
+    const mirror = mirrors.get(tabId);
+    if (mirror && mirror.guest !== wc) {
+      yield* mirrors.stopUnlocked(tabId);
+    }
     yield* keepFrameCaptureWebContentsUnthrottled(tabId, wc);
     if (tab.webContentsId === webContentsId && currentAttachment?.webContents === wc) {
       yield* assertTabZoom(tabId);
@@ -2212,6 +2222,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           ) {
             return;
           }
+          yield* mirrors.stopUnlocked(tabId);
           yield* Effect.all(
             [
               detachControlSession(webContentsId),
@@ -2832,6 +2843,57 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     if (serverTab) browserHost.setCaptureDrawn(serverTab, drawn);
   });
 
+  const confirmViewer = Effect.fn("PreviewManager.confirmViewer")(function* (
+    tabId: string,
+    challenge: string,
+    senderFrame: unknown,
+  ) {
+    // 同步复核 IPC 鉴权时的主帧和当前注册对象，避免等待期间换窗或替换 guest。
+    const confirmed = yield* attempt({ operation: "confirmViewer", tabId }, () => {
+      const tabs = SynchronizedRef.getUnsafe(tabsRef);
+      const tab = tabs.get(tabId);
+      if (
+        !tab?.serverTab ||
+        tab.webContentsId == null ||
+        Ref.getUnsafe(closingTabIdsRef).has(tabId) ||
+        !currentMainWindow ||
+        currentMainWindow.isDestroyed()
+      ) {
+        return false;
+      }
+      const host = currentMainWindow.webContents;
+      if (
+        host.isDestroyed() ||
+        !senderFrame ||
+        host.mainFrame !== senderFrame ||
+        host.mainFrame.isDestroyed()
+      ) {
+        return false;
+      }
+      const guest = Ref.getUnsafe(attachedRef).get(tab.webContentsId)?.webContents;
+      if (
+        !guest ||
+        guest.isDestroyed() ||
+        guest.hostWebContents !== host ||
+        webContents.fromId(tab.webContentsId) !== guest ||
+        !SynchronizedRef.getUnsafe(controlSessionsRef).has(tab.webContentsId)
+      ) {
+        return false;
+      }
+      for (const other of tabs.values()) {
+        if (other !== tab && other.webContentsId === guest.id) return false;
+      }
+      return browserHost.confirmViewer(tab.serverTab, guest, challenge);
+    });
+    if (!confirmed) {
+      return yield* new PreviewOperationError({
+        operation: "confirmViewer",
+        tabId,
+        cause: new Error("当前主窗口无法确认此标签的观看连接"),
+      });
+    }
+  });
+
   // A window reload or guest crash destroys the guest without the renderer reporting it hidden.
   // The renderer reports again once a new guest registers.
   const hideDestroyedGuest = Effect.fnUntraced(function* (webContentsId: number) {
@@ -3023,8 +3085,13 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     tabId: string,
   ) {
     const captureSession = (yield* SynchronizedRef.get(frameCaptureSessionsRef)).get(tabId);
-    if (!captureSession?.consumers.has("picture-in-picture") || captureSession.scope === null)
-      return;
+    if (!captureSession?.scope) return;
+    // 捕获前固定会话，旧像素不能转交给等待期间换上的新主帧或新镜像。
+    const mirror = captureSession.consumers.has("mirror") ? mirrors.get(tabId) : undefined;
+    if (mirror && !mirror.active()) {
+      runFork(mirrors.stop(tabId, mirror.id));
+      if (!captureSession.consumers.has("picture-in-picture")) return;
+    }
     const wc = yield* requireWebContents(tabId);
     const captureContext = { operation: "frameCapture.capturePage", tabId, webContentsId: wc.id };
     const image = yield* attemptPromise(captureContext, () => wc.capturePage()).pipe(
@@ -3071,7 +3138,17 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const pictureInPicture =
       frameSession.consumers.has("picture-in-picture") &&
       (fingerprint === null || frameSession.lastPictureInPictureFingerprint !== fingerprint);
-    if (!pictureInPicture) return;
+    const deliverMirror =
+      mirror?.guest === wc && frameSession.consumers.has("mirror")
+        ? yield* attemptPromise({ operation: "mirror.measure", tabId, webContentsId: wc.id }, () =>
+            mirror.prepareFrame(fingerprint),
+          ).pipe(
+            Effect.timeout(CAPTURE_PAGE_ATTEMPT_TIMEOUT_MS),
+            Effect.orElseSucceed(() => undefined),
+          )
+        : undefined;
+    if (!pictureInPicture && !deliverMirror) return;
+    if ((yield* SynchronizedRef.get(frameCaptureSessionsRef)).get(tabId) !== frameSession) return;
     const encoded = yield* attempt(
       {
         operation: "frameCapture.encodeFrame",
@@ -3080,6 +3157,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       },
       () => image.toJPEG(PICTURE_IN_PICTURE_JPEG_QUALITY),
     );
+    if (deliverMirror) {
+      yield* attempt({ operation: "mirror.deliverFrame", tabId, webContentsId: wc.id }, () =>
+        deliverMirror(encoded),
+      ).pipe(Effect.catch((error) => Effect.logWarning("镜像帧发送失败", { tabId, error })));
+    }
+    if (!pictureInPicture) return;
     const receivedAt = yield* currentIso;
     const frame: DesktopPreviewRecordingFrame = {
       tabId,
@@ -3154,6 +3237,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     tabId: string,
     consumer: FrameCaptureConsumer,
   ) {
+    const needsLoop = consumer === "picture-in-picture" || consumer === "mirror";
     const captureNextFrame = Effect.sleep(PICTURE_IN_PICTURE_FRAME_INTERVAL_MS).pipe(
       Effect.andThen(capturePreviewFrame(tabId)),
       Effect.catch((error) =>
@@ -3180,11 +3264,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
             if (current.consumers.has(consumer)) {
               return [false, sessions] as const;
             }
-            if (!current.unthrottledWebContentsIds.has(wc.id)) {
+            if (!current.unthrottledWebContents.has(wc)) {
               yield* setFrameCaptureWebContentsBackgroundThrottling(wc, false);
             }
             let scope = current.scope;
-            if (consumer === "picture-in-picture" && scope === null) {
+            if (needsLoop && scope === null) {
               scope = yield* Scope.fork(parentScope, "sequential");
               yield* Effect.forkIn(Effect.forever(captureNextFrame), scope);
             }
@@ -3195,7 +3279,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
                   ...current,
                   scope,
                   consumers: new Set([...current.consumers, consumer]),
-                  unthrottledWebContentsIds: new Set([...current.unthrottledWebContentsIds, wc.id]),
+                  unthrottledWebContents: new Set([...current.unthrottledWebContents, wc]),
                 });
               }),
             ] as const;
@@ -3210,8 +3294,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
                 : Effect.void,
             ),
           );
-          const scope =
-            consumer === "picture-in-picture" ? yield* Scope.fork(parentScope, "sequential") : null;
+          const scope = needsLoop ? yield* Scope.fork(parentScope, "sequential") : null;
           if (scope !== null) {
             yield* Effect.forkIn(Effect.forever(captureNextFrame), scope);
           }
@@ -3221,7 +3304,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
               copy.set(tabId, {
                 scope,
                 consumers: new Set([consumer]),
-                unthrottledWebContentsIds: new Set([wc.id]),
+                unthrottledWebContents: new Set([wc]),
                 lastPictureInPictureFingerprint: null,
               });
             }),
@@ -3239,6 +3322,51 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         }),
       ),
     );
+  });
+
+  const mirrors: GuestMirrors<PreviewManagerError> = makeGuestMirrors<PreviewManagerError>({
+    timeoutMs: CAPTURE_PAGE_ATTEMPT_TIMEOUT_MS,
+    withTabLifecycleLock,
+    // 在原生输入的同步提交点也要复核。服务端标签即使由本机承载，也必须走服务端控制权校验。
+    registeredGuest: (tabId) => {
+      const tabs = SynchronizedRef.getUnsafe(tabsRef);
+      const tab = tabs.get(tabId);
+      if (
+        !tab ||
+        tab.serverTab ||
+        tab.controller === "agent" ||
+        tab.webContentsId == null ||
+        Ref.getUnsafe(closingTabIdsRef).has(tabId) ||
+        !currentMainWindow ||
+        currentMainWindow.isDestroyed()
+      )
+        return;
+      const guest = Ref.getUnsafe(attachedRef).get(tab.webContentsId)?.webContents;
+      if (
+        !guest ||
+        guest.isDestroyed() ||
+        webContents.fromId(tab.webContentsId) !== guest ||
+        guest.hostWebContents !== currentMainWindow.webContents ||
+        guest.hostWebContents.isDestroyed()
+      )
+        return;
+      // 不能通过同一个 WebContents 的另一个标签名绕开服务端授权。
+      for (const other of tabs.values()) {
+        if (other !== tab && other.webContentsId === guest.id) return;
+      }
+      return guest;
+    },
+    ensureControl: ensureControlSession,
+    currentControl: (guest) => SynchronizedRef.getUnsafe(controlSessionsRef).get(guest.id),
+    startCapture: (tabId) => startFrameCapture(tabId, "mirror"),
+    stopCapture: (tabId) => stopFrameCapture(tabId, "mirror"),
+    setCapturing: (tabId, capturing) => update(tabId, { capturing }),
+    failure: (tabId, cause) =>
+      new PreviewOperationError({
+        operation: cause === undefined ? "mirror.validate" : "mirror.send",
+        tabId,
+        cause: cause ?? new Error("此页面没有可用的本地镜像会话"),
+      }),
   });
 
   const releasePictureInPicture = Effect.fn("PreviewManager.releasePictureInPicture")(function* (
@@ -3951,6 +4079,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     cancelPickElement,
     captureScreenshot,
     closeTab,
+    confirmViewer,
     copyArtifactToClipboard,
     createTab,
     findInPage,
@@ -3958,6 +4087,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     goForward,
     hardReload,
     navigate,
+    startMirror: mirrors.start,
+    stopMirror: mirrors.stop,
+    sendMirror: mirrors.send,
     openPictureInPicture,
     openDevTools,
     pickElement,
@@ -4234,6 +4366,22 @@ export class PreviewManager extends Context.Service<
     readonly copyArtifactToClipboard: (path: string) => Effect.Effect<void, PreviewManagerError>;
     readonly openPictureInPicture: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
     readonly closePictureInPicture: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
+    readonly confirmViewer: (
+      tabId: string,
+      challenge: string,
+      senderFrame: unknown,
+    ) => Effect.Effect<void, PreviewManagerError>;
+    readonly startMirror: (
+      tabId: string,
+      id: string,
+      senderFrame: unknown,
+    ) => Effect.Effect<void, PreviewManagerError>;
+    readonly stopMirror: (tabId: string, id: string) => Effect.Effect<void, PreviewManagerError>;
+    readonly sendMirror: (
+      tabId: string,
+      id: string,
+      input: PreviewStreamPageInput,
+    ) => Effect.Effect<void, PreviewManagerError>;
     readonly startRecording: (
       tabId: string,
       options?: RecordingInputOptions,
@@ -4347,6 +4495,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     isBrowserPartition: browserSession.isPartition,
     createTab: operations.createTab,
     closeTab: operations.closeTab,
+    confirmViewer: operations.confirmViewer,
     registerWebview: operations.registerWebview,
     prepareWebview: operations.prepareWebview,
     navigate: operations.navigate,
@@ -4404,6 +4553,9 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     copyArtifactToClipboard: operations.copyArtifactToClipboard,
     openPictureInPicture: operations.openPictureInPicture,
     closePictureInPicture: operations.closePictureInPicture,
+    startMirror: operations.startMirror,
+    stopMirror: operations.stopMirror,
+    sendMirror: operations.sendMirror,
     startRecording: operations.startRecording,
     stopRecording: operations.stopRecording,
     saveRecording: operations.saveRecording,

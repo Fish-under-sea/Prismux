@@ -176,6 +176,48 @@ const watchPainting = (host: DesktopBrowserHost.DesktopBrowserHost["Service"]) =
   });
 
 describe("DesktopBrowserHost", () => {
+  it.effect("观看者确认只发给已通告且仍持有同一 guest 的标签，不随重连重播", () =>
+    Effect.gen(function* () {
+      const host = yield* DesktopBrowserHost.make;
+      const loading = makeDebuggee({ loading: true });
+      const next = makeDebuggee();
+      const challenge = "facd734a-cc75-4ae1-9b9d-b6670c36cf18";
+      let attached = true;
+      Object.assign(loading.tab.debugger, { isAttached: () => attached });
+      Object.assign(next.tab.debugger, { isAttached: () => true });
+      const reader = yield* takeEvents(host, 2).pipe(Effect.forkScoped({ startImmediately: true }));
+      host.attach(key, loading.tab);
+      const confirm = () => host.confirmViewer(key, loading.tab.webContents, challenge);
+      expect(confirm()).toBe(false);
+      loading.domReady();
+      expect(host.confirmViewer(key, next.tab.webContents, challenge)).toBe(false);
+      expect(host.confirmViewer(key, loading.tab.webContents, "invalid")).toBe(false);
+      attached = false;
+      expect(confirm()).toBe(false);
+      attached = true;
+      expect(confirm()).toBe(true);
+      expect(yield* Fiber.join(reader)).toEqual([
+        { type: "attached", ...key },
+        { type: "confirmViewer", ...key, challenge },
+      ]);
+      const reconnected = yield* takeEvents(host, 4).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      host.attach(key, next.tab);
+      expect(confirm()).toBe(false);
+      next.destroy();
+      expect(host.confirmViewer(key, next.tab.webContents, challenge)).toBe(false);
+      host.detach(key);
+      expect(confirm()).toBe(false);
+      expect(yield* Fiber.join(reconnected)).toEqual([
+        { type: "attached", ...key },
+        { type: "detached", ...key },
+        { type: "attached", ...key },
+        { type: "detached", ...key },
+      ]);
+    }),
+  );
+
   it.effect("announces tabs already attached to a backend that starts later", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;

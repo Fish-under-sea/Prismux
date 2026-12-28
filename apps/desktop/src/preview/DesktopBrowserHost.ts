@@ -3,6 +3,7 @@
 import {
   DesktopBrowserCommand,
   DesktopBrowserEvent,
+  DesktopBrowserViewerChallenge,
   type DesktopBrowserEvent as DesktopBrowserEventType,
   type PreviewAutomationLoadError,
 } from "@prismux/core-contracts";
@@ -20,6 +21,7 @@ import { createCdpRelayConnection, type CdpRelayConnection } from "./CdpRelay.ts
 import { sendPageCommand } from "./GuestInput.ts";
 
 const encodeEvent = Schema.encodeSync(Schema.fromJsonString(DesktopBrowserEvent));
+const isViewerChallenge = Schema.is(DesktopBrowserViewerChallenge);
 const decodeCommand = Schema.decodeUnknownOption(Schema.fromJsonString(DesktopBrowserCommand));
 const lineEncoder = new TextEncoder();
 const AGENT_INPUT_COMMAND =
@@ -101,6 +103,11 @@ export class DesktopBrowserHost extends Context.Service<
     readonly handleCommandLine: (line: string) => Effect.Effect<void>;
     readonly attach: (key: DesktopBrowserTabKey, debuggee: DesktopBrowserTabDebugger) => void;
     readonly detach: (key: DesktopBrowserTabKey) => void;
+    readonly confirmViewer: (
+      key: DesktopBrowserTabKey,
+      guest: Electron.WebContents,
+      challenge: string,
+    ) => boolean;
     readonly loadFailed: (key: DesktopBrowserTabKey, failure: PreviewAutomationLoadError) => void;
     readonly setShown: (
       key: DesktopBrowserTabKey,
@@ -609,6 +616,23 @@ export const make = Effect.gen(function* () {
     webContents.on("did-fail-load", onFailLoad);
   };
 
+  const confirmViewer: DesktopBrowserHost["Service"]["confirmViewer"] = (key, guest, challenge) => {
+    const tab = tabs.get(keyOf(key));
+    if (
+      tab?.stopWaiting !== null ||
+      tab.key.threadId !== key.threadId ||
+      tab.key.tabId !== key.tabId ||
+      tab.debuggee.webContents !== guest ||
+      guest.isDestroyed() ||
+      !tab.debuggee.debugger.isAttached() ||
+      !isViewerChallenge(challenge)
+    ) {
+      return false;
+    }
+    emit({ type: "confirmViewer", ...tab.key, challenge });
+    return true;
+  };
+
   const setShown: DesktopBrowserHost["Service"]["setShown"] = (key, shown, revealRequestId) => {
     const id = keyOf(key);
     if (shown === undefined) {
@@ -707,6 +731,7 @@ export const make = Effect.gen(function* () {
     handleCommandLine,
     attach,
     detach,
+    confirmViewer,
     loadFailed,
     setShown,
     setCaptureDrawn,

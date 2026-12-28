@@ -117,9 +117,15 @@ export const PREVIEW_REVEAL_ARTIFACT_CHANNEL = "desktop:preview-reveal-artifact"
 export const PREVIEW_COPY_ARTIFACT_CHANNEL = "desktop:preview-copy-artifact";
 export const PREVIEW_PICTURE_IN_PICTURE_OPEN_CHANNEL = "desktop:preview-pip-open";
 export const PREVIEW_PICTURE_IN_PICTURE_CLOSE_CHANNEL = "desktop:preview-pip-close";
+export const PREVIEW_PICTURE_IN_PICTURE_CONFIRM_VIEWER_CHANNEL =
+  "desktop:preview-pip-confirm-viewer";
 export const PREVIEW_PICTURE_IN_PICTURE_FRAME_CHANNEL = "desktop:preview-pip-frame";
 export const PREVIEW_PICTURE_IN_PICTURE_RESTORE_CHANNEL = "desktop:preview-pip-restore";
 export const PREVIEW_PICTURE_IN_PICTURE_CLOSE_SELF_CHANNEL = "desktop:preview-pip-close-self";
+export const PREVIEW_MIRROR_START_CHANNEL = "desktop:preview-mirror-start";
+export const PREVIEW_MIRROR_STOP_CHANNEL = "desktop:preview-mirror-stop";
+export const PREVIEW_MIRROR_SEND_CHANNEL = "desktop:preview-mirror-send";
+export const PREVIEW_MIRROR_FRAME_CHANNEL = "desktop:preview-mirror-frame";
 export const PREVIEW_RECORDING_START_CHANNEL = "desktop:preview-recording-start";
 export const PREVIEW_RECORDING_STOP_CHANNEL = "desktop:preview-recording-stop";
 export const PREVIEW_RECORDING_SAVE_CHANNEL = "desktop:preview-recording-save";

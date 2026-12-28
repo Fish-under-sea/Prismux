@@ -271,6 +271,48 @@ describe("preview guest input", () => {
     );
     expect(guest.webContents.insertText).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["Input.dispatchMouseEvent", { type: "mousePressed", x: 5, y: 7, button: "left" }],
+    ["Input.insertText", { text: "过期输入" }],
+    ["Input.dispatchKeyEvent", { type: "keyDown", key: "a", text: "a" }],
+  ] as const)("等待焦点期间失效的镜像不能再分发 %s", async (method, params) => {
+    const ready = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const waitForFocus = async () => {
+      ready.resolve();
+      await resume.promise;
+      return { result: { value: true } };
+    };
+    const guest = makeGuest({ focused: false });
+    const sendCommand = vi.fn(async (name: string) =>
+      name === "Runtime.evaluate" ? waitForFocus() : {},
+    );
+    const webContents = Object.assign(guest.webContents, {
+      id: 42,
+      hostWebContents: { isDestroyed: () => false, executeJavaScript: waitForFocus },
+    });
+    let active = true;
+    const result = sendPageCommand(
+      webContents as unknown as Electron.WebContents,
+      { sendCommand } as unknown as Electron.Debugger,
+      method,
+      params,
+      undefined,
+      {
+        beforeDispatch: () => {
+          if (!active) throw new Error("镜像已关闭");
+        },
+      },
+    );
+    await ready.promise;
+    active = false;
+    resume.resolve();
+    await expect(result).rejects.toThrow("镜像已关闭");
+    expect(sendCommand.mock.calls.some(([name]) => name.startsWith("Input."))).toBe(false);
+    expect(webContents.insertText).not.toHaveBeenCalled();
+    expect(webContents.sendInputEvent).not.toHaveBeenCalled();
+  });
 });
 
 describe("CDP key events as Electron input", () => {
