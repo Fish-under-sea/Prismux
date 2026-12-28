@@ -1,3 +1,4 @@
+import { makeSettingsLink } from "./settingsLink.testUtils.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -119,21 +120,24 @@ describe("DesktopClientSettings", () => {
       Effect.gen(function* () {
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
         const fileSystem = yield* FileSystem.FileSystem;
-        const settings = yield* DesktopClientSettings.DesktopClientSettings;
         const dotfiles = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "t3-desktop-client-settings-dotfiles-",
         });
         const linkedSettingsPath = `${dotfiles}/client-settings.json`;
         yield* fileSystem.writeFileString(linkedSettingsPath, "{}\n");
         yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
-        yield* fileSystem.symlink(linkedSettingsPath, environment.clientSettingsPath);
+        const linkedFs = yield* makeSettingsLink(
+          fileSystem,
+          linkedSettingsPath,
+          environment.clientSettingsPath,
+        );
+        const settings = yield* DesktopClientSettings.make.pipe(
+          Effect.provideService(FileSystem.FileSystem, linkedFs),
+        );
 
         yield* settings.set(clientSettings);
 
-        assert.equal(
-          yield* fileSystem.readLink(environment.clientSettingsPath),
-          linkedSettingsPath,
-        );
+        assert.equal(yield* linkedFs.readLink(environment.clientSettingsPath), linkedSettingsPath);
         assert.deepEqual(
           yield* decodeClientSettingsJson(yield* fileSystem.readFileString(linkedSettingsPath)),
           clientSettings,
@@ -323,3 +327,41 @@ describe("DesktopClientSettings", () => {
     ),
   );
 });
+
+it.effect("并发更新按进入顺序替换文件并同步缓存", () =>
+  withClientSettings(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      let active = 0,
+        peak = 0;
+      const settings = yield* DesktopClientSettings.make.pipe(
+        Effect.provideService(
+          FileSystem.FileSystem,
+          FileSystem.FileSystem.of({
+            ...fs,
+            rename: (from, to) =>
+              Effect.gen(function* () {
+                peak = Math.max(peak, ++active);
+                yield* Effect.yieldNow;
+                yield* fs.rename(from, to);
+                active--;
+              }),
+          }),
+        ),
+      );
+      const last = { ...clientSettings, minimizeOnClose: false };
+      yield* Effect.all(
+        [
+          ...Array.from({ length: 12 }, () =>
+            settings.set({ ...clientSettings, minimizeOnClose: true }),
+          ),
+          settings.set(last),
+        ],
+        { concurrency: "unbounded" },
+      );
+      assert.equal(peak, 1);
+      assert.deepEqual(settings.getCachedSync(), Option.some(last));
+      assert.deepEqual(yield* settings.get, Option.some(last));
+    }),
+  ),
+);

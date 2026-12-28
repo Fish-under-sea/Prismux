@@ -15,6 +15,7 @@ import {
   PreviewAutomationSnapshotMetadata,
   PreviewAutomationStatus,
   PreviewAutomationTabTargetInput,
+  PreviewAutomationWaitForInput,
   PreviewListResult,
   PreviewViewportPresetId,
   PreviewViewportSize,
@@ -22,6 +23,7 @@ import {
   TrimmedNonEmptyString,
 } from "@prismux/core-contracts";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import * as FileSystem from "effect/FileSystem";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
@@ -116,10 +118,12 @@ export const PreviewEvaluateResult = Schema.Struct({
 export const PreviewInspectTool = safeBrowserTool(
   Tool.make("preview_inspect", {
     description:
-      "Inspect a preview tab. `action:'snapshot'` returns page state/elements/diagnostics (use only when asked for browser work; `includeImage=true` to see image; `save=true` writes PNG and returns `screenshotPath`). `action:'wait_for'` waits for `locator`/`selector`/`text`/`urlIncludes` (`timeoutMs`). `action:'evaluate'` runs JS `expression` (`awaitPromise`, returns `{value}` up to 64 KB; own/unclaimed tab only).",
+      "检查浏览器标签。`snapshot` 默认读取当前视口，附图与文字对齐，大页面自动精简。`scope:'page'` 从整页读取，`compact:true` 适合连续操作，`compact:false` 保留更多上下文。`includeImage:true` 附图，`save:true` 保存 PNG 并返回 screenshotPath。`wait_for` 等待 locator、selector、text 或 urlIncludes。`evaluate` 在本人或无主标签执行 expression，支持 awaitPromise，返回值上限 64 KB。",
     parameters: Schema.Struct({
       action: Schema.Literals(["snapshot", "wait_for", "evaluate"]),
       ...PreviewAutomationTabTargetInput.fields,
+      scope: Schema.optional(Schema.Literals(["viewport", "page"])),
+      compact: Schema.optional(Schema.Boolean),
       includeImage: Schema.optional(Schema.Boolean),
       save: Schema.optional(Schema.Boolean),
       selector: Schema.optional(TrimmedNonEmptyString),
@@ -143,10 +147,48 @@ export const PreviewInspectTool = safeBrowserTool(
   }).annotate(Tool.Title, "Inspect browser preview page"),
 );
 
+// 保留未知字段，交给每种动作的严格解码器拒绝，避免悄悄丢弃子步骤中的 tabId 等参数。
+const PreviewBatchStep = Schema.StructWithRest(
+  Schema.Struct({
+    action: Schema.Literals(["click", "type", "press", "hover", "scroll", "select", "wait_for"]),
+    ...Struct.pick(PreviewAutomationActInput.fields, [
+      "locator",
+      "selector",
+      "x",
+      "y",
+      "button",
+      "clickCount",
+      "text",
+      "clear",
+      "values",
+      "key",
+      "modifiers",
+      "deltaX",
+      "deltaY",
+    ]),
+    urlIncludes: PreviewAutomationWaitForInput.fields.urlIncludes,
+    timeoutMs: PreviewAutomationWaitForInput.fields.timeoutMs,
+  }),
+  [Schema.Record(Schema.String, Schema.Unknown)],
+);
+
+const PreviewActionReceipt = Schema.Struct({
+  completed: NonNegativeInt,
+  selected: Schema.optional(PreviewAutomationSelectResult.fields.selected),
+  snapshot: Schema.optional(
+    Schema.Struct({
+      ...Struct.omit(PreviewAutomationSnapshotMetadata.fields, ["fullScreenshot"]),
+      accessibilityTree: Schema.optional(Schema.String),
+      omitted: Schema.optional(Schema.Array(Schema.String)),
+    }),
+  ),
+  snapshotError: Schema.optional(Schema.String),
+});
+
 const PreviewActTool = browserTool(
   Tool.make("preview_act", {
     description:
-      "Act on the chosen tab. Target with `locator='aria-ref=<ref>'` from `preview_inspect(snapshot)` or `x`/`y`. Actions: click (`button`, `clickCount`), type (`text`, `clear`), hover, select (`values`), drag (`source`, `target`), upload (`paths`), press (`key`, `modifiers`), scroll (`deltaX`, `deltaY`), dialog (`accept`, `promptText`). `timeoutMs` defaults to 15000.",
+      "使用快照的 locator='aria-ref=<ref>' 或 CSS 坐标 x/y。截图坐标按各轴乘 viewport 对应尺寸并除以 screenshot 对应尺寸。click(button,clickCount)、type(text,clear)、hover、select(values)、press(key,modifiers)、scroll(deltaX,deltaY) 可单步执行，也可搭配 wait_for 组成 action:'batch'。批量必传 tabId 和 2–8 个 steps，共用 timeoutMs（默认 15000），遇错即停，勿重放。drag(source,target)、upload(paths)、dialog(accept,promptText) 仅支持单步。加 snapshot:true 回读一次紧凑文本视口。",
     parameters: Schema.Struct({
       ...PreviewAutomationActInput.fields,
       action: Schema.Literals([
@@ -159,11 +201,17 @@ const PreviewActTool = browserTool(
         "press",
         "scroll",
         "dialog",
+        "batch",
       ]),
+      steps: Schema.optional(
+        Schema.Array(PreviewBatchStep).check(Schema.isMinLength(2), Schema.isMaxLength(8)),
+      ),
+      snapshot: Schema.optional(Schema.Boolean),
       accept: Schema.optional(Schema.Boolean),
       promptText: Schema.optional(Schema.String),
     }),
     success: Schema.Union([
+      PreviewActionReceipt,
       Schema.Struct({ ...PreviewAutomationSelectResult.fields, ...presentationFields }),
       PreviewAutomationStatus,
       PreviewActionResult,

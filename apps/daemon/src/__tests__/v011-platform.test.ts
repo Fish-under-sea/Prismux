@@ -765,6 +765,7 @@ test("PrismuxDaemon exposes v0.1.1-alpha.1 HTTP APIs: SSE updater events, diagno
   const expectedWebdavPass = "SuperSecretWebDavPass999";
   const expectedAuthHeader = `Basic ${Buffer.from(`prismux:${expectedWebdavPass}`).toString("base64")}`;
 
+  const conditions: unknown[] = [];
   const webdavServer = await startMockServer((req, res) => {
     const auth = req.headers.authorization;
     if (auth !== expectedAuthHeader) {
@@ -792,6 +793,11 @@ test("PrismuxDaemon exposes v0.1.1-alpha.1 HTTP APIs: SSE updater events, diagno
       const chunks: Buffer[] = [];
       req.on("data", (c: Buffer) => chunks.push(c));
       req.on("end", () => {
+        conditions.push(req.headers["if-match"] ?? req.headers["if-none-match"]);
+        if (webdavState.blob && req.headers["if-match"] !== `"${webdavState.etag}"`) {
+          res.writeHead(412, { etag: `"${webdavState.etag}"` }).end();
+          return;
+        }
         webdavState.blob = Buffer.concat(chunks);
         webdavState.etag = `etag-v-${webdavState.blob.length}`;
         res.writeHead(201, { etag: `"${webdavState.etag}"` });
@@ -942,6 +948,8 @@ test("PrismuxDaemon exposes v0.1.1-alpha.1 HTTP APIs: SSE updater events, diagno
     assert.equal(missingPtyRes.status, 404);
 
     // 5. /v1/sync/config + /v1/sync/test + /v1/sync/now
+    const initial = await fetch(`${ready.httpUrl}/v1/sync/status`, { headers });
+    assert.equal(((await initial.json()) as { hasPassphrase: boolean }).hasPassphrase, false);
     const cfgRes = await fetch(`${ready.httpUrl}/v1/sync/config`, {
       method: "PUT",
       headers,
@@ -972,6 +980,15 @@ test("PrismuxDaemon exposes v0.1.1-alpha.1 HTTP APIs: SSE updater events, diagno
     assert.equal(testSyncJson.results[0]!.reachable, true);
     assert.ok(!JSON.stringify(testSyncJson).includes(expectedWebdavPass));
 
+    const expectedTags: unknown[] = [];
+    const original = daemon.syncVault.syncNow.bind(daemon.syncVault);
+    daemon.syncVault.syncNow = async (options) => {
+      expectedTags.push(options?.expectedEtag);
+      assert.ok(options?.localPayload?.appearancePresets?.length);
+      assert.ok(Array.isArray(options.localPayload.plugins));
+      assert.deepEqual(options.baseConfig, {});
+      return original(options);
+    };
     const syncNowRes = await fetch(`${ready.httpUrl}/v1/sync/now`, {
       method: "POST",
       headers,
@@ -982,6 +999,14 @@ test("PrismuxDaemon exposes v0.1.1-alpha.1 HTTP APIs: SSE updater events, diagno
     assert.equal(syncNowJson.ok, true);
     assert.ok(syncNowJson.syncedAt > 0);
     assert.ok(syncNowJson.etag !== null);
+    webdavState.etag = "changed";
+    await fetch(`${ready.httpUrl}/v1/sync/now`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ channels: ["webdav"] }),
+    });
+    assert.deepEqual(expectedTags, [null, syncNowJson.etag]);
+    assert.deepEqual(conditions, ["*", `"${syncNowJson.etag}"`, '"changed"']);
     assert.ok(webdavState.blob !== null && webdavState.blob.length > 32);
     assert.ok(!JSON.stringify(syncNowJson).includes(expectedWebdavPass));
 

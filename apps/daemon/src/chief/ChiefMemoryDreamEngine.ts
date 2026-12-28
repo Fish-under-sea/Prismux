@@ -1,9 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
-import process from "node:process";
+import { resolve } from "node:path";
 import type { SqliteMemoryStore } from "@prismux/memory-core";
-import { writeJsonAtomic } from "../utils/atomicWrite.js";
+import { daemonCollection } from "../storage/DaemonStateDb.js";
 import {
   CHIEF_DREAM_MODES,
   type ChiefDreamMode,
@@ -635,6 +633,9 @@ export class ChiefMemoryDreamEngine {
       for (const [namespace, nsEntries] of byNamespace.entries()) {
         // Step A: 3-class denoising per entry
         const survivors: MemoryEntry[] = [];
+        const cleaned: MemoryEntry[] = [];
+        const merged: MemoryEntry[] = [];
+        const redundantIds: string[] = [];
         for (const entry of nsEntries) {
           const denoised = denoiseMemoryText(entry.title, entry.content);
           obsoleteHistoryCount += denoised.noiseCounts.obsoleteHistory;
@@ -656,7 +657,8 @@ export class ChiefMemoryDreamEngine {
           }
 
           if (denoised.changed && this.memoryStore) {
-            const updated = await this.memoryStore.upsert({
+            const updated = {
+              ...entry,
               id: entry.id,
               namespace: entry.namespace,
               kind: entry.kind,
@@ -666,7 +668,8 @@ export class ChiefMemoryDreamEngine {
               sourceRef: entry.sourceRef,
               importance: entry.importance,
               machineId: entry.machineId,
-            });
+            };
+            cleaned.push(updated);
             cleanedEntries += 1;
             actions.push({
               entryId: updated.id,
@@ -682,6 +685,11 @@ export class ChiefMemoryDreamEngine {
           }
         }
 
+        if (cleaned.length) {
+          const results = await this.memoryStore!.upsertBatch(cleaned.map((input) => ({ input })));
+          const byId = new Map(results.map((entry) => [entry.id, entry]));
+          for (const [i, item] of survivors.entries()) survivors[i] = byId.get(item.id) ?? item;
+        }
         // Step B: Natural clue consolidation within the same namespace
         const sorted = [...survivors].sort((a, b) => {
           if (b.importance !== a.importance) return b.importance - a.importance;
@@ -727,7 +735,8 @@ export class ChiefMemoryDreamEngine {
               ...(anchor.tags ?? []),
               ...clusterMembers.flatMap((m) => m.tags ?? []),
             ];
-            await this.memoryStore.upsert({
+            merged.push({
+              ...anchor,
               id: anchor.id,
               namespace: anchor.namespace,
               kind: anchor.kind,
@@ -739,7 +748,7 @@ export class ChiefMemoryDreamEngine {
               machineId: anchor.machineId,
             });
             for (const redundant of clusterMembers) {
-              await this.memoryStore.softDelete(redundant.id, startedAt);
+              redundantIds.push(redundant.id);
             }
             mergedClusters += 1;
             mergedRemovedEntries += clusterMembers.length;
@@ -754,6 +763,8 @@ export class ChiefMemoryDreamEngine {
             });
           }
         }
+        if (merged.length) await this.memoryStore!.upsertBatch(merged.map((input) => ({ input })));
+        for (const id of redundantIds) await this.memoryStore!.softDelete(id, startedAt);
       }
 
       const completedAt = this.now();
@@ -799,9 +810,8 @@ export class ChiefMemoryDreamEngine {
   }
 
   private loadStateFromDisk(): void {
-    if (!existsSync(this.statePath)) return;
     try {
-      const parsed = JSON.parse(readFileSync(this.statePath, "utf8")) as unknown;
+      const parsed = daemonCollection("chief_dream_runs", this.statePath) as unknown;
       if (!isPlainRecord(parsed)) return;
       if (typeof parsed["lastRunAt"] === "number" && Number.isFinite(parsed["lastRunAt"])) {
         this.lastRunAt = parsed["lastRunAt"];
@@ -830,6 +840,6 @@ export class ChiefMemoryDreamEngine {
       lastReport: this.lastReport,
       history: this.history,
     };
-    writeJsonAtomic(this.statePath, payload);
+    daemonCollection("chief_dream_runs", this.statePath, payload);
   }
 }

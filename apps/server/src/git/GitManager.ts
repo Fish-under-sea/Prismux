@@ -820,6 +820,7 @@ function toPullRequestHeadRemoteInfo(pr: {
 }
 
 export const make = Effect.gen(function* () {
+  const managerScope = yield* Effect.scope;
   const gitCore = yield* GitVcsDriver.GitVcsDriver;
   const sourceControlProviders = yield* SourceControlProviderRegistry.SourceControlProviderRegistry;
   const textGeneration = yield* TextGeneration.TextGeneration;
@@ -974,7 +975,13 @@ export const make = Effect.gen(function* () {
       submodules,
     });
     if (input.newRefName && input.baseRefName) {
-      yield* shareBranchBase(input.cwd, input.newRefName);
+      // Best-effort host sync (nothing in Prismux reads it back): run in the background git lane
+      // so external forge CLI / config writes never delay interactive worktree creation.
+      yield* shareBranchBase(input.cwd, input.newRefName).pipe(
+        Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
+        Effect.ignore,
+        Effect.forkIn(managerScope),
+      );
     }
     return result;
   });

@@ -5,6 +5,8 @@ import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodePath from "node:path";
 
 import {
+  type DeviceActionInput,
+  type DeviceControlInterruptedError,
   type DeviceHostId,
   DeviceOperationError,
   type DeviceSummary,
@@ -37,6 +39,7 @@ import {
   type EmulatorGrpcEndpoint,
 } from "./AndroidClipboard.ts";
 import {
+  checkedDeviceRunner,
   normalizeDeviceLocale,
   readDeviceDetail,
   restoreAndroidUserIme,
@@ -946,8 +949,12 @@ export const executeDeviceSystem = Effect.fn("DeviceFullControl.executeDeviceSys
     readonly ready: DeviceHostReady;
     readonly device: DeviceSummary;
     readonly params: DeviceToolSystemInput;
+    readonly checkControl?: Effect.Effect<unknown, DeviceControlInterruptedError> | undefined;
     readonly allowRemotePrivileged: boolean;
-  }): Effect.fn.Return<DeviceToolSystemResult, DeviceToolUnavailableError | DeviceOperationError> {
+  }): Effect.fn.Return<
+    DeviceToolSystemResult,
+    DeviceToolUnavailableError | DeviceOperationError | DeviceControlInterruptedError
+  > {
     yield* assertPrivilegedControlAllowed({
       hostId: input.device.hostId,
       allowRemotePrivileged: input.allowRemotePrivileged,
@@ -956,6 +963,15 @@ export const executeDeviceSystem = Effect.fn("DeviceFullControl.executeDeviceSys
 
     const { ready, device, params } = input;
     const isAndroid = device.platform === "android";
+    // 系统输入和手势共用同一控制代次。清理临时输入法仍由 runDeviceAction 使用原始执行器。
+    const run = checkedDeviceRunner(ready.run, input.checkControl);
+    const dispatch = (action: DeviceActionInput) =>
+      runDeviceAction(ready, device.platform, action, input.checkControl).pipe(
+        Effect.catchTags({
+          DeviceActionUnavailableError: (cause) =>
+            Effect.fail(new DeviceToolUnavailableError({ reason: cause.message, cause })),
+        }),
+      );
 
     switch (params.action) {
       case "settings_get": {
@@ -964,7 +980,7 @@ export const executeDeviceSystem = Effect.fn("DeviceFullControl.executeDeviceSys
             reason: "settings_get requires Android device with `namespace` and `key`.",
           });
         }
-        const res = yield* ready.run(
+        const res = yield* run(
           "adb",
           [
             "-s",
@@ -992,7 +1008,7 @@ export const executeDeviceSystem = Effect.fn("DeviceFullControl.executeDeviceSys
             reason: "settings_put requires Android device with `namespace`, `key`, and `value`.",
           });
         }
-        const res = yield* ready.run(
+        const res = yield* run(
           "adb",
           [
             "-s",
@@ -1017,7 +1033,7 @@ export const executeDeviceSystem = Effect.fn("DeviceFullControl.executeDeviceSys
         if (!isAndroid) {
           return yield* new DeviceToolUnavailableError({ reason: "ime_list is Android-only." });
         }
-        const res = yield* ready.run("adb", ["-s", device.id, "shell", "ime", "list", "-s"], {
+        const res = yield* run("adb", ["-s", device.id, "shell", "ime", "list", "-s"], {
           timeoutMs: 10_000,
         });
         const items = res.stdout
@@ -1036,25 +1052,19 @@ export const executeDeviceSystem = Effect.fn("DeviceFullControl.executeDeviceSys
         if (!params.imeId) {
           return yield* new DeviceToolUnavailableError({ reason: "ime_set requires `imeId`." });
         }
-        yield* runDeviceAction(ready, device.platform, {
+        yield* dispatch({
           hostId: device.hostId,
           deviceId: device.id,
           type: "setIme",
           imeId: params.imeId,
-        }).pipe(
-          Effect.mapError((cause) =>
-            cause._tag === "DeviceOperationError"
-              ? cause
-              : new DeviceToolUnavailableError({ reason: cause.message, cause }),
-          ),
-        );
+        });
         return { device, action: params.action, ok: true, summary: `Set IME to ${params.imeId}` };
       }
       case "ime_restore": {
         if (!isAndroid) {
           return yield* new DeviceToolUnavailableError({ reason: "ime_restore is Android-only." });
         }
-        const restored = yield* restoreAndroidUserIme(ready.run, device.id);
+        const restored = yield* restoreAndroidUserIme(run, device.id);
         return {
           device,
           action: params.action,
@@ -1069,18 +1079,12 @@ export const executeDeviceSystem = Effect.fn("DeviceFullControl.executeDeviceSys
         if (params.text === undefined) {
           return yield* new DeviceToolUnavailableError({ reason: "input_text requires `text`." });
         }
-        yield* runDeviceAction(ready, device.platform, {
+        yield* dispatch({
           hostId: device.hostId,
           deviceId: device.id,
           type: "inputText",
           text: params.text,
-        }).pipe(
-          Effect.mapError((cause) =>
-            cause._tag === "DeviceOperationError"
-              ? cause
-              : new DeviceToolUnavailableError({ reason: cause.message, cause }),
-          ),
-        );
+        });
         return {
           device,
           action: params.action,
@@ -1094,7 +1098,7 @@ export const executeDeviceSystem = Effect.fn("DeviceFullControl.executeDeviceSys
             reason: "input_key requires Android device and `keycode` (e.g. KEYCODE_HOME or 66).",
           });
         }
-        const res = yield* ready.run(
+        const res = yield* run(
           "adb",
           ["-s", device.id, "shell", "input", "keyevent", androidShellWord(params.keycode)],
           { timeoutMs: 10_000 },
@@ -1108,7 +1112,7 @@ export const executeDeviceSystem = Effect.fn("DeviceFullControl.executeDeviceSys
       }
       case "clipboard_get": {
         if (!isAndroid) {
-          const res = yield* ready.run("xcrun", ["simctl", "pbpaste", device.id], {
+          const res = yield* run("xcrun", ["simctl", "pbpaste", device.id], {
             timeoutMs: 10_000,
           });
           return {
@@ -1138,7 +1142,7 @@ export const executeDeviceSystem = Effect.fn("DeviceFullControl.executeDeviceSys
             };
           }
         }
-        const res = yield* ready.run(
+        const res = yield* run(
           "adb",
           ["-s", device.id, "shell", "cmd", "clipboard", "get", "text"],
           { timeoutMs: 10_000 },
@@ -1170,7 +1174,7 @@ export const executeDeviceSystem = Effect.fn("DeviceFullControl.executeDeviceSys
           });
         }
         if (!isAndroid) {
-          const res = yield* ready.run("xcrun", ["simctl", "pbcopy", device.id], {
+          const res = yield* run("xcrun", ["simctl", "pbcopy", device.id], {
             stdin: params.text,
             timeoutMs: 10_000,
           });
@@ -1183,6 +1187,7 @@ export const executeDeviceSystem = Effect.fn("DeviceFullControl.executeDeviceSys
         }
         const grpcEndpoint = yield* resolveLocalEmulatorGrpcEndpoint(ready, device);
         if (grpcEndpoint) {
+          if (input.checkControl) yield* input.checkControl;
           const grpcOk = yield* Effect.tryPromise({
             try: () => setAndroidEmulatorClipboardViaGrpc(grpcEndpoint, params.text!),
             catch: (cause) =>
@@ -1202,7 +1207,7 @@ export const executeDeviceSystem = Effect.fn("DeviceFullControl.executeDeviceSys
             };
           }
         }
-        const res = yield* ready.run(
+        const res = yield* run(
           "adb",
           [
             "-s",
@@ -1243,7 +1248,7 @@ export const executeDeviceSystem = Effect.fn("DeviceFullControl.executeDeviceSys
           });
         }
         const verb = params.action === "permission_grant" ? "grant" : "revoke";
-        const res = yield* ready.run(
+        const res = yield* run(
           "adb",
           [
             "-s",
@@ -1270,7 +1275,7 @@ export const executeDeviceSystem = Effect.fn("DeviceFullControl.executeDeviceSys
             reason: "appops requires Android device with `appId`, `appopsOp`, and `appopsMode`.",
           });
         }
-        const res = yield* ready.run(
+        const res = yield* run(
           "adb",
           [
             "-s",
@@ -1293,18 +1298,12 @@ export const executeDeviceSystem = Effect.fn("DeviceFullControl.executeDeviceSys
         };
       }
       case "proxy_set": {
-        yield* runDeviceAction(ready, device.platform, {
+        yield* dispatch({
           hostId: device.hostId,
           deviceId: device.id,
           type: "setProxy",
           proxy: params.proxy ?? null,
-        }).pipe(
-          Effect.mapError((cause) =>
-            cause._tag === "DeviceOperationError"
-              ? cause
-              : new DeviceToolUnavailableError({ reason: cause.message, cause }),
-          ),
-        );
+        });
         return {
           device,
           action: params.action,
@@ -1313,17 +1312,11 @@ export const executeDeviceSystem = Effect.fn("DeviceFullControl.executeDeviceSys
         };
       }
       case "proxy_sync": {
-        yield* runDeviceAction(ready, device.platform, {
+        yield* dispatch({
           hostId: device.hostId,
           deviceId: device.id,
           type: "syncHostProxy",
-        }).pipe(
-          Effect.mapError((cause) =>
-            cause._tag === "DeviceOperationError"
-              ? cause
-              : new DeviceToolUnavailableError({ reason: cause.message, cause }),
-          ),
-        );
+        });
         const detail = yield* readDeviceDetail(ready, device.platform, device.id);
         return {
           device,
@@ -1343,19 +1336,13 @@ export const executeDeviceSystem = Effect.fn("DeviceFullControl.executeDeviceSys
             reason: "port_reverse requires `devicePort`.",
           });
         }
-        yield* runDeviceAction(ready, device.platform, {
+        yield* dispatch({
           hostId: device.hostId,
           deviceId: device.id,
           type: "reversePort",
           devicePort: params.devicePort,
           ...(params.hostPort !== undefined ? { hostPort: params.hostPort } : {}),
-        }).pipe(
-          Effect.mapError((cause) =>
-            cause._tag === "DeviceOperationError"
-              ? cause
-              : new DeviceToolUnavailableError({ reason: cause.message, cause }),
-          ),
-        );
+        });
         return {
           device,
           action: params.action,
@@ -1369,18 +1356,12 @@ export const executeDeviceSystem = Effect.fn("DeviceFullControl.executeDeviceSys
             reason: "port_reverse_remove requires `devicePort`.",
           });
         }
-        yield* runDeviceAction(ready, device.platform, {
+        yield* dispatch({
           hostId: device.hostId,
           deviceId: device.id,
           type: "removeReversePort",
           devicePort: params.devicePort,
-        }).pipe(
-          Effect.mapError((cause) =>
-            cause._tag === "DeviceOperationError"
-              ? cause
-              : new DeviceToolUnavailableError({ reason: cause.message, cause }),
-          ),
-        );
+        });
         return {
           device,
           action: params.action,
@@ -1393,18 +1374,12 @@ export const executeDeviceSystem = Effect.fn("DeviceFullControl.executeDeviceSys
           return yield* new DeviceToolUnavailableError({ reason: "locale_set requires `locale`." });
         }
         const normalized = normalizeDeviceLocale(params.locale);
-        yield* runDeviceAction(ready, device.platform, {
+        yield* dispatch({
           hostId: device.hostId,
           deviceId: device.id,
           type: "setLocale",
           locale: normalized.bcp47,
-        }).pipe(
-          Effect.mapError((cause) =>
-            cause._tag === "DeviceOperationError"
-              ? cause
-              : new DeviceToolUnavailableError({ reason: cause.message, cause }),
-          ),
-        );
+        });
         return {
           device,
           action: params.action,
@@ -1435,7 +1410,7 @@ export const executeDeviceSystem = Effect.fn("DeviceFullControl.executeDeviceSys
         for (const [key, value] of Object.entries(params.broadcastExtras ?? {})) {
           extraArgs.push("--es", androidShellWord(key), androidShellWord(value));
         }
-        const res = yield* ready.run(
+        const res = yield* run(
           "adb",
           [
             "-s",

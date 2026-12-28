@@ -1,3 +1,4 @@
+import { makeSettingsLink } from "./settingsLink.testUtils.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -136,7 +137,6 @@ describe("DesktopSettings", () => {
           const settings = yield* DesktopAppSettings.DesktopAppSettings;
           yield* settings.setWslBackendEnabled(true);
           yield* settings.setWslDistro("Ubuntu");
-          yield* settings.setServerExposureMode("network-accessible");
           const before = yield* settings.get;
           assert.isTrue((yield* settings.setLocalEnvironmentEnabled(false)).changed);
           assert.deepEqual(yield* settings.load, { ...before, localEnvironmentEnabled: false });
@@ -166,7 +166,7 @@ describe("DesktopSettings", () => {
       Effect.gen(function* () {
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
         const fileSystem = yield* FileSystem.FileSystem;
-        yield* writeSettingsPatch({ serverExposureMode: "network-accessible" });
+        yield* writeSettingsPatch({ wslBackendEnabled: true });
         const cause = PlatformError.systemError({
           _tag: "PermissionDenied",
           module: "FileSystem",
@@ -199,7 +199,7 @@ describe("DesktopSettings", () => {
         const persisted = yield* decodeDesktopSettingsPatch(
           yield* fileSystem.readFileString(environment.desktopSettingsPath),
         );
-        assert.equal(persisted.serverExposureMode, "network-accessible");
+        assert.isTrue(persisted.wslBackendEnabled);
       }),
     ),
   );
@@ -227,15 +227,15 @@ describe("DesktopSettings", () => {
           localEnvironmentEnabled: true,
           mainWindowBounds: { x: 120, y: 80, width: 1280, height: 900 },
           mainWindowMaximized: false,
-          serverExposureMode: "network-accessible",
-          tailscaleServeEnabled: true,
-          tailscaleServePort: 8443,
           updateChannel: "latest",
           updateChannelConfiguredByUser: false,
           wslBackendEnabled: false,
           wslOnly: false,
           wslDistro: null,
         } satisfies DesktopAppSettings.DesktopSettings);
+        yield* settings.setLocalEnvironmentEnabled(false);
+        const raw = yield* fileSystem.readFileString(environment.desktopSettingsPath);
+        assert.notMatch(raw, /serverExposureMode|tailscaleServe/);
       }),
     ),
   );
@@ -280,7 +280,7 @@ describe("DesktopSettings", () => {
           const loaded = yield* settings.load;
           assert.isNull(loaded.mainWindowBounds);
           assert.isFalse(loaded.mainWindowMaximized);
-          assert.equal(loaded.serverExposureMode, "network-accessible");
+          assert.notProperty(loaded, "serverExposureMode");
         }
       }),
     ),
@@ -294,7 +294,6 @@ describe("DesktopSettings", () => {
         const settings = yield* DesktopAppSettings.DesktopAppSettings;
 
         yield* settings.setMainWindowBounds({ x: -1200, y: 40, width: 400, height: 360 }, true);
-        yield* settings.setServerExposureMode("network-accessible");
 
         const persisted = yield* decodeDesktopSettingsPatch(
           yield* fileSystem.readFileString(environment.desktopSettingsPath),
@@ -302,7 +301,6 @@ describe("DesktopSettings", () => {
         assert.deepEqual(persisted, {
           mainWindowBounds: { x: -1200, y: 40, width: 400, height: 360 },
           mainWindowMaximized: true,
-          serverExposureMode: "network-accessible",
         } satisfies typeof DesktopSettingsPatch.Type);
 
         const restored = yield* Effect.gen(function* () {
@@ -320,25 +318,28 @@ describe("DesktopSettings", () => {
       Effect.gen(function* () {
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
         const fileSystem = yield* FileSystem.FileSystem;
-        const settings = yield* DesktopAppSettings.DesktopAppSettings;
         const dotfiles = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "t3-desktop-settings-dotfiles-",
         });
         const linkedSettingsPath = `${dotfiles}/desktop-settings.json`;
         yield* fileSystem.writeFileString(linkedSettingsPath, "{}\n");
         yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
-        yield* fileSystem.symlink(linkedSettingsPath, environment.desktopSettingsPath);
-
-        yield* settings.setServerExposureMode("network-accessible");
-
-        assert.equal(
-          yield* fileSystem.readLink(environment.desktopSettingsPath),
+        const linkedFs = yield* makeSettingsLink(
+          fileSystem,
           linkedSettingsPath,
+          environment.desktopSettingsPath,
         );
+        const settings = yield* DesktopAppSettings.make.pipe(
+          Effect.provideService(FileSystem.FileSystem, linkedFs),
+        );
+
+        yield* settings.setWslBackendEnabled(true);
+
+        assert.equal(yield* linkedFs.readLink(environment.desktopSettingsPath), linkedSettingsPath);
         const persisted = yield* decodeDesktopSettingsPatch(
           yield* fileSystem.readFileString(linkedSettingsPath),
         );
-        assert.equal(persisted.serverExposureMode, "network-accessible");
+        assert.isTrue(persisted.wslBackendEnabled);
       }),
     ),
   );
@@ -353,7 +354,7 @@ describe("DesktopSettings", () => {
           recursive: true,
         });
 
-        const error = yield* settings.setServerExposureMode("network-accessible").pipe(Effect.flip);
+        const error = yield* settings.setWslBackendEnabled(true).pipe(Effect.flip);
 
         assert.equal(error.operation, "replace-settings-file");
         assert.deepEqual(
@@ -380,9 +381,6 @@ describe("DesktopSettings", () => {
           localEnvironmentEnabled: true,
           mainWindowBounds: null,
           mainWindowMaximized: false,
-          serverExposureMode: "local-only",
-          tailscaleServeEnabled: false,
-          tailscaleServePort: 443,
           updateChannel: "nightly",
           updateChannelConfiguredByUser: false,
           wslBackendEnabled: false,
@@ -409,9 +407,6 @@ describe("DesktopSettings", () => {
           localEnvironmentEnabled: true,
           mainWindowBounds: null,
           mainWindowMaximized: false,
-          serverExposureMode: "local-only",
-          tailscaleServeEnabled: false,
-          tailscaleServePort: 443,
           updateChannel: "latest",
           updateChannelConfiguredByUser: true,
           wslBackendEnabled: false,

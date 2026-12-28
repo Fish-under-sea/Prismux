@@ -119,7 +119,7 @@ const DeviceInspectTool = Tool.make("device_inspect", {
 
 const DeviceActTool = Tool.make("device_act", {
   description:
-    "Perform structured UI and app actions on an open simulator/emulator directly via MCP: `launch_app`, `terminate_app`, `open_url`, `tap` (by `@eN` ref or x/y), `type`, `swipe`, `press_key`, `alert`, or `appearance`. Defaults to fast non-blocking `settle: false` (avoids ~10s stalls on pages with continuous requestAnimationFrame/HUD animations); pass `settle: true` only when waiting for navigation transitions. Enforces human takeover locks and fresh snapshot generation checks.",
+    "控制已打开的模拟器。launch_app 和 terminate_app 需要 appId，open_url 需要 url。tap 和 long_press 优先使用最新快照的 @eN 引用，也可用 x、y 坐标。swipe 还需 endX、endY。长按和滑动可传 durationMs。type 原样输入 text，带 ref 时替换内容，传空字符串可清空指定输入框。press_key 需要 key，支持 home、back 和 enter，menu 仅限 Android，iOS 模拟器不支持 volume_up 和 volume_down。另支持 alert 和 appearance。默认不等待动画稳定，点击、长按和按引用输入可传 settle: true 获取差异。遇到人工接管须等归还后重取快照。",
   parameters: DeviceToolActInput,
   success: DeviceToolActResult,
   failure: DeviceToolFailure,
@@ -256,7 +256,6 @@ export const DeviceStandardToolkit = Toolkit.make(
   DeviceListTool,
   DeviceOpenTool,
   DeviceStatusTool,
-  DeviceInspectTool,
   DeviceActTool,
   DeviceShellTool,
   DeviceAppTool,
@@ -267,7 +266,7 @@ export const DeviceStandardToolkit = Toolkit.make(
   DeviceCloseTool,
 );
 
-export const DeviceScreenshotToolkit = Toolkit.make(DeviceScreenshotTool);
+export const DeviceImageToolkit = Toolkit.make(DeviceScreenshotTool, DeviceInspectTool);
 
 export const DeviceToolkit = Toolkit.make(
   DeviceListTool,

@@ -117,6 +117,9 @@ export class DesktopSavedEnvironmentSecretProtectionError extends Schema.TaggedE
   },
 ) {
   override get message(): string {
+    if (ElectronSafeStorage.isWeakBackendError(this.cause)) {
+      return ElectronSafeStorage.weakBackendHint;
+    }
     return `Desktop saved-environment secret protection failed during ${this.operation} for environment ${this.environmentId} at ${this.registryPath}.`;
   }
 }
@@ -249,7 +252,10 @@ export const make = Effect.gen(function* () {
       if (Option.isNone(encoded)) {
         return Option.none<string>();
       }
-      const encryptionAvailable = yield* safeStorage.isEncryptionAvailable.pipe(
+      const encryptionAvailable = yield* ElectronSafeStorage.canProtectCredentials(
+        safeStorage,
+        environment.platform,
+      ).pipe(
         Effect.mapError(
           (cause) =>
             new DesktopSavedEnvironmentSecretProtectionError({

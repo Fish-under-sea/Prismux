@@ -38,6 +38,7 @@ import {
 } from "@prismux/core-shared/projectFavicon";
 import { scoreSubsequenceMatch } from "@prismux/core-shared/searchRanking";
 
+import { shareQueuedRefresh } from "../utils/shareQueuedRefresh.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { type IgnoreDecision, type IgnoreFile, parseIgnoreFile } from "./IgnorePatterns.ts";
 
@@ -1360,8 +1361,8 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     }
   });
 
-  const refresh: WorkspaceSearchIndex["Service"]["refresh"] = Effect.fn(
-    "WorkspaceSearchIndex.refresh",
+  const rescan: WorkspaceSearchIndex["Service"]["refresh"] = Effect.fn(
+    "WorkspaceSearchIndex.rescan",
   )(function* () {
     // scanFiles waits on fff's picker lock, which its watcher can hold for seconds.
     const result = yield* Effect.tryPromise({
@@ -1591,7 +1592,14 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     };
   });
 
-  return WorkspaceSearchIndex.of({ list, refresh, search, searchContents });
+  // 每个索引有独立的生命周期，文件名和内容索引可以并行扫描。
+  const refreshIndex = shareQueuedRefresh(indexScope, rescan);
+  return WorkspaceSearchIndex.of({
+    list,
+    refresh: Effect.fn("WorkspaceSearchIndex.refresh")(() => refreshIndex(cwd)),
+    search,
+    searchContents,
+  });
 });
 
 export const WORKSPACE_SEARCH_INDEX_VARIANTS = ["paths", "content"] as const;

@@ -302,6 +302,59 @@ export class EventSinkV2 extends Context.Service<EventSinkV2, EventSinkV2Shape>(
   "@prismux/server/orchestration-v2/EventSink/EventSinkV2",
 ) {}
 
+/** 先按线程和事件类型路由，避免每条流式更新都唤醒所有线程的订阅。 */
+export function makeLiveEventHub() {
+  type Selector = NonNullable<Parameters<EventSinkV2Shape["stream"]>[0]>;
+  type Topic = { readonly pubsub: PubSub.PubSub<OrchestrationV2StoredEvent>; readers: number };
+  type Topics = Map<Selector["eventType"], Topic>;
+  // 两级索引中的 undefined 分别表示全部线程、全部事件类型。
+  const byThread = new Map<Selector["threadId"], Topics>();
+
+  const subscribe = ({ threadId, eventType }: Selector = {}) =>
+    Effect.acquireRelease(
+      Effect.gen(function* () {
+        const existing = byThread.get(threadId)?.get(eventType);
+        if (existing) {
+          existing.readers++;
+          return existing;
+        }
+        const pubsub = yield* PubSub.unbounded<OrchestrationV2StoredEvent>();
+        // 创建期间可能有其他订阅抢先注册，重新查找后同步增加引用。
+        const topics = byThread.get(threadId) ?? new Map<Selector["eventType"], Topic>();
+        const topic = topics.get(eventType) ?? { pubsub, readers: 0 };
+        topic.readers++;
+        topics.set(eventType, topic);
+        byThread.set(threadId, topics);
+        return topic;
+      }),
+      (topic) =>
+        Effect.sync(() => {
+          if (--topic.readers > 0) return;
+          const topics = byThread.get(threadId)!;
+          topics.delete(eventType);
+          if (topics.size === 0) byThread.delete(threadId);
+        }),
+    ).pipe(Effect.flatMap((topic) => PubSub.subscribe(topic.pubsub)));
+
+  const publishMatching = (topics: Topics | undefined, stored: OrchestrationV2StoredEvent) => {
+    if (!topics) return;
+    const all = topics.get(undefined);
+    const exact = topics.get(stored.event.type);
+    // 通道只用 unbounded，随最后一个订阅移出索引，同步发布不会因容量不足而丢弃。
+    if (all) PubSub.publishUnsafe(all.pubsub, stored);
+    if (exact) PubSub.publishUnsafe(exact.pubsub, stored);
+  };
+  const publish = (events: ReadonlyArray<OrchestrationV2StoredEvent>) =>
+    Effect.sync(() => {
+      const global = byThread.get(undefined);
+      for (const stored of events) {
+        publishMatching(global, stored);
+        publishMatching(byThread.get(stored.event.threadId), stored);
+      }
+    });
+  return { subscribe, publish };
+}
+
 const layerBase: Layer.Layer<
   EventSinkV2,
   never,
@@ -326,22 +379,7 @@ const layerBase: Layer.Layer<
     const projectStore = yield* ProjectStore.ProjectStoreV2;
     const workspaceStore = yield* WorkspaceStore.WorkspaceStoreV2;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
-    const liveEvents = yield* PubSub.unbounded<OrchestrationV2StoredEvent>();
-    const liveEventsByType = new Map<
-      OrchestrationV2DomainEvent["type"],
-      PubSub.PubSub<OrchestrationV2StoredEvent>
-    >();
-    const publishLiveEvents =
-      /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
-      Effect.fnUntraced(function* (events: ReadonlyArray<OrchestrationV2StoredEvent>) {
-        yield* PubSub.publishAll(liveEvents, events);
-        for (const [type, pubsub] of liveEventsByType) {
-          yield* PubSub.publishAll(
-            pubsub,
-            events.filter((stored) => stored.event.type === type),
-          );
-        }
-      });
+    const liveEvents = makeLiveEventHub();
     const runOutcomes = makeRunOutcomeRecorder((threadId) =>
       // One payload row; unlike the shell, it still resolves a deleted child thread.
       projectionStore
@@ -357,7 +395,7 @@ const layerBase: Layer.Layer<
         .record(outcomes)
         .pipe(
           Effect.andThen(eventStore.publishCommitted(events)),
-          Effect.andThen(publishLiveEvents(events)),
+          Effect.andThen(liveEvents.publish(events)),
         );
 
     // Serialize commit and publish; reordered publication makes clients drop earlier sequences.
@@ -1247,20 +1285,10 @@ const layerBase: Layer.Layer<
         }).pipe(Stream.filter(matches));
       return Stream.unwrap(
         Effect.gen(function* () {
-          let pubsub = liveEvents;
-          if (input?.eventType !== undefined) {
-            const existing = liveEventsByType.get(input.eventType);
-            if (existing !== undefined) {
-              pubsub = existing;
-            } else {
-              const created = yield* PubSub.unbounded<OrchestrationV2StoredEvent>();
-              pubsub = liveEventsByType.get(input.eventType) ?? created;
-              liveEventsByType.set(input.eventType, pubsub);
-            }
-          }
+          const subscribe = liveEvents.subscribe(input);
           if (input?.bounded === true) {
             return replayAndBufferProjectedLiveEvents({
-              subscribe: PubSub.subscribe(pubsub),
+              subscribe,
               latestSequence: eventStore.latestSequence(),
               afterSequence,
               filter: matches,
@@ -1268,7 +1296,7 @@ const layerBase: Layer.Layer<
               project: projectStoredEventForWire,
             });
           }
-          const subscription = yield* PubSub.subscribe(pubsub);
+          const subscription = yield* subscribe;
           const highWater = yield* eventStore.latestSequence();
           const live = Stream.fromSubscription(subscription).pipe(
             Stream.filter((stored) => stored.sequence > Math.max(highWater, afterSequence)),

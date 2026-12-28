@@ -1,7 +1,7 @@
+import * as NodeOS from "node:os";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import * as NodeProcess from "node:process";
 
 const FALLBACK_PLUGIN_QQ_VERSION = "0.3.3-rc.2";
 
@@ -25,45 +25,38 @@ export function readBundledPluginManifestVersion(
 export const PLUGIN_QQ_VERSION: string = readBundledPluginManifestVersion();
 export const PLUGIN_QQ_USER_AGENT = `Prismux-Plugin-QQ/${PLUGIN_QQ_VERSION}`;
 
-/**
- * Atomically writes a UTF-8 file via same-directory temp file + fsync + rename
- * so power loss or concurrent crashes never leave a truncated 0-byte config file.
- */
-export function writeFileAtomicSync(targetPath: string, content: string): void {
+export function writeFileAtomicSync(targetPath: string, content: string | Uint8Array): void {
   const dir = NodePath.dirname(targetPath);
-  NodeFS.mkdirSync(dir, { recursive: true });
-  const tmpPath = NodePath.join(dir, `.tmp-${NodeProcess.pid}-${NodeCrypto.randomUUID()}.tmp`);
-  let fd: number | null = null;
+  NodeFS.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const temp = NodePath.join(dir, `.tmp-${NodeCrypto.randomUUID()}.tmp`);
+  const fd = NodeFS.openSync(temp, "wx", 0o600);
+  let published = false;
   try {
-    fd = NodeFS.openSync(tmpPath, "wx", 0o600);
-    NodeFS.writeSync(fd, content, 0, "utf8");
     try {
+      NodeFS.writeFileSync(fd, content);
       NodeFS.fsyncSync(fd);
-    } catch {
-      // Some virtual filesystems do not support fsync on regular files.
+    } finally {
+      NodeFS.closeSync(fd);
     }
-    NodeFS.closeSync(fd);
-    fd = null;
-    NodeFS.renameSync(tmpPath, targetPath);
-  } catch (err) {
-    if (fd !== null) {
+    for (let attempt = 0; ; attempt++) {
       try {
-        NodeFS.closeSync(fd);
-      } catch {
-        // Ignore close failure during error cleanup.
+        NodeFS.renameSync(temp, targetPath);
+        published = true;
+        break;
+      } catch (error) {
+        if (
+          NodeOS.platform() !== "win32" ||
+          attempt >= 5 ||
+          !["EBUSY", "EPERM", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")
+        )
+          throw error;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * 2 ** attempt);
       }
     }
-    try {
-      if (NodeFS.existsSync(tmpPath)) {
-        NodeFS.unlinkSync(tmpPath);
-      }
-    } catch {
-      // Ignore temp cleanup error.
-    }
-    throw err;
+  } finally {
+    if (!published) NodeFS.rmSync(temp, { force: true });
   }
 }
-
 /**
  * Preserves a diagnostic `.corrupt.<timestamp>` copy before recovering from malformed JSON.
  */

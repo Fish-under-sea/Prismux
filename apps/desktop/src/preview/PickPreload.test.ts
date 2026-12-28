@@ -1,6 +1,8 @@
 import { expect, it, vi } from "vite-plus/test";
 
 import { ELEMENT_PICKED_CHANNEL, START_PICK_CHANNEL } from "./GuestProtocol.ts";
+import { installRecordingCursor } from "./RecordingCursor.ts";
+
 import "./PickPreload.ts";
 
 const ipcListeners = vi.hoisted(() => new Map<string, Array<(...args: unknown[]) => void>>());
@@ -20,6 +22,27 @@ vi.mock("electron", () => ({
 }));
 
 vi.mock("react-grab/primitives", () => ({ getElementContext: async () => null }));
+
+it("录制指针以强调色填充，使用配套的前景色并绕真实落点翻转", () => {
+  const cursor = installRecordingCursor(document, window);
+  try {
+    cursor.setTheme({ primary: "#cf295a", primaryForeground: "#fafafa" });
+    cursor.move({ x: window.innerWidth - 2, y: window.innerHeight - 2 }, "click");
+    const node = document.querySelector<HTMLElement>("[data-prismux-recording-agent-cursor]")!;
+    expect(node.style.getPropertyValue("--recording-cursor-primary")).toBe("#cf295a");
+    expect(node.style.getPropertyValue("--recording-cursor-ink")).toBe("#fafafa");
+    const arrow = node.querySelector("svg")!;
+    expect(arrow.getAttribute("fill")).toContain("var(--recording-cursor-primary");
+    expect(arrow.getAttribute("stroke")).toContain("var(--recording-cursor-ink");
+    expect(arrow.getAttribute("width")).toBe("26");
+    expect(arrow.style.transformOrigin).toBe("4px 4px");
+    expect(arrow.style.scale).toBe("-1 -1");
+    cursor.move({ x: 2, y: 3 });
+    expect(arrow.style.scale).toBe("1 1");
+  } finally {
+    cursor.dispose();
+  }
+});
 
 const startAnnotation = (labels?: Record<string, string>): ShadowRoot => {
   vi.stubGlobal(
@@ -59,12 +82,24 @@ it("switches tools from the keyboard after a toolbar button is clicked", () => {
   ).toBe("select");
 });
 
-it("keeps the tool while typing a tool key in the comment", () => {
-  const shadowRoot = startAnnotation();
-  const comment = shadowRoot.querySelector("textarea");
+// 先选中页面元素并显示编辑器。隐藏的输入框在 jsdom 中无法聚焦。
+const openComment = () => {
+  const card = document.body.appendChild(document.createElement("div"));
+  document.elementsFromPoint = () => [card];
+  const root = startAnnotation();
+  card.dispatchEvent(
+    new PointerEvent("pointerdown", { button: 0, clientX: 10, clientY: 10, bubbles: true }),
+  );
+  const comment = root.querySelector("textarea");
   if (!comment) throw new Error("comment textarea not found");
-
   comment.focus();
+  expect(root.activeElement).toBe(comment);
+  return { comment, shadowRoot: root };
+};
+
+it("keeps the tool while typing a tool key in the comment", () => {
+  const { comment } = openComment();
+
   comment.dispatchEvent(new KeyboardEvent("keydown", { key: "r", bubbles: true, composed: true }));
 
   expect(document.documentElement.getAttribute("data-prismux-annotation-tool")).toBe("select");
@@ -73,11 +108,8 @@ it("keeps the tool while typing a tool key in the comment", () => {
 it("keeps comment keystrokes away from the page's capture-phase shortcuts", () => {
   const pageShortcut = vi.fn((event: KeyboardEvent) => event.preventDefault());
   window.addEventListener("keydown", pageShortcut, { capture: true });
-  const shadowRoot = startAnnotation();
-  const comment = shadowRoot.querySelector("textarea");
-  if (!comment) throw new Error("comment textarea not found");
+  const { comment } = openComment();
 
-  comment.focus();
   const space = new KeyboardEvent("keydown", {
     key: " ",
     code: "Space",
@@ -93,12 +125,9 @@ it("keeps comment keystrokes away from the page's capture-phase shortcuts", () =
 });
 
 it("keeps the annotation when Escape dismisses an IME candidate in the comment", () => {
-  const shadowRoot = startAnnotation();
-  const comment = shadowRoot.querySelector("textarea");
-  if (!comment) throw new Error("comment textarea not found");
+  const { comment, shadowRoot } = openComment();
 
   comment.value = "draft";
-  comment.focus();
   comment.dispatchEvent(
     new KeyboardEvent("keydown", {
       key: "Escape",

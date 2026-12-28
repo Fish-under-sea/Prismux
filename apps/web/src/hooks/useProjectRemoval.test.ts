@@ -71,7 +71,6 @@ vi.mock("../state/olderSettledShelf", () => ({
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   useProjects: () => state.projects,
-  useThreadShells: () => state.threads,
   readProjects: () => state.projects,
   readThreadShells: () => state.threads,
   readThreadShell: (ref: { environmentId: EnvironmentId; threadId: ThreadId }) =>
@@ -295,6 +294,17 @@ describe("useProjectRemoval", () => {
         replace: true,
       }),
     );
+  });
+
+  it("移除前读取最新会话列表，包含侧边栏渲染之后创建的会话", async () => {
+    const { removeProjectGroup } = useProjectRemoval();
+    state.threads = [...state.threads, { ...state.threads[0]!, id: ThreadId.make("new-thread") }];
+    state.confirm.mockResolvedValue(false);
+    await removeProjectGroup(makeGroup(projAId, "Alpha", "/work/alpha"));
+    expect(state.confirm).toHaveBeenCalledWith(expect.stringContaining("2"), {
+      variant: "destructive",
+    });
+    expect(state.deleteProject).not.toHaveBeenCalled();
   });
 
   it("aborts cleanly without deleting or navigating when confirmation is cancelled", async () => {

@@ -1,4 +1,6 @@
+import { createServer as createStorageServer } from "node:http";
 import assert from "node:assert/strict";
+import * as NodeDiagnosticsChannel from "node:diagnostics_channel";
 import {
   existsSync,
   mkdirSync,
@@ -56,6 +58,70 @@ function makeTempDir(prefix: string): string {
 }
 
 describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService", () => {
+  test("并发冷启动仅执行一次等价的 CLI 探测，返回值和缓存各自独立", async () => {
+    clearCliDiscoveryCaches();
+    const probe = () => defaultCliProbe(process.execPath, ["-p", "process.pid"], 10_000);
+    const results = await Promise.all(Array.from({ length: 16 }, probe));
+    const version = results[0]!.version;
+    assert.match(version ?? "", /^\d+$/);
+    assert.equal(new Set(results.map((result) => result.version)).size, 1);
+    results[0]!.version = "changed";
+    assert.equal(results[1]!.version, version);
+    assert.equal((await probe()).version, version);
+  });
+
+  test("CLI 探测隔离超时、显式刷新、绕过缓存和不同环境", async () => {
+    clearCliDiscoveryCaches();
+    const args = ["-p", "process.pid + '-' + process.hrtime.bigint()"];
+    const results = await Promise.all([
+      defaultCliProbe(process.execPath, args, 10_000),
+      defaultCliProbe(process.execPath, args, 20_000),
+      defaultCliProbe(process.execPath, args, 10_000, { refresh: true }),
+      defaultCliProbe(process.execPath, args, 10_000, { bypassCache: true }),
+      defaultCliProbe(process.execPath, args, 10_000, { env: { ...process.env } }),
+    ]);
+    for (const result of results) assert.match(result.version ?? "", /^\d+-\d+$/);
+    assert.equal(new Set(results.map((result) => result.version)).size, results.length);
+  });
+
+  test("清理缓存后仍在执行的旧探测不能回填新缓存", async () => {
+    clearCliDiscoveryCaches();
+    const probe = () =>
+      defaultCliProbe(
+        process.execPath,
+        ["-p", "process.pid + '-' + process.hrtime.bigint()"],
+        10_000,
+      );
+    const pending = probe();
+    clearCliDiscoveryCaches();
+    const old = await pending;
+    const fresh = await probe();
+    assert.ok(old.version && fresh.version);
+    assert.notEqual(fresh.version, old.version);
+    assert.equal((await probe()).version, fresh.version);
+  });
+
+  test("CLI 探测超时后释放等待队列，下一次可重新执行", async () => {
+    clearCliDiscoveryCaches();
+    const probe = () =>
+      defaultCliProbe(process.execPath, ["-e", "setTimeout(() => {}, 5000)"], 100);
+    const channel = NodeDiagnosticsChannel.channel("child_process");
+    let spawned = 0;
+    const countSpawn = () => {
+      spawned += 1;
+    };
+    channel.subscribe(countSpawn);
+    try {
+      const batch = await Promise.all([probe(), probe()]);
+      assert.ok(batch.every((result) => result.timedOut));
+      assert.equal(spawned, 1);
+      assert.equal((await probe()).timedOut, true);
+      assert.equal(spawned, 2);
+    } finally {
+      channel.unsubscribe(countSpawn);
+    }
+  });
+
   test("negative & positive CLI discovery cache hits and clears on explicit refresh / clearCliDiscoveryCaches()", async () => {
     clearCliDiscoveryCaches();
     const root = makeTempDir("pmx-cli-cache-");
@@ -740,7 +806,7 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
     assert.ok(autoRunJson.ranAt.length > 0);
   });
 
-  test("StorageQuotaService tracks Prismux blind spots, 6-Agent safety redlines, Project assets, Surge deltas & Auto-Cleanup guardrails", async () => {
+  test("StorageQuotaService tracks Prismux blind spots, 6-Agent safety redlines, Project assets, Surge deltas & Auto-Cleanup guardrails", async (t) => {
     const sandbox = makeTempDir("pmx-storage-extended-");
     const baseDir = join(sandbox, "prismux-base");
     const fakeClaude = join(sandbox, "fake-claude");
@@ -826,22 +892,30 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
       fortyDaysAgo,
     );
 
-    // Seed statev2.sqlite with registered project + archived thread
-    const stateDbPath = join(baseDir, "userdata", "statev2.sqlite");
-    const stateDb = new DatabaseSync(stateDbPath);
-    stateDb.exec(`
-      PRAGMA journal_mode = WAL;
-      CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, title TEXT NOT NULL, workspace_root TEXT NOT NULL, deleted_at TEXT);
-      CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, archived_at TEXT, deleted_at TEXT, updated_at TEXT);
-    `);
-    stateDb
-      .prepare("INSERT INTO projection_projects VALUES (?, ?, ?, NULL)")
-      .run("proj-1", "demo-app", repoRoot);
-    stateDb
-      .prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, NULL, ?)")
-      .run("thread-archived", "proj-1", fortyDaysAgo.toISOString(), fortyDaysAgo.toISOString());
-    stateDb.close();
-
+    const server = createStorageServer((req, res) => {
+      if (req.headers.authorization !== "Bearer test") {
+        res.writeHead(403).end();
+        return;
+      }
+      const payload =
+        req.url === "/api/internal/storage/registered-projects"
+          ? { projects: [{ projectId: "proj-1", title: "demo-app", workspaceRoot: repoRoot }] }
+          : req.url === "/api/internal/storage/thread-retention"
+            ? {
+                available: true,
+                activeThreadIds: ["thread-active"],
+                deletedThreadIds: [],
+                archivedThreadAtMs: { "thread-archived": fortyDaysAgo.getTime() },
+              }
+            : { found: true, freedBytes: 0, errors: [] };
+      res.end(JSON.stringify(payload));
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    t.after(() => {
+      server.close();
+    });
+    const addr = server.address();
+    assert.ok(addr && typeof addr === "object");
     // Seed a prior-day snapshot to verify 7-day surge detection (>50 MiB growth simulated via large file or delta check)
     writeFileSync(
       join(baseDir, "userdata", "storage-snapshots.json"),
@@ -860,6 +934,8 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
 
     const svc = new StorageQuotaService({
       dataDir: baseDir,
+      coreServerUrl: `http://127.0.0.1:${addr.port}`,
+      coreToken: "test",
       electronUserDataDir: join(sandbox, "no-electron"),
       updaterLocalCacheDir: join(sandbox, "no-updater"),
       tempCacheDirs: [],

@@ -25,12 +25,16 @@ export interface ListEntriesOptions {
 
 export interface MemoryStore {
   initialize(): Promise<void>;
-  upsert(input: MemoryUpsertInput, embedding?: Float32Array | number[]): Promise<MemoryEntry>;
+  upsert(
+    input: MemoryUpsertInput,
+    embedding?: Float32Array | number[],
+    trustedCallerScope?: CallerScope,
+  ): Promise<MemoryEntry>;
   query(
     request: MemoryQueryRequest,
     trustedCallerScope?: CallerScope,
     queryEmbedding?: Float32Array | number[],
   ): Promise<MemoryQueryResponse>;
-  softDelete(id: string, deletedAt?: number): Promise<boolean>;
+  softDelete(id: string, deletedAt?: number, trustedCallerScope?: CallerScope): Promise<boolean>;
   close(): Promise<void>;
 }

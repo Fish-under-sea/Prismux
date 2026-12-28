@@ -4,6 +4,7 @@ import {
   buildPrismuxOrchestrationSections,
   detectPrismuxPromptIntent,
   PRISMUX_ACP_MCP_FALLBACK_INSTRUCTIONS,
+  PRISMUX_BROWSER_TOOL_INSTRUCTIONS,
   PRISMUX_DEVICE_TOOL_INSTRUCTIONS,
   PRISMUX_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   PRISMUX_LINKED_ENVIRONMENTS_INSTRUCTIONS,
@@ -15,6 +16,16 @@ import {
   resolvePrismuxAcpPromptPlan,
   stripPrismuxSenderPrefix,
 } from "./orchestrationInstructions.ts";
+
+it("浏览器指令提示批量操作与最终快照，不影响普通对话", () => {
+  const instructions = PRISMUX_BROWSER_TOOL_INSTRUCTIONS;
+  assert.include(instructions, 'preview_act(action:"batch"');
+  assert.include(instructions, "snapshot:true");
+  assert.notInclude(
+    prismuxOrchestrationSystemPrompt(true, false, { prompt: "分析这个函数" }),
+    "preview_act",
+  );
+});
 
 describe("Prismux device instructions", () => {
   it("route device work through device_open and give Claude the line that loads the tools", () => {

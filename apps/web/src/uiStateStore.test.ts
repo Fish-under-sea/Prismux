@@ -1,7 +1,8 @@
-import { ThreadId } from "@prismux/core-contracts";
+import { EnvironmentId, ThreadId } from "@prismux/core-contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  clearUiStateEnvironment,
   legacyProjectCwdPreferenceKey,
   markThreadUnread,
   markThreadVisited,
@@ -11,11 +12,14 @@ import {
   persistState,
   reorderHosts,
   reorderProjects,
+  reorderWorkspaces,
   resetHostOrder,
+  resetWorkspaceOrder,
   resolveProjectExpanded,
   setProjectExpanded,
   toggleThreadMinimapBookmark,
   type UiState,
+  useUiStateStore,
 } from "./uiStateStore";
 
 function makeUiState(overrides: Partial<UiState> = {}): UiState {
@@ -23,6 +27,7 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
     projectExpandedById: {},
     projectOrder: [],
     hostOrder: [],
+    workspaceOrderByProjectKey: {},
     sidebarProjectScopeKeys: [],
     threadLastVisitedAtById: {},
     threadChangedFilesExpandedById: {},
@@ -156,6 +161,7 @@ describe("parsePersistedState", () => {
       },
       projectOrder: ["physical-b", "physical-a"],
       hostOrder: [],
+      workspaceOrderByProjectKey: {},
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
@@ -274,6 +280,7 @@ describe("uiStateStore persistence", () => {
       },
       projectOrder: ["physical-b", "physical-a"],
       hostOrder: [],
+      workspaceOrderByProjectKey: {},
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
@@ -385,5 +392,132 @@ describe("uiStateStore persistence", () => {
 
     const reset = resetHostOrder(hostMovedDown);
     expect(reset.hostOrder).toEqual([]);
+  });
+
+  it("reorders, preserves hidden slots, prunes deleted keys, persists, and resets per-project workspaceOrderByProjectKey", () => {
+    const projectA = "repo:github.com/fish/prismux";
+    const projectB = "repo:github.com/fish/other";
+
+    // First drag snapshots the full visible branch list and applies before/after placement.
+    const movedUp = reorderWorkspaces(
+      makeUiState(),
+      projectA,
+      ["ws-main", "ws-ui", "ws-qa", "ws-db", "ws-api", "ws-io"],
+      "ws-io",
+      "ws-qa",
+      "before",
+    );
+    expect(movedUp.workspaceOrderByProjectKey[projectA]).toEqual([
+      "ws-main",
+      "ws-ui",
+      "ws-io",
+      "ws-qa",
+      "ws-db",
+      "ws-api",
+    ]);
+
+    // Subsequent drag when a branch (`ws-qa`) is temporarily hidden by filters preserves its relative slot.
+    const movedWithHidden = reorderWorkspaces(
+      movedUp,
+      projectA,
+      ["ws-main", "ws-ui", "ws-io", "ws-db", "ws-api"],
+      "ws-api",
+      "ws-ui",
+      "after",
+    );
+    expect(movedWithHidden.workspaceOrderByProjectKey[projectA]).toEqual([
+      "ws-main",
+      "ws-ui",
+      "ws-api",
+      "ws-io",
+      "ws-qa",
+      "ws-db",
+    ]);
+
+    // Supplying knownWorkspaceKeys prunes genuinely deleted branches while retaining currently hidden known branches.
+    const prunedOnNextDrag = reorderWorkspaces(
+      movedWithHidden,
+      projectA,
+      ["ws-main", "ws-ui", "ws-api", "ws-io", "ws-new"],
+      "ws-new",
+      "ws-main",
+      "after",
+      ["ws-main", "ws-ui", "ws-api", "ws-io", "ws-qa", "ws-new"],
+    );
+    expect(prunedOnNextDrag.workspaceOrderByProjectKey[projectA]).toEqual([
+      "ws-main",
+      "ws-new",
+      "ws-ui",
+      "ws-api",
+      "ws-io",
+      "ws-qa",
+    ]);
+
+    // Reordering another project stays isolated and self-drop is a safe no-op.
+    const withProjectB = reorderWorkspaces(
+      prunedOnNextDrag,
+      projectB,
+      ["b-main", "b-feat"],
+      "b-feat",
+      "b-main",
+      "before",
+    );
+    expect(withProjectB.workspaceOrderByProjectKey[projectB]).toEqual(["b-feat", "b-main"]);
+    expect(
+      reorderWorkspaces(withProjectB, projectB, ["b-feat", "b-main"], "b-feat", "b-feat", "before"),
+    ).toBe(withProjectB);
+
+    // Persists and sanitizes invalid entries across reloads.
+    persistState(withProjectB);
+    const reloaded = parsePersistedState({
+      ...(JSON.parse(localStorageStub.getItem(PERSISTED_STATE_KEY) ?? "{}") as PersistedUiState),
+      workspaceOrderByProjectKey: {
+        ...withProjectB.workspaceOrderByProjectKey,
+        "": ["ignored"],
+        emptyProj: [],
+        dupProj: ["ws-1", "", "ws-1", "ws-2"],
+      },
+    });
+    expect(reloaded.workspaceOrderByProjectKey[projectA]).toEqual([
+      "ws-main",
+      "ws-new",
+      "ws-ui",
+      "ws-api",
+      "ws-io",
+      "ws-qa",
+    ]);
+    expect(reloaded.workspaceOrderByProjectKey[projectB]).toEqual(["b-feat", "b-main"]);
+    expect(reloaded.workspaceOrderByProjectKey[""]).toBeUndefined();
+    expect(reloaded.workspaceOrderByProjectKey.emptyProj).toBeUndefined();
+    expect(reloaded.workspaceOrderByProjectKey.dupProj).toEqual(["ws-1", "ws-2"]);
+
+    // Resetting projectA restores default auto-sorting ONLY for projectA, keeping projectB intact.
+    const resetA = resetWorkspaceOrder(withProjectB, projectA);
+    expect(resetA.workspaceOrderByProjectKey[projectA]).toBeUndefined();
+    expect(resetA.workspaceOrderByProjectKey[projectB]).toEqual(["b-feat", "b-main"]);
+    expect(resetWorkspaceOrder(resetA, projectA)).toBe(resetA);
+  });
+
+  it("clears environment-owned workspaceOrderByProjectKey entries when an environment is removed", () => {
+    const envA = EnvironmentId.make("env-a");
+    const envB = EnvironmentId.make("env-b");
+    useUiStateStore.setState({
+      ...makeUiState(),
+      workspaceOrderByProjectKey: {
+        "env-a:proj-1": ["env-a:ws-1", "env-a:ws-2"],
+        "env-b:proj-1": ["env-b:ws-1", "env-b:ws-2"],
+        "repo:shared": ["env-a:ws-3", "env-b:ws-3"],
+      },
+    });
+
+    clearUiStateEnvironment(envA);
+
+    expect(useUiStateStore.getState().workspaceOrderByProjectKey).toEqual({
+      "env-b:proj-1": ["env-b:ws-1", "env-b:ws-2"],
+      "repo:shared": ["env-b:ws-3"],
+    });
+    expect(useUiStateStore.getState().workspaceOrderByProjectKey["env-a:proj-1"]).toBeUndefined();
+    clearUiStateEnvironment(envB);
+    expect(useUiStateStore.getState().workspaceOrderByProjectKey).toEqual({});
   });
 });

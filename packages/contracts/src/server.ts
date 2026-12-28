@@ -9,6 +9,7 @@ import {
 import { AuthClientPresentationMetadata, ServerAuthDescriptor } from "./auth.ts";
 import {
   ForwardCompatibleArray,
+  HexColor,
   IsoDateTime,
   NonNegativeInt,
   PositiveInt,
@@ -633,9 +634,7 @@ export const ServerSignalProcessResult = Schema.Struct({
 });
 export type ServerSignalProcessResult = typeof ServerSignalProcessResult.Type;
 
-export const EnvironmentThemeColor = Schema.String.check(
-  Schema.isPattern(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/),
-);
+export const EnvironmentThemeColor = HexColor;
 export type EnvironmentThemeColor = typeof EnvironmentThemeColor.Type;
 
 /** Reserve appearance keywords so published themes cannot replace stock preferences. */

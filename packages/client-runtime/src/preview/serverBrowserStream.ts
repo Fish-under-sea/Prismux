@@ -186,6 +186,8 @@ export interface PreviewStreamTarget {
   /** Viewer backing-store size in device px. The server never sends larger frames. */
   readonly maxWidth: number;
   readonly maxHeight: number;
+  /** 面板完整的 CSS 像素尺寸，独立于串流分辨率和设备预设。 */
+  readonly fillSize?: PreviewStreamViewport;
   /** Passive viewers reduce their own access, including automatic control grants. */
   readonly interactive?: boolean;
 }
@@ -224,6 +226,10 @@ export function createPreviewStreamClient(
     maxHeight: String(Math.max(1, Math.round(target.maxHeight))),
   });
   if (target.interactive === false) query.set("interactive", "false");
+  else if (target.fillSize) {
+    query.set("fillWidth", String(Math.round(target.fillSize.width)));
+    query.set("fillHeight", String(Math.round(target.fillSize.height)));
+  }
   const url = withDeviceHubQuery(`${target.access.wsBase}/ws?${query.toString()}`, target.access);
   let stopped = false;
   let socket: WebSocket | null = null;
@@ -391,7 +397,8 @@ export function createPreviewStreamClient(
     send: (input) => {
       if (socket?.readyState !== WebSocket.OPEN) return false;
       if (!control?.canOperate) return false;
-      if (input.type !== "takeControl" && control.controller !== "you") return false;
+      const layout = input.type === "resize" && control.controller === "agent";
+      if (!layout && input.type !== "takeControl" && control.controller !== "you") return false;
       socket.send(JSON.stringify(input));
       return true;
     },

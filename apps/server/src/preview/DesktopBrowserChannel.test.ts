@@ -6,6 +6,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
@@ -34,10 +35,45 @@ it.effect("protects unknown desktop visibility until an explicit hidden report a
       yield* channel.awaitAttached(key, "5 seconds");
       expect(channel.isShown(key)).toBe(true);
 
+      // 未知可见性需要保护标签免遭回收，不能据此认定展示布局已经就绪。
+      const initial = yield* channel
+        .awaitShown(key, "5 seconds", "first")
+        .pipe(Effect.forkChild({ startImmediately: true }));
       yield* send({ type: "shown", ...key, shown: false });
       yield* send({ type: "attached", threadId: key.threadId, tabId: "sentinel-1" });
       yield* channel.awaitAttached({ threadId: key.threadId, tabId: "sentinel-1" }, "5 seconds");
       expect(channel.isShown(key)).toBe(false);
+      expect(initial.pollUnsafe()).toBeUndefined();
+      yield* send({ type: "shown", ...key, shown: false, revealRequestId: "first" });
+      expect(yield* Fiber.join(initial)).toBe(false);
+
+      // 不同标签或上一轮的「保持隐藏」均不能完成本轮展示。
+      const checked = yield* channel
+        .awaitShown(key, "5 seconds", "reveal-b")
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* send({ type: "shown", ...key, shown: false, revealRequestId: "reveal-a" });
+      yield* send({
+        type: "shown",
+        ...key,
+        tabId: "other",
+        shown: false,
+        revealRequestId: "reveal-b",
+      });
+      yield* send({ type: "attached", threadId: key.threadId, tabId: "sentinel-2" });
+      yield* channel.awaitAttached({ threadId: key.threadId, tabId: "sentinel-2" }, "5 seconds");
+      expect(checked.pollUnsafe()).toBeUndefined();
+      yield* send({ type: "shown", ...key, shown: false, revealRequestId: "reveal-b" });
+      expect(yield* Fiber.join(checked)).toBe(false);
+      expect(yield* channel.awaitShown(key, "5 seconds", "reveal-b")).toBe(false);
+
+      // 旧客户端没有请求编号，真实未展示时按调用方给出的预算退出。
+      const legacy = yield* channel
+        .awaitShown(key, 250, "reveal-c")
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust(249);
+      expect(legacy.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust(1);
+      expect(yield* Fiber.join(legacy)).toBe(false);
 
       const shown = yield* channel.awaitShown(key, "5 seconds").pipe(Effect.forkChild);
       yield* send({ type: "shown", ...key, shown: true });

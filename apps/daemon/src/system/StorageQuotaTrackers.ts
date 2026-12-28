@@ -1,10 +1,11 @@
+import { readJsonProtected } from "../storage/VersionedJsonStore.js";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
-import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
-import * as NodeSqlite from "node:sqlite";
+import { daemonCollection } from "../storage/DaemonStateDb.js";
+import { writeJsonAtomicSync } from "../utils/atomicWrite.js";
 import * as NodeUtil from "node:util";
 
 const execFileAsync = NodeUtil.promisify(NodeChildProcess.execFile);
@@ -330,24 +331,6 @@ export async function isGitWorktreeDirty(worktreePath: string): Promise<boolean>
   }
 }
 
-function findStateV2DbPaths(baseDir: string): string[] {
-  const candidates = [
-    NodePath.join(baseDir, "userdata", "statev2.sqlite"),
-    NodePath.join(baseDir, "statev2.sqlite"),
-  ];
-  const seen = new Set<string>();
-  const existing: string[] = [];
-  for (const p of candidates) {
-    const key = normalizeFsKey(p);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    if (NodeFS.existsSync(p)) {
-      existing.push(p);
-    }
-  }
-  return existing;
-}
-
 export function readStorageLocationSettings(baseDir: string): StorageLocationSettingsSnapshot {
   const fallback: StorageLocationSettingsSnapshot = {
     worktreeLocationMode: "project-sibling",
@@ -416,155 +399,92 @@ export function readStorageLocationSettings(baseDir: string): StorageLocationSet
   return fallback;
 }
 
-export function readRegisteredProjectsFromStateDb(baseDir: string): RegisteredProjectInfo[] {
-  const dbPaths = findStateV2DbPaths(baseDir);
-  if (dbPaths.length === 0) return [];
-
-  const seenRoots = new Set<string>();
-  const projects: RegisteredProjectInfo[] = [];
-
-  for (const dbPath of dbPaths) {
-    let db: NodeSqlite.DatabaseSync | null = null;
+interface StorageConnection {
+  coreServerUrl?: string;
+  coreToken?: string;
+}
+export class StorageClient {
+  private readonly url: string | undefined;
+  private token: string | undefined;
+  constructor(options: StorageConnection) {
+    this.url = options.coreServerUrl;
+    this.token = options.coreToken;
+  }
+  setToken(value: string) {
+    this.token = value;
+  }
+  private async request(action: string) {
+    if (!this.url || !this.token) return undefined;
     try {
-      db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
-      const rows = db
-        .prepare(
-          "SELECT project_id, title, workspace_root FROM projection_projects WHERE deleted_at IS NULL",
+      const url = new URL(this.url);
+      if (url.protocol === "ws:") url.protocol = "http:";
+      if (url.hostname !== "127.0.0.1" || url.protocol !== "http:") return undefined;
+      const res = await fetch(new URL("/api/internal/storage/" + action, url.origin), {
+        method: action === "wal-checkpoint" ? "POST" : "GET",
+        headers: { Authorization: "Bearer " + this.token },
+        redirect: "error",
+        signal: AbortSignal.timeout(3000),
+      });
+      if (!res.ok) {
+        await res.body?.cancel();
+        return undefined;
+      }
+      const body: unknown = await res.json();
+      if (!body || typeof body !== "object") return undefined;
+      const record = body as Record<string, unknown>;
+      return record.ok === false ? undefined : record;
+    } catch {
+      return undefined;
+    }
+  }
+  async projects(): Promise<RegisteredProjectInfo[]> {
+    const data = await this.request("registered-projects");
+    const projects = data?.projects ?? data;
+    return Array.isArray(projects)
+      ? projects.filter(
+          (p): p is RegisteredProjectInfo =>
+            typeof p?.projectId === "string" &&
+            typeof p.title === "string" &&
+            typeof p.workspaceRoot === "string",
         )
-        .all() as Array<{ project_id?: unknown; title?: unknown; workspace_root?: unknown }>;
-      for (const row of rows) {
-        const root = typeof row.workspace_root === "string" ? row.workspace_root.trim() : "";
-        if (!root) continue;
-        const key = normalizeFsKey(root);
-        if (seenRoots.has(key)) continue;
-        seenRoots.add(key);
-        projects.push({
-          projectId: typeof row.project_id === "string" ? row.project_id : key,
-          title:
-            typeof row.title === "string" && row.title.trim().length > 0
-              ? row.title.trim()
-              : NodePath.basename(root),
-          workspaceRoot: NodePath.resolve(root),
-        });
-      }
-    } catch {
-      // Table may not exist yet or DB locked; non-fatal.
-    } finally {
-      try {
-        db?.close();
-      } catch {
-        // ignore
-      }
-    }
+      : [];
   }
-  return projects;
-}
-
-export function readThreadRetentionFromStateDb(baseDir: string): ThreadRetentionSnapshot {
-  const result: ThreadRetentionSnapshot = {
-    available: false,
-    activeThreadIds: new Set<string>(),
-    archivedThreadAtMs: new Map<string, number>(),
-    deletedThreadIds: new Set<string>(),
-  };
-  const dbPaths = findStateV2DbPaths(baseDir);
-  if (dbPaths.length === 0) return result;
-
-  for (const dbPath of dbPaths) {
-    let db: NodeSqlite.DatabaseSync | null = null;
-    try {
-      db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
-      const rows = db
-        .prepare(
-          "SELECT thread_id, archived_at, deleted_at, updated_at FROM orchestration_v2_projection_threads",
-        )
-        .all() as Array<{
-        thread_id?: unknown;
-        archived_at?: unknown;
-        deleted_at?: unknown;
-        updated_at?: unknown;
-      }>;
-      result.available = true;
-      for (const row of rows) {
-        const threadId = typeof row.thread_id === "string" ? row.thread_id.trim() : "";
-        if (!threadId) continue;
-        const deletedAt = typeof row.deleted_at === "string" ? row.deleted_at.trim() : "";
-        const archivedAt = typeof row.archived_at === "string" ? row.archived_at.trim() : "";
-        if (deletedAt.length > 0) {
-          result.deletedThreadIds.add(threadId);
-        } else if (archivedAt.length > 0) {
-          const ts = Date.parse(archivedAt);
-          result.archivedThreadAtMs.set(threadId, Number.isFinite(ts) ? ts : 0);
-        } else {
-          result.activeThreadIds.add(threadId);
-        }
-      }
-    } catch {
-      // non-fatal
-    } finally {
-      try {
-        db?.close();
-      } catch {
-        // ignore
-      }
+  async retention(): Promise<ThreadRetentionSnapshot> {
+    const data = await this.request("thread-retention");
+    const empty = {
+      available: false,
+      activeThreadIds: new Set<string>(),
+      archivedThreadAtMs: new Map<string, number>(),
+      deletedThreadIds: new Set<string>(),
+    };
+    const ids = (v: unknown): v is string[] =>
+      Array.isArray(v) && v.every((id) => typeof id === "string" && id.length > 0);
+    if (data?.available !== true || !ids(data.activeThreadIds) || !ids(data.deletedThreadIds))
+      return empty;
+    const archived = data.archivedThreadAtMs;
+    if (!archived || typeof archived !== "object") return empty;
+    for (const pair of Array.isArray(archived) ? archived : Object.entries(archived)) {
+      if (!Array.isArray(pair) || typeof pair[0] !== "string" || !Number.isFinite(pair[1]))
+        return empty;
+      empty.archivedThreadAtMs.set(pair[0], pair[1]);
     }
+    return {
+      ...empty,
+      available: true,
+      activeThreadIds: new Set(data.activeThreadIds),
+      deletedThreadIds: new Set(data.deletedThreadIds),
+    };
   }
-  return result;
-}
-
-async function measureDbFilesBytes(dbPath: string): Promise<number> {
-  let total = 0;
-  for (const suffix of ["", "-wal", "-shm"]) {
-    try {
-      const st = await NodeFSP.lstat(`${dbPath}${suffix}`);
-      if (st.isFile()) total += st.size;
-    } catch {
-      // ignore missing wal/shm
-    }
+  async checkpoint() {
+    const data = await this.request("wal-checkpoint");
+    return {
+      found: data?.found === true,
+      freedBytes: typeof data?.freedBytes === "number" ? data.freedBytes : 0,
+      errors: Array.isArray(data?.errors)
+        ? data.errors.filter((v): v is string => typeof v === "string")
+        : [],
+    };
   }
-  return total;
-}
-
-/**
- * Safely runs `PRAGMA wal_checkpoint(TRUNCATE)` on `statev2.sqlite` (when present)
- * to reclaim runaway WAL bytes without risking corruption or interrupting active writers.
- */
-export async function checkpointStateV2Database(
-  baseDir: string,
-): Promise<{ found: boolean; freedBytes: number; errors: string[] }> {
-  const dbPaths = findStateV2DbPaths(baseDir);
-  if (dbPaths.length === 0) {
-    return { found: false, freedBytes: 0, errors: [] };
-  }
-  let freedBytes = 0;
-  const errors: string[] = [];
-
-  for (const dbPath of dbPaths) {
-    const beforeBytes = await measureDbFilesBytes(dbPath);
-    let db: NodeSqlite.DatabaseSync | null = null;
-    try {
-      db = new NodeSqlite.DatabaseSync(dbPath);
-      db.exec("PRAGMA busy_timeout = 3000;");
-      db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (!/locked|busy/i.test(msg)) {
-        errors.push(`statev2.sqlite WAL 整理失败: ${msg}`);
-      }
-    } finally {
-      try {
-        db?.close();
-      } catch {
-        // ignore
-      }
-    }
-    const afterBytes = await measureDbFilesBytes(dbPath);
-    if (beforeBytes > afterBytes) {
-      freedBytes += beforeBytes - afterBytes;
-    }
-  }
-
-  return { found: true, freedBytes, errors };
 }
 
 function getSnapshotsPath(baseDir: string): string {
@@ -575,21 +495,11 @@ function getAutoCleanupConfigPath(baseDir: string): string {
   return NodePath.join(baseDir, "storage-auto-cleanup.json");
 }
 
-function writeJsonAtomically(filePath: string, payload: unknown): void {
-  const parent = NodePath.dirname(filePath);
-  if (!NodeFS.existsSync(parent)) {
-    NodeFS.mkdirSync(parent, { recursive: true });
-  }
-  const tmpPath = `${filePath}.${NodeProcess.pid}.${Date.now()}.tmp`;
-  NodeFS.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), "utf8");
-  NodeFS.renameSync(tmpPath, filePath);
-}
-
 export function loadStorageSnapshots(baseDir: string): StorageDailySnapshot[] {
   const filePath = getSnapshotsPath(baseDir);
-  if (!NodeFS.existsSync(filePath)) return [];
+
   try {
-    const parsed = JSON.parse(NodeFS.readFileSync(filePath, "utf8")) as unknown;
+    const parsed = daemonCollection("storage_daily_snapshots", filePath);
     if (!Array.isArray(parsed)) return [];
     const out: StorageDailySnapshot[] = [];
     for (const item of parsed) {
@@ -637,7 +547,7 @@ export function recordDailyStorageSnapshot(
   const trimmed = history.slice(-MAX_SNAPSHOT_DAYS);
   if (NodeFS.existsSync(baseDir)) {
     try {
-      writeJsonAtomically(getSnapshotsPath(baseDir), trimmed);
+      daemonCollection("storage_daily_snapshots", getSnapshotsPath(baseDir), trimmed);
     } catch {
       // non-fatal on read-only fs
     }
@@ -702,7 +612,7 @@ export function loadAutoCleanupConfig(baseDir: string): StorageAutoCleanupConfig
     return { ...DEFAULT_AUTO_CLEANUP_CONFIG };
   }
   try {
-    const parsed = JSON.parse(NodeFS.readFileSync(filePath, "utf8")) as Record<string, unknown>;
+    const parsed = readJsonProtected(filePath) as Record<string, unknown>;
     return {
       stateDbWalMaintenance:
         typeof parsed["stateDbWalMaintenance"] === "boolean"
@@ -747,7 +657,7 @@ export function saveAutoCleanupConfig(
 ): StorageAutoCleanupConfig {
   if (NodeFS.existsSync(baseDir)) {
     try {
-      writeJsonAtomically(getAutoCleanupConfigPath(baseDir), config);
+      writeJsonAtomicSync(getAutoCleanupConfigPath(baseDir), config);
     } catch {
       // non-fatal
     }

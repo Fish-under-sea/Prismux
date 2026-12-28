@@ -1,11 +1,52 @@
 import { useAtomMount, useAtomSet, useAtomValue } from "@effect/atom-react";
 import type { DeviceHubAccess } from "@prismux/client-runtime/state/deviceHubAccess";
-import type { DeviceActionInput, DeviceSummary, EnvironmentId } from "@prismux/core-contracts";
+import type {
+  DeviceActionInput,
+  DeviceSummary,
+  EnvironmentId,
+  ThreadId,
+} from "@prismux/core-contracts";
+import { useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { toastManager } from "~/components/ui/toast";
 import { deviceDetailAtom, deviceDetailReadAtom, deviceEnvironment } from "~/state/device";
 import { formatEnvironmentQueryError } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { deviceForegroundAtom, NO_FOREGROUND_ATOM, NOOP_ATOM } from "./deviceHubAtoms";
+
+/** 面板和浮窗共用同一条交还路径。收到宿主确认前保持真实控制人，不提前解除触控锁。 */
+export function useDeviceControlTransfer(options: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId | undefined;
+  readonly hostId: string;
+  readonly deviceId: string;
+}) {
+  const gt = useGT();
+  const [controlPending, setControlPending] = useState(false);
+  const busy = useRef(false);
+  const setControl = useAtomCommand(deviceEnvironment.setControl, { reportFailure: false });
+  const toggleControlMode = (controlMode: "ai" | "user") => {
+    const { environmentId, threadId, hostId, deviceId } = options;
+    if (!threadId || busy.current) return;
+    busy.current = true;
+    setControlPending(true);
+    void setControl({ environmentId, input: { threadId, hostId, deviceId, controlMode } })
+      .then((result) => {
+        if (result._tag === "Failure") {
+          toastManager.add({
+            type: "error",
+            title: controlMode === "ai" ? gt("Return to agent") : gt("Take over"),
+            description: formatEnvironmentQueryError(result.cause),
+          });
+        }
+      })
+      .finally(() => {
+        busy.current = false;
+        setControlPending(false);
+      });
+  };
+  return { controlPending, toggleControlMode };
+}
 
 type ActionBody = DeviceActionInput extends infer A
   ? A extends { readonly type: string }

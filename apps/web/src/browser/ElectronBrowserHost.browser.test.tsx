@@ -5,11 +5,14 @@ import {
   ThreadId,
   type ClientSettings,
   type DesktopPreviewBridge,
+  type DesktopPreviewPointerEvent,
+  type PreviewControlOwner,
   type PreviewSessionSnapshot,
 } from "@prismux/core-contracts";
+import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { act, fakeTimers, render } from "../../test/render";
+import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 
 const mocks = vi.hoisted(() => ({
   getClientSettings: vi.fn<() => Promise<ClientSettings | null>>(),
@@ -17,10 +20,15 @@ const mocks = vi.hoisted(() => ({
   createTab: vi.fn<DesktopPreviewBridge["createTab"]>(),
   closeTab: vi.fn<DesktopPreviewBridge["closeTab"]>(),
   registerWebview: vi.fn<DesktopPreviewBridge["registerWebview"]>(),
+  setShown: vi.fn<DesktopPreviewBridge["setShown"]>(),
   getPreviewConfig: vi.fn<DesktopPreviewBridge["getPreviewConfig"]>(),
 }));
 
 vi.mock(import("~/env"), async (original) => ({ ...(await original()), isElectron: true }));
+vi.mock(import("./previewRuntime"), async (original) => ({
+  ...(await original()),
+  rendersServerTabNatively: () => true,
+}));
 
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
@@ -42,6 +50,7 @@ vi.mock(import("~/components/preview/previewBridge"), async (original) => ({
     createTab: mocks.createTab,
     closeTab: mocks.closeTab,
     registerWebview: mocks.registerWebview,
+    setShown: mocks.setShown,
     getPreviewConfig: mocks.getPreviewConfig,
     onStateChange: () => () => {},
   } as never,
@@ -59,6 +68,10 @@ import {
 import { reconcilePreviewServerSessions, resetPreviewStateForTests } from "~/previewStateStore";
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { ElectronBrowserHost } from "./ElectronBrowserHost";
+import { useBrowserPointerStore } from "./browserPointerStore";
+import { acquireBrowserSurface, useBrowserSurfaceStore } from "./browserSurfaceStore";
+import { previewRuntimeTabId } from "./previewRuntimeTabId";
+import "~/index.css";
 
 const threadRef = scopeThreadRef(
   EnvironmentId.make("host-webview-order"),
@@ -81,6 +94,7 @@ function setup(): Disposable {
   mocks.createTab.mockReset().mockResolvedValue(undefined);
   mocks.closeTab.mockReset().mockResolvedValue(undefined);
   mocks.registerWebview.mockReset().mockResolvedValue(undefined);
+  mocks.setShown.mockReset().mockResolvedValue(undefined);
   mocks.getPreviewConfig.mockReset().mockResolvedValue({
     partition: "persist:t3-preview-default",
     webPreferences: "contextIsolation=yes",
@@ -98,9 +112,12 @@ async function renderHost() {
   await using stack = new AsyncDisposableStack();
   const screen = stack.use(
     await render(
-      <AppAtomRegistryProvider>
-        <ElectronBrowserHost />
-      </AppAtomRegistryProvider>,
+      <StrictMode>
+        <AppAtomRegistryProvider>
+          <ElectronBrowserHost />
+        </AppAtomRegistryProvider>
+      </StrictMode>,
+      { router: false },
     ),
   );
   // Unmounting releases each tab on a close timer; run it now so it never fires in a later test.
@@ -114,7 +131,305 @@ async function renderHost() {
   return { container: screen.container, [Symbol.asyncDispose]: () => environment.disposeAsync() };
 }
 
+function setupPointerTab(tabId: string, initialOwner: PreviewControlOwner = "agent") {
+  const serverEpoch = "server-control";
+  const runtimeId = previewRuntimeTabId(threadRef, serverEpoch, tabId);
+  const surface = acquireBrowserSurface(runtimeId);
+  let revision = 0;
+  const setOwner = (controlOwner: PreviewControlOwner) => {
+    revision += 1;
+    reconcilePreviewServerSessions(threadRef, {
+      sessions: [
+        {
+          ...snapshot(tabId, `2026-01-01T00:00:0${revision}.000Z`),
+          controlOwner,
+          controlAction: "点击元素",
+          viewport: { _tag: "preset", presetId: "iphone-12-pro", width: 390, height: 844 },
+        },
+      ],
+      serverEpoch,
+      revision,
+    });
+  };
+  setOwner(initialOwner);
+  return {
+    setOwner,
+    present: (visible: boolean) => {
+      surface.present({ x: 330, y: 40, width: 500, height: 520 }, visible);
+    },
+    point: (sequence: number, patch: Partial<DesktopPreviewPointerEvent> = {}) =>
+      useBrowserPointerStore.getState().apply({
+        tabId: runtimeId,
+        phase: "click",
+        x: 160,
+        y: 210,
+        sequence,
+        createdAt: "2000-01-01T00:00:00.000Z",
+        ...patch,
+      }),
+    [Symbol.dispose]: surface.release,
+  };
+}
+
 describe("ElectronBrowserHost", () => {
+  it("用户禁用自动悬浮后，隐藏标签无需等下一帧就能确认展示请求", async () => {
+    using _state = setup();
+    mocks.getClientSettings.mockResolvedValue({
+      ...DEFAULT_CLIENT_SETTINGS,
+      browserAutoShowFloatingPreview: false,
+    });
+    using _bridge = stubGlobal("desktopBridge", {
+      getWindowZoomFactor: () => 1,
+      preview: {
+        setShown: mocks.setShown,
+        setColorScheme: vi.fn().mockResolvedValue(undefined),
+        setZoomFactor: vi.fn().mockResolvedValue(undefined),
+      },
+    });
+    const tabId = "tab_no_float";
+    const serverEpoch = "server-no-float";
+    const runtimeId = previewRuntimeTabId(threadRef, serverEpoch, tabId);
+    const apply = (revision: number, id?: string) =>
+      reconcilePreviewServerSessions(threadRef, {
+        sessions: [
+          {
+            ...snapshot(tabId, `2026-01-01T00:00:0${revision}.000Z`),
+            runtime: "server",
+            ...(id ? { reveal: true, revealRequest: { id, force: false } } : {}),
+          },
+        ],
+        serverEpoch,
+        revision,
+      });
+    apply(1);
+    await using screen = await renderHost();
+    expect(screen.container.querySelector("webview")).not.toBeNull();
+    using _timers = fakeTimers();
+    mocks.setShown.mockClear();
+    await act(() => apply(2, "reveal-hidden"));
+    expect(mocks.setShown).toHaveBeenCalledWith(runtimeId, false, "reveal-hidden");
+  });
+
+  it("标签卸载后迟到的 webview 注册回执不能重新申报显示状态", async () => {
+    using _state = setup();
+    const tabId = "tab_closed";
+    const serverEpoch = "server-register";
+    reconcilePreviewServerSessions(threadRef, {
+      sessions: [snapshot(tabId, "2026-01-01T00:00:01.000Z")],
+      serverEpoch,
+      revision: 1,
+    });
+    await using screen = await renderHost();
+    const webview = screen.container.querySelector("webview")!;
+    const registered = Promise.withResolvers<void>();
+    mocks.registerWebview.mockReturnValueOnce(registered.promise);
+    Object.defineProperty(webview, "getWebContentsId", { value: () => 47 });
+    webview.dispatchEvent(new Event("dom-ready"));
+    await vi.waitFor(() => expect(mocks.registerWebview).toHaveBeenCalledTimes(1));
+    await act(() =>
+      reconcilePreviewServerSessions(threadRef, { sessions: [], serverEpoch, revision: 2 }),
+    );
+    expect(webview.isConnected).toBe(false);
+    mocks.setShown.mockClear();
+    await act(async () => {
+      registered.resolve();
+      await registered.promise;
+    });
+    expect(mocks.setShown).not.toHaveBeenCalled();
+  });
+
+  it("指针位于桌面网页自己的前景层，跟随缩放且人工接管后不再重播", async () => {
+    using _state = setup();
+    using tab = setupPointerTab("tab_control");
+    tab.present(true);
+    await using screen = await renderHost();
+    const host = screen.container.querySelector("webview")!.parentElement!;
+    const cursor = () => host.querySelector<HTMLElement>("[data-agent-browser-cursor]");
+    await act(() => tab.point(4));
+    expect(cursor()).not.toBeNull();
+    expect(cursor()?.closest("[data-agent-control-overlay]")).not.toBeNull();
+    const transform = new DOMMatrix(cursor()!.style.transform);
+    expect(transform.m41).toBeCloseTo((160 * Number.parseFloat(host.style.width)) / 390, 1);
+    expect(transform.m42).toBeCloseTo((210 * Number.parseFloat(host.style.height)) / 844, 1);
+    expect(host.querySelector("[data-agent-cursor-label]")?.textContent).toBe("点击元素");
+    host.style.setProperty("--pmx-accent", "rgb(20, 120, 220)");
+    host.dataset.pmxReducedMotion = "1";
+    const pulse = host.querySelector<HTMLElement>("[data-agent-cursor-impact]")!;
+    expect(getComputedStyle(pulse).borderTopColor).toBe("rgb(20, 120, 220)");
+    expect(getComputedStyle(pulse).animationName).toBe("none");
+    expect(getComputedStyle(cursor()!).pointerEvents).toBe("none");
+    await act(() => tab.point(3, { x: 4 }));
+    expect(new DOMMatrix(cursor()!.style.transform).m41).toBe(transform.m41);
+    await act(() => tab.setOwner("human"));
+    expect(cursor()).toBeNull();
+    await act(() => tab.setOwner("agent"));
+    expect(cursor()).toBeNull();
+    await act(() => tab.point(4));
+    expect(cursor()).toBeNull();
+    await act(() => tab.point(5, { phase: "move" }));
+    expect(cursor()).not.toBeNull();
+    expect(host.querySelector("[data-agent-cursor-impact]")).toBeNull();
+  });
+
+  it.each([3, 5])("人工接管期间收到序号 %i 的指针，交还后仅响应新事件", async (sequence) => {
+    using _state = setup();
+    using tab = setupPointerTab(`tab_human_${sequence}`);
+    tab.present(true);
+    await using screen = await renderHost();
+    const cursor = () => screen.container.querySelector("[data-agent-browser-cursor]");
+    await act(() => tab.point(4));
+    expect(cursor()).not.toBeNull();
+    await act(() => tab.setOwner("human"));
+    await act(() => tab.point(sequence));
+    expect(cursor()).toBeNull();
+    await act(() => tab.setOwner("agent"));
+    expect(cursor()).toBeNull();
+    await act(() => tab.point(sequence));
+    expect(cursor()).toBeNull();
+    await act(() => tab.point(6));
+    expect(screen.container.querySelector("[data-agent-cursor-impact]")).not.toBeNull();
+  });
+
+  it.each(["面板重开", "崩溃恢复"])("%s后不重播已结束的点击波纹", async (scenario) => {
+    using _state = setup();
+    using tab = setupPointerTab(`tab_restore_${scenario}`);
+    await using screen = await renderHost();
+    using _timers = fakeTimers();
+    const pulse = () => screen.container.querySelector("[data-agent-cursor-impact]");
+    const guest = screen.container.querySelector("webview")!;
+    // 首次指针可能先于面板布局到达，不能按发送方时钟判断是否过期。
+    await act(() => tab.point(1));
+    await act(() => tab.present(true));
+    expect(pulse()).not.toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(pulse()).toBeNull();
+    if (scenario === "面板重开") {
+      await act(() => tab.present(false));
+      expect(guest.getAttribute("aria-hidden")).toBe("true");
+      await act(() => tab.present(true));
+      expect(guest.hasAttribute("aria-hidden")).toBe(false);
+    } else {
+      await act(() => {
+        guest.dispatchEvent(new Event("render-process-gone"));
+      });
+      await act(() => vi.advanceTimersByTimeAsync(280));
+      expect(guest.isConnected).toBe(false);
+      expect(screen.container.querySelector("webview")).not.toBeNull();
+    }
+    expect(pulse()).toBeNull();
+    await act(() => tab.point(1));
+    expect(pulse()).toBeNull();
+    await act(() => tab.point(2));
+    expect(pulse()).not.toBeNull();
+  });
+
+  it("首个指针早于宿主挂载和控制快照时，仍在首次展示时生效", async () => {
+    using _state = setup();
+    using tab = setupPointerTab("tab_early_pointer", "unclaimed");
+    using _timers = fakeTimers();
+    tab.point(1);
+    tab.present(true);
+    await using screen = await renderHost();
+    const pulse = () => screen.container.querySelector("[data-agent-cursor-impact]");
+    expect(pulse()).toBeNull();
+    await act(() => tab.setOwner("agent"));
+    expect(pulse()).not.toBeNull();
+  });
+
+  it("首次显示只接收本地刚收到的指针，发送方时间超前也不会重播", async () => {
+    using _state = setup();
+    using tab = setupPointerTab("tab_first_pointer", "unclaimed");
+    await using screen = await renderHost();
+    using _timers = fakeTimers();
+    const pulse = () => screen.container.querySelector("[data-agent-cursor-impact]");
+    await act(() => tab.point(1, { createdAt: "2099-01-01T00:00:00.000Z" }));
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    await act(() => tab.present(true));
+    await act(() => tab.setOwner("agent"));
+    expect(pulse()).toBeNull();
+    await act(() => tab.point(2));
+    expect(pulse()).not.toBeNull();
+  });
+
+  it("隐藏时接管会丢弃待展示的点击，交还后的新点击只在重开时展示一次", async () => {
+    using _state = setup();
+    using tab = setupPointerTab("tab_hidden_handoff");
+    await using screen = await renderHost();
+    using _timers = fakeTimers();
+    const cursor = () => screen.container.querySelector("[data-agent-browser-cursor]");
+    await act(() => tab.point(4));
+    await act(() => tab.setOwner("human"));
+    await act(() => tab.setOwner("agent"));
+    await act(() => tab.present(true));
+    expect(cursor()).toBeNull();
+    await act(() => tab.present(false));
+    await act(() => tab.point(5));
+    await act(() => tab.present(true));
+    expect(screen.container.querySelector("[data-agent-cursor-impact]")).not.toBeNull();
+    await act(() => tab.present(false));
+    await act(() => tab.present(true));
+    expect(screen.container.querySelector("[data-agent-cursor-impact]")).toBeNull();
+  });
+
+  it("完整卸载再挂载同一标签时，不继承上个宿主的落点", async () => {
+    using _state = setup();
+    using tab = setupPointerTab("tab_host_remount");
+    tab.present(true);
+    {
+      await using screen = await renderHost();
+      await act(() => tab.point(1));
+      expect(screen.container.querySelector("[data-agent-cursor-impact]")).not.toBeNull();
+    }
+    await using screen = await renderHost();
+    expect(screen.container.querySelector("[data-agent-browser-cursor]")).toBeNull();
+    await act(() => tab.point(2));
+    expect(screen.container.querySelector("[data-agent-cursor-impact]")).not.toBeNull();
+  });
+
+  it.each([true, false])(
+    "隐藏时从手机和自由尺寸切回上次填充区域（曾显示面板 = %s）",
+    async (docked) => {
+      using _state = setup();
+      const tabId = docked ? "tab_97" : "tab_98";
+      const runtimeId = previewRuntimeTabId(threadRef, "server-layout", tabId);
+      const apply = (revision: number, viewport: PreviewSessionSnapshot["viewport"]) =>
+        reconcilePreviewServerSessions(threadRef, {
+          sessions: [{ ...snapshot(tabId, `2026-01-01T00:00:0${revision}.000Z`), viewport }],
+          serverEpoch: "server-layout",
+          revision,
+        });
+      apply(1, { _tag: "fill" });
+      const surface = acquireBrowserSurface(runtimeId);
+      if (docked) surface.present({ x: 0, y: 0, width: 540, height: 500 }, true);
+      await using screen = await renderHost();
+      const webview = screen.container.querySelector("webview")!;
+      const fill = docked ? { width: 540, height: 500 } : { width: 1280, height: 800 };
+      const drawn = async (size: { width: number; height: number }) => {
+        await vi.waitFor(() => {
+          const content = useBrowserSurfaceStore.getState().byTabId[runtimeId]?.content;
+          expect(content && Math.round(content.width / content.scale)).toBe(size.width);
+          expect(content && Math.round(content.height / content.scale)).toBe(size.height);
+        });
+        expect([webview.style.width, webview.style.height]).toEqual([
+          `${size.width}px`,
+          `${size.height}px`,
+        ]);
+      };
+      await drawn(fill);
+      await act(() => surface.release());
+      const phone = { _tag: "preset", presetId: "iphone-12-pro", width: 390, height: 844 } as const;
+      await act(() => apply(2, phone));
+      await drawn(phone);
+      await act(() => apply(3, { _tag: "fill" }));
+      await drawn(fill);
+      const custom = { _tag: "freeform", width: 900, height: 600 } as const;
+      await act(() => apply(4, custom));
+      await drawn(custom);
+      await act(() => apply(5, { _tag: "fill" }));
+      await drawn(fill);
+    },
+  );
+
   it("never moves a tab's webview when the server reorders tabs by last update", async () => {
     using _state = setup();
     reconcilePreviewServerSessions(threadRef, {

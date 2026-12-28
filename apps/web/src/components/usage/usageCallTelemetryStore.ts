@@ -1,14 +1,20 @@
 import { useSyncExternalStore } from "react";
 
+import { appBlobStorage, type BlobStorage } from "../../lib/blobStorage";
+import { createSafeStorageAdapter } from "../../lib/storageFacade";
 import { getDisplayModelName, type ModelEsque } from "../chat/providerIconUtils";
 
 // oxlint-disable-next-line prismux/no-em-dash-copy -- tabular empty-metric placeholder for unmeasured numbers
 const EMPTY_METRIC_DASH = "—";
 
 export const MAX_USAGE_CALL_LOGS = 500;
+export const USAGE_CALL_LOCAL_SNAPSHOT_MAX_ENTRIES = 100;
+export const USAGE_CALL_LOCAL_SNAPSHOT_MAX_BYTES = 64 * 1024;
 export const MAX_LIVE_TELEMETRY_THREADS = 50;
 export const USAGE_CALL_PERSIST_DEBOUNCE_MS = 1_000;
 export const USAGE_CALL_TELEMETRY_STORAGE_KEY = "prismux.usage.callTelemetry.v1";
+export const USAGE_CALL_TELEMETRY_BLOB_KEY = "usage-telemetry:call-logs:v1";
+const USAGE_CALL_TELEMETRY_BLOB_NAMESPACE = "usage-telemetry";
 
 export type UsageCallStatus = "completed" | "streaming" | "interrupted" | "error";
 
@@ -578,11 +584,8 @@ function notifyListeners(): void {
   }
 }
 
-function loadFromStorage(): readonly UsageCallLogRecord[] {
-  if (typeof globalThis.localStorage === "undefined") return [];
+function parsePersistedUsageCallLogs(raw: string): readonly UsageCallLogRecord[] {
   try {
-    const raw = globalThis.localStorage.getItem(USAGE_CALL_TELEMETRY_STORAGE_KEY);
-    if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
     const valid: UsageCallLogRecord[] = [];
@@ -637,20 +640,90 @@ function loadFromStorage(): readonly UsageCallLogRecord[] {
   }
 }
 
+function loadFromStorage(): readonly UsageCallLogRecord[] {
+  if (typeof globalThis.localStorage === "undefined") return [];
+  try {
+    const raw = globalThis.localStorage.getItem(USAGE_CALL_TELEMETRY_STORAGE_KEY);
+    if (!raw) return [];
+    return parsePersistedUsageCallLogs(raw);
+  } catch {
+    return [];
+  }
+}
+
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingPersistLogs: readonly UsageCallLogRecord[] | null = null;
 let unloadFlushInstalled = false;
+let blobHydrationStarted = false;
+
+function serializeBoundedLocalSnapshot(
+  logs: readonly UsageCallLogRecord[],
+  maxEntries = USAGE_CALL_LOCAL_SNAPSHOT_MAX_ENTRIES,
+  maxBytes = USAGE_CALL_LOCAL_SNAPSHOT_MAX_BYTES,
+): string {
+  let limit = Math.min(logs.length, maxEntries);
+  let serialized = JSON.stringify(logs.slice(0, limit));
+  while (serialized.length > maxBytes && limit > 1) {
+    limit = Math.max(1, Math.floor(limit * 0.6));
+    serialized = JSON.stringify(logs.slice(0, limit));
+  }
+  return serialized;
+}
 
 function writeLogsToStorage(logs: readonly UsageCallLogRecord[]): void {
-  if (typeof globalThis.localStorage === "undefined") return;
-  try {
-    globalThis.localStorage.setItem(
+  const boundedFull = logs.slice(0, MAX_USAGE_CALL_LOGS);
+  if (typeof globalThis.localStorage !== "undefined") {
+    const safeStorage = createSafeStorageAdapter(globalThis.localStorage, {
+      onQuotaExceeded: () => serializeBoundedLocalSnapshot(boundedFull, 25, 16 * 1024),
+    });
+    safeStorage.setItem(
       USAGE_CALL_TELEMETRY_STORAGE_KEY,
-      JSON.stringify(logs.slice(0, MAX_USAGE_CALL_LOGS)),
+      serializeBoundedLocalSnapshot(boundedFull),
     );
-  } catch {
-    // Ignore storage quota or private browsing errors gracefully.
   }
+  if (appBlobStorage.isPersistent()) {
+    void appBlobStorage.put(USAGE_CALL_TELEMETRY_BLOB_KEY, JSON.stringify(boundedFull), {
+      namespace: USAGE_CALL_TELEMETRY_BLOB_NAMESPACE,
+      mimeType: "application/json",
+    });
+  }
+}
+
+export async function hydrateUsageCallLogsFromBlobStorage(
+  blobStore: BlobStorage = appBlobStorage,
+): Promise<readonly UsageCallLogRecord[]> {
+  ensureHydrated();
+  const raw = await blobStore.getString(USAGE_CALL_TELEMETRY_BLOB_KEY);
+  if (!raw) {
+    if (state.logs.length > 0) {
+      await blobStore.put(
+        USAGE_CALL_TELEMETRY_BLOB_KEY,
+        JSON.stringify(state.logs.slice(0, MAX_USAGE_CALL_LOGS)),
+        {
+          namespace: USAGE_CALL_TELEMETRY_BLOB_NAMESPACE,
+          mimeType: "application/json",
+        },
+      );
+    }
+    return state.logs;
+  }
+  const fromBlob = parsePersistedUsageCallLogs(raw);
+  if (fromBlob.length === 0) {
+    return state.logs;
+  }
+  const byId = new Map<string, UsageCallLogRecord>();
+  for (const record of fromBlob) {
+    byId.set(record.id, record);
+  }
+  for (const record of state.logs) {
+    byId.set(record.id, record);
+  }
+  const merged = [...byId.values()]
+    .toSorted((left, right) => right.timestamp - left.timestamp)
+    .slice(0, MAX_USAGE_CALL_LOGS);
+  state = { ...state, logs: merged };
+  notifyListeners();
+  return merged;
 }
 
 /** Immediately flushes any pending debounced `localStorage` persistence write. */
@@ -728,6 +801,10 @@ function ensureHydrated(): void {
   const loaded = loadFromStorage();
   if (loaded.length > 0) {
     state = { ...state, logs: loaded };
+  }
+  if (!blobHydrationStarted && appBlobStorage.isPersistent()) {
+    blobHydrationStarted = true;
+    void hydrateUsageCallLogsFromBlobStorage(appBlobStorage).catch(() => undefined);
   }
 }
 
@@ -1034,6 +1111,7 @@ export function clearUsageCallLogs(): void {
   }
   pendingPersistLogs = null;
   hydrated = true;
+  blobHydrationStarted = false;
   state = { logs: [], liveByThread: {} };
   if (typeof globalThis.localStorage !== "undefined") {
     try {
@@ -1042,6 +1120,7 @@ export function clearUsageCallLogs(): void {
       // Ignore storage errors.
     }
   }
+  void appBlobStorage.delete(USAGE_CALL_TELEMETRY_BLOB_KEY).catch(() => undefined);
   notifyListeners();
 }
 

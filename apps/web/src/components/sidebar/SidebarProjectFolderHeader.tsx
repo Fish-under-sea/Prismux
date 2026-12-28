@@ -47,6 +47,12 @@ import {
   stopActivationKeyPropagation,
 } from "./sidebarMicroIndicators";
 import {
+  SIDEBAR_ORDER_DRAG_TRANSITION_CLASS,
+  SIDEBAR_ORDER_DRAGGING_SURFACE_CLASS,
+  SidebarOrderDropIndicator,
+  sidebarOrderDropShiftClass,
+} from "./sidebarOrderDragMotion";
+import {
   isDefaultLikeWorkspaceBranch,
   type SidebarDropPlacement,
 } from "./sidebarWorkspaceGrouping";
@@ -201,17 +207,10 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
       className="group/project-folder relative mt-1.5 list-none first:mt-0.5"
     >
       {dropIndicator ? (
-        <span
-          aria-hidden="true"
-          data-testid={`sidebar-project-drop-indicator-${dropIndicator}`}
-          className={cn(
-            "pointer-events-none absolute inset-x-1 z-20 flex items-center animate-in fade-in duration-100",
-            dropIndicator === "before" ? "-top-1" : "-bottom-1",
-          )}
-        >
-          <span className="size-2 shrink-0 rounded-full bg-primary ring-2 ring-primary/25 shadow-xs" />
-          <span className="h-0.5 flex-1 rounded-full bg-primary shadow-[0_0_8px_var(--pmx-accent,var(--color-primary))]" />
-        </span>
+        <SidebarOrderDropIndicator
+          placement={dropIndicator}
+          testId={`sidebar-project-drop-indicator-${dropIndicator}`}
+        />
       ) : null}
       <div
         onContextMenu={(event) => {
@@ -223,13 +222,12 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           );
         }}
         className={cn(
-          "relative flex w-full items-center gap-1 rounded-(--control-radius) px-2 transition-[background-color,border-color,box-shadow,transform,scale,opacity] duration-150 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none hover:bg-sidebar-row-hover focus-within:has-[>[data-sidebar-row]:focus-visible]:ring-2 focus-within:has-[>[data-sidebar-row]:focus-visible]:ring-inset focus-within:has-[>[data-sidebar-row]:focus-visible]:ring-ring",
+          "relative flex w-full items-center gap-1 rounded-(--control-radius) px-2 hover:bg-sidebar-row-hover focus-within:has-[>[data-sidebar-row]:focus-visible]:ring-2 focus-within:has-[>[data-sidebar-row]:focus-visible]:ring-inset focus-within:has-[>[data-sidebar-row]:focus-visible]:ring-ring",
+          SIDEBAR_ORDER_DRAG_TRANSITION_CLASS,
           props.compactMode ? "h-6" : "h-7",
           canReorder && "cursor-grab active:cursor-grabbing",
-          isDragging &&
-            "scale-[0.98] bg-sidebar-row-active/55 opacity-50 ring-1 ring-primary/45 shadow-xs",
-          dropIndicator === "before" && "translate-y-[1px]",
-          dropIndicator === "after" && "-translate-y-[1px]",
+          isDragging && SIDEBAR_ORDER_DRAGGING_SURFACE_CLASS,
+          sidebarOrderDropShiftClass(dropIndicator),
         )}
         {...dragHandlers}
       >

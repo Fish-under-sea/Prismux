@@ -356,6 +356,8 @@ const make = Effect.gen(function* () {
   // client belongs to this OS user. Other users could otherwise ride this user's tunnel.
   const isOwnConnection = Effect.fn("LoopbackTunnel.isOwnConnection")(function* () {
     if (platform !== "linux") return true;
+    // 用户 ID 和连接归属都未知时，不能把两个空值相等当作本机用户验证通过。
+    if (userId === undefined) return false;
     const connection = yield* Effect.serviceOption(NodeSocket.NetSocket);
     if (Option.isNone(connection)) return false;
     const { remoteAddress, remotePort, localAddress, localPort } = connection.value;

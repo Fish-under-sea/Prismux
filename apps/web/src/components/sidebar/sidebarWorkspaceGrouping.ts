@@ -33,6 +33,8 @@ export const PRISMUX_SPLIT_ITEM_MIME = "application/x-prismux-split-item" as con
 export const PRISMUX_SPLIT_DRAG_EVENT = "prismux:split-drag" as const;
 export const PRISMUX_SIDEBAR_PROJECT_DRAG_MIME = "application/x-prismux-sidebar-project" as const;
 export const PRISMUX_SIDEBAR_HOST_DRAG_MIME = "application/x-prismux-sidebar-host" as const;
+export const PRISMUX_SIDEBAR_WORKSPACE_DRAG_MIME =
+  "application/x-prismux-sidebar-workspace" as const;
 
 export type SidebarDropPlacement = "before" | "after";
 
@@ -82,6 +84,49 @@ export function canDropSidebarProject(
 
 export function canDropSidebarHost(draggedHostId: string, targetHostId: string): boolean {
   return Boolean(draggedHostId && targetHostId && draggedHostId !== targetHostId);
+}
+
+export function canReorderSidebarWorkspace(workspaceCount: number): boolean {
+  return workspaceCount > 1;
+}
+
+export function canDropSidebarWorkspace(
+  dragged: {
+    readonly projectKey: string;
+    readonly workspaceKey: string;
+  },
+  target: {
+    readonly projectKey: string;
+    readonly workspaceKey: string;
+  },
+): boolean {
+  if (!dragged.projectKey || !target.projectKey) return false;
+  if (!dragged.workspaceKey || !target.workspaceKey) return false;
+  if (dragged.projectKey !== target.projectKey) return false;
+  return dragged.workspaceKey !== target.workspaceKey;
+}
+
+/**
+ * Computes workspace drop placement, eliminating dead no-op half-card zones on
+ * immediately adjacent neighbors (especially tall multi-thread cards): dragging
+ * onto the immediate previous card snaps to `"before"`, onto the immediate next
+ * card snaps to `"after"`, and non-adjacent targets use the standard midpoint split.
+ */
+export function computeSidebarWorkspaceDropPlacement(input: {
+  readonly clientY: number;
+  readonly rectTop: number;
+  readonly rectHeight: number;
+  readonly visibleWorkspaceKeys: readonly string[];
+  readonly draggedWorkspaceKey: string;
+  readonly targetWorkspaceKey: string;
+}): SidebarDropPlacement {
+  const draggedIdx = input.visibleWorkspaceKeys.indexOf(input.draggedWorkspaceKey);
+  const targetIdx = input.visibleWorkspaceKeys.indexOf(input.targetWorkspaceKey);
+  if (draggedIdx >= 0 && targetIdx >= 0) {
+    if (targetIdx === draggedIdx - 1) return "before";
+    if (targetIdx === draggedIdx + 1) return "after";
+  }
+  return computeSidebarDropPlacement(input.clientY, input.rectTop, input.rectHeight);
 }
 
 export function computeAdjacentMoveTarget(
@@ -227,6 +272,7 @@ export interface SidebarWorkspaceGroup<
   readonly worktreePath: string | null;
   readonly branch: string | null;
   readonly title: string;
+  readonly hasCustomTitle: boolean;
   readonly isPrimary: boolean;
   readonly isSelected: boolean;
   readonly status: SidebarWorkspaceStatus;
@@ -279,18 +325,48 @@ export function resolveWorkspaceGroupKey(
   return worktreeKey;
 }
 
+export function resolveWorkspaceHasCustomTitle(input: {
+  readonly isPrimary: boolean;
+  readonly hasCustomTitle?: boolean | undefined;
+  readonly explicitTitle?: string | null | undefined;
+  readonly projectDisplayName: string;
+}): boolean {
+  const explicit = input.explicitTitle?.trim();
+  if (!explicit) return false;
+  if (input.hasCustomTitle === true) return true;
+  if (input.hasCustomTitle === false) return false;
+  if (!input.isPrimary) return true;
+  const lower = explicit.toLowerCase();
+  if (DEFAULT_PRIMARY_WORKSPACE_TITLES.has(lower)) return false;
+  const projectLower = input.projectDisplayName.trim().toLowerCase();
+  if (projectLower.length > 0 && lower === projectLower) return false;
+  return true;
+}
+
+export function resolveWorkspaceDisplayLabel(
+  workspace: Pick<SidebarWorkspaceGroup, "isPrimary" | "title" | "branch"> & {
+    readonly hasCustomTitle?: boolean | undefined;
+  },
+): string {
+  if (workspace.isPrimary && workspace.hasCustomTitle !== true) {
+    return workspace.branch?.trim() || workspace.title;
+  }
+  return workspace.title;
+}
+
 export function deriveWorkspaceCardTitle(input: {
   readonly worktreePath: string | null;
   readonly branch: string | null;
   readonly projectDisplayName: string;
   readonly threads: ReadonlyArray<Pick<EnvironmentThreadShell, "title">>;
   readonly explicitTitle?: string | null | undefined;
+  readonly hasCustomTitle?: boolean | undefined;
   readonly isPrimary?: boolean | undefined;
 }): string {
   const explicit = input.explicitTitle?.trim();
   const projectName = input.projectDisplayName.trim();
   if (explicit) {
-    if (input.isPrimary) {
+    if (input.isPrimary && input.hasCustomTitle !== true) {
       if (DEFAULT_PRIMARY_WORKSPACE_TITLES.has(explicit.toLowerCase())) {
         return projectName || explicit;
       }
@@ -346,6 +422,31 @@ function resolveWorkspaceTimestampMs(
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+function parseOptionalTimestampMs(iso: string | null | undefined): number {
+  if (!iso) return 0;
+  const parsed = Date.parse(iso);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function resolveWorkspaceOrderLookupKeys(bucket: {
+  readonly workspaceKey: string;
+  readonly isPrimary: boolean;
+  readonly worktreePath: string | null;
+}): readonly string[] {
+  const keys = [bucket.workspaceKey];
+  if (bucket.isPrimary && bucket.workspaceKey !== PRIMARY_WORKTREE_SENTINEL) {
+    keys.push(PRIMARY_WORKTREE_SENTINEL);
+  }
+  if (bucket.worktreePath) {
+    keys.push(bucket.worktreePath);
+    const normalized = normalizeWorkspacePathForMatch(bucket.worktreePath);
+    if (normalized) {
+      keys.push(normalized);
+    }
+  }
+  return keys;
+}
+
 export function resolveWorkspaceStatus(
   threads: readonly EnvironmentThreadShell[],
   localLastVisitedAtById: Readonly<Record<string, string | undefined>> = {},
@@ -393,6 +494,7 @@ export function groupProjectThreadsByWorkspace<
     readonly activeWorkspaceKey?: string | null | undefined;
     readonly localLastVisitedAtById?: Readonly<Record<string, string | undefined>> | undefined;
     readonly persistedWorkspaces?: readonly EnvironmentWorkspace[] | undefined;
+    readonly preferredWorkspaceOrder?: readonly string[] | undefined;
     readonly environmentId?: EnvironmentId | undefined;
     readonly projectId?: ProjectId | undefined;
   },
@@ -411,7 +513,9 @@ export function groupProjectThreadsByWorkspace<
     worktreePath: string | null;
     branch: string | null;
     explicitTitle: string | null;
+    hasCustomTitle: boolean | undefined;
     threads: TThread[];
+    createdAtMs: number;
     latestActivityMs: number;
     latestBranchActivityMs: number;
     firstOrder: number;
@@ -445,6 +549,8 @@ export function groupProjectThreadsByWorkspace<
       continue;
     }
     const scopedKey = `${workspace.environmentId}:${workspace.id}`;
+    const workspaceTimestampMs = resolveWorkspaceTimestampMs(workspace);
+    const persistedBranch = workspace.branch?.trim() || null;
     const bucket: WorkspaceBucket = {
       workspaceKey: scopedKey,
       workspaceId: workspace.id,
@@ -452,11 +558,13 @@ export function groupProjectThreadsByWorkspace<
       projectId: workspace.projectId,
       kind: workspace.kind,
       worktreePath: workspace.worktreePath?.trim() || null,
-      branch: workspace.branch?.trim() || null,
+      branch: persistedBranch,
       explicitTitle: workspace.title.trim() || null,
+      hasCustomTitle: workspace.hasCustomTitle,
       threads: [],
-      latestActivityMs: resolveWorkspaceTimestampMs(workspace),
-      latestBranchActivityMs: -1,
+      createdAtMs: parseOptionalTimestampMs(workspace.createdAt),
+      latestActivityMs: workspaceTimestampMs,
+      latestBranchActivityMs: persistedBranch ? workspaceTimestampMs : -1,
       firstOrder: orderCursor++,
     };
     registerBucket(bucket);
@@ -477,7 +585,9 @@ export function groupProjectThreadsByWorkspace<
       worktreePath: null,
       branch: fallbackThread?.branch?.trim() || null,
       explicitTitle: null,
+      hasCustomTitle: false,
       threads: [],
+      createdAtMs: parseOptionalTimestampMs(fallbackThread?.createdAt),
       latestActivityMs: 0,
       latestBranchActivityMs: -1,
       firstOrder: orderCursor++,
@@ -518,7 +628,9 @@ export function groupProjectThreadsByWorkspace<
           worktreePath,
           branch,
           explicitTitle: null,
+          hasCustomTitle: false,
           threads: [],
+          createdAtMs: parseOptionalTimestampMs(thread.createdAt),
           latestActivityMs: activityMs,
           latestBranchActivityMs: -1,
           firstOrder: orderCursor++,
@@ -528,6 +640,10 @@ export function groupProjectThreadsByWorkspace<
     }
 
     bucket.threads.push(thread);
+    const threadCreatedMs = parseOptionalTimestampMs(thread.createdAt);
+    if (threadCreatedMs > 0 && (bucket.createdAtMs === 0 || threadCreatedMs < bucket.createdAtMs)) {
+      bucket.createdAtMs = threadCreatedMs;
+    }
     if (activityMs > bucket.latestActivityMs) {
       bucket.latestActivityMs = activityMs;
     }
@@ -554,6 +670,12 @@ export function groupProjectThreadsByWorkspace<
       options.activeWorkspaceKey !== null &&
       options.activeWorkspaceKey !== undefined &&
       bucket.workspaceKey === options.activeWorkspaceKey;
+    const hasCustomTitle = resolveWorkspaceHasCustomTitle({
+      isPrimary,
+      hasCustomTitle: bucket.hasCustomTitle,
+      explicitTitle: bucket.explicitTitle,
+      projectDisplayName: options.projectDisplayName,
+    });
     return {
       workspaceKey: bucket.workspaceKey,
       workspaceId: bucket.workspaceId,
@@ -568,18 +690,63 @@ export function groupProjectThreadsByWorkspace<
         projectDisplayName: options.projectDisplayName,
         threads: bucket.threads,
         explicitTitle: bucket.explicitTitle,
+        hasCustomTitle,
         isPrimary,
       }),
+      hasCustomTitle,
       isPrimary,
       isSelected: isSelectedByThread || isSelectedByWorkspace,
       status: resolveWorkspaceStatus(bucket.threads, localVisited),
       threads: bucket.threads,
+      createdAtMs: bucket.createdAtMs,
       latestActivityMs: bucket.latestActivityMs,
       firstOrder: bucket.firstOrder,
     };
   });
 
+  const preferredWorkspaceIndex = new Map<string, number>();
+  if (options.preferredWorkspaceOrder) {
+    for (const [index, rawKey] of options.preferredWorkspaceOrder.entries()) {
+      const trimmed = rawKey.trim();
+      if (!trimmed) continue;
+      if (!preferredWorkspaceIndex.has(trimmed)) {
+        preferredWorkspaceIndex.set(trimmed, index);
+      }
+      const normalizedPath = normalizeWorkspacePathForMatch(trimmed);
+      if (normalizedPath && !preferredWorkspaceIndex.has(normalizedPath)) {
+        preferredWorkspaceIndex.set(normalizedPath, index);
+      }
+    }
+  }
+  const hasManualWorkspaceOrder = preferredWorkspaceIndex.size > 0;
+  const resolvePreferredIndex = (entry: (typeof entries)[number]): number | undefined => {
+    for (const candidateKey of resolveWorkspaceOrderLookupKeys(entry)) {
+      const matched = preferredWorkspaceIndex.get(candidateKey);
+      if (matched !== undefined) return matched;
+    }
+    return undefined;
+  };
+
   entries.sort((left, right) => {
+    if (hasManualWorkspaceOrder) {
+      const leftPref = resolvePreferredIndex(left);
+      const rightPref = resolvePreferredIndex(right);
+      if (leftPref !== undefined || rightPref !== undefined) {
+        if (leftPref === undefined) return 1;
+        if (rightPref === undefined) return -1;
+        if (leftPref !== rightPref) return leftPref - rightPref;
+      }
+      // Once the user has manually positioned branches in this project, never
+      // auto-bump branches by latestActivityMs — keep newly created unseen
+      // branches in a stable creation-time order after manually ordered ones.
+      if (left.createdAtMs > 0 && right.createdAtMs > 0 && left.createdAtMs !== right.createdAtMs) {
+        return left.createdAtMs - right.createdAtMs;
+      }
+      if (left.firstOrder !== right.firstOrder) {
+        return left.firstOrder - right.firstOrder;
+      }
+      return left.workspaceKey.localeCompare(right.workspaceKey);
+    }
     if (left.isPrimary !== right.isPrimary) return left.isPrimary ? -1 : 1;
     if (left.latestActivityMs !== right.latestActivityMs) {
       return right.latestActivityMs - left.latestActivityMs;
@@ -587,7 +754,7 @@ export function groupProjectThreadsByWorkspace<
     return left.firstOrder - right.firstOrder;
   });
 
-  return entries.map(({ firstOrder: _ignored, ...group }) => group);
+  return entries.map(({ firstOrder: _ignored, createdAtMs: _createdAtMs, ...group }) => group);
 }
 
 /**
@@ -760,6 +927,9 @@ export function groupProjectFoldersByHost<
   readonly folders: readonly TFolder[];
   readonly hosts: readonly SidebarHostDescriptor[];
   readonly preferredHostOrder?: readonly string[] | undefined;
+  readonly preferredWorkspaceOrderByProjectKey?:
+    | Readonly<Record<string, readonly string[]>>
+    | undefined;
   readonly activeThreadKey: string | null;
   readonly activeWorkspaceKey?: string | null | undefined;
   readonly workspacesByProjectKey?:
@@ -800,12 +970,15 @@ export function groupProjectFoldersByHost<
     persistedWorkspaces: readonly EnvironmentWorkspace[] | undefined,
   ) => {
     const envId = sliceFolder.group.environmentId;
+    const preferredWorkspaceOrder =
+      input.preferredWorkspaceOrderByProjectKey?.[sliceFolder.group.projectKey];
     const allWorkspaces = groupProjectThreadsByWorkspace(sliceFolder.threads, {
       projectDisplayName: sliceFolder.group.displayName,
       activeThreadKey: input.activeThreadKey,
       activeWorkspaceKey: input.activeWorkspaceKey,
       localLastVisitedAtById: input.localLastVisitedAtById,
       persistedWorkspaces,
+      preferredWorkspaceOrder,
       environmentId: envId,
       projectId: sliceFolder.group.id,
     });
@@ -828,6 +1001,7 @@ export function groupProjectFoldersByHost<
             activeWorkspaceKey: input.activeWorkspaceKey,
             localLastVisitedAtById: input.localLastVisitedAtById,
             persistedWorkspaces,
+            preferredWorkspaceOrder,
             environmentId: envId,
             projectId: sliceFolder.group.id,
           });

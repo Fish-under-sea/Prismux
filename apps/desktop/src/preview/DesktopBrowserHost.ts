@@ -102,7 +102,11 @@ export class DesktopBrowserHost extends Context.Service<
     readonly attach: (key: DesktopBrowserTabKey, debuggee: DesktopBrowserTabDebugger) => void;
     readonly detach: (key: DesktopBrowserTabKey) => void;
     readonly loadFailed: (key: DesktopBrowserTabKey, failure: PreviewAutomationLoadError) => void;
-    readonly setShown: (key: DesktopBrowserTabKey, shown: boolean | undefined) => void;
+    readonly setShown: (
+      key: DesktopBrowserTabKey,
+      shown: boolean | undefined,
+      revealRequestId?: string,
+    ) => void;
     /** Whether the client draws the guest at full detail while it is captured. */
     readonly setCaptureDrawn: (key: DesktopBrowserTabKey, drawn: boolean | undefined) => void;
     readonly humanStartedDownload: (source: Electron.WebContents) => boolean;
@@ -141,7 +145,7 @@ export const make = Effect.gen(function* () {
   const agentTurns = new Set<string>();
   // Kept apart from attachment: the renderer can show a webview before its debugger attaches,
   // and the server forgets `shown` on detach, for example while DevTools holds the debugger.
-  const shownTabs = new Map<string, boolean>();
+  const shownTabs = new Map<string, Extract<DesktopBrowserEventType, { type: "shown" }>>();
   const drawnTabs = new Set<string>();
   const drawWaiters = new Map<string, Set<() => void>>();
   const emit = (event: DesktopBrowserEventType) => runFork(PubSub.publish(outbox, event));
@@ -564,7 +568,7 @@ export const make = Effect.gen(function* () {
     const announce = () => {
       emit({ type: "attached", ...key });
       const shown = shownTabs.get(id);
-      if (shown !== undefined) emit({ type: "shown", ...key, shown });
+      if (shown !== undefined) emit(shown);
     };
     if (!debuggee.webContents.isLoadingMainFrame()) {
       announce();
@@ -605,15 +609,21 @@ export const make = Effect.gen(function* () {
     webContents.on("did-fail-load", onFailLoad);
   };
 
-  const setShown = (key: DesktopBrowserTabKey, shown: boolean | undefined) => {
+  const setShown: DesktopBrowserHost["Service"]["setShown"] = (key, shown, revealRequestId) => {
     const id = keyOf(key);
     if (shown === undefined) {
       shownTabs.delete(id);
       return;
     }
-    if (shownTabs.get(id) === shown) return;
-    shownTabs.set(id, shown);
-    if (tabs.get(id)?.stopWaiting === null) emit({ type: "shown", ...key, shown });
+    const previous = shownTabs.get(id);
+    if (
+      previous?.shown === shown &&
+      (!revealRequestId || previous.revealRequestId === revealRequestId)
+    )
+      return;
+    const report = { type: "shown" as const, ...key, shown, revealRequestId };
+    shownTabs.set(id, report);
+    if (tabs.get(id)?.stopWaiting === null) emit(report);
   };
 
   const setCaptureDrawn = (key: DesktopBrowserTabKey, drawn: boolean | undefined) => {
@@ -676,11 +686,7 @@ export const make = Effect.gen(function* () {
         if (tab.stopWaiting !== null) return Effect.void;
         const shown = shownTabs.get(keyOf(tab.key));
         return PubSub.publish(outbox, { type: "attached", ...tab.key }).pipe(
-          Effect.andThen(
-            shown !== undefined
-              ? PubSub.publish(outbox, { type: "shown", ...tab.key, shown })
-              : Effect.void,
-          ),
+          Effect.andThen(shown !== undefined ? PubSub.publish(outbox, shown) : Effect.void),
         );
       },
       { discard: true },

@@ -37,13 +37,17 @@ import * as Schema from "effect/Schema";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
+import { registerEnvironmentDataCleaner } from "../connection/environmentCleanup";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   mergePullRequestLists,
   type EnvironmentPullRequestStat,
   type MergedPullRequestList,
 } from "../components/pullRequest/pullRequestList.logic";
-import { writePullRequestDetailSnapshot } from "../components/pullRequest/pullRequestDetailSnapshot.logic";
+import {
+  clearPullRequestDetailSnapshotsForEnvironment,
+  writePullRequestDetailSnapshot,
+} from "../components/pullRequest/pullRequestDetailSnapshot.logic";
 import { pullRequestChecksState } from "../components/pullRequest/pullRequestPresentation";
 import { useGuideRunStore } from "../components/pullRequest/guide/guideRunStore";
 import { formatEnvironmentQueryError } from "./query";
@@ -391,6 +395,70 @@ export function restoredPullRequestList(
 ): MergedPullRequestList | null {
   return restorePullRequestList(snapshotStorage(), targets);
 }
+
+export function clearPullRequestSnapshotsForEnvironment(
+  storage: ListAnswerStorage | undefined,
+  environmentId: EnvironmentId,
+): void {
+  if (storage === undefined) return;
+  try {
+    const indexed = Option.getOrElse(
+      decodeListScopeIndex(storage.getItem(LIST_SCOPE_INDEX_KEY)),
+      () => [],
+    );
+    const scopeKeys = new Set<string>(indexed);
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index);
+      if (key?.startsWith(LIST_SCOPE_KEY_PREFIX)) {
+        scopeKeys.add(key);
+      }
+    }
+    const removedScopes = new Set<string>();
+    for (const scopeKey of scopeKeys) {
+      const scope = readListScope(storage, scopeKey);
+      if (!Object.hasOwn(scope, environmentId)) {
+        continue;
+      }
+      const { [environmentId]: _dropped, ...remaining } = scope;
+      if (Object.keys(remaining).length === 0) {
+        storage.removeItem(scopeKey);
+        removedScopes.add(scopeKey);
+      } else {
+        const encoded = encodeListScope(remaining);
+        if (Option.isSome(encoded)) {
+          storage.setItem(scopeKey, encoded.value);
+        }
+      }
+    }
+    if (removedScopes.size > 0) {
+      const remainingIndex = indexed.filter((key) => !removedScopes.has(key));
+      if (remainingIndex.length === 0) {
+        storage.removeItem(LIST_SCOPE_INDEX_KEY);
+      } else {
+        storage.setItem(LIST_SCOPE_INDEX_KEY, JSON.stringify(remainingIndex));
+      }
+    }
+    clearPullRequestDetailSnapshotsForEnvironment(storage, environmentId);
+  } catch {
+    // Ignore restricted storage errors during environment cleanup.
+  }
+}
+
+export function clearPullRequestsEnvironment(environmentId: EnvironmentId): void {
+  clearPullRequestSnapshotsForEnvironment(snapshotStorage(), environmentId);
+  for (const key of filesViewedAnswerListeners.keys()) {
+    try {
+      const parsed = JSON.parse(key) as unknown;
+      if (Array.isArray(parsed) && parsed[0] === environmentId) {
+        filesViewedAnswerListeners.delete(key);
+      }
+    } catch {
+      // Ignore malformed listener keys.
+    }
+  }
+}
+
+registerEnvironmentDataCleaner("state/pullRequests", clearPullRequestsEnvironment);
 
 const filesViewedAnswerListeners = new Map<
   string,

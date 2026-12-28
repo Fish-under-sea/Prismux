@@ -139,22 +139,22 @@ test("SqliteMemoryStore creates partial & recall indexes, configures memory temp
     try {
       const indexRows = verifyDb
         .prepare(
-          "SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('idx_memory_ns_active_updated', 'idx_memory_deleted_at', 'idx_memory_recall_updated')",
+          "SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('idx_memory_ns_active_updated_id', 'idx_memory_deleted_at', 'idx_memory_recall_updated')",
         )
         .all() as Array<{ name: string }>;
       const indexNames = new Set(indexRows.map((row) => row.name));
-      assert.equal(indexNames.has("idx_memory_ns_active_updated"), true);
+      assert.equal(indexNames.has("idx_memory_ns_active_updated_id"), true);
       assert.equal(indexNames.has("idx_memory_deleted_at"), true);
       assert.equal(indexNames.has("idx_memory_recall_updated"), true);
 
       const activePlan = verifyDb
         .prepare(
-          "EXPLAIN QUERY PLAN SELECT id FROM memory_entries WHERE namespace = 'private/chief' AND deleted_at IS NULL ORDER BY updated_at DESC LIMIT 20",
+          "EXPLAIN QUERY PLAN SELECT id FROM memory_entries WHERE namespace = 'private/chief' AND deleted_at IS NULL ORDER BY updated_at DESC, id DESC LIMIT 20",
         )
         .all() as Array<{ detail: string }>;
       assert.ok(
-        activePlan.some((row) => row.detail.includes("idx_memory_ns_active_updated")),
-        `expected idx_memory_ns_active_updated in plan: ${JSON.stringify(activePlan)}`,
+        activePlan.some((row) => row.detail.includes("idx_memory_ns_active_updated_id")),
+        `预期使用 idx_memory_ns_active_updated_id: ${JSON.stringify(activePlan)}`,
       );
 
       const deletedPlan = verifyDb
@@ -201,5 +201,111 @@ test("SqliteMemoryStore creates partial & recall indexes, configures memory temp
   } finally {
     await store.close();
     await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+const privateFact = {
+  namespace: "private/chief",
+  kind: "fact",
+  title: "私有",
+  content: "保留",
+  machineId: "test",
+} as const;
+const groupFact = { ...privateFact, namespace: "social/qq-group-10001" } as const;
+const scope = "qq_group:10001";
+
+test("可信群作用域拒绝跨域 ID 和批量迁移", async (t) => {
+  const store = new SqliteMemoryStore({
+    dbPath: ":memory:",
+    machineId: "test",
+    enableWal: true,
+    embeddingDimensions: 4,
+  });
+  await store.initialize();
+  t.after(() => store.close());
+  const { id } = await store.upsert(privateFact);
+  await assert.rejects(store.upsert({ ...groupFact, id }, undefined, scope), /权限/);
+  await assert.rejects(store.upsert(privateFact, undefined, scope), /权限/);
+  const other = await store.upsert({ ...groupFact, namespace: "social/qq-group-10002" });
+  await assert.rejects(
+    store.upsertBatch([{ input: groupFact }, { input: { ...groupFact, id: other.id } }], scope),
+    /权限/,
+  );
+  assert.deepEqual(await store.listEntries(scope), []);
+  assert.equal((await store.getById(id, "owner_chief"))?.namespace, "private/chief");
+  assert.equal((await store.getById(other.id, "owner_chief"))?.namespace, "social/qq-group-10002");
+});
+test("软删除只作用于本群", async (t) => {
+  const store = new SqliteMemoryStore({
+    dbPath: ":memory:",
+    machineId: "test",
+    enableWal: true,
+    embeddingDimensions: 4,
+  });
+  await store.initialize();
+  t.after(() => store.close());
+  const { id } = await store.upsert(groupFact, undefined, scope);
+  assert.equal(await store.softDelete(id, undefined, "qq_group:10002"), false);
+  assert.ok(await store.getById(id, scope));
+  assert.equal(await store.softDelete(id, undefined, scope), true);
+});
+test("旧库迁移保留数据并按实际模式回收，备份可打开", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "old-memory-"));
+
+  const dbPath = join(dir, "memory.db");
+  const old = new DatabaseSync(dbPath);
+  old.exec(
+    `PRAGMA auto_vacuum=NONE;
+CREATE TABLE memory_entries(id TEXT PRIMARY KEY,namespace TEXT,kind TEXT,title TEXT,content TEXT,source_ref TEXT,importance REAL,machine_id TEXT,created_at INTEGER,updated_at INTEGER,deleted_at INTEGER);
+INSERT INTO memory_entries VALUES('legacy','private/chief','fact','旧记录','保留',NULL,0.5,'test',1,1,NULL);
+CREATE INDEX idx_memory_ns_active_updated ON memory_entries(namespace,updated_at DESC) WHERE deleted_at IS NULL;`,
+  );
+  old.close();
+  const store = new SqliteMemoryStore({
+    dbPath,
+    machineId: "test",
+    enableWal: true,
+    embeddingDimensions: 4,
+    loadVectorExtension: false,
+  });
+  await store.initialize();
+  t.after(async () => {
+    await store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  assert.equal((await store.compact()).incrementalVacuumRan, false);
+  const stale = await store.upsert(groupFact);
+  await store.softDelete(stale.id, 1);
+  const raw = new DatabaseSync(dbPath);
+  try {
+    raw
+      .prepare("INSERT INTO memory_fts(rowid,id,namespace,title,content) VALUES(900,?,?,?,?)")
+      .run(stale.id, groupFact.namespace, "旧", "残留");
+    await store.compact({ nowMs: 1780000000000 });
+    assert.equal(raw.prepare("SELECT id FROM memory_fts WHERE id=?").get(stale.id), undefined);
+  } finally {
+    raw.close();
+  }
+  await store.enableIncrementalAutoVacuum();
+  assert.equal((await store.compact()).incrementalVacuumRan, true);
+  assert.deepEqual(store.quickCheck(), { ok: true, messages: ["ok"] });
+  const path = join(dir, "it's.db");
+  await store.backupTo(path);
+  await assert.rejects(store.backupTo(path));
+  const copy = new DatabaseSync(path, { readOnly: true });
+  try {
+    assert.equal(
+      copy.prepare("SELECT tags_json FROM memory_entries WHERE id='legacy'").get()?.tags_json,
+      "[]",
+    );
+    assert.equal(copy.prepare("PRAGMA user_version").get()?.user_version, 2);
+    assert.equal(
+      copy
+        .prepare("SELECT name FROM sqlite_master WHERE name='idx_memory_ns_active_updated'")
+        .get(),
+      undefined,
+    );
+  } finally {
+    copy.close();
   }
 });

@@ -49,6 +49,8 @@ export function DeviceDuoViewport(props: {
     lockedRef.current = props.locked === true;
     if (props.locked) {
       interactionRef.current?.end();
+      pinchRef.current?.end();
+      viewerRef.current?.cancelInput();
       viewerRef.current?.resetPose();
     }
   }, [props.locked]);
@@ -82,21 +84,23 @@ export function DeviceDuoViewport(props: {
             canvas,
             sources,
             onUnavailable,
-            onPanelRequested: (panel) =>
+            onPanelRequested: (panel) => {
+              if (lockedRef.current) return;
               client.controlDuo({
                 control: "physical",
                 value: panel === 1 ? "facedown" : "faceup",
-              }),
-            onOrientationRequested: (value) => client.controlDuo({ control: "orientation", value }),
+              });
+            },
+            onOrientationRequested: (value) => {
+              if (!lockedRef.current) client.controlDuo({ control: "orientation", value });
+            },
             onModelError: (cause) => console.warn("Device 3D asset could not load", cause),
             model: modelRef.current,
           });
           return { ...viewer, sources };
         }),
-      touch: (phase, point) => {
-        if (lockedRef.current) return;
-        client.sendRawTouch(phase, point.x, point.y);
-      },
+      lockedRef,
+      touch: (phase, point) => client.sendRawTouch(phase, point.x, point.y),
       viewerRef,
       interactionRef,
       onInputCancel,
@@ -139,6 +143,7 @@ export function DeviceDuoViewport(props: {
           },
           pinch: {
             begin(x, y) {
+              if (lockedRef.current) return false;
               interactionRef.current?.end();
               return pinch.begin(x, y);
             },

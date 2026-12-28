@@ -9,9 +9,11 @@ import { createBrowserHistory, createHashHistory } from "@tanstack/react-router"
 import * as Schema from "effect/Schema";
 
 import { applyAppearanceFontVariables, TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "./appearanceFonts";
+import { projectFaviconCache } from "./assets/projectFaviconCache";
 import { startElectronBrowserHost } from "./browser/ElectronBrowserHost";
 import { startBrowserProfileReporting } from "./browser/BrowserProfileReporter";
 import { startPreviewTitleRecording } from "./browserHistoryStore";
+import { registerAllEnvironmentDataCleaners } from "./connection/registerEnvironmentCleaners";
 import { retainThreadOverlaysForThread } from "./components/chat/threadOverlayRetention";
 import { resolveWindowTitleThreadStatus } from "./components/Sidebar.logic";
 import { startBackgroundThreadAnnouncements } from "./components/BackgroundThreadAnnouncer";
@@ -262,6 +264,8 @@ export function startAppServices(): AppRouter {
 
   startClientAppearance();
   startI18n();
+  registerAllEnvironmentDataCleaners();
+  void projectFaviconCache.hydrate().catch(() => undefined);
   startDocumentTitle(router);
   startHostEnvironmentLookup();
   startEnvironmentThemeRepaint();

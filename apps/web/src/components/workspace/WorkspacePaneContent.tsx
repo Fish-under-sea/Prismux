@@ -154,7 +154,6 @@ export interface WorkspacePaneContentProps {
   readonly environmentId: EnvironmentId | null;
   readonly instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
   readonly modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
-  readonly historyThreads: ReadonlyArray<QuickLaunchHistoryThread>;
   readonly onUpdateTab: (
     tabId: string,
     patch: Partial<

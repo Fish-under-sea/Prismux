@@ -1,9 +1,4 @@
-import {
-  DesktopServerExposureModeSchema,
-  DesktopUpdateChannelSchema,
-  type DesktopServerExposureMode,
-  type DesktopUpdateChannel,
-} from "@prismux/core-contracts";
+import { DesktopUpdateChannelSchema, type DesktopUpdateChannel } from "@prismux/core-contracts";
 import { fromLenientJson } from "@prismux/core-shared/schemaJson";
 import { resolveSymlinkTarget } from "@prismux/core-shared/symlink";
 import * as Context from "effect/Context";
@@ -24,7 +19,6 @@ import { isValidDistroName } from "../wsl/wslPathParsing.ts";
 import {
   DEFAULT_DESKTOP_SETTINGS,
   DEFAULT_MAIN_WINDOW_SIZE,
-  DEFAULT_TAILSCALE_SERVE_PORT,
   DesktopWindowBoundsSchema,
   MIN_MAIN_WINDOW_SIZE,
   normalizeMainWindowBounds,
@@ -63,9 +57,6 @@ const DesktopSettingsDocument = Schema.Struct({
   linuxPasswordStore: optionalReadableKey(Schema.Unknown),
   mainWindowBounds: optionalReadableKey(Schema.NullOr(DesktopWindowBoundsDocument)),
   mainWindowMaximized: optionalReadableKey(Schema.Boolean),
-  serverExposureMode: optionalReadableKey(DesktopServerExposureModeSchema),
-  tailscaleServeEnabled: optionalReadableKey(Schema.Boolean),
-  tailscaleServePort: optionalReadableKey(Schema.Number),
   updateChannel: optionalReadableKey(DesktopUpdateChannelSchema),
   updateChannelConfiguredByUser: optionalReadableKey(Schema.Boolean),
   wslBackendEnabled: optionalReadableKey(Schema.Boolean),
@@ -122,13 +113,6 @@ export class DesktopAppSettings extends Context.Service<
       bounds: DesktopWindowBounds,
       isMaximized: boolean,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
-    readonly setServerExposureMode: (
-      mode: DesktopServerExposureMode,
-    ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
-    readonly setTailscaleServe: (input: {
-      readonly enabled: boolean;
-      readonly port: Option.Option<number>;
-    }) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
     readonly setUpdateChannel: (
       channel: DesktopUpdateChannel,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
@@ -148,12 +132,6 @@ export class DesktopAppSettings extends Context.Service<
     readonly applyWslWindowsFallbackInMemory: Effect.Effect<DesktopSettingsChange>;
   }
 >()("@prismux/desktop/settings/DesktopAppSettings") {}
-
-function normalizeTailscaleServePort(value: unknown): number {
-  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 65_535
-    ? value
-    : DEFAULT_TAILSCALE_SERVE_PORT;
-}
 
 function normalizeWslDistro(value: unknown): string | null {
   return typeof value === "string" && isValidDistroName(value) ? value : null;
@@ -180,10 +158,6 @@ function normalizeDesktopSettingsDocument(
     linuxPasswordStore: normalizeLinuxPasswordStorePreference(parsed.linuxPasswordStore),
     mainWindowBounds,
     mainWindowMaximized: mainWindowBounds !== null && parsed.mainWindowMaximized === true,
-    serverExposureMode:
-      parsed.serverExposureMode === "network-accessible" ? "network-accessible" : "local-only",
-    tailscaleServeEnabled: parsed.tailscaleServeEnabled === true,
-    tailscaleServePort: normalizeTailscaleServePort(parsed.tailscaleServePort),
     updateChannel: updateChannelConfiguredByUser
       ? Option.getOrElse(parsedUpdateChannel, () => defaultSettings.updateChannel)
       : defaultSettings.updateChannel,
@@ -213,15 +187,6 @@ function toDesktopSettingsDocument(
   if (settings.mainWindowMaximized) {
     document.mainWindowMaximized = true;
   }
-  if (settings.serverExposureMode !== defaults.serverExposureMode) {
-    document.serverExposureMode = settings.serverExposureMode;
-  }
-  if (settings.tailscaleServeEnabled !== defaults.tailscaleServeEnabled) {
-    document.tailscaleServeEnabled = settings.tailscaleServeEnabled;
-  }
-  if (settings.tailscaleServePort !== defaults.tailscaleServePort) {
-    document.tailscaleServePort = settings.tailscaleServePort;
-  }
   if (settings.updateChannel !== defaults.updateChannel) {
     document.updateChannel = settings.updateChannel;
   }
@@ -241,18 +206,6 @@ function toDesktopSettingsDocument(
   return document;
 }
 
-function setServerExposureMode(
-  settings: DesktopSettings,
-  requestedMode: DesktopServerExposureMode,
-): DesktopSettings {
-  return settings.serverExposureMode === requestedMode
-    ? settings
-    : {
-        ...settings,
-        serverExposureMode: requestedMode,
-      };
-}
-
 function setMainWindowBounds(
   settings: DesktopSettings,
   bounds: DesktopWindowBounds,
@@ -266,23 +219,6 @@ function setMainWindowBounds(
         ...settings,
         mainWindowBounds: bounds,
         mainWindowMaximized: isMaximized,
-      };
-}
-
-function setTailscaleServe(
-  settings: DesktopSettings,
-  input: { readonly enabled: boolean; readonly port: Option.Option<number> },
-): DesktopSettings {
-  const port = Option.match(input.port, {
-    onNone: () => settings.tailscaleServePort,
-    onSome: normalizeTailscaleServePort,
-  });
-  return settings.tailscaleServeEnabled === input.enabled && settings.tailscaleServePort === port
-    ? settings
-    : {
-        ...settings,
-        tailscaleServeEnabled: input.enabled,
-        tailscaleServePort: port,
       };
 }
 
@@ -513,16 +449,6 @@ export const make = Effect.gen(function* () {
         return yield* persist((settings) => setMainWindowBounds(settings, bounds, isMaximized));
       },
     ),
-    setServerExposureMode: Effect.fn("desktop.settings.setServerExposureMode")(function* (mode) {
-      yield* Effect.annotateCurrentSpan({ mode });
-
-      return yield* persist((settings) => setServerExposureMode(settings, mode));
-    }),
-    setTailscaleServe: Effect.fn("desktop.settings.setTailscaleServe")(function* (input) {
-      yield* Effect.annotateCurrentSpan(input);
-
-      return yield* persist((settings) => setTailscaleServe(settings, input));
-    }),
     setUpdateChannel: Effect.fn("desktop.settings.setUpdateChannel")(function* (channel) {
       yield* Effect.annotateCurrentSpan({ channel });
 
@@ -586,14 +512,6 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
             return update((settings) => setMainWindowBounds(settings, bounds, isMaximized));
           },
         ),
-        setServerExposureMode: Effect.fn("DesktopAppSettings.setServerExposureMode")(
-          function (mode) {
-            return update((settings) => setServerExposureMode(settings, mode));
-          },
-        ),
-        setTailscaleServe: Effect.fn("DesktopAppSettings.setTailscaleServe")(function (input) {
-          return update((settings) => setTailscaleServe(settings, input));
-        }),
         setUpdateChannel: Effect.fn("DesktopAppSettings.setUpdateChannel")(function (channel) {
           return update((settings) => setUpdateChannel(settings, channel));
         }),

@@ -32,6 +32,28 @@ describe("DeviceControlBanner & DeviceToolsPanel 3-state rendering", () => {
     });
   });
 
+  it.each(["agent", "human"] as const)(
+    "控制权切换尚未确认时保留 %s 身份并标出等待状态",
+    (owner) => {
+      const html = renderToStaticMarkup(
+        <GTProvider locale="en" translations={{}}>
+          <DeviceControlBanner
+            owner={owner}
+            canToggle
+            pending
+            onTakeOver={() => {}}
+            onReturnToAgent={() => {}}
+          />
+        </GTProvider>,
+      );
+      expect(html).toContain(`data-device-control-banner="${owner}"`);
+      expect(html).toContain('aria-busy="true"');
+      expect(html).toContain("Working");
+      expect(html).toContain(owner === "agent" ? "Take over" : "Return to agent");
+      expect(html).toContain("disabled");
+    },
+  );
+
   it("resolves ownership states and renders takeover/handback controls without clutter when unclaimed", () => {
     expect(resolveDeviceControlOwner(undefined, undefined)).toBe("unclaimed");
 

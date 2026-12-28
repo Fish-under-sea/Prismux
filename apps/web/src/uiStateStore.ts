@@ -1,10 +1,21 @@
-import { Debouncer } from "@tanstack/react-pacer";
-import { PullRequestMergeMethod } from "@prismux/core-contracts";
+import { normalizeProjectPathForComparison } from "@prismux/client-runtime/state/projects";
+import { type EnvironmentId, PullRequestMergeMethod } from "@prismux/core-contracts";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
-import { normalizeProjectPathForComparison } from "@prismux/client-runtime/state/projects";
+import {
+  registerEnvironmentDataCleaner,
+  scopedKeyBelongsToEnvironment,
+} from "./connection/environmentCleanup";
+import {
+  createDebouncedStateStorage,
+  createSafeStorageAdapter,
+  getBrowserLocalStorage,
+  pruneRecordByLru,
+  subscribeStorageKey,
+} from "./lib/storageFacade";
 
 export const PERSISTED_STATE_KEY = "prismux:ui-state:v1";
+export const UI_STATE_MAX_THREAD_ENTRIES = 200;
 const THREAD_CHANGED_FILES_EXPANSION_VERSION = 2;
 const LEGACY_PERSISTED_STATE_KEYS = [
   "prismux:renderer-state:v8",
@@ -19,6 +30,7 @@ export interface PersistedUiState {
   projectExpandedById?: Record<string, boolean>;
   projectOrder?: string[];
   hostOrder?: string[];
+  workspaceOrderByProjectKey?: Record<string, string[]>;
   threadLastVisitedAtById?: Record<string, string>;
   collapsedProjectCwds?: string[];
   expandedProjectCwds?: string[];
@@ -36,6 +48,7 @@ export interface UiProjectState {
   projectExpandedById: Record<string, boolean>;
   projectOrder: string[];
   hostOrder: string[];
+  workspaceOrderByProjectKey: Record<string, string[]>;
   sidebarProjectScopeKeys: string[];
 }
 
@@ -60,6 +73,7 @@ const initialState: UiState = {
   projectExpandedById: {},
   projectOrder: [],
   hostOrder: [],
+  workspaceOrderByProjectKey: {},
   sidebarProjectScopeKeys: [],
   threadLastVisitedAtById: {},
   threadChangedFilesExpandedById: {},
@@ -85,6 +99,21 @@ function sanitizeStringArray(value: unknown): string[] {
       value.filter((entry): entry is string => typeof entry === "string" && entry.length > 0),
     ),
   ];
+}
+
+function sanitizeStringArrayRecord(value: unknown): Record<string, string[]> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return {};
+  }
+  const next: Record<string, string[]> = {};
+  for (const [key, list] of Object.entries(value)) {
+    if (!key) continue;
+    const sanitized = sanitizeStringArray(list);
+    if (sanitized.length > 0) {
+      next[key] = sanitized;
+    }
+  }
+  return next;
 }
 
 function sanitizeBooleanRecord(value: unknown): Record<string, boolean> {
@@ -143,11 +172,13 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
       ? sanitizeStringArray(parsed.projectOrderCwds).map(legacyProjectCwdPreferenceKey)
       : sanitizeStringArray(parsed.projectOrder);
   const hostOrder = sanitizeStringArray(parsed.hostOrder);
+  const workspaceOrderByProjectKey = sanitizeStringArrayRecord(parsed.workspaceOrderByProjectKey);
 
   return {
     projectExpandedById,
     projectOrder,
     hostOrder,
+    workspaceOrderByProjectKey,
     threadLastVisitedAtById: sanitizeTimestampRecord(parsed.threadLastVisitedAtById),
     threadChangedFilesExpandedById:
       parsed.threadChangedFilesExpansionVersion === THREAD_CHANGED_FILES_EXPANSION_VERSION
@@ -167,15 +198,17 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
 }
 
 function readPersistedState(): UiState {
-  if (typeof window === "undefined") {
+  const storage = getBrowserLocalStorage();
+  if (!storage) {
     return initialState;
   }
+  const safeStorage = createSafeStorageAdapter(storage);
   try {
-    const raw = window.localStorage.getItem(PERSISTED_STATE_KEY);
-    if (!raw) {
+    const raw = safeStorage.getItem(PERSISTED_STATE_KEY);
+    if (typeof raw !== "string") {
       for (const legacyKey of LEGACY_PERSISTED_STATE_KEYS) {
-        const legacyRaw = window.localStorage.getItem(legacyKey);
-        if (!legacyRaw) {
+        const legacyRaw = safeStorage.getItem(legacyKey);
+        if (typeof legacyRaw !== "string") {
           continue;
         }
         return parsePersistedState(JSON.parse(legacyRaw) as PersistedUiState);
@@ -237,41 +270,80 @@ function sanitizePersistedThreadMinimapBookmarks(
   return nextState;
 }
 
-export function persistState(state: UiState): void {
-  if (typeof window === "undefined") {
-    return;
-  }
-  try {
-    window.localStorage.setItem(
-      PERSISTED_STATE_KEY,
-      JSON.stringify({
-        projectExpandedById: state.projectExpandedById,
-        projectOrder: state.projectOrder,
-        hostOrder: state.hostOrder,
-        threadLastVisitedAtById: state.threadLastVisitedAtById,
-        defaultAdvertisedEndpointKey: state.defaultAdvertisedEndpointKey,
-        sidebarProjectScopeKeys: state.sidebarProjectScopeKeys,
-        // Older clients read only this field.
-        sidebarProjectScopeKey:
-          state.sidebarProjectScopeKeys.length === 1
-            ? (state.sidebarProjectScopeKeys[0] ?? null)
-            : null,
-        threadChangedFilesExpansionVersion: THREAD_CHANGED_FILES_EXPANSION_VERSION,
-        threadChangedFilesExpandedById: state.threadChangedFilesExpandedById,
-        threadMinimapBookmarksById: state.threadMinimapBookmarksById,
-        pullRequestMergeMethod: state.pullRequestMergeMethod,
-      } satisfies PersistedUiState),
-    );
-    if (!legacyKeysCleanedUp) {
-      legacyKeysCleanedUp = true;
-      for (const legacyKey of LEGACY_PERSISTED_STATE_KEYS) {
-        window.localStorage.removeItem(legacyKey);
-      }
-    }
-  } catch {}
+function serializeUiState(state: UiState): string {
+  const prunedVisited = pruneRecordByLru(
+    state.threadLastVisitedAtById,
+    UI_STATE_MAX_THREAD_ENTRIES,
+    {
+      getTimestamp: (iso) => {
+        const parsed = Date.parse(iso);
+        return Number.isFinite(parsed) ? parsed : 0;
+      },
+    },
+  );
+  const prunedChangedFiles = pruneRecordByLru(
+    state.threadChangedFilesExpandedById,
+    UI_STATE_MAX_THREAD_ENTRIES,
+  );
+  const prunedBookmarks = pruneRecordByLru(
+    state.threadMinimapBookmarksById,
+    UI_STATE_MAX_THREAD_ENTRIES,
+  );
+  return JSON.stringify({
+    projectExpandedById: state.projectExpandedById,
+    projectOrder: state.projectOrder,
+    hostOrder: state.hostOrder,
+    workspaceOrderByProjectKey: state.workspaceOrderByProjectKey,
+    threadLastVisitedAtById: prunedVisited,
+    defaultAdvertisedEndpointKey: state.defaultAdvertisedEndpointKey,
+    sidebarProjectScopeKeys: state.sidebarProjectScopeKeys,
+    sidebarProjectScopeKey:
+      state.sidebarProjectScopeKeys.length === 1
+        ? (state.sidebarProjectScopeKeys[0] ?? null)
+        : null,
+    threadChangedFilesExpansionVersion: THREAD_CHANGED_FILES_EXPANSION_VERSION,
+    threadChangedFilesExpandedById: prunedChangedFiles,
+    threadMinimapBookmarksById: prunedBookmarks,
+    pullRequestMergeMethod: state.pullRequestMergeMethod,
+  } satisfies PersistedUiState);
 }
 
-const debouncedPersistState = new Debouncer(persistState, { wait: 500 });
+function cleanupLegacyUiStateKeys(storage: Storage): void {
+  if (legacyKeysCleanedUp) {
+    return;
+  }
+  legacyKeysCleanedUp = true;
+  const safe = createSafeStorageAdapter(storage);
+  for (const legacyKey of LEGACY_PERSISTED_STATE_KEYS) {
+    safe.removeItem(legacyKey);
+  }
+}
+
+export function persistState(state: UiState): void {
+  const storage = getBrowserLocalStorage();
+  if (!storage) {
+    return;
+  }
+  const safeStorage = createSafeStorageAdapter(storage);
+  safeStorage.setItem(PERSISTED_STATE_KEY, serializeUiState(state));
+  cleanupLegacyUiStateKeys(storage);
+}
+
+const uiStateDebouncedStorage = createDebouncedStateStorage({
+  baseStorage: {
+    getItem: (name) => getBrowserLocalStorage()?.getItem(name) ?? null,
+    setItem: (name, value) => {
+      const storage = getBrowserLocalStorage();
+      if (!storage) return;
+      storage.setItem(name, value);
+      cleanupLegacyUiStateKeys(storage);
+    },
+    removeItem: (name) => {
+      getBrowserLocalStorage()?.removeItem(name);
+    },
+  },
+  debounceMs: 500,
+});
 
 export function markThreadVisited(state: UiState, threadId: string, visitedAt: string): UiState {
   const visitedAtMs = Date.parse(visitedAt);
@@ -554,6 +626,174 @@ export function resetHostOrder(state: UiState): UiState {
   };
 }
 
+export function reorderWorkspaces(
+  state: UiState,
+  projectKey: string,
+  currentWorkspaceOrder: readonly string[],
+  draggedWorkspaceKey: string,
+  targetWorkspaceKey: string,
+  placement: SidebarOrderPlacement = "before",
+  knownWorkspaceKeys?: readonly string[],
+): UiState {
+  if (
+    !projectKey ||
+    !draggedWorkspaceKey ||
+    !targetWorkspaceKey ||
+    draggedWorkspaceKey === targetWorkspaceKey
+  ) {
+    return state;
+  }
+
+  const existing = state.workspaceOrderByProjectKey[projectKey] ?? [];
+  const visible = sanitizeStringArray(currentWorkspaceOrder);
+  const knownSet = knownWorkspaceKeys ? new Set(sanitizeStringArray(knownWorkspaceKeys)) : null;
+
+  const base: string[] = [];
+  const seen = new Set<string>();
+  const pushUnique = (key: string) => {
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    base.push(key);
+  };
+
+  if (existing.length > 0) {
+    const visibleSet = new Set(visible);
+    for (const key of existing) {
+      // Retain temporarily hidden/filtered keys in their original slots; prune only keys
+      // confirmed absent from knownWorkspaceKeys when supplied.
+      if (visibleSet.has(key) || knownSet === null || knownSet.has(key)) {
+        pushUnique(key);
+      }
+    }
+    for (const key of visible) {
+      pushUnique(key);
+    }
+  } else {
+    for (const key of visible) {
+      pushUnique(key);
+    }
+  }
+
+  const draggedIndex = base.indexOf(draggedWorkspaceKey);
+  const originalTargetIndex = base.indexOf(targetWorkspaceKey);
+  if (draggedIndex < 0 || originalTargetIndex < 0) {
+    return state;
+  }
+
+  const [moved] = base.splice(draggedIndex, 1);
+  if (!moved) {
+    return state;
+  }
+  const nextTargetIndex = base.indexOf(targetWorkspaceKey);
+  const insertIndex =
+    placement === "after"
+      ? nextTargetIndex >= 0
+        ? nextTargetIndex + 1
+        : base.length
+      : nextTargetIndex >= 0
+        ? nextTargetIndex
+        : 0;
+  base.splice(insertIndex, 0, moved);
+
+  if (existing.length === base.length && existing.every((entry, index) => entry === base[index])) {
+    return state;
+  }
+
+  return {
+    ...state,
+    workspaceOrderByProjectKey: {
+      ...state.workspaceOrderByProjectKey,
+      [projectKey]: base,
+    },
+  };
+}
+
+export function resetWorkspaceOrder(state: UiState, projectKey: string): UiState {
+  if (!projectKey || !(projectKey in state.workspaceOrderByProjectKey)) {
+    return state;
+  }
+  const next = { ...state.workspaceOrderByProjectKey };
+  delete next[projectKey];
+  return {
+    ...state,
+    workspaceOrderByProjectKey: next,
+  };
+}
+
+function clearEnvironmentFromUiState(state: UiState, environmentId: EnvironmentId): UiState {
+  const filterByEnv = <T>(record: Record<string, T>): Record<string, T> => {
+    let changed = false;
+    const next: Record<string, T> = {};
+    for (const [key, value] of Object.entries(record)) {
+      if (scopedKeyBelongsToEnvironment(key, environmentId)) {
+        changed = true;
+        continue;
+      }
+      next[key] = value;
+    }
+    return changed ? next : record;
+  };
+
+  const projectExpandedById = filterByEnv(state.projectExpandedById);
+  const projectOrder = state.projectOrder.filter(
+    (key) => !scopedKeyBelongsToEnvironment(key, environmentId),
+  );
+  const hostOrder = state.hostOrder.filter((hostId) => hostId !== environmentId);
+  let workspaceOrderChanged = false;
+  const nextWorkspaceOrderByProjectKey: Record<string, string[]> = {};
+  for (const [projectKey, order] of Object.entries(state.workspaceOrderByProjectKey)) {
+    if (scopedKeyBelongsToEnvironment(projectKey, environmentId)) {
+      workspaceOrderChanged = true;
+      continue;
+    }
+    const filteredOrder = order.filter(
+      (workspaceKey) => !scopedKeyBelongsToEnvironment(workspaceKey, environmentId),
+    );
+    if (filteredOrder.length !== order.length) {
+      workspaceOrderChanged = true;
+      if (filteredOrder.length > 0) {
+        nextWorkspaceOrderByProjectKey[projectKey] = filteredOrder;
+      }
+      continue;
+    }
+    nextWorkspaceOrderByProjectKey[projectKey] = order;
+  }
+  const workspaceOrderByProjectKey = workspaceOrderChanged
+    ? nextWorkspaceOrderByProjectKey
+    : state.workspaceOrderByProjectKey;
+  const sidebarProjectScopeKeys = state.sidebarProjectScopeKeys.filter(
+    (key) => !scopedKeyBelongsToEnvironment(key, environmentId),
+  );
+  const threadLastVisitedAtById = filterByEnv(state.threadLastVisitedAtById);
+  const threadChangedFilesExpandedById = filterByEnv(state.threadChangedFilesExpandedById);
+  const threadMinimapBookmarksById = filterByEnv(state.threadMinimapBookmarksById);
+
+  if (
+    projectExpandedById === state.projectExpandedById &&
+    projectOrder.length === state.projectOrder.length &&
+    hostOrder.length === state.hostOrder.length &&
+    workspaceOrderByProjectKey === state.workspaceOrderByProjectKey &&
+    sidebarProjectScopeKeys.length === state.sidebarProjectScopeKeys.length &&
+    threadLastVisitedAtById === state.threadLastVisitedAtById &&
+    threadChangedFilesExpandedById === state.threadChangedFilesExpandedById &&
+    threadMinimapBookmarksById === state.threadMinimapBookmarksById
+  ) {
+    return state;
+  }
+
+  return {
+    ...state,
+    projectExpandedById,
+    projectOrder,
+    hostOrder,
+    workspaceOrderByProjectKey,
+    sidebarProjectScopeKeys,
+    threadLastVisitedAtById,
+    threadChangedFilesExpandedById,
+    threadMinimapBookmarksById,
+  };
+}
+
 interface UiStateStore extends UiState {
   markThreadVisited: (threadId: string, visitedAt: string) => void;
   markThreadUnread: (threadId: string, latestTurnCompletedAt: string | null | undefined) => void;
@@ -576,7 +816,19 @@ interface UiStateStore extends UiState {
     placement?: SidebarOrderPlacement,
   ) => void;
   resetHostOrder: () => void;
+  reorderWorkspaces: (
+    projectKey: string,
+    currentWorkspaceOrder: readonly string[],
+    draggedWorkspaceKey: string,
+    targetWorkspaceKey: string,
+    placement?: SidebarOrderPlacement,
+    knownWorkspaceKeys?: readonly string[],
+  ) => void;
+  resetWorkspaceOrder: (projectKey: string) => void;
+  clearEnvironment: (environmentId: EnvironmentId) => void;
 }
+
+let applyingExternalStorageSync = false;
 
 export const useUiStateStore = create<UiStateStore>((set) => ({
   ...readPersistedState(),
@@ -602,12 +854,50 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
   reorderHosts: (currentHostOrder, draggedHostId, targetHostId, placement) =>
     set((state) => reorderHosts(state, currentHostOrder, draggedHostId, targetHostId, placement)),
   resetHostOrder: () => set((state) => resetHostOrder(state)),
+  reorderWorkspaces: (
+    projectKey,
+    currentWorkspaceOrder,
+    draggedWorkspaceKey,
+    targetWorkspaceKey,
+    placement,
+    knownWorkspaceKeys,
+  ) =>
+    set((state) =>
+      reorderWorkspaces(
+        state,
+        projectKey,
+        currentWorkspaceOrder,
+        draggedWorkspaceKey,
+        targetWorkspaceKey,
+        placement,
+        knownWorkspaceKeys,
+      ),
+    ),
+  resetWorkspaceOrder: (projectKey) => set((state) => resetWorkspaceOrder(state, projectKey)),
+  clearEnvironment: (environmentId) => {
+    set((state) => clearEnvironmentFromUiState(state, environmentId));
+    uiStateDebouncedStorage.flush();
+  },
 }));
 
-useUiStateStore.subscribe((state) => debouncedPersistState.maybeExecute(state));
+useUiStateStore.subscribe((state) => {
+  if (applyingExternalStorageSync) {
+    return;
+  }
+  uiStateDebouncedStorage.setItem(PERSISTED_STATE_KEY, serializeUiState(state));
+});
 
-if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-  window.addEventListener("beforeunload", () => {
-    debouncedPersistState.flush();
-  });
+subscribeStorageKey(PERSISTED_STATE_KEY, () => {
+  applyingExternalStorageSync = true;
+  try {
+    useUiStateStore.setState(readPersistedState());
+  } finally {
+    applyingExternalStorageSync = false;
+  }
+});
+
+export function clearUiStateEnvironment(environmentId: EnvironmentId): void {
+  useUiStateStore.getState().clearEnvironment(environmentId);
 }
+
+registerEnvironmentDataCleaner("uiStateStore", clearUiStateEnvironment);

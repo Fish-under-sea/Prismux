@@ -78,6 +78,12 @@ import * as OrchestratorHandlers from "./toolkits/orchestrator/handlers.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 import * as PreviewHandlers from "./toolkits/preview/handlers.ts";
 import {
+  boundSnapshotMetadata,
+  cutText,
+  MAX_SNAPSHOT_IDENTIFIER_CHARS,
+  type SnapshotMetadata,
+} from "./toolkits/preview/snapshot.ts";
+import {
   PreviewInspectTool,
   PreviewInspectToolkit,
   PreviewStandardToolkit,
@@ -92,11 +98,7 @@ import { PullRequestsToolkit } from "./toolkits/pullRequests/tools.ts";
 import * as IssuesHandlers from "./toolkits/issues/handlers.ts";
 import { IssuesToolkit } from "./toolkits/issues/tools.ts";
 import * as DeviceHandlers from "./toolkits/device/handlers.ts";
-import {
-  DeviceScreenshotTool,
-  DeviceScreenshotToolkit,
-  DeviceStandardToolkit,
-} from "./toolkits/device/tools.ts";
+import { DeviceImageToolkit, DeviceStandardToolkit } from "./toolkits/device/tools.ts";
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import * as MemoryDaemonClient from "../memory/MemoryDaemonClient.ts";
 import { MEMORY_TOOL_NAMES, MemoryToolkit } from "./toolkits/memory/tools.ts";
@@ -510,147 +512,9 @@ const layerMcpAuthMiddleware = HttpRouter.middleware<{
   provides: McpInvocationContext.McpInvocationContext;
 }>()(makeMcpAuthMiddleware).layer;
 
-/** Claude Code spills oversized results to files, losing locators; bound both text and its preferred structuredContent. */
-export const MAX_SNAPSHOT_TEXT_BYTES = 20_000;
-const MAX_SNAPSHOT_VISIBLE_TEXT_CHARS = 8_000;
-// Page text and the ARIA tree both shrink to this before either drops below it.
-const SNAPSHOT_TEXT_FLOOR_CHARS = 2_000;
-const MAX_SNAPSHOT_LOG_ENTRIES = 40;
-const MAX_SNAPSHOT_LOG_TEXT_CHARS = 500;
-const MAX_SNAPSHOT_IDENTIFIER_CHARS = 2_048;
+export { MAX_SNAPSHOT_TEXT_BYTES } from "./toolkits/preview/snapshot.ts";
 
 const encodeJsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
-const utf8Length = (text: string) => Buffer.byteLength(text, "utf8");
-const cutText = (text: string, max: number) => {
-  if (text.length <= max) return text;
-  // Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
-  const last = text.charCodeAt(max - 1);
-  return `${text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max)}…`;
-};
-
-const cutEntryStrings = <A>(entry: A): A =>
-  typeof entry === "object" && entry !== null
-    ? (Object.fromEntries(
-        Object.entries(entry).map(([key, value]) => [
-          key,
-          typeof value === "string" ? cutText(value, MAX_SNAPSHOT_LOG_TEXT_CHARS) : value,
-        ]),
-      ) as A)
-    : entry;
-
-const hasLongString = (entry: unknown, max: number) =>
-  typeof entry === "object" &&
-  entry !== null &&
-  Object.values(entry).some((value) => typeof value === "string" && value.length > max);
-
-type SnapshotMetadata = {
-  readonly url: string;
-  readonly title: string;
-  readonly visibleText: string;
-  readonly consoleEntries: ReadonlyArray<unknown>;
-  readonly networkEntries: ReadonlyArray<unknown>;
-  readonly actionTimeline: ReadonlyArray<unknown>;
-  readonly [key: string]: unknown;
-};
-
-const halveToFloor = (chars: number) =>
-  chars > SNAPSHOT_TEXT_FLOOR_CHARS
-    ? Math.max(SNAPSHOT_TEXT_FLOOR_CHARS, Math.floor(chars / 2))
-    : Math.floor(chars / 2);
-
-const boundSnapshotMetadata = (metadata: SnapshotMetadata) => {
-  const omitted: Array<string> = [];
-  const { accessibilityTree, ...withoutTree } = metadata;
-  const ariaTree = typeof accessibilityTree === "string" ? accessibilityTree : undefined;
-  if (accessibilityTree !== undefined && ariaTree === undefined) {
-    omitted.push("accessibilityTree (use preview_evaluate)");
-  }
-  const tail = <A>(entries: ReadonlyArray<A>, label: string) => {
-    if (entries.length > MAX_SNAPSHOT_LOG_ENTRIES) {
-      omitted.push(`${entries.length - MAX_SNAPSHOT_LOG_ENTRIES} older ${label}`);
-    }
-    const kept = entries.slice(-MAX_SNAPSHOT_LOG_ENTRIES);
-    if (kept.some((entry) => hasLongString(entry, MAX_SNAPSHOT_LOG_TEXT_CHARS))) {
-      omitted.push(`${label} text after ${MAX_SNAPSHOT_LOG_TEXT_CHARS} characters`);
-    }
-    return kept.map(cutEntryStrings);
-  };
-  if (
-    metadata.url.length > MAX_SNAPSHOT_IDENTIFIER_CHARS ||
-    metadata.title.length > MAX_SNAPSHOT_IDENTIFIER_CHARS
-  ) {
-    omitted.push(`url or title after ${MAX_SNAPSHOT_IDENTIFIER_CHARS} characters`);
-  }
-  const bounded = {
-    ...withoutTree,
-    url: cutText(metadata.url, MAX_SNAPSHOT_IDENTIFIER_CHARS),
-    title: cutText(metadata.title, MAX_SNAPSHOT_IDENTIFIER_CHARS),
-    consoleEntries: tail(metadata.consoleEntries, "console entries"),
-    networkEntries: tail(metadata.networkEntries, "network entries"),
-    actionTimeline: tail(metadata.actionTimeline, "action timeline entries"),
-  };
-
-  // Per-field character caps can still exceed the total byte ceiling.
-  const shedOrder = ["actionTimeline", "networkEntries", "consoleEntries"] as const;
-  const lists: Record<(typeof shedOrder)[number], ReadonlyArray<unknown>> = {
-    consoleEntries: bounded.consoleEntries,
-    networkEntries: bounded.networkEntries,
-    actionTimeline: bounded.actionTimeline,
-  };
-  const dropped: Record<(typeof shedOrder)[number], number> = {
-    consoleEntries: 0,
-    networkEntries: 0,
-    actionTimeline: 0,
-  };
-  let visibleTextChars = Math.min(metadata.visibleText.length, MAX_SNAPSHOT_VISIBLE_TEXT_CHARS);
-  let ariaTreeChars = Math.min(ariaTree?.length ?? 0, 20_000);
-  const value = () => ({
-    ...bounded,
-    ...(ariaTree === undefined ? {} : { accessibilityTree: cutText(ariaTree, ariaTreeChars) }),
-    visibleText: cutText(metadata.visibleText, visibleTextChars),
-    ...lists,
-  });
-  let text = encodeJsonText(value());
-  while (utf8Length(text) > MAX_SNAPSHOT_TEXT_BYTES) {
-    // Logs shed first, oldest first. Below the floors, the locator-bearing tree goes last.
-    const key =
-      shedOrder.find((candidate) => lists[candidate].length > 0) ??
-      (visibleTextChars > SNAPSHOT_TEXT_FLOOR_CHARS
-        ? "visibleText"
-        : ariaTreeChars > SNAPSHOT_TEXT_FLOOR_CHARS
-          ? "accessibilityTree"
-          : visibleTextChars > 0
-            ? "visibleText"
-            : ariaTreeChars > 0
-              ? "accessibilityTree"
-              : undefined);
-    if (key === undefined) break;
-    if (key === "visibleText") {
-      visibleTextChars = halveToFloor(visibleTextChars);
-    } else if (key === "accessibilityTree") {
-      ariaTreeChars = halveToFloor(ariaTreeChars);
-    } else {
-      const keep = Math.floor(lists[key].length / 2);
-      dropped[key] += lists[key].length - keep;
-      lists[key] = keep === 0 ? [] : lists[key].slice(-keep);
-    }
-    text = encodeJsonText(value());
-  }
-  if (visibleTextChars < metadata.visibleText.length) {
-    omitted.push(
-      `visibleText after ${visibleTextChars} characters (use preview_evaluate for more)`,
-    );
-  }
-  if (ariaTree !== undefined && ariaTreeChars < ariaTree.length) {
-    omitted.push(`accessibilityTree after ${ariaTreeChars} characters`);
-  }
-  for (const key of shedOrder) {
-    if (dropped[key] > 0) {
-      omitted.push(`${dropped[key]} of ${bounded[key].length} ${key}`);
-    }
-  }
-  return { value: value(), text, omitted };
-};
 
 export class PreviewScreenshotSaveError extends Schema.TaggedError<PreviewScreenshotSaveError>()(
   "PreviewScreenshotSaveError",
@@ -902,29 +766,18 @@ const registerPreviewInspect = Effect.fn("McpHttpServer.registerPreviewInspect")
                 },
                 ...(screenshotPath === undefined ? {} : { screenshotPath }),
               };
-              const bounded = boundSnapshotMetadata(metadata);
+              const compact =
+                typeof payload?.compact === "boolean"
+                  ? payload.compact
+                  : needsPixels
+                    ? false
+                    : undefined;
+              const bounded = boundSnapshotMetadata(metadata, compact);
               return new McpSchema.CallToolResult({
                 isError: false,
-                structuredContent:
-                  bounded.omitted.length === 0
-                    ? bounded.value
-                    : { ...bounded.value, omitted: bounded.omitted },
+                structuredContent: bounded.structuredContent,
                 content: [
-                  {
-                    type: "text",
-                    text: encodeJsonText({
-                      url: cutText(snapshot.url, MAX_SNAPSHOT_IDENTIFIER_CHARS),
-                    }),
-                  },
-                  { type: "text", text: bounded.text },
-                  ...(bounded.omitted.length === 0
-                    ? []
-                    : [
-                        {
-                          type: "text" as const,
-                          text: `Snapshot text was bounded. Omitted: ${bounded.omitted.join("; ")}.`,
-                        },
-                      ]),
+                  ...bounded.content,
                   ...(includeImage && png
                     ? [{ type: "image" as const, data: png, mimeType: "image/png" as const }]
                     : []),
@@ -949,7 +802,7 @@ const registerPreviewInspect = Effect.fn("McpHttpServer.registerPreviewInspect")
 });
 
 interface ImageToolResult {
-  readonly screenshot: {
+  readonly screenshot?: {
     readonly mimeType: "image/png";
     readonly data: string;
     readonly width: number;
@@ -1055,6 +908,16 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
             onFailure: imageToolFailure(tool.name, operation, failureText),
             onSuccess: ({ encodedResult }) => {
               const { screenshot, ...rest } = encodedResult as ImageToolResult;
+              // 普通设备检查没有截图，与附图快照共用调用权限和错误处理。
+              if (screenshot === undefined) {
+                return Effect.succeed(
+                  new McpSchema.CallToolResult({
+                    isError: false,
+                    structuredContent: rest,
+                    content: [{ type: "text", text: encodeJsonText(rest) }],
+                  }),
+                );
+              }
               const metadata = {
                 ...rest,
                 screenshot: {
@@ -1087,45 +950,49 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
   });
 });
 
-const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreenshot")(function* () {
+const registerDeviceImages = Effect.fn("McpHttpServer.registerDeviceImages")(function* () {
   const devices = yield* DeviceService.DeviceService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
   const projectServiceOpt = yield* Effect.serviceOption(ProjectService.ProjectService);
   const serverSettingsOpt = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
-  const built = yield* decodeAsAdvertised(DeviceScreenshotToolkit);
-  yield* registerImageTool(
-    DeviceScreenshotTool,
-    (payload) =>
-      built
-        .handle("device_screenshot", payload)
-        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
-    (effect) =>
-      effect.pipe(
-        Effect.provideService(DeviceService.DeviceService, devices),
-        Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
-        Option.isSome(serverConfigOpt)
-          ? Effect.provideService(ServerConfig.ServerConfig, serverConfigOpt.value)
-          : (e) => e,
-        Option.isSome(projectServiceOpt)
-          ? Effect.provideService(ProjectService.ProjectService, projectServiceOpt.value)
-          : (e) => e,
-        Option.isSome(serverSettingsOpt)
-          ? Effect.provideService(ServerSettings.ServerSettingsService, serverSettingsOpt.value)
-          : (e) => e,
-      ),
-    "screenshot",
-    (error) => {
-      if (!isDeviceToolError(error)) {
-        return isOrchestratorMcpFailure(error)
-          ? error.message
-          : (parameterValidationMessage(error) ?? "Device screenshot failed.");
-      }
-      return error._tag === "DeviceOperationError" && error.reason === "hub_rejected"
-        ? `${error.message} Call device_list to check the device state, and device_open if it needs to be reopened.`
-        : error.message;
-    },
-  );
+  const built = yield* decodeAsAdvertised(DeviceImageToolkit);
+  for (const tool of Object.values(DeviceImageToolkit.tools)) {
+    const inspect = tool.name === "device_inspect";
+    yield* registerImageTool(
+      tool,
+      (payload) =>
+        built
+          .handle(tool.name, payload)
+          .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+      (effect) =>
+        effect.pipe(
+          Effect.provideService(DeviceService.DeviceService, devices),
+          Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+          Option.isSome(serverConfigOpt)
+            ? Effect.provideService(ServerConfig.ServerConfig, serverConfigOpt.value)
+            : (e) => e,
+          Option.isSome(projectServiceOpt)
+            ? Effect.provideService(ProjectService.ProjectService, projectServiceOpt.value)
+            : (e) => e,
+          Option.isSome(serverSettingsOpt)
+            ? Effect.provideService(ServerSettings.ServerSettingsService, serverSettingsOpt.value)
+            : (e) => e,
+        ),
+      inspect ? "inspect" : "screenshot",
+      (error) => {
+        if (!isDeviceToolError(error)) {
+          return isOrchestratorMcpFailure(error)
+            ? error.message
+            : (parameterValidationMessage(error) ??
+                (inspect ? "读取设备信息失败。" : "Device screenshot failed."));
+        }
+        return error._tag === "DeviceOperationError" && error.reason === "hub_rejected"
+          ? `${error.message} Call device_list to check the device state, and device_open if it needs to be reopened.`
+          : error.message;
+      },
+    );
+  }
 });
 
 const isOrchestratorMcpFailure = Schema.is(OrchestratorMcpFailure);
@@ -1525,14 +1392,14 @@ const layerDeviceStandardToolkitRegistration = toolkitRegistration(
   DeviceHandlers.layerStandard,
 );
 
-const layerDeviceScreenshotRegistration = imageToolRegistration(
-  registerDeviceScreenshot(),
-  DeviceHandlers.layerScreenshot,
+const layerDeviceImageRegistration = imageToolRegistration(
+  registerDeviceImages(),
+  DeviceHandlers.layerImages,
 );
 
 export const layerDeviceToolkit = Layer.mergeAll(
   layerDeviceStandardToolkitRegistration,
-  layerDeviceScreenshotRegistration,
+  layerDeviceImageRegistration,
 );
 
 /**

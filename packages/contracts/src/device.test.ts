@@ -3,6 +3,8 @@ import { Schema } from "effect";
 import {
   DeviceBootError,
   DeviceServiceState,
+  DeviceSessionTouchIndicator,
+  DeviceToolActInput,
   EasDeviceHostConfig,
   SimlockDeviceHostConfig,
   EasDeviceHostConfigs,
@@ -14,6 +16,30 @@ const decodeSshHosts = Schema.decodeUnknownSync(SshDeviceHostConfigs);
 const decodeEas = Schema.decodeUnknownSync(EasDeviceHostConfigs);
 const encodeState = Schema.encodeSync(DeviceServiceState);
 const decodeState = Schema.decodeUnknownSync(DeviceServiceState);
+
+describe("设备手势", () => {
+  it("保留旧触点及完整的新手势数据", () => {
+    const touch = { x: 0, y: 12, at: "2026-12-19T10:00:00.000Z" };
+    const decode = Schema.decodeUnknownSync(DeviceSessionTouchIndicator);
+    expect(decode(touch)).toEqual(touch);
+    const swipe = { ...touch, gesture: "swipe", endX: 264, endY: 0, durationMs: 125 };
+    expect(decode(swipe)).toEqual(swipe);
+  });
+
+  it("长按及定时滑动支持有限整数毫秒，拒绝过长或无效的手势", () => {
+    const decode = Schema.decodeUnknownSync(DeviceToolActInput);
+    const press = { action: "long_press", ref: "@e1", durationMs: 800 };
+    expect(decode(press)).toEqual(press);
+    const swipe = { action: "swipe", x: 10, y: 20, endX: 90, endY: 50, durationMs: 1200 };
+    expect(decode(swipe)).toEqual(swipe);
+    for (const durationMs of [16, 10_000]) {
+      expect(decode({ ...swipe, durationMs }).durationMs).toBe(durationMs);
+    }
+    for (const durationMs of [-1, 0, 1.5, 15, 10_001]) {
+      expect(() => decode({ ...swipe, durationMs })).toThrow();
+    }
+  });
+});
 // The host summary as clients decoded it before Expo hosts existed.
 const decodeOlderState = Schema.decodeUnknownSync(
   Schema.Struct({

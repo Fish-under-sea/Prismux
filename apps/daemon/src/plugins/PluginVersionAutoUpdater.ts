@@ -1,3 +1,5 @@
+import { readJsonProtected } from "../storage/VersionedJsonStore.js";
+import { writeJsonAtomicSync } from "../utils/atomicWrite.js";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import type {
@@ -149,22 +151,6 @@ export function hasPluginPermissionEscalation(
   };
 }
 
-function writeJsonAtomicSync(filePath: string, payload: unknown): void {
-  NodeFS.mkdirSync(NodePath.dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
-  try {
-    NodeFS.writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
-    NodeFS.renameSync(tmpPath, filePath);
-  } catch (err) {
-    try {
-      NodeFS.rmSync(tmpPath, { force: true });
-    } catch {
-      // ignore cleanup failure
-    }
-    throw err;
-  }
-}
-
 /**
  * Strictly one-shot plugin auto-updater triggered only when the host version changes
  * (zero `setInterval` polling, zero network calls when version is unchanged or no managed plugins exist).
@@ -198,7 +184,7 @@ export class PluginVersionAutoUpdater {
         this.cachedState = null;
         return null;
       }
-      const raw = JSON.parse(NodeFS.readFileSync(this.statePath, "utf8")) as unknown;
+      const raw = readJsonProtected(this.statePath) as unknown;
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
         this.cachedState = null;
         return null;

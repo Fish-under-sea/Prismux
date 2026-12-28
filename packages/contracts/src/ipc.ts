@@ -1048,6 +1048,7 @@ export const DesktopPreviewSetAudioMutedInputSchema = Schema.Struct({
 export const DesktopPreviewSetShownInputSchema = Schema.Struct({
   tabId: DesktopPreviewTabIdSchema,
   shown: Schema.Boolean,
+  revealRequestId: Schema.optional(TrimmedNonEmptyString),
 });
 
 export const DesktopPreviewSetCaptureDrawnInputSchema = Schema.Struct({
@@ -1580,7 +1581,7 @@ export interface DesktopPreviewBridge {
   ) => Promise<void>;
   stopFindInPage: (tabId: string) => Promise<void>;
   /** Tells the tab's server whether its webview is on screen. */
-  setShown: (tabId: string, shown: boolean) => Promise<void>;
+  setShown: (tabId: string, shown: boolean, revealRequestId?: string) => Promise<void>;
   /** Tells the tab's server whether its webview is drawn at full detail for a capture. */
   setCaptureDrawn: (tabId: string, drawn: boolean) => Promise<void>;
   openDevTools: (tabId: string) => Promise<void>;

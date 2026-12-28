@@ -15,7 +15,14 @@ import {
   type DraftId,
   type DraftSessionState,
 } from "../../composerDraftStore";
-import { resolveStorage } from "../../lib/storage";
+import { registerEnvironmentDataCleaner } from "../../connection/environmentCleanup";
+import {
+  createDebouncedStateStorage,
+  createMemoryStateStorage,
+  getBrowserLocalStorage,
+  subscribeStorageKey,
+  toZustandStateStorage,
+} from "../../lib/storageFacade";
 import { containsUuidNoise, formatAgentBrandName } from "../../prismux/agentBrand";
 import type { ThreadRouteTarget } from "../../threadRoutes";
 import {
@@ -361,6 +368,7 @@ export interface WorkspaceTabsStore extends WorkspaceTabsStateData {
     readonly lookup?: WorkspaceDraftStateLookup | null | undefined;
     readonly keepTabId?: string | null | undefined;
   }) => void;
+  clearEnvironment: (environmentId: EnvironmentId) => void;
   resetWorkspace: () => void;
 }
 
@@ -1681,56 +1689,19 @@ function findGroupOwnerPaneId(
   return null;
 }
 
-function createDebouncedWorkspaceStorage(
-  rawStorage: Storage | null,
-): ReturnType<typeof resolveStorage> {
-  const base = resolveStorage(rawStorage);
-  // Keep Vitest / non-browser environments synchronous so storage assertions remain deterministic.
-  const isBrowserRuntime =
-    typeof window !== "undefined" &&
-    typeof window.setTimeout === "function" &&
-    !(import.meta as { env?: { VITEST?: unknown } }).env?.VITEST;
-  if (!isBrowserRuntime) {
-    return base;
-  }
-  const pendingWrites = new Map<string, string>();
-  let flushTimer: number | null = null;
-  const flush = () => {
-    if (flushTimer !== null) {
-      window.clearTimeout(flushTimer);
-      flushTimer = null;
-    }
-    for (const [k, v] of pendingWrites) {
-      try {
-        base.setItem(k, v);
-      } catch {
-        // Ignore quota / storage errors
-      }
-    }
-    pendingWrites.clear();
-  };
-  window.addEventListener("pagehide", flush);
-  window.addEventListener("beforeunload", flush);
-  return {
-    getItem(name) {
-      if (pendingWrites.has(name)) {
-        return pendingWrites.get(name) ?? null;
-      }
-      return base.getItem(name);
+const workspaceTabsFallbackStorage = createMemoryStateStorage();
+const workspaceTabsDebouncedStorage = createDebouncedStateStorage({
+  baseStorage: {
+    getItem: (name) => (getBrowserLocalStorage() ?? workspaceTabsFallbackStorage).getItem(name),
+    setItem: (name, value) => {
+      (getBrowserLocalStorage() ?? workspaceTabsFallbackStorage).setItem(name, value);
     },
-    setItem(name, value) {
-      pendingWrites.set(name, value);
-      if (flushTimer !== null) {
-        window.clearTimeout(flushTimer);
-      }
-      flushTimer = window.setTimeout(flush, 150);
+    removeItem: (name) => {
+      (getBrowserLocalStorage() ?? workspaceTabsFallbackStorage).removeItem(name);
     },
-    removeItem(name) {
-      pendingWrites.delete(name);
-      base.removeItem(name);
-    },
-  };
-}
+  },
+  debounceMs: 150,
+});
 
 export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
   persist(
@@ -3822,6 +3793,62 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
         );
       },
 
+      clearEnvironment(environmentId) {
+        set((current) => {
+          const closingSet = new Set<string>();
+          for (const [tabId, tab] of Object.entries(current.tabs)) {
+            if (
+              tab.environmentId === environmentId ||
+              tab.hostThreadRef?.environmentId === environmentId
+            ) {
+              closingSet.add(tabId);
+            }
+          }
+          if (closingSet.size === 0) {
+            return current;
+          }
+          const nextTabs: Record<string, WorkspaceTab> = { ...current.tabs };
+          for (const tabId of closingSet) {
+            delete nextTabs[tabId];
+          }
+          const nextPanes: Record<string, WorkspacePane> = { ...current.panes };
+          const emptiedPaneIds: string[] = [];
+          for (const [paneId, pane] of Object.entries(current.panes)) {
+            if (!pane.tabIds.some((id) => closingSet.has(id))) {
+              continue;
+            }
+            const activeIdx = pane.activeTabId ? pane.tabIds.indexOf(pane.activeTabId) : -1;
+            const nextTabIds = pane.tabIds.filter((id) => !closingSet.has(id));
+            const nextActiveTabId =
+              pane.activeTabId && closingSet.has(pane.activeTabId)
+                ? activeIdx >= 0
+                  ? (nextTabIds[Math.min(activeIdx, nextTabIds.length - 1)] ?? null)
+                  : (nextTabIds[0] ?? null)
+                : pane.activeTabId;
+            nextPanes[paneId] = {
+              ...pane,
+              tabIds: nextTabIds,
+              activeTabId: nextActiveTabId,
+            };
+            if (nextTabIds.length === 0) {
+              emptiedPaneIds.push(paneId);
+            }
+          }
+          let updatedState: WorkspaceTabsStateData = {
+            ...current,
+            tabs: nextTabs,
+            panes: nextPanes,
+          };
+          for (const paneId of emptiedPaneIds) {
+            if (countLeafPanes(updatedState.layout) > 1) {
+              updatedState = collapsePaneInState(updatedState, paneId, false);
+            }
+          }
+          return reconcileTabGroupsInState(updatedState);
+        });
+        workspaceTabsDebouncedStorage.flush();
+      },
+
       resetWorkspace() {
         set({
           ...createInitialWorkspaceTabsState(),
@@ -3832,11 +3859,7 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
     }),
     {
       name: WORKSPACE_TABS_STORAGE_KEY,
-      storage: createJSONStorage(() =>
-        createDebouncedWorkspaceStorage(
-          typeof globalThis !== "undefined" ? globalThis.localStorage : null,
-        ),
-      ),
+      storage: createJSONStorage(() => toZustandStateStorage(workspaceTabsDebouncedStorage)),
       partialize: (state): WorkspaceTabsStateData =>
         stripEphemeralTabsForPersistence(state, getSafeLiveComposerDraftStateLookup()),
       merge: (persisted, current) => {
@@ -3854,3 +3877,13 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
     },
   ),
 );
+
+subscribeStorageKey(WORKSPACE_TABS_STORAGE_KEY, () => {
+  void useWorkspaceTabsStore.persist.rehydrate();
+});
+
+export function clearWorkspaceTabsEnvironment(environmentId: EnvironmentId): void {
+  useWorkspaceTabsStore.getState().clearEnvironment(environmentId);
+}
+
+registerEnvironmentDataCleaner("workspaceTabsStore", clearWorkspaceTabsEnvironment);

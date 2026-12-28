@@ -170,7 +170,6 @@ import {
   useQuietThreadShells,
   useWorkspaces,
   waitForProject,
-  waitForWorkspace,
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -338,6 +337,7 @@ import {
   resolveDelegatedTreeCollapseTiming,
   resolveDelegatedTreeExpanded,
   shouldDelegatedTreeAutoExpand,
+  stabilizeDelegatedChildrenByParent,
   toggleDelegatedTreeExpansion,
   type DelegatedTreeExpansionEntry,
 } from "./sidebar/delegatedThreadTree.logic";
@@ -354,20 +354,26 @@ import {
 import { SidebarChiefWorkspaceCapsule } from "./sidebar/SidebarChiefWorkspaceCapsule";
 import { SidebarHostGroupCapsule } from "./sidebar/SidebarHostGroupCapsule";
 import { SidebarWorkspaceCard } from "./sidebar/SidebarWorkspaceCard";
+import { attachSidebarOrderDragGhost } from "./sidebar/sidebarOrderDragMotion";
 import {
   PRISMUX_SIDEBAR_HOST_DRAG_MIME,
   PRISMUX_SIDEBAR_PROJECT_DRAG_MIME,
+  PRISMUX_SIDEBAR_WORKSPACE_DRAG_MIME,
   canDropSidebarHost,
   canDropSidebarProject,
+  canDropSidebarWorkspace,
   canReorderSidebarProject,
+  canReorderSidebarWorkspace,
   computeAdjacentMoveTarget,
   computeSidebarDropPlacement,
+  computeSidebarWorkspaceDropPlacement,
   groupProjectFoldersByHost,
   isChiefProtectedThread,
   isChiefWorkspaceGroup,
   isChiefWorkspacePath,
   isChiefWorkspaceProject,
   isDefaultLikeWorkspaceBranch,
+  resolveWorkspaceDisplayLabel,
   type SidebarDropPlacement,
   type SidebarHostDescriptor,
   type SidebarWorkspaceGroup,
@@ -472,6 +478,36 @@ const sidebarWorkspaceAgentCatalogAtom = Atom.make((get) => {
 
 const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
 const EMPTY_THREADS: readonly EnvironmentThreadShell[] = [];
+
+const FALLBACK_WORKSPACE_AGENT_OPTIONS: readonly OrcaWorkspaceAgentOption[] = [
+  {
+    id: "antigravity:",
+    providerInstanceId: "antigravity",
+    driverKind: "antigravity",
+    model: "",
+    displayName: formatAgentBrandName("antigravity"),
+    modelLabel: "",
+    online: true,
+  },
+  {
+    id: "codex:",
+    providerInstanceId: "codex",
+    driverKind: "codex",
+    model: "",
+    displayName: formatAgentBrandName("codex"),
+    modelLabel: "",
+    online: true,
+  },
+  {
+    id: "claudeAgent:",
+    providerInstanceId: "claudeAgent",
+    driverKind: "claudeAgent",
+    model: "",
+    displayName: formatAgentBrandName("claudeAgent"),
+    modelLabel: "",
+    online: true,
+  },
+];
 
 const SETTLED_TAIL_INITIAL_COUNT = 10;
 const SETTLED_TAIL_PAGE_COUNT = 25;
@@ -1119,6 +1155,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const flattenedPrimaryByProjectKeyRef = useRef<ReadonlyMap<string, SidebarWorkspaceGroup>>(
     new Map(),
   );
+  const visibleWorkspaceKeysByProjectKeyRef = useRef<ReadonlyMap<string, readonly string[]>>(
+    new Map(),
+  );
+  const knownWorkspaceKeysByProjectKeyRef = useRef<ReadonlyMap<string, readonly string[]>>(
+    new Map(),
+  );
   const persistedProjectScopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
   const setPersistedProjectScopeKeys = useUiStateStore((store) => store.setSidebarProjectScopeKeys);
   const allProjectSnapshotsReady = useAllEnvironmentProjectSnapshotsReady();
@@ -1132,9 +1174,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
   const persistedProjectOrder = useUiStateStore((store) => store.projectOrder);
   const persistedHostOrder = useUiStateStore((store) => store.hostOrder);
+  const persistedWorkspaceOrderByProjectKey = useUiStateStore(
+    (store) => store.workspaceOrderByProjectKey,
+  );
   const reorderProjectsInStore = useUiStateStore((store) => store.reorderProjects);
   const reorderHostsInStore = useUiStateStore((store) => store.reorderHosts);
   const resetHostOrderInStore = useUiStateStore((store) => store.resetHostOrder);
+  const reorderWorkspacesInStore = useUiStateStore((store) => store.reorderWorkspaces);
+  const resetWorkspaceOrderInStore = useUiStateStore((store) => store.resetWorkspaceOrder);
   const sidebarProjectSortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
   type SidebarOrderDragState =
     | {
@@ -1144,7 +1191,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         readonly hostKey?: string | undefined;
         readonly pinned: boolean;
       }
-    | { readonly kind: "host"; readonly hostKey: string };
+    | { readonly kind: "host"; readonly hostKey: string }
+    | {
+        readonly kind: "workspace";
+        readonly projectKey: string;
+        readonly workspaceKey: string;
+      };
   type SidebarOrderDropTarget =
     | {
         readonly kind: "project";
@@ -1154,6 +1206,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     | {
         readonly kind: "host";
         readonly hostKey: string;
+        readonly placement: SidebarDropPlacement;
+      }
+    | {
+        readonly kind: "workspace";
+        readonly projectKey: string;
+        readonly workspaceKey: string;
         readonly placement: SidebarDropPlacement;
       };
   const [sidebarOrderDrag, setSidebarOrderDrag] = useState<SidebarOrderDragState | null>(null);
@@ -1165,6 +1223,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setSidebarOrderDrag(null);
     setSidebarOrderDropTarget(null);
   }, []);
+  useEffect(() => {
+    if (sidebarOrderDrag === null || typeof window === "undefined") return;
+    window.addEventListener("dragend", clearSidebarOrderDrag);
+    return () => {
+      window.removeEventListener("dragend", clearSidebarOrderDrag);
+    };
+  }, [clearSidebarOrderDrag, sidebarOrderDrag]);
   const projectOrderKeysOfGroup = (group: SidebarProjectSnapshot): string[] =>
     group.memberProjects.length > 0
       ? group.memberProjects.map(getProjectOrderKey)
@@ -1219,6 +1284,37 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     readSidebarProjectsSectionOpen(),
   );
   const [orcaPrefs, setOrcaPrefs] = useState<OrcaProjectsPrefs>(() => readOrcaProjectsPrefs());
+  const commitWorkspaceReorder = useStableCallback(
+    (
+      projectKey: string,
+      visibleWorkspaceKeys: readonly string[],
+      draggedWorkspaceKey: string,
+      targetWorkspaceKey: string,
+      placement: SidebarDropPlacement,
+    ) => {
+      if (
+        !canDropSidebarWorkspace(
+          { projectKey, workspaceKey: draggedWorkspaceKey },
+          { projectKey, workspaceKey: targetWorkspaceKey },
+        )
+      ) {
+        return;
+      }
+      const hasThreadFilter =
+        orcaPrefs.unreadOnly || orcaPrefs.hideAutomationCreated || orcaPrefs.hideCliCreated;
+      const knownWorkspaceKeys = hasThreadFilter
+        ? undefined
+        : knownWorkspaceKeysByProjectKeyRef.current.get(projectKey);
+      reorderWorkspacesInStore(
+        projectKey,
+        visibleWorkspaceKeys,
+        draggedWorkspaceKey,
+        targetWorkspaceKey,
+        placement,
+        knownWorkspaceKeys,
+      );
+    },
+  );
   const [activityViewActive, setActivityViewActive] = useState(false);
   const [selectedAddProjectEnvId, setSelectedAddProjectEnvId] = useState<EnvironmentId | null>(
     null,
@@ -1350,7 +1446,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     orcaPrefs,
     localLastVisitedAtById,
   );
-  const delegatedChildrenByParent = groupDelegatedChildThreadsByParent(listedThreads);
+  const rawDelegatedChildrenByParent = groupDelegatedChildThreadsByParent(listedThreads);
+  const [stableDelegatedChildrenByParent, setStableDelegatedChildrenByParent] = useState<
+    ReadonlyMap<string, readonly EnvironmentThreadShell[]>
+  >(() => rawDelegatedChildrenByParent);
+  const delegatedChildrenByParent = stabilizeDelegatedChildrenByParent(
+    stableDelegatedChildrenByParent,
+    rawDelegatedChildrenByParent,
+  );
+  if (delegatedChildrenByParent !== stableDelegatedChildrenByParent) {
+    setStableDelegatedChildrenByParent(delegatedChildrenByParent);
+  }
   const delegatedChildByKey = (() => {
     const map = new Map<string, EnvironmentThreadShell>();
     for (const children of delegatedChildrenByParent.values()) {
@@ -1610,6 +1716,49 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const workspacePath = workspace.worktreePath ?? group.workspaceRoot;
       const primaryThread = workspace.threads[0] ?? null;
       const canOperate = readEnvironmentScope(envId, AuthOrchestrationOperateScope);
+      const siblingWorkspaceKeys =
+        visibleWorkspaceKeysByProjectKeyRef.current.get(group.projectKey) ?? [];
+      const moveUpTarget = computeAdjacentMoveTarget(
+        siblingWorkspaceKeys,
+        workspace.workspaceKey,
+        "up",
+      );
+      const moveDownTarget = computeAdjacentMoveTarget(
+        siblingWorkspaceKeys,
+        workspace.workspaceKey,
+        "down",
+      );
+      const hasManualWorkspaceOrder =
+        (useUiStateStore.getState().workspaceOrderByProjectKey[group.projectKey]?.length ?? 0) > 0;
+      const reorderWorkspaceMenuItems = [
+        ...(siblingWorkspaceKeys.length > 1
+          ? [
+              {
+                id: "move-workspace-up",
+                label: orcaCopy.moveBranchUpAction,
+                icon: "arrow-up" as const,
+                disabled: moveUpTarget === null,
+                separatorBefore: true,
+              },
+              {
+                id: "move-workspace-down",
+                label: orcaCopy.moveBranchDownAction,
+                icon: "arrow-down" as const,
+                disabled: moveDownTarget === null,
+              },
+            ]
+          : []),
+        ...(hasManualWorkspaceOrder
+          ? [
+              {
+                id: "reset-workspace-order",
+                label: orcaCopy.resetBranchOrderAction,
+                icon: "rotate-ccw" as const,
+                separatorBefore: siblingWorkspaceKeys.length <= 1,
+              },
+            ]
+          : []),
+      ];
       void (async () => {
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
@@ -1657,6 +1806,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 label: orcaCopy.isZh ? "复制工作区路径" : gt("Copy workspace path"),
                 icon: "copy",
               },
+              ...reorderWorkspaceMenuItems,
               ...(workspaceId !== null
                 ? [
                     {
@@ -1700,6 +1850,31 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "copy-workspace-path":
             copyPathToClipboard(workspacePath, { path: workspacePath });
+            return;
+          case "move-workspace-up":
+            if (moveUpTarget) {
+              commitWorkspaceReorder(
+                group.projectKey,
+                siblingWorkspaceKeys,
+                workspace.workspaceKey,
+                moveUpTarget.targetId,
+                moveUpTarget.placement,
+              );
+            }
+            return;
+          case "move-workspace-down":
+            if (moveDownTarget) {
+              commitWorkspaceReorder(
+                group.projectKey,
+                siblingWorkspaceKeys,
+                workspace.workspaceKey,
+                moveDownTarget.targetId,
+                moveDownTarget.placement,
+              );
+            }
+            return;
+          case "reset-workspace-order":
+            resetWorkspaceOrderInStore(group.projectKey);
             return;
           case "delete-workspace":
             if (workspaceId !== null && !isChiefWorkspacePath(group.workspaceRoot)) {
@@ -1759,8 +1934,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const siblingKeys = siblingGroups.map((entry) => entry.projectKey);
         const moveUpTarget = computeAdjacentMoveTarget(siblingKeys, group.projectKey, "up");
         const moveDownTarget = computeAdjacentMoveTarget(siblingKeys, group.projectKey, "down");
-        const reorderMenuItems =
-          siblingKeys.length > 1
+        const hasManualWorkspaceOrder =
+          (useUiStateStore.getState().workspaceOrderByProjectKey[group.projectKey]?.length ?? 0) >
+          0;
+        const reorderMenuItems = [
+          ...(siblingKeys.length > 1
             ? [
                 {
                   id: "move-up",
@@ -1776,7 +1954,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   disabled: moveDownTarget === null,
                 },
               ]
-            : [];
+            : []),
+          ...(hasManualWorkspaceOrder
+            ? [
+                {
+                  id: "reset-workspace-order",
+                  label: orcaCopy.resetBranchOrderAction,
+                  icon: "rotate-ccw",
+                  separatorBefore: siblingKeys.length <= 1,
+                },
+              ]
+            : []),
+        ];
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             [
@@ -1892,6 +2081,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 moveDownTarget.placement,
               );
             }
+            return;
+          case "reset-workspace-order":
+            resetWorkspaceOrderInStore(group.projectKey);
             return;
           case "project-settings":
             openProjectSettings(group);
@@ -2487,12 +2679,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       cancelThreadDrag();
     }
   }, [cancelThreadDrag, dragState, sidebarListItems]);
+  const workspaceOrderLayoutKey = Object.entries(persistedWorkspaceOrderByProjectKey)
+    .map(([key, order]) => `${key}:${order.join(",")}`)
+    .join("\n");
   // Only order, section, or draft changes need layout reads and motion.
   const listMotionLayoutKey = [
     sidebarListItemsKey,
     projectFolders
       ?.map((folder) => `${folder.group.projectKey}:${folder.threads.length}`)
       .join("\n") ?? "",
+    persistedHostOrder.join(","),
+    workspaceOrderLayoutKey,
     visibleDraftSessionCount,
     routeDraftIdForRows ?? "",
   ].join("\0");
@@ -3564,6 +3761,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           folders: projectFolders,
           hosts: sidebarHostDescriptors,
           preferredHostOrder: persistedHostOrder,
+          preferredWorkspaceOrderByProjectKey: persistedWorkspaceOrderByProjectKey,
           activeThreadKey: routeRowThreadKey,
           activeWorkspaceKey,
           workspacesByProjectKey,
@@ -3574,20 +3772,33 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const visibleHostGroupIds = orcaHostGroups?.map((host) => host.hostKey) ?? [];
   const projectHostKeyByProjectKey = new Map<string, string>();
   const flattenedPrimaryByProjectKey = new Map<string, SidebarWorkspaceGroup>();
+  const visibleWorkspaceKeysByProjectKey = new Map<string, readonly string[]>();
+  const knownWorkspaceKeysByProjectKey = new Map<string, readonly string[]>();
   if (orcaHostGroups) {
     for (const hostGroup of orcaHostGroups) {
       for (const entry of hostGroup.folders) {
-        projectHostKeyByProjectKey.set(entry.folder.group.projectKey, hostGroup.hostKey);
+        const projectKey = entry.folder.group.projectKey;
+        projectHostKeyByProjectKey.set(projectKey, hostGroup.hostKey);
         if (entry.flattened && entry.primaryWorkspace) {
-          flattenedPrimaryByProjectKey.set(entry.folder.group.projectKey, entry.primaryWorkspace);
+          flattenedPrimaryByProjectKey.set(projectKey, entry.primaryWorkspace);
         }
+        const visibleKeys = entry.workspaces.map((ws) => ws.workspaceKey);
+        visibleWorkspaceKeysByProjectKey.set(projectKey, visibleKeys);
+        const persistedKeys = (workspacesByProjectKey.get(projectKey) ?? []).map(
+          (ws) => `${ws.environmentId}:${ws.id}`,
+        );
+        knownWorkspaceKeysByProjectKey.set(projectKey, [
+          ...new Set([...visibleKeys, ...persistedKeys]),
+        ]);
       }
     }
   }
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- publishes host/flattened maps to refs read by stable context menu callbacks
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- publishes host/flattened/workspace maps to refs read by stable callbacks
   useLayoutEffect(() => {
     projectHostKeyByProjectKeyRef.current = projectHostKeyByProjectKey;
     flattenedPrimaryByProjectKeyRef.current = flattenedPrimaryByProjectKey;
+    visibleWorkspaceKeysByProjectKeyRef.current = visibleWorkspaceKeysByProjectKey;
+    knownWorkspaceKeysByProjectKeyRef.current = knownWorkspaceKeysByProjectKey;
   });
   const handleHostGroupContextMenu = useStableCallback(
     (hostKey: string, position: { x: number; y: number }, source: ContextMenuSource) => {
@@ -3757,34 +3968,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         }),
       );
       event.dataTransfer.setData("text/plain", group.displayName);
-      if (
-        typeof document !== "undefined" &&
-        typeof event.dataTransfer.setDragImage === "function"
-      ) {
-        const ghost = document.createElement("div");
-        ghost.setAttribute("aria-hidden", "true");
-        ghost.className =
-          "pointer-events-none fixed -top-[9999px] -left-[9999px] z-[9999] inline-flex max-w-[240px] items-center gap-1.5 rounded-lg border border-primary/45 bg-popover px-2.5 py-1 text-xs font-semibold text-popover-foreground shadow-md";
-        const badge = document.createElement("span");
-        badge.className =
-          "inline-flex shrink-0 items-center rounded-sm bg-primary/15 px-1 py-0.5 text-[10px] font-medium text-primary";
-        badge.textContent = group.pinned
-          ? orcaCopy.isZh
-            ? "置顶排序"
-            : "Pinned"
-          : orcaCopy.isZh
-            ? "调整顺序"
-            : "Reorder";
-        const label = document.createElement("span");
-        label.className = "truncate";
-        label.textContent = group.displayName;
-        ghost.append(badge, label);
-        document.body.append(ghost);
-        event.dataTransfer.setDragImage(ghost, 20, 16);
-        requestAnimationFrame(() => {
-          ghost.remove();
-        });
-      }
+      attachSidebarOrderDragGhost(event, {
+        badgeText: group.pinned ? orcaCopy.pinnedDragBadge : orcaCopy.reorderDragBadge,
+        labelText: group.displayName,
+      });
     },
   );
   const handleProjectDragOver = useStableCallback(
@@ -3888,6 +4075,156 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       clearSidebarOrderDrag();
     },
   );
+  const handleWorkspaceDragStart = useStableCallback(
+    (projectKey: string, workspace: SidebarWorkspaceGroup, event: ReactDragEvent<HTMLElement>) => {
+      const visibleWorkspaceKeys =
+        visibleWorkspaceKeysByProjectKeyRef.current.get(projectKey) ?? [];
+      if (!canReorderSidebarWorkspace(visibleWorkspaceKeys.length)) {
+        event.preventDefault();
+        return;
+      }
+      const next: SidebarOrderDragState = {
+        kind: "workspace",
+        projectKey,
+        workspaceKey: workspace.workspaceKey,
+      };
+      sidebarOrderDragRef.current = next;
+      setSidebarOrderDrag(next);
+      setSidebarOrderDropTarget(null);
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData(
+        PRISMUX_SIDEBAR_WORKSPACE_DRAG_MIME,
+        JSON.stringify({
+          projectKey,
+          workspaceKey: workspace.workspaceKey,
+        }),
+      );
+      const dragLabel = resolveWorkspaceDisplayLabel(workspace);
+      event.dataTransfer.setData("text/plain", dragLabel);
+      attachSidebarOrderDragGhost(event, {
+        badgeText: orcaCopy.reorderDragBadge,
+        labelText: dragLabel,
+      });
+    },
+  );
+  const handleWorkspaceDragOver = useStableCallback(
+    (projectKey: string, workspace: SidebarWorkspaceGroup, event: ReactDragEvent<HTMLElement>) => {
+      const active = sidebarOrderDragRef.current;
+      if (
+        !active ||
+        active.kind !== "workspace" ||
+        !canDropSidebarWorkspace(active, {
+          projectKey,
+          workspaceKey: workspace.workspaceKey,
+        })
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      const rect = event.currentTarget.getBoundingClientRect();
+      const visibleWorkspaceKeys =
+        visibleWorkspaceKeysByProjectKeyRef.current.get(projectKey) ?? [];
+      const placement = computeSidebarWorkspaceDropPlacement({
+        clientY: event.clientY,
+        rectTop: rect.top,
+        rectHeight: rect.height,
+        visibleWorkspaceKeys,
+        draggedWorkspaceKey: active.workspaceKey,
+        targetWorkspaceKey: workspace.workspaceKey,
+      });
+      setSidebarOrderDropTarget((prev) =>
+        prev?.kind === "workspace" &&
+        prev.projectKey === projectKey &&
+        prev.workspaceKey === workspace.workspaceKey &&
+        prev.placement === placement
+          ? prev
+          : {
+              kind: "workspace",
+              projectKey,
+              workspaceKey: workspace.workspaceKey,
+              placement,
+            },
+      );
+    },
+  );
+  const handleWorkspaceDragLeave = useStableCallback(
+    (projectKey: string, workspace: SidebarWorkspaceGroup, event: ReactDragEvent<HTMLElement>) => {
+      if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+      setSidebarOrderDropTarget((prev) =>
+        prev?.kind === "workspace" &&
+        prev.projectKey === projectKey &&
+        prev.workspaceKey === workspace.workspaceKey
+          ? null
+          : prev,
+      );
+    },
+  );
+  const handleWorkspaceDrop = useStableCallback(
+    (projectKey: string, workspace: SidebarWorkspaceGroup, event: ReactDragEvent<HTMLElement>) => {
+      const active = sidebarOrderDragRef.current;
+      let dragged: {
+        projectKey: string;
+        workspaceKey: string;
+      } | null =
+        active?.kind === "workspace"
+          ? {
+              projectKey: active.projectKey,
+              workspaceKey: active.workspaceKey,
+            }
+          : null;
+      if (!dragged) {
+        const raw = event.dataTransfer.getData(PRISMUX_SIDEBAR_WORKSPACE_DRAG_MIME);
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw) as {
+              projectKey?: string;
+              workspaceKey?: string;
+            };
+            if (parsed.projectKey && parsed.workspaceKey) {
+              dragged = {
+                projectKey: parsed.projectKey,
+                workspaceKey: parsed.workspaceKey,
+              };
+            }
+          } catch {
+            dragged = null;
+          }
+        }
+      }
+      if (
+        !dragged ||
+        !canDropSidebarWorkspace(dragged, {
+          projectKey,
+          workspaceKey: workspace.workspaceKey,
+        })
+      ) {
+        clearSidebarOrderDrag();
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      const rect = event.currentTarget.getBoundingClientRect();
+      const visibleWorkspaceKeys =
+        visibleWorkspaceKeysByProjectKeyRef.current.get(projectKey) ?? [];
+      const placement = computeSidebarWorkspaceDropPlacement({
+        clientY: event.clientY,
+        rectTop: rect.top,
+        rectHeight: rect.height,
+        visibleWorkspaceKeys,
+        draggedWorkspaceKey: dragged.workspaceKey,
+        targetWorkspaceKey: workspace.workspaceKey,
+      });
+      commitWorkspaceReorder(
+        projectKey,
+        visibleWorkspaceKeys,
+        dragged.workspaceKey,
+        workspace.workspaceKey,
+        placement,
+      );
+      clearSidebarOrderDrag();
+    },
+  );
 
   const effectiveAddProjectEnvId =
     selectedAddProjectEnvId ??
@@ -3952,53 +4289,33 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     ),
   );
 
-  const resolveWorkspaceAgentCatalog = (input: {
-    readonly environmentId: EnvironmentId | null;
-    readonly projectId: ProjectId | null;
-  }): WorkspaceAgentSelectionCatalog | null => {
-    if (!input.environmentId) return null;
-    const providers = readEnvironmentProviders(input.environmentId) ?? [];
-    const envSettings = serverConfigs.get(input.environmentId)?.settings ?? null;
-    if (providers.length === 0) {
-      return workspaceAgentCatalogByEnvironment.get(input.environmentId) ?? null;
-    }
-    return buildWorkspaceAgentOptions({
-      providers,
-      settings: envSettings,
-      legacyModelPreferences,
-      projectId: input.projectId,
-    });
-  };
+  const resolveWorkspaceAgentCatalog = useStableCallback(
+    (input: {
+      readonly environmentId: EnvironmentId | null;
+      readonly projectId: ProjectId | null;
+    }): WorkspaceAgentSelectionCatalog | null => {
+      if (!input.environmentId) return null;
+      const providers = readEnvironmentProviders(input.environmentId) ?? [];
+      const envSettings = serverConfigs.get(input.environmentId)?.settings ?? null;
+      if (providers.length === 0) {
+        return workspaceAgentCatalogByEnvironment.get(input.environmentId) ?? null;
+      }
+      return buildWorkspaceAgentOptions({
+        providers,
+        settings: envSettings,
+        legacyModelPreferences,
+        projectId: input.projectId,
+      });
+    },
+  );
 
-  const fallbackAgentOptions: readonly OrcaWorkspaceAgentOption[] = [
-    {
-      id: "antigravity:",
-      providerInstanceId: "antigravity",
-      driverKind: "antigravity",
-      model: "",
-      displayName: formatAgentBrandName("antigravity"),
-      modelLabel: "",
-      online: true,
-    },
-    {
-      id: "codex:",
-      providerInstanceId: "codex",
-      driverKind: "codex",
-      model: "",
-      displayName: formatAgentBrandName("codex"),
-      modelLabel: "",
-      online: true,
-    },
-    {
-      id: "claudeAgent:",
-      providerInstanceId: "claudeAgent",
-      driverKind: "claudeAgent",
-      model: "",
-      displayName: formatAgentBrandName("claudeAgent"),
-      modelLabel: "",
-      online: true,
-    },
-  ];
+  const handlePinProjectGroup = useStableCallback((targetGroup: SidebarProjectSnapshot) => {
+    setProjectGroupPinned(targetGroup, true);
+  });
+
+  const handleUnpinProjectGroup = useStableCallback((targetGroup: SidebarProjectSnapshot) => {
+    setProjectGroupPinned(targetGroup, false);
+  });
 
   const handleUpdateOrcaPrefs = useStableCallback((patch: Partial<OrcaProjectsPrefs>) => {
     setOrcaPrefs((prev) => {
@@ -4373,6 +4690,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setCreateWorkspaceOpen(true);
   });
 
+  const handleOpenCreateWorkspaceForGroup = useStableCallback(
+    (targetGroup: SidebarProjectSnapshot) => {
+      handleOpenCreateWorkspace({
+        projectKey: targetGroup.projectKey,
+      });
+    },
+  );
+
+  const handleCreateWorkspaceDialogOpenChange = useStableCallback((nextOpen: boolean) => {
+    setCreateWorkspaceOpen(nextOpen);
+    if (!nextOpen) setCreateWorkspaceRequest(null);
+  });
+
   const handleOpenProviderSettings = useStableCallback(() => {
     if (isMobile) setOpenMobile(false);
     void router.navigate({ to: "/settings/providers" });
@@ -4434,14 +4764,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         return false;
       }
 
-      const persistedWorkspace = await waitForWorkspace({
-        environmentId: targetProjectRef.environmentId,
-        workspaceId,
-      }).catch(() => null);
-
-      const resolvedTitle = persistedWorkspace?.title ?? payload.workspaceName ?? group.displayName;
-      const resolvedWorktreePath = persistedWorkspace?.worktreePath ?? null;
-      const resolvedBranch = persistedWorkspace?.branch ?? payload.branch ?? null;
+      // Use the authoritative persisted workspace returned directly by `workspace.create`
+      // instead of blocking on `waitForWorkspace`, which queues behind high-volume streaming
+      // shell events when many concurrent sessions are running.
+      const createdWorkspace = created.value;
+      const resolvedWorkspaceId = createdWorkspace.id;
+      const resolvedTitle =
+        createdWorkspace.title?.trim() || payload.workspaceName || group.displayName;
+      const resolvedWorktreePath = createdWorkspace.worktreePath ?? null;
+      const resolvedBranch = createdWorkspace.branch ?? payload.branch ?? null;
 
       // Expand target project folder so the new persisted workspace card is immediately visible.
       setProjectExpanded(sidebarFolderExpansionKeys(group), true);
@@ -4450,7 +4781,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const requestedLane = createWorkspaceRequest?.targetLane;
       if (requestedLane && isWorkspaceBoardLaneId(requestedLane)) {
         const boardState = readWorkspaceBoardState();
-        const cardKey = `${targetProjectRef.environmentId}:${workspaceId}`;
+        const cardKey = `${targetProjectRef.environmentId}:${resolvedWorkspaceId}`;
         writeWorkspaceBoardState(moveWorkspaceCardToLane(boardState, cardKey, requestedLane));
       }
 
@@ -4471,7 +4802,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           : null;
 
       const opened = await handleNewThread(targetProjectRef, {
-        workspaceId,
+        workspaceId: resolvedWorkspaceId,
         worktreePath: resolvedWorktreePath,
         branch: resolvedBranch,
         envMode: resolvedWorktreePath ? "worktree" : "local",
@@ -5290,21 +5621,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                           onToggle={toggleProjectFolder}
                                           onPin={
                                             canPinProject(folder.group)
-                                              ? (targetGroup) =>
-                                                  setProjectGroupPinned(targetGroup, true)
+                                              ? handlePinProjectGroup
                                               : undefined
                                           }
                                           onUnpin={
                                             canPinProject(folder.group)
-                                              ? (targetGroup) =>
-                                                  setProjectGroupPinned(targetGroup, false)
+                                              ? handleUnpinProjectGroup
                                               : undefined
                                           }
-                                          onCreateWorkspace={(targetGroup) =>
-                                            handleOpenCreateWorkspace({
-                                              projectKey: targetGroup.projectKey,
-                                            })
-                                          }
+                                          onCreateWorkspace={handleOpenCreateWorkspaceForGroup}
                                           onNewThread={startThreadInProjectFolder}
                                           showQuickNewThreadAction={
                                             !hasPrimaryWorkspace || flattened
@@ -5433,6 +5758,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                         );
                                         continue;
                                       }
+                                      const canReorderWorkspacesInFolder =
+                                        canReorderSidebarWorkspace(workspaces.length);
                                       for (const workspace of workspaces) {
                                         const primaryThread = workspace.threads[0];
                                         items.push(
@@ -5441,6 +5768,52 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                             workspace={workspace}
                                             isEmpty={workspace.threads.length === 0}
                                             compactMode={orcaPrefs.compactMode}
+                                            canReorder={canReorderWorkspacesInFolder}
+                                            isDragging={
+                                              sidebarOrderDrag?.kind === "workspace" &&
+                                              sidebarOrderDrag.projectKey ===
+                                                folder.group.projectKey &&
+                                              sidebarOrderDrag.workspaceKey ===
+                                                workspace.workspaceKey
+                                            }
+                                            dropIndicator={
+                                              sidebarOrderDropTarget?.kind === "workspace" &&
+                                              sidebarOrderDropTarget.projectKey ===
+                                                folder.group.projectKey &&
+                                              sidebarOrderDropTarget.workspaceKey ===
+                                                workspace.workspaceKey
+                                                ? sidebarOrderDropTarget.placement
+                                                : null
+                                            }
+                                            onDragStartWorkspace={(event) =>
+                                              handleWorkspaceDragStart(
+                                                folder.group.projectKey,
+                                                workspace,
+                                                event,
+                                              )
+                                            }
+                                            onDragOverWorkspace={(event) =>
+                                              handleWorkspaceDragOver(
+                                                folder.group.projectKey,
+                                                workspace,
+                                                event,
+                                              )
+                                            }
+                                            onDragLeaveWorkspace={(event) =>
+                                              handleWorkspaceDragLeave(
+                                                folder.group.projectKey,
+                                                workspace,
+                                                event,
+                                              )
+                                            }
+                                            onDropWorkspace={(event) =>
+                                              handleWorkspaceDrop(
+                                                folder.group.projectKey,
+                                                workspace,
+                                                event,
+                                              )
+                                            }
+                                            onDragEndWorkspace={clearSidebarOrderDrag}
                                             onActivateWorkspace={() => {
                                               if (primaryThread) {
                                                 void navigateToThread(
@@ -5526,21 +5899,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                       onToggle={toggleProjectFolder}
                                       onPin={
                                         canPinProject(folder.group)
-                                          ? (targetGroup) =>
-                                              setProjectGroupPinned(targetGroup, true)
+                                          ? handlePinProjectGroup
                                           : undefined
                                       }
                                       onUnpin={
                                         canPinProject(folder.group)
-                                          ? (targetGroup) =>
-                                              setProjectGroupPinned(targetGroup, false)
+                                          ? handleUnpinProjectGroup
                                           : undefined
                                       }
-                                      onCreateWorkspace={(targetGroup) =>
-                                        handleOpenCreateWorkspace({
-                                          projectKey: targetGroup.projectKey,
-                                        })
-                                      }
+                                      onCreateWorkspace={handleOpenCreateWorkspaceForGroup}
                                       onNewThread={startThreadInProjectFolder}
                                       showQuickNewThreadAction={!hasPrimaryWorkspace}
                                       onContextMenu={handleProjectFolderContextMenu}
@@ -5759,10 +6126,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         {/* Orca Create Workspace (`Ctrl+Shift+W`) & Add Project liquid-glass dialogs */}
         <OrcaCreateWorkspaceDialog
           open={createWorkspaceOpen}
-          onOpenChange={(nextOpen) => {
-            setCreateWorkspaceOpen(nextOpen);
-            if (!nextOpen) setCreateWorkspaceRequest(null);
-          }}
+          onOpenChange={handleCreateWorkspaceDialogOpenChange}
           projects={createWorkspaceProjectOptions}
           defaultProjectKey={defaultCreateWorkspaceProjectKey}
           environments={orcaEnvironments}
@@ -5770,7 +6134,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           agentOptionsByEnvironment={agentOptionsByEnvironment}
           defaultAgentByEnvironment={defaultAgentByEnvironment}
           resolveAgentCatalog={resolveWorkspaceAgentCatalog}
-          fallbackAgentOptions={fallbackAgentOptions}
+          fallbackAgentOptions={FALLBACK_WORKSPACE_AGENT_OPTIONS}
           onOpenProviderSettings={handleOpenProviderSettings}
           onBrowseFolder={handleBrowseFolder}
           onOpenCloneDialog={handleOpenCloneDialog}

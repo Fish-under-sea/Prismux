@@ -2,20 +2,29 @@ import type { ContextMenuSource } from "@prismux/core-contracts";
 import {
   FileTextIcon,
   GitBranchIcon,
+  GripVerticalIcon,
   HomeIcon,
   LayersIcon,
   PlusIcon,
   RotateCcwIcon,
   SquarePenIcon,
 } from "lucide-react";
-import { memo, type ReactNode } from "react";
+import { memo, type DragEvent as ReactDragEvent, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useOrcaProjectsCopy } from "./orcaProjects/orcaProjectsCopy";
 import {
+  SIDEBAR_ORDER_DRAG_TRANSITION_CLASS,
+  SIDEBAR_ORDER_DRAGGING_SURFACE_CLASS,
+  SidebarOrderDropIndicator,
+  sidebarOrderDropShiftClass,
+} from "./sidebarOrderDragMotion";
+import {
   isDefaultLikeWorkspaceBranch,
+  resolveWorkspaceDisplayLabel,
+  type SidebarDropPlacement,
   type SidebarWorkspaceGroup,
 } from "./sidebarWorkspaceGrouping";
 
@@ -25,6 +34,7 @@ export interface SidebarWorkspaceCardProps {
     "workspaceKey" | "title" | "branch" | "isPrimary" | "isSelected" | "status"
   > & {
     readonly kind?: SidebarWorkspaceGroup["kind"] | undefined;
+    readonly hasCustomTitle?: boolean | undefined;
   };
   readonly isEmpty?: boolean | undefined;
   readonly compactMode?: boolean | undefined;
@@ -36,6 +46,14 @@ export interface SidebarWorkspaceCardProps {
   readonly onContextMenu?:
     | ((position: { x: number; y: number }, source: ContextMenuSource) => void)
     | undefined;
+  readonly canReorder?: boolean | undefined;
+  readonly isDragging?: boolean | undefined;
+  readonly dropIndicator?: SidebarDropPlacement | null | undefined;
+  readonly onDragStartWorkspace?: ((event: ReactDragEvent<HTMLElement>) => void) | undefined;
+  readonly onDragOverWorkspace?: ((event: ReactDragEvent<HTMLElement>) => void) | undefined;
+  readonly onDragLeaveWorkspace?: ((event: ReactDragEvent<HTMLElement>) => void) | undefined;
+  readonly onDropWorkspace?: ((event: ReactDragEvent<HTMLElement>) => void) | undefined;
+  readonly onDragEndWorkspace?: (() => void) | undefined;
   readonly children: ReactNode;
 }
 
@@ -54,22 +72,67 @@ export const SidebarWorkspaceCard = memo(function SidebarWorkspaceCard({
   onResetDefaultBranch,
   isResettingBranch = false,
   onContextMenu,
+  canReorder: canReorderProp = false,
+  isDragging: isDraggingProp = false,
+  dropIndicator: dropIndicatorProp = null,
+  onDragStartWorkspace,
+  onDragOverWorkspace,
+  onDragLeaveWorkspace,
+  onDropWorkspace,
+  onDragEndWorkspace,
   children,
 }: SidebarWorkspaceCardProps) {
   const copy = useOrcaProjectsCopy();
   const isLogical = !workspace.isPrimary && workspace.kind === "logical";
-  const newSessionLabel = copy.newSessionInWorkspaceTooltip(workspace.title);
+  const primaryHasCustomTitle = workspace.isPrimary && workspace.hasCustomTitle === true;
+  const trimmedTitle = workspace.title.trim();
+  const trimmedBranch = workspace.branch?.trim() || null;
+  const newSessionLabel = copy.newSessionInWorkspaceTooltip(
+    resolveWorkspaceDisplayLabel(workspace),
+  );
   const canResetDefaultBranch =
     workspace.isPrimary &&
-    Boolean(workspace.branch) &&
+    Boolean(trimmedBranch) &&
     onResetDefaultBranch !== undefined &&
-    !isDefaultLikeWorkspaceBranch(workspace.branch);
+    !isDefaultLikeWorkspaceBranch(trimmedBranch);
   const showSeparateBranch =
-    Boolean(workspace.branch) &&
-    !workspace.isPrimary &&
-    workspace.branch!.trim().toLowerCase() !== workspace.title.trim().toLowerCase();
+    Boolean(trimmedBranch) &&
+    (!workspace.isPrimary || primaryHasCustomTitle) &&
+    trimmedBranch!.toLowerCase() !== trimmedTitle.toLowerCase();
+  const showPrimaryPill =
+    workspace.isPrimary &&
+    (!primaryHasCustomTitle ||
+      trimmedTitle.toLowerCase() !== copy.primaryWorkspaceBadge.trim().toLowerCase());
+  const canReorder = canReorderProp === true;
+  const isDragging = canReorder && isDraggingProp === true;
+  const dropIndicator = canReorder ? (dropIndicatorProp ?? null) : null;
 
   const KindIcon = workspace.isPrimary ? HomeIcon : isLogical ? LayersIcon : GitBranchIcon;
+
+  const cardDropHandlers = canReorder
+    ? {
+        onDragOver: (event: ReactDragEvent<HTMLElement>) => onDragOverWorkspace?.(event),
+        onDragLeave: (event: ReactDragEvent<HTMLElement>) => onDragLeaveWorkspace?.(event),
+        onDrop: (event: ReactDragEvent<HTMLElement>) => onDropWorkspace?.(event),
+      }
+    : undefined;
+
+  const headerDragHandlers = canReorder
+    ? {
+        draggable: true,
+        onDragStart: (event: ReactDragEvent<HTMLElement>) => {
+          const target = event.target as HTMLElement | null;
+          if (target?.closest("[data-workspace-header-action], [data-sidebar-row]")) {
+            event.preventDefault();
+            return;
+          }
+          onDragStartWorkspace?.(event);
+        },
+        onDragEnd: () => onDragEndWorkspace?.(),
+      }
+    : {
+        draggable: false,
+      };
 
   return (
     <li
@@ -79,8 +142,19 @@ export const SidebarWorkspaceCard = memo(function SidebarWorkspaceCard({
       data-workspace-selected={workspace.isSelected ? "true" : "false"}
       data-workspace-primary={workspace.isPrimary ? "true" : "false"}
       data-workspace-status={workspace.status}
-      className="group/workspace-card list-none py-0.5 pl-2"
+      data-sidebar-reorderable={canReorder ? "true" : "false"}
+      data-sidebar-dragging={isDragging ? "true" : undefined}
+      data-sidebar-drop-indicator={dropIndicator ?? undefined}
+      className="group/workspace-card relative list-none py-0.5 pl-2"
+      {...(cardDropHandlers ?? {})}
     >
+      {dropIndicator ? (
+        <SidebarOrderDropIndicator
+          placement={dropIndicator}
+          testId={`sidebar-workspace-drop-indicator-${dropIndicator}`}
+          className="inset-x-2"
+        />
+      ) : null}
       <div
         data-testid="sidebar-workspace-card-surface"
         onContextMenu={
@@ -96,33 +170,56 @@ export const SidebarWorkspaceCard = memo(function SidebarWorkspaceCard({
             : undefined
         }
         className={cn(
-          "rounded-lg px-1.5 py-0.5 transition-colors",
+          "rounded-lg px-1.5 py-0.5",
+          SIDEBAR_ORDER_DRAG_TRANSITION_CLASS,
           workspace.isSelected
             ? "bg-sidebar-row-active/35 ring-1 ring-inset ring-sidebar-border/65 [[data-pmx-glass='1']_&]:bg-white/[0.06] [[data-pmx-glass='1']_&]:ring-white/14"
             : "hover:bg-sidebar-row-hover/25 [[data-pmx-glass='1']_&]:hover:bg-white/[0.04]",
+          isDragging && SIDEBAR_ORDER_DRAGGING_SURFACE_CLASS,
+          sidebarOrderDropShiftClass(dropIndicator),
         )}
       >
         {/* Single-line compact workspace / branch sub-header (24px) */}
-        <div className={cn("flex min-w-0 items-center gap-1", compactMode ? "h-5.5" : "h-6")}>
+        <div
+          data-testid="sidebar-workspace-header-row"
+          className={cn(
+            "relative flex min-w-0 items-center gap-1",
+            compactMode ? "h-5.5" : "h-6",
+            canReorder && "cursor-grab active:cursor-grabbing",
+          )}
+          {...headerDragHandlers}
+        >
+          {canReorder ? (
+            <GripVerticalIcon
+              aria-hidden
+              data-testid={`sidebar-workspace-drag-handle-${workspace.workspaceKey}`}
+              className={cn(
+                "pointer-events-none absolute top-1/2 -left-3 size-2.5 shrink-0 -translate-y-1/2 text-sidebar-muted-foreground/50 opacity-0 transition-[opacity,color] duration-150 group-hover/workspace-card:opacity-100 group-focus-within/workspace-card:opacity-100",
+                isDragging && "text-primary opacity-100",
+              )}
+            />
+          ) : null}
           <button
             type="button"
             data-testid="sidebar-workspace-header"
             onClick={onActivateWorkspace}
             className={cn(
               "flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md px-0.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-              onActivateWorkspace
-                ? "cursor-pointer hover:text-sidebar-foreground"
-                : "cursor-default",
+              canReorder
+                ? "cursor-grab hover:text-sidebar-foreground active:cursor-grabbing"
+                : onActivateWorkspace
+                  ? "cursor-pointer hover:text-sidebar-foreground"
+                  : "cursor-default",
             )}
           >
             <KindIcon aria-hidden className="size-3 shrink-0 text-sidebar-muted-foreground/80" />
-            {workspace.isPrimary ? (
+            {workspace.isPrimary && !primaryHasCustomTitle ? (
               <>
                 <span
                   data-testid="sidebar-workspace-branch"
                   className="min-w-0 truncate text-xs leading-none font-medium text-sidebar-foreground/90"
                 >
-                  {workspace.branch || workspace.title}
+                  {trimmedBranch || workspace.title}
                 </span>
                 <span
                   data-testid="sidebar-workspace-primary-pill"
@@ -142,9 +239,20 @@ export const SidebarWorkspaceCard = memo(function SidebarWorkspaceCard({
                 {showSeparateBranch ? (
                   <span
                     data-testid="sidebar-workspace-branch"
-                    className="min-w-0 max-w-24 truncate font-mono text-3xs leading-none text-sidebar-muted-foreground/75"
+                    className={cn(
+                      "min-w-0 truncate font-mono text-3xs leading-none text-sidebar-muted-foreground/75",
+                      showPrimaryPill ? "max-w-20" : "max-w-24",
+                    )}
                   >
-                    {workspace.branch}
+                    {trimmedBranch}
+                  </span>
+                ) : null}
+                {showPrimaryPill ? (
+                  <span
+                    data-testid="sidebar-workspace-primary-pill"
+                    className="inline-flex h-4 shrink-0 items-center rounded-sm bg-sidebar-row-hover/75 px-1 text-3xs leading-none font-medium text-sidebar-muted-foreground [[data-pmx-glass='1']_&]:bg-white/[0.08]"
+                  >
+                    {copy.primaryWorkspaceBadge}
                   </span>
                 ) : null}
                 {isLogical ? (
@@ -159,16 +267,25 @@ export const SidebarWorkspaceCard = memo(function SidebarWorkspaceCard({
             )}
           </button>
 
-          <span className="flex shrink-0 items-center gap-0.5">
+          <span
+            data-workspace-header-action="true"
+            draggable={false}
+            className="flex shrink-0 items-center gap-0.5"
+          >
             {canResetDefaultBranch ? (
               <Tooltip>
                 <TooltipTrigger
                   render={
                     <button
                       type="button"
+                      draggable={false}
                       data-testid="sidebar-workspace-reset-branch"
                       aria-label={copy.resetToDefaultBranchAction}
                       disabled={isResettingBranch}
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                      }}
                       onClick={(event) => {
                         event.stopPropagation();
                         onResetDefaultBranch();
@@ -202,8 +319,13 @@ export const SidebarWorkspaceCard = memo(function SidebarWorkspaceCard({
                   render={
                     <button
                       type="button"
+                      draggable={false}
                       data-testid="sidebar-workspace-doc-button"
                       aria-label={copy.openWorkspaceFilesTooltip}
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                      }}
                       onClick={(event) => {
                         event.stopPropagation();
                         onOpenWorkspaceFiles();
@@ -226,8 +348,13 @@ export const SidebarWorkspaceCard = memo(function SidebarWorkspaceCard({
                   render={
                     <button
                       type="button"
+                      draggable={false}
                       data-testid="sidebar-workspace-new-session"
                       aria-label={newSessionLabel}
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                      }}
                       onClick={(event) => {
                         event.stopPropagation();
                         onNewSession();

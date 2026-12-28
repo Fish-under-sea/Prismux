@@ -36,12 +36,16 @@ import { SidebarWorkspaceCard } from "./SidebarWorkspaceCard";
 import {
   canDropSidebarHost,
   canDropSidebarProject,
+  canDropSidebarWorkspace,
   canReorderSidebarProject,
+  canReorderSidebarWorkspace,
   computeAdjacentMoveTarget,
   computeSidebarDropPlacement,
+  computeSidebarWorkspaceDropPlacement,
   dispatchSidebarSplitDragEvent,
   groupProjectFoldersByHost,
   groupProjectThreadsByWorkspace,
+  PRISMUX_SIDEBAR_WORKSPACE_DRAG_MIME,
   PRISMUX_SPLIT_DRAG_EVENT,
   PRISMUX_SPLIT_ITEM_MIME,
   resolveSidebarModelShortName,
@@ -1363,5 +1367,650 @@ describe("Orca Compact Sidebar UI components & Split Anything HTML5 drag bridge"
         true,
       ),
     ).toBe(true);
+  });
+
+  it("supports manual sidebar branch ordering, suppresses auto-bumping on session activity once reordered, and keeps unseen new branches stable", () => {
+    const projId = ProjectId.make("proj-prismux");
+    const primaryId = primaryWorkspaceId(projId);
+    const uiId = WorkspaceId.make("ws-ui-ux");
+    const qaId = WorkspaceId.make("ws-qa-build");
+    const dbId = WorkspaceId.make("ws-db-store");
+    const apiId = WorkspaceId.make("ws-api-core");
+    const ioId = WorkspaceId.make("ws-io-async");
+    const perfId = WorkspaceId.make("ws-perf");
+    const docsId = WorkspaceId.make("ws-docs");
+
+    const makeWs = (
+      id: WorkspaceId,
+      kind: EnvironmentWorkspace["kind"],
+      title: string,
+      branch: string,
+      createdAt: string,
+      updatedAt = createdAt,
+      worktreePath: string | null = kind === "primary" ? null : `/wt/${title.toLowerCase()}`,
+    ): EnvironmentWorkspace => ({
+      environmentId: LOCAL_ENV,
+      id,
+      projectId: projId,
+      kind,
+      title,
+      worktreePath,
+      branch,
+      pinnedAt: null,
+      archivedAt: null,
+      createdAt,
+      updatedAt,
+    });
+
+    const baseWorkspaces: EnvironmentWorkspace[] = [
+      makeWs(primaryId, "primary", "主工作区", "main", "2026-12-20T08:00:00.000Z"),
+      makeWs(uiId, "worktree", "UI&UX", "prismux/ui-ux", "2026-12-20T08:01:00.000Z"),
+      makeWs(qaId, "worktree", "QA&Build", "prismux/qa-build", "2026-12-20T08:02:00.000Z"),
+      makeWs(dbId, "worktree", "DB&Store", "prismux/db-store", "2026-12-20T08:03:00.000Z"),
+      makeWs(apiId, "worktree", "API&Core", "prismux/api-core", "2026-12-20T08:04:00.000Z"),
+      makeWs(ioId, "worktree", "IO&Async", "prismux/io-async", "2026-12-20T08:05:00.000Z"),
+    ];
+
+    const uiThread = makeShell({
+      id: ThreadId.make("t-ui"),
+      projectId: projId,
+      workspaceId: uiId,
+      worktreePath: "/wt/ui&ux",
+      branch: "prismux/ui-ux",
+      createdAt: DateTime.makeUnsafe("2026-12-20T09:00:00.000Z"),
+      updatedAt: DateTime.makeUnsafe("2026-12-20T09:10:00.000Z"),
+      latestRunId: RunId.make("run-ui"),
+      status: "completed",
+    });
+    const ioOldThread = makeShell({
+      id: ThreadId.make("t-io"),
+      projectId: projId,
+      workspaceId: ioId,
+      worktreePath: "/wt/io&async",
+      branch: "prismux/io-async",
+      createdAt: DateTime.makeUnsafe("2026-12-20T08:30:00.000Z"),
+      updatedAt: DateTime.makeUnsafe("2026-12-20T08:50:00.000Z"),
+      latestRunId: RunId.make("run-io-1"),
+      status: "completed",
+    });
+
+    // 1. Default behavior (never manually reordered): primary stays first, most recently active branch floats up.
+    const defaultInitial = groupProjectThreadsByWorkspace([uiThread, ioOldThread], {
+      projectDisplayName: "Prismux",
+      activeThreadKey: null,
+      persistedWorkspaces: baseWorkspaces,
+      environmentId: LOCAL_ENV,
+      projectId: projId,
+    });
+    expect(defaultInitial.map((ws) => ws.workspaceId)).toEqual([
+      primaryId,
+      uiId,
+      ioId,
+      apiId,
+      dbId,
+      qaId,
+    ]);
+
+    const ioNewActivityThread = makeShell({
+      id: ThreadId.make("t-io"),
+      projectId: projId,
+      workspaceId: ioId,
+      worktreePath: "/wt/io&async",
+      branch: "prismux/io-async",
+      createdAt: DateTime.makeUnsafe("2026-12-20T08:30:00.000Z"),
+      updatedAt: DateTime.makeUnsafe("2026-12-20T12:00:00.000Z"),
+      latestRunId: RunId.make("run-io-2"),
+      status: "running",
+    });
+    const defaultAfterActivity = groupProjectThreadsByWorkspace([uiThread, ioNewActivityThread], {
+      projectDisplayName: "Prismux",
+      activeThreadKey: null,
+      persistedWorkspaces: baseWorkspaces,
+      environmentId: LOCAL_ENV,
+      projectId: projId,
+    });
+    expect(defaultAfterActivity.map((ws) => ws.workspaceId)).toEqual([
+      primaryId,
+      ioId,
+      uiId,
+      apiId,
+      dbId,
+      qaId,
+    ]);
+
+    // 2. Once user manually drags branches into a custom order, new session activity, new sessions,
+    //    or branch renames MUST NOT auto-bump any branch upward — even when primary itself was repositioned.
+    const manualOrder = [
+      `${LOCAL_ENV}:${uiId}`,
+      `${LOCAL_ENV}:${primaryId}`,
+      `${LOCAL_ENV}:${qaId}`,
+      `${LOCAL_ENV}:${dbId}`,
+      `${LOCAL_ENV}:${apiId}`,
+      `${LOCAL_ENV}:${ioId}`,
+    ];
+    const apiBrandNewSession = makeShell({
+      id: ThreadId.make("t-api-new"),
+      projectId: projId,
+      workspaceId: apiId,
+      worktreePath: "/wt/api&core",
+      branch: "prismux/api-core",
+      createdAt: DateTime.makeUnsafe("2026-12-20T13:00:00.000Z"),
+      updatedAt: DateTime.makeUnsafe("2026-12-20T13:05:00.000Z"),
+      latestRunId: RunId.make("run-api-new"),
+      status: "running",
+    });
+    const renamedDbWorkspaces = baseWorkspaces.map((ws) =>
+      ws.id === dbId ? { ...ws, title: "DB&Storage", updatedAt: "2026-12-20T13:30:00.000Z" } : ws,
+    );
+    const manualAfterActivity = groupProjectThreadsByWorkspace(
+      [uiThread, ioNewActivityThread, apiBrandNewSession],
+      {
+        projectDisplayName: "Prismux",
+        activeThreadKey: `${LOCAL_ENV}:t-api-new`,
+        persistedWorkspaces: renamedDbWorkspaces,
+        preferredWorkspaceOrder: manualOrder,
+        environmentId: LOCAL_ENV,
+        projectId: projId,
+      },
+    );
+    expect(manualAfterActivity.map((ws) => ws.workspaceId)).toEqual([
+      uiId,
+      primaryId,
+      qaId,
+      dbId,
+      apiId,
+      ioId,
+    ]);
+
+    // 3. Brand-new branches created after manual ordering append in stable creation order
+    //    and do NOT swap with each other or jump above ordered branches when their sessions update.
+    const withNewBranches: EnvironmentWorkspace[] = [
+      ...baseWorkspaces,
+      makeWs(perfId, "worktree", "Perf", "prismux/perf", "2026-12-20T14:00:00.000Z"),
+      makeWs(docsId, "worktree", "Docs", "prismux/docs", "2026-12-20T14:05:00.000Z"),
+    ];
+    const docsHotThread = makeShell({
+      id: ThreadId.make("t-docs-hot"),
+      projectId: projId,
+      workspaceId: docsId,
+      worktreePath: "/wt/docs",
+      branch: "prismux/docs",
+      createdAt: DateTime.makeUnsafe("2026-12-20T14:10:00.000Z"),
+      updatedAt: DateTime.makeUnsafe("2026-12-20T15:00:00.000Z"),
+      latestRunId: RunId.make("run-docs"),
+      status: "running",
+    });
+    const manualWithUnseen = groupProjectThreadsByWorkspace(
+      [uiThread, ioNewActivityThread, docsHotThread],
+      {
+        projectDisplayName: "Prismux",
+        activeThreadKey: null,
+        persistedWorkspaces: withNewBranches,
+        preferredWorkspaceOrder: manualOrder,
+        environmentId: LOCAL_ENV,
+        projectId: projId,
+      },
+    );
+    expect(manualWithUnseen.map((ws) => ws.workspaceId)).toEqual([
+      uiId,
+      primaryId,
+      qaId,
+      dbId,
+      apiId,
+      ioId,
+      perfId,
+      docsId,
+    ]);
+
+    // 4. Synthetic-to-persisted worktree path alias lookup preserves manual slot across upgrades.
+    const syntheticMigrated = groupProjectThreadsByWorkspace([ioNewActivityThread], {
+      projectDisplayName: "Prismux",
+      activeThreadKey: null,
+      persistedWorkspaces: [
+        makeWs(primaryId, "primary", "主工作区", "main", "2026-12-20T08:00:00.000Z"),
+        makeWs(
+          uiId,
+          "worktree",
+          "UI&UX",
+          "prismux/ui-ux",
+          "2026-12-20T08:01:00.000Z",
+          undefined,
+          "D:\\wt\\ui-ux",
+        ),
+        makeWs(
+          ioId,
+          "worktree",
+          "IO&Async",
+          "prismux/io-async",
+          "2026-12-20T08:05:00.000Z",
+          undefined,
+          "D:\\wt\\io-async",
+        ),
+      ],
+      preferredWorkspaceOrder: ["__primary__", "D:/wt/ui-ux", "D:/wt/io-async"],
+      environmentId: LOCAL_ENV,
+      projectId: projId,
+    });
+    expect(syntheticMigrated.map((ws) => ws.workspaceId)).toEqual([primaryId, uiId, ioId]);
+
+    // 5. groupProjectFoldersByHost applies preferredWorkspaceOrderByProjectKey per project independently.
+    const projBId = ProjectId.make("proj-auto");
+    const projBPrimary = primaryWorkspaceId(projBId);
+    const projBW1 = WorkspaceId.make("ws-b-1");
+    const projBW2 = WorkspaceId.make("ws-b-2");
+    const projBHotThread = makeShell({
+      id: ThreadId.make("t-b-hot"),
+      projectId: projBId,
+      workspaceId: projBW2,
+      worktreePath: "/wt/b2",
+      branch: "feat/b2",
+      updatedAt: DateTime.makeUnsafe("2026-12-20T16:00:00.000Z"),
+    });
+    const hostGrouped = groupProjectFoldersByHost({
+      folders: [
+        {
+          group: {
+            environmentId: LOCAL_ENV,
+            id: projId,
+            projectKey: `${LOCAL_ENV}:${projId}`,
+            displayName: "Prismux",
+          },
+          threads: [uiThread, ioNewActivityThread],
+        },
+        {
+          group: {
+            environmentId: LOCAL_ENV,
+            id: projBId,
+            projectKey: `${LOCAL_ENV}:${projBId}`,
+            displayName: "AutoProject",
+          },
+          threads: [projBHotThread],
+        },
+      ],
+      hosts: [
+        {
+          environmentId: LOCAL_ENV,
+          label: "本地 Windows",
+          hostname: "ROG-FISH",
+          machine: "windows",
+          isPrimary: true,
+          isConnected: true,
+        },
+      ],
+      preferredWorkspaceOrderByProjectKey: {
+        [`${LOCAL_ENV}:${projId}`]: manualOrder,
+      },
+      workspacesByProjectKey: new Map([
+        [`${LOCAL_ENV}:${projId}`, baseWorkspaces],
+        [
+          `${LOCAL_ENV}:${projBId}`,
+          [
+            {
+              environmentId: LOCAL_ENV,
+              id: projBPrimary,
+              projectId: projBId,
+              kind: "primary",
+              title: "主工作区",
+              worktreePath: null,
+              branch: "main",
+              pinnedAt: null,
+              archivedAt: null,
+              createdAt: "2026-12-20T08:00:00.000Z",
+              updatedAt: "2026-12-20T08:00:00.000Z",
+            },
+            {
+              environmentId: LOCAL_ENV,
+              id: projBW1,
+              projectId: projBId,
+              kind: "worktree",
+              title: "b1",
+              worktreePath: "/wt/b1",
+              branch: "feat/b1",
+              pinnedAt: null,
+              archivedAt: null,
+              createdAt: "2026-12-20T08:01:00.000Z",
+              updatedAt: "2026-12-20T09:00:00.000Z",
+            },
+            {
+              environmentId: LOCAL_ENV,
+              id: projBW2,
+              projectId: projBId,
+              kind: "worktree",
+              title: "b2",
+              worktreePath: "/wt/b2",
+              branch: "feat/b2",
+              pinnedAt: null,
+              archivedAt: null,
+              createdAt: "2026-12-20T08:02:00.000Z",
+              updatedAt: "2026-12-20T08:02:00.000Z",
+            },
+          ],
+        ],
+      ]),
+      activeThreadKey: null,
+    });
+    expect(hostGrouped[0]!.folders[0]!.workspaces.map((ws) => ws.workspaceId)).toEqual([
+      uiId,
+      primaryId,
+      qaId,
+      dbId,
+      apiId,
+      ioId,
+    ]);
+    // Unreordered sibling project still bubbles active branch `projBW2` right beneath primary.
+    expect(hostGrouped[0]!.folders[1]!.workspaces.map((ws) => ws.workspaceId)).toEqual([
+      projBPrimary,
+      projBW2,
+      projBW1,
+    ]);
+
+    // 6. Drag guards, MIME constant, smart adjacent placement, and reused drag-motion markup on SidebarWorkspaceCard.
+    expect(PRISMUX_SIDEBAR_WORKSPACE_DRAG_MIME).toBe("application/x-prismux-sidebar-workspace");
+    expect(canReorderSidebarWorkspace(0)).toBe(false);
+    expect(canReorderSidebarWorkspace(1)).toBe(false);
+    expect(canReorderSidebarWorkspace(2)).toBe(true);
+    expect(
+      canDropSidebarWorkspace(
+        { projectKey: "p1", workspaceKey: "w1" },
+        { projectKey: "p1", workspaceKey: "w2" },
+      ),
+    ).toBe(true);
+    expect(
+      canDropSidebarWorkspace(
+        { projectKey: "p1", workspaceKey: "w1" },
+        { projectKey: "p1", workspaceKey: "w1" },
+      ),
+    ).toBe(false);
+    expect(
+      canDropSidebarWorkspace(
+        { projectKey: "p1", workspaceKey: "w1" },
+        { projectKey: "p2", workspaceKey: "w2" },
+      ),
+    ).toBe(false);
+
+    const visibleKeys = ["w0", "w1", "w2", "w3"];
+    // Dragging w1 onto immediate previous tall card w0 (even bottom half) snaps cleanly to "before".
+    expect(
+      computeSidebarWorkspaceDropPlacement({
+        clientY: 170,
+        rectTop: 0,
+        rectHeight: 200,
+        visibleWorkspaceKeys: visibleKeys,
+        draggedWorkspaceKey: "w1",
+        targetWorkspaceKey: "w0",
+      }),
+    ).toBe("before");
+    // Dragging w1 onto immediate next tall card w2 (even top half) snaps cleanly to "after".
+    expect(
+      computeSidebarWorkspaceDropPlacement({
+        clientY: 20,
+        rectTop: 0,
+        rectHeight: 200,
+        visibleWorkspaceKeys: visibleKeys,
+        draggedWorkspaceKey: "w1",
+        targetWorkspaceKey: "w2",
+      }),
+    ).toBe("after");
+    // Dragging w3 onto non-adjacent w0 preserves normal midpoint split.
+    expect(
+      computeSidebarWorkspaceDropPlacement({
+        clientY: 40,
+        rectTop: 0,
+        rectHeight: 200,
+        visibleWorkspaceKeys: visibleKeys,
+        draggedWorkspaceKey: "w3",
+        targetWorkspaceKey: "w0",
+      }),
+    ).toBe("before");
+    expect(
+      computeSidebarWorkspaceDropPlacement({
+        clientY: 160,
+        rectTop: 0,
+        rectHeight: 200,
+        visibleWorkspaceKeys: visibleKeys,
+        draggedWorkspaceKey: "w3",
+        targetWorkspaceKey: "w0",
+      }),
+    ).toBe("after");
+
+    // Reorderable SidebarWorkspaceCard reuses SidebarProjectFolderHeader's exact drag motion & drop indicator.
+    const reorderableWorkspaceHtml = wrap(
+      <ul>
+        <SidebarWorkspaceCard
+          workspace={{
+            workspaceKey: `${LOCAL_ENV}:${apiId}`,
+            title: "API&Core",
+            branch: "prismux/api-core",
+            isPrimary: false,
+            isSelected: false,
+            status: "idle",
+            kind: "worktree",
+          }}
+          isEmpty
+          canReorder
+          isDragging
+          dropIndicator="before"
+          onNewSession={vi.fn()}
+        >
+          <li data-testid="child-thread-row">child</li>
+        </SidebarWorkspaceCard>
+      </ul>,
+      "zh",
+    );
+    expect(reorderableWorkspaceHtml).toContain('data-sidebar-reorderable="true"');
+    expect(reorderableWorkspaceHtml).toContain('data-sidebar-dragging="true"');
+    expect(reorderableWorkspaceHtml).toContain('data-sidebar-drop-indicator="before"');
+    expect(reorderableWorkspaceHtml).toContain(
+      'data-testid="sidebar-workspace-drop-indicator-before"',
+    );
+    expect(reorderableWorkspaceHtml).toContain(
+      `data-testid="sidebar-workspace-drag-handle-${LOCAL_ENV}:${apiId}"`,
+    );
+    expect(reorderableWorkspaceHtml).toContain("ease-[cubic-bezier(0.32,0.72,0,1)]");
+    expect(reorderableWorkspaceHtml).toContain("scale-[0.98]");
+    expect(reorderableWorkspaceHtml).toContain("translate-y-[1px]");
+    expect(reorderableWorkspaceHtml).toContain('data-testid="sidebar-workspace-header-row"');
+    expect(reorderableWorkspaceHtml).toContain('draggable="true"');
+
+    // Non-reorderable card disables dragging and hides drop indicator & drag handle.
+    const lockedWorkspaceHtml = wrap(
+      <ul>
+        <SidebarWorkspaceCard
+          workspace={{
+            workspaceKey: `${LOCAL_ENV}:${primaryId}`,
+            title: "Prismux",
+            branch: "main",
+            isPrimary: true,
+            isSelected: false,
+            status: "idle",
+            kind: "primary",
+          }}
+          canReorder={false}
+          isDragging
+          dropIndicator="after"
+        >
+          <li>child</li>
+        </SidebarWorkspaceCard>
+      </ul>,
+      "zh",
+    );
+    expect(lockedWorkspaceHtml).toContain('data-sidebar-reorderable="false"');
+    expect(lockedWorkspaceHtml).not.toContain('data-sidebar-dragging="true"');
+    expect(lockedWorkspaceHtml).not.toContain(
+      'data-testid="sidebar-workspace-drop-indicator-after"',
+    );
+    expect(lockedWorkspaceHtml).not.toContain(
+      `data-testid="sidebar-workspace-drag-handle-${LOCAL_ENV}:${primaryId}"`,
+    );
+  });
+
+  it("preserves custom primary workspace titles without being overwritten by git branches across grouping and SidebarWorkspaceCard rendering", () => {
+    const projId = ProjectId.make("proj-primary-title");
+    const primaryId = primaryWorkspaceId(projId);
+    const activeThread = makeShell({
+      id: ThreadId.make("t-primary-branch"),
+      projectId: projId,
+      workspaceId: primaryId,
+      worktreePath: null,
+      branch: "feat/agent-browser-device-control",
+      updatedAt: DateTime.makeUnsafe("2026-12-28T09:00:00.000Z"),
+    });
+
+    // 1. Custom-renamed primary workspace keeps its title and hasCustomTitle=true even when on a feature branch.
+    const renamedPrimary: EnvironmentWorkspace = {
+      environmentId: LOCAL_ENV,
+      id: primaryId,
+      projectId: projId,
+      kind: "primary",
+      title: "浏览器专项",
+      hasCustomTitle: true,
+      worktreePath: null,
+      branch: "feat/agent-browser-device-control",
+      pinnedAt: null,
+      archivedAt: null,
+      createdAt: "2026-12-20T08:00:00.000Z",
+      updatedAt: "2026-12-28T09:05:00.000Z",
+    };
+    const groupedRenamed = groupProjectThreadsByWorkspace([activeThread], {
+      projectDisplayName: "Prismux",
+      activeThreadKey: null,
+      persistedWorkspaces: [renamedPrimary],
+      environmentId: LOCAL_ENV,
+      projectId: projId,
+    });
+    expect(groupedRenamed).toHaveLength(1);
+    expect(groupedRenamed[0]!.isPrimary).toBe(true);
+    expect(groupedRenamed[0]!.hasCustomTitle).toBe(true);
+    expect(groupedRenamed[0]!.title).toBe("浏览器专项");
+    expect(groupedRenamed[0]!.branch).toBe("feat/agent-browser-device-control");
+
+    // 2. Switching the primary workspace branch later (newer workspace.updatedAt) updates branch subtitle
+    //    without overwriting the custom title or regressing to stale thread branch.
+    const switchedPrimary: EnvironmentWorkspace = {
+      ...renamedPrimary,
+      branch: "main",
+      updatedAt: "2026-12-28T09:15:00.000Z",
+    };
+    const groupedAfterSwitch = groupProjectThreadsByWorkspace([activeThread], {
+      projectDisplayName: "Prismux",
+      activeThreadKey: null,
+      persistedWorkspaces: [switchedPrimary],
+      environmentId: LOCAL_ENV,
+      projectId: projId,
+    });
+    expect(groupedAfterSwitch[0]!.hasCustomTitle).toBe(true);
+    expect(groupedAfterSwitch[0]!.title).toBe("浏览器专项");
+    expect(groupedAfterSwitch[0]!.branch).toBe("main");
+
+    // 3. Explicit custom title equal to default badge text ("主工作区") is preserved verbatim, not replaced by projectName.
+    const groupedCustomDefaultWord = groupProjectThreadsByWorkspace([activeThread], {
+      projectDisplayName: "Prismux",
+      activeThreadKey: null,
+      persistedWorkspaces: [{ ...renamedPrimary, title: "主工作区", hasCustomTitle: true }],
+      environmentId: LOCAL_ENV,
+      projectId: projId,
+    });
+    expect(groupedCustomDefaultWord[0]!.hasCustomTitle).toBe(true);
+    expect(groupedCustomDefaultWord[0]!.title).toBe("主工作区");
+
+    // 4. Legacy persisted primary workspace without hasCustomTitle field still detects a custom name distinct from projectDisplayName.
+    const legacyCustomPrimary: EnvironmentWorkspace = {
+      environmentId: LOCAL_ENV,
+      id: primaryId,
+      projectId: projId,
+      kind: "primary",
+      title: "核心主线",
+      worktreePath: null,
+      branch: "feat/agent-browser-device-control",
+      pinnedAt: null,
+      archivedAt: null,
+      createdAt: "2026-12-20T08:00:00.000Z",
+      updatedAt: "2026-12-28T09:05:00.000Z",
+    };
+    const groupedLegacyCustom = groupProjectThreadsByWorkspace([activeThread], {
+      projectDisplayName: "Prismux",
+      activeThreadKey: null,
+      persistedWorkspaces: [legacyCustomPrimary],
+      environmentId: LOCAL_ENV,
+      projectId: projId,
+    });
+    expect(groupedLegacyCustom[0]!.hasCustomTitle).toBe(true);
+    expect(groupedLegacyCustom[0]!.title).toBe("核心主线");
+
+    // 5. Un-renamed primary workspace (hasCustomTitle: false) stays in default branch-first mode.
+    const defaultPrimary: EnvironmentWorkspace = {
+      ...renamedPrimary,
+      title: "Prismux",
+      hasCustomTitle: false,
+    };
+    const groupedDefault = groupProjectThreadsByWorkspace([activeThread], {
+      projectDisplayName: "Prismux",
+      activeThreadKey: null,
+      persistedWorkspaces: [defaultPrimary],
+      environmentId: LOCAL_ENV,
+      projectId: projId,
+    });
+    expect(groupedDefault[0]!.hasCustomTitle).toBe(false);
+    expect(groupedDefault[0]!.title).toBe("Prismux");
+
+    // 6. SidebarWorkspaceCard renders custom primary title prominently alongside secondary branch & primary pill.
+    const customPrimaryHtml = wrap(
+      <ul>
+        <SidebarWorkspaceCard
+          workspace={groupedRenamed[0]!}
+          onActivateWorkspace={vi.fn()}
+          onNewSession={vi.fn()}
+        >
+          <li>child</li>
+        </SidebarWorkspaceCard>
+      </ul>,
+      "zh",
+    );
+    expect(customPrimaryHtml).toContain('data-testid="sidebar-workspace-title"');
+    expect(customPrimaryHtml).toContain(">浏览器专项<");
+    expect(customPrimaryHtml).toContain('data-testid="sidebar-workspace-branch"');
+    expect(customPrimaryHtml).toContain(">feat/agent-browser-device-control<");
+    expect(customPrimaryHtml).toContain('data-testid="sidebar-workspace-primary-pill"');
+    expect(customPrimaryHtml).toContain(">主工作区<");
+    // Title must appear BEFORE branch subtitle in DOM order.
+    expect(customPrimaryHtml.indexOf('data-testid="sidebar-workspace-title"')).toBeLessThan(
+      customPrimaryHtml.indexOf('data-testid="sidebar-workspace-branch"'),
+    );
+    expect(customPrimaryHtml).toContain("在「浏览器专项」中新建会话");
+
+    // 7. Custom title matching primary badge ("主工作区") avoids rendering a redundant duplicate pill.
+    const customBadgeTitleHtml = wrap(
+      <ul>
+        <SidebarWorkspaceCard workspace={groupedCustomDefaultWord[0]!}>
+          <li>child</li>
+        </SidebarWorkspaceCard>
+      </ul>,
+      "zh",
+    );
+    expect(customBadgeTitleHtml).toContain('data-testid="sidebar-workspace-title"');
+    expect(customBadgeTitleHtml).toContain(">主工作区<");
+    expect(customBadgeTitleHtml).toContain('data-testid="sidebar-workspace-branch"');
+    expect(customBadgeTitleHtml).not.toContain('data-testid="sidebar-workspace-primary-pill"');
+
+    // 8. Custom title equal to current branch name ("main") avoids duplicating the branch subtitle.
+    const customSameAsBranchHtml = wrap(
+      <ul>
+        <SidebarWorkspaceCard
+          workspace={{
+            ...groupedAfterSwitch[0]!,
+            title: "main",
+            branch: "main",
+            hasCustomTitle: true,
+          }}
+        >
+          <li>child</li>
+        </SidebarWorkspaceCard>
+      </ul>,
+      "zh",
+    );
+    expect(customSameAsBranchHtml).toContain('data-testid="sidebar-workspace-title"');
+    expect(customSameAsBranchHtml).toContain(">main<");
+    expect(customSameAsBranchHtml).not.toContain('data-testid="sidebar-workspace-branch"');
+    expect(customSameAsBranchHtml).toContain('data-testid="sidebar-workspace-primary-pill"');
   });
 });
