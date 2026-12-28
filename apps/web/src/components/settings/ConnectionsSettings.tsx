@@ -19,6 +19,7 @@ import { type ReactNode, useState } from "react";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { environmentCatalog } from "~/connection/catalog";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useDesktopUpdateState } from "~/state/desktopUpdate";
 import { isLocalEnvironmentDisabled } from "~/localEnvironment";
 import { desktopWslStateAtom } from "~/state/desktopWslState";
@@ -60,6 +61,7 @@ import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
 import {
@@ -68,6 +70,7 @@ import {
   resolveLocalVersionStatusLabel,
 } from "./ConnectionsSettings.logic";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
+import { EnvironmentsMap } from "./EnvironmentsMap";
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
 import { EmptyRemoteEnvironments, SavedBackendListRow } from "./SavedEnvironmentRows";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
@@ -214,6 +217,11 @@ export function ConnectionsSettings({
   const desktopWslError = desktopWslMutationError ?? desktopWsl.error;
   const isLoadingWslState = desktopWsl.isPending;
   const refreshDesktopWslState = desktopWsl.refresh;
+
+  // Topology map is the default view where width permits; list stays available everywhere.
+  const roomForMap = useMediaQuery("md");
+  const [pickedEnvironmentsView, setPickedEnvironmentsView] = useState<"map" | "list" | null>(null);
+  const environmentsView = roomForMap ? (pickedEnvironmentsView ?? "map") : "list";
 
   // SSH remote host dialog & removal state
   const [addDialogOpen, setAddDialogOpen] = useState(false);
@@ -649,17 +657,36 @@ export function ConnectionsSettings({
 
       <SettingsSection
         {...searchableSetting("remote-environments")}
-        title={gt("SSH computers")}
+        title={gt("Connections & SSH")}
         description={gt(
-          "Connect to other computers over SSH using your local config, SSH agent, and tunnels.",
+          "Inspect live connections across this machine, WSL, and SSH remote computers.",
         )}
         icon={<TerminalIcon aria-hidden className="size-4" />}
         titleAction={
-          listedSshEnvironments.length > 0 ? (
-            <Badge variant="secondary" size="sm">
-              {connectedSshCount}/{listedSshEnvironments.length}
-            </Badge>
-          ) : null
+          <div className="flex items-center gap-2">
+            {roomForMap ? (
+              <ToggleGroup
+                aria-label={gt("Show environments as")}
+                value={[environmentsView]}
+                onValueChange={(next) => {
+                  const value = next[0];
+                  if (value === "map" || value === "list") setPickedEnvironmentsView(value);
+                }}
+              >
+                <Toggle value="map">
+                  {gt("Map", { $context: "view switch: show machines as a diagram" })}
+                </Toggle>
+                <Toggle value="list">
+                  {gt("List", { $context: "view switch: show items as a list" })}
+                </Toggle>
+              </ToggleGroup>
+            ) : null}
+            {listedSshEnvironments.length > 0 ? (
+              <Badge variant="secondary" size="sm">
+                {connectedSshCount}/{listedSshEnvironments.length}
+              </Badge>
+            ) : null}
+          </div>
         }
         headerAction={
           <div className="flex items-center gap-1.5">
@@ -670,7 +697,7 @@ export function ConnectionsSettings({
               <AddEnvironmentDialog
                 open={addDialogOpen}
                 routeTarget={routeTarget}
-                hideTrigger={listedSshEnvironments.length === 0}
+                hideTrigger={environmentsView === "list" && listedSshEnvironments.length === 0}
                 error={savedBackendError}
                 savedEnvironments={savedEnvironments}
                 onOpenChange={handleAddDialogOpenChange}
@@ -680,19 +707,41 @@ export function ConnectionsSettings({
           </div>
         }
       >
-        {listedSshEnvironments.map((environment) => (
-          <SavedBackendListRow
-            key={environment.environmentId}
-            environment={environment}
-            removingEnvironmentId={removingEnvironmentId}
-            onSetEnabled={handleSetSavedBackendEnabled}
-            onRemove={handleRemoveSavedBackend}
-            onAddRoute={openAddRoute}
+        {environmentsView === "map" ? (
+          <EnvironmentsMap
+            renderSavedEnvironment={(environment) =>
+              listedSshEnvironments.some(
+                (listed) => listed.environmentId === environment.environmentId,
+              ) ? (
+                <SavedBackendListRow
+                  key={environment.environmentId}
+                  environment={environment}
+                  initialRoutesOpen
+                  removingEnvironmentId={removingEnvironmentId}
+                  onSetEnabled={handleSetSavedBackendEnabled}
+                  onRemove={handleRemoveSavedBackend}
+                  onAddRoute={openAddRoute}
+                />
+              ) : null
+            }
           />
-        ))}
-        {listedSshEnvironments.length === 0 ? (
-          <EmptyRemoteEnvironments {...(desktopBridge ? { onAdd: openAddSshHost } : {})} />
-        ) : null}
+        ) : (
+          <>
+            {listedSshEnvironments.map((environment) => (
+              <SavedBackendListRow
+                key={environment.environmentId}
+                environment={environment}
+                removingEnvironmentId={removingEnvironmentId}
+                onSetEnabled={handleSetSavedBackendEnabled}
+                onRemove={handleRemoveSavedBackend}
+                onAddRoute={openAddRoute}
+              />
+            ))}
+            {listedSshEnvironments.length === 0 ? (
+              <EmptyRemoteEnvironments {...(desktopBridge ? { onAdd: openAddSshHost } : {})} />
+            ) : null}
+          </>
+        )}
       </SettingsSection>
 
       <AlertDialog
