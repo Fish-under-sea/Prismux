@@ -1005,3 +1005,98 @@ it.effect(
     }).pipe(Effect.provide(testLayer));
   },
 );
+
+it.effect(
+  "workspace.create provisions worktrees with deferIndexRefresh and skips currentBranch when baseRef is given",
+  () => {
+    let currentBranchCalls = 0;
+    const capturedOptions: Array<unknown> = [];
+    const layerDb = NodeSqliteClient.layer({ filename: ":memory:" });
+    const layerInfra = Layer.mergeAll(
+      OrchestrationEventStore.layer,
+      OrchestrationCommandReceipts.layer,
+    );
+    const layerBaseStores = Layer.mergeAll(
+      EventStore.layerFromOrchestrationEventStore,
+      ProjectionStore.layer,
+      ProjectStore.layer,
+      WorkspaceStore.layer,
+    ).pipe(Layer.provideMerge(layerInfra));
+    const layerSink = EventSink.layer.pipe(Layer.provideMerge(layerBaseStores));
+    const layerGitMock = Layer.mock(GitWorkflowService.GitWorkflowService)({
+      repositoryRoot: (cwd) => Effect.succeed(cwd),
+      currentBranch: () => {
+        currentBranchCalls += 1;
+        return Effect.succeed("main");
+      },
+      listLocalBranchNames: () => Effect.succeed(["main"]),
+      createWorktree: (input, options) => {
+        capturedOptions.push(options);
+        const refName = input.newRefName ?? "worktree-branch";
+        return Effect.succeed({
+          worktree: {
+            path: `${input.cwd}/.worktrees/${refName.replaceAll("/", "-")}`,
+            refName,
+          },
+        } as never);
+      },
+      removeWorktree: () => Effect.void,
+    });
+    const layerThreadsMock = Layer.mock(ThreadManagementService.ThreadManagementService)({
+      dispatch: () => Effect.succeed({ storedEvents: [], receipt: {} } as never),
+    });
+    const testLayer = WorkspaceService.layer.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          layerBaseStores,
+          layerSink,
+          IdAllocator.layer,
+          layerGitMock,
+          layerThreadsMock,
+        ),
+      ),
+      Layer.provideMerge(layerDb),
+    );
+
+    return Effect.gen(function* () {
+      yield* runMigrations();
+      const projectId = ProjectId.make("proj:perf-branch");
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        INSERT INTO projection_projects (
+          project_id, title, has_custom_title, workspace_root, default_model_selection_json,
+          default_thread_env_mode, auto_pull, favicon_path, project_icon_json,
+          scripts_json, tracked_folders_json, pinned_at, archived_at, created_at, updated_at, deleted_at
+        ) VALUES (
+          ${projectId}, 'Prismux', 0, '/repo/prismux', NULL,
+          NULL, 0, NULL, NULL,
+          '[]', '[]', NULL, NULL, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', NULL
+        )
+      `;
+
+      const service = yield* WorkspaceService.WorkspaceService;
+      const withExplicitBase = yield* service.create({
+        commandId: CommandId.make("cmd:ws-perf-explicit"),
+        workspaceId: WorkspaceId.make("ws:perf-explicit"),
+        projectId,
+        kind: "worktree",
+        title: "fast-branch",
+        baseRef: "origin/main",
+      });
+      assert.equal(withExplicitBase.baseRef, "origin/main");
+      assert.equal(currentBranchCalls, 0);
+      assert.deepStrictEqual(capturedOptions[0], { deferIndexRefresh: true });
+
+      const withImplicitBase = yield* service.create({
+        commandId: CommandId.make("cmd:ws-perf-implicit"),
+        workspaceId: WorkspaceId.make("ws:perf-implicit"),
+        projectId,
+        kind: "worktree",
+        title: "default-branch",
+      });
+      assert.equal(withImplicitBase.baseRef, "main");
+      assert.equal(currentBranchCalls, 1);
+      assert.deepStrictEqual(capturedOptions[1], { deferIndexRefresh: true });
+    }).pipe(Effect.provide(testLayer));
+  },
+);

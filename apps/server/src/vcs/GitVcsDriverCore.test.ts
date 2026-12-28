@@ -580,10 +580,9 @@ it.effect.each([
           assert.equal(created.failure.exitCode, hookExitCode);
         }
         const metadataQueries = spawnedArgs.filter((args) => args.includes("--git-common-dir"));
-        assert.deepStrictEqual(
-          metadataQueries,
-          Array.from({ length: 2 }, () => ["rev-parse", "--git-common-dir"]),
-        );
+        // Warm repositoryPathsCache + O(1) unlock avoid spawning `--git-common-dir` during creation
+        // and cache invalidation, even when `--git-common-dir` would fail.
+        assert.deepStrictEqual(metadataQueries, []);
         assert.isFalse(spawnedArgs.some((args) => args.includes("symbolic-ref")));
         invalidationFailure = "none";
 
@@ -646,7 +645,9 @@ it.effect.each(["branch", "detached", "nested", "aliased-root", "aliased-nested"
           newRefName: "feature/cold",
         });
 
-        assert.equal(spawnedArgs.filter((args) => args.includes("--git-common-dir")).length, 2);
+        // O(1) unlock reads `<worktree>/.git` directly without spawning `--git-common-dir`,
+        // leaving only the post-creation cache invalidation lookup when the repo cache is cold.
+        assert.equal(spawnedArgs.filter((args) => args.includes("--git-common-dir")).length, 1);
         assert.isFalse(spawnedArgs.some((args) => args.includes("--show-toplevel")));
         assert.isFalse(spawnedArgs.some((args) => args.includes("symbolic-ref")));
         spawnedArgs.length = 0;
@@ -708,10 +709,7 @@ it.effect.each(["bare", "unborn"] as const)(
           assert.equal(result.failure.operation, "GitVcsDriver.createWorktree.createBranch");
           assert.equal(result.failure.detail, "git branch failed");
         }
-        assert.equal(
-          spawnedArgs.filter((args) => args.includes("--git-common-dir")).length,
-          state === "bare" ? 2 : 1,
-        );
+        assert.equal(spawnedArgs.filter((args) => args.includes("--git-common-dir")).length, 1);
         assert.isFalse(spawnedArgs.some((args) => args[0] === "symbolic-ref"));
         spawnedArgs.length = 0;
         const refs = yield* driver.listRefs({ cwd });
@@ -1190,7 +1188,7 @@ it.effect("invalidates cached metadata after interrupted worktree creation", () 
           if (
             !holdDiscovery ||
             !ChildProcess.isStandardCommand(command) ||
-            !command.args.includes("--git-common-dir")
+            !(command.args.includes("worktree") && command.args.includes("unlock"))
           )
             return handle;
           holdDiscovery = false;
@@ -8019,6 +8017,37 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.equal(yield* git(cwd, ["branch", "--list", `feature/${patternsPath}`]), "");
         }
       }),
+    );
+
+    it.effect(
+      "creates and unlocks worktrees cleanly with deferIndexRefresh and cached capabilities across repeated calls",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const pathService = yield* Path.Path;
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const worktrees = yield* makeTmpDir("git-worktrees-fast-");
+
+          for (const branch of ["feature/fast-one", "feature/fast-two"]) {
+            const targetPath = pathService.join(worktrees, branch.replace("/", "-"));
+            const created = yield* driver.createWorktree(
+              {
+                cwd,
+                path: targetPath,
+                refName: initialBranch,
+                newRefName: branch,
+                baseRefName: initialBranch,
+              },
+              { deferIndexRefresh: true },
+            );
+            assert.equal(created.worktree.refName, branch);
+            assert.isTrue(yield* fileSystem.exists(pathService.join(targetPath, ".git")));
+            assert.equal(yield* git(targetPath, ["branch", "--show-current"]), branch);
+          }
+          assert.notInclude(yield* git(cwd, ["worktree", "list", "--porcelain"]), "locked");
+        }),
     );
 
     it.effect("still creates the worktree when the base-ref config stays locked", () =>

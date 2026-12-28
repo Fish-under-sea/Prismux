@@ -247,34 +247,37 @@ export const OrcaCreateWorkspaceDialog = memo(function OrcaCreateWorkspaceDialog
     return selectedProject.environmentId === effectiveEnvironmentId ? selectedProject.id : null;
   })();
 
-  const resolvedCatalog: WorkspaceAgentSelectionCatalog | null = resolveAgentCatalog
-    ? resolveAgentCatalog({
-        environmentId: effectiveEnvironmentId,
-        projectId: selectedProjectIdForEnv,
-      })
-    : null;
-
-  const availableAgents: readonly OrcaWorkspaceAgentOption[] = (() => {
-    if (resolvedCatalog && resolvedCatalog.options.length > 0) {
-      return resolvedCatalog.options;
-    }
-    const envAgents = effectiveEnvironmentId
-      ? agentOptionsByEnvironment.get(effectiveEnvironmentId)
-      : undefined;
-    if (envAgents && envAgents.length > 0) return envAgents;
-    return fallbackAgentOptions;
-  })();
-
-  const effectiveDefaultAgent: OrcaWorkspaceAgentOption | null = (() => {
-    if (resolvedCatalog?.effectiveDefaultAgent) {
-      return resolvedCatalog.effectiveDefaultAgent;
-    }
-    const envDefault = effectiveEnvironmentId
-      ? (defaultAgentByEnvironment?.get(effectiveEnvironmentId) ?? null)
+  // Skip catalog resolution when closed; React Compiler auto-memoizes on effectiveEnvironmentId + selectedProjectIdForEnv.
+  const resolvedCatalog: WorkspaceAgentSelectionCatalog | null =
+    open && resolveAgentCatalog
+      ? resolveAgentCatalog({
+          environmentId: effectiveEnvironmentId,
+          projectId: selectedProjectIdForEnv,
+        })
       : null;
-    if (envDefault) return envDefault;
-    return availableAgents.find((agent) => agent.online) ?? availableAgents[0] ?? null;
-  })();
+
+  const availableAgents: readonly OrcaWorkspaceAgentOption[] = !open
+    ? fallbackAgentOptions
+    : resolvedCatalog && resolvedCatalog.options.length > 0
+      ? resolvedCatalog.options
+      : (() => {
+          const envAgents = effectiveEnvironmentId
+            ? agentOptionsByEnvironment.get(effectiveEnvironmentId)
+            : undefined;
+          return envAgents && envAgents.length > 0 ? envAgents : fallbackAgentOptions;
+        })();
+
+  const effectiveDefaultAgent: OrcaWorkspaceAgentOption | null = !open
+    ? null
+    : resolvedCatalog?.effectiveDefaultAgent
+      ? resolvedCatalog.effectiveDefaultAgent
+      : (() => {
+          const envDefault = effectiveEnvironmentId
+            ? (defaultAgentByEnvironment?.get(effectiveEnvironmentId) ?? null)
+            : null;
+          if (envDefault) return envDefault;
+          return availableAgents.find((agent) => agent.online) ?? availableAgents[0] ?? null;
+        })();
 
   const effectiveAgentOptionId =
     agentOptionId === DEFAULT_AGENT_SELECTION_VALUE ||
@@ -287,13 +290,13 @@ export const OrcaCreateWorkspaceDialog = memo(function OrcaCreateWorkspaceDialog
       ? null
       : (availableAgents.find((agent) => agent.id === effectiveAgentOptionId) ?? null);
 
-  const filteredEmojis = useMemo(() => {
-    const q = emojiQuery.trim().toLowerCase();
-    if (!q) return ORCA_WORKSPACE_EMOJI_DEFAULTS;
-    return ORCA_WORKSPACE_EMOJI_DEFAULTS.filter(
-      (entry) => entry.shortcode.includes(q) || entry.emoji.includes(q),
-    );
-  }, [emojiQuery]);
+  const trimmedEmojiQuery = emojiPopoverOpen ? emojiQuery.trim().toLowerCase() : "";
+  const filteredEmojis = !trimmedEmojiQuery
+    ? ORCA_WORKSPACE_EMOJI_DEFAULTS
+    : ORCA_WORKSPACE_EMOJI_DEFAULTS.filter(
+        (entry) =>
+          entry.shortcode.includes(trimmedEmojiQuery) || entry.emoji.includes(trimmedEmojiQuery),
+      );
 
   const handleProjectChange = (nextProjectKey: string | null) => {
     if (!nextProjectKey) return;
