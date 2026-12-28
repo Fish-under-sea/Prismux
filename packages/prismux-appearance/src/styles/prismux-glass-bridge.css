@@ -3362,14 +3362,11 @@ html[data-pmx-theme="dark"][data-pmx-glass="0"]
   0%,
   100% {
     transform: scale(1);
-    opacity: 0.82;
-    filter: drop-shadow(0 0 2px rgba(56, 189, 248, 0.36));
+    opacity: 0.78;
   }
   50% {
-    transform: scale(1.14);
+    transform: scale(1.12);
     opacity: 1;
-    filter: drop-shadow(0 0 7px rgba(129, 140, 248, 0.78))
-      drop-shadow(0 0 3px rgba(255, 59, 127, 0.48));
   }
 }
 
@@ -3382,8 +3379,12 @@ html[data-pmx-glass="1"]
   position: relative;
   border-color: transparent;
   box-shadow:
-    0 0 12px -3px rgba(56, 189, 248, 0.3),
-    0 0 8px -3px rgba(192, 132, 252, 0.24);
+    0 0 12px -3px rgba(56, 189, 248, 0.28),
+    0 0 8px -3px rgba(192, 132, 252, 0.22);
+}
+
+[data-delegated-child-row][data-sidebar-agent-active="1"] {
+  box-shadow: 0 0 8px -3px rgba(56, 189, 248, 0.22);
 }
 
 [data-sidebar-card="1"][data-sidebar-agent-active="1"]::before,
@@ -3395,6 +3396,8 @@ html[data-pmx-glass="1"]
   padding: 1.5px;
   pointer-events: none;
   z-index: 20;
+  contain: strict;
+  backface-visibility: hidden;
   background: linear-gradient(
     125deg,
     #ff3b7f 0%,
@@ -3416,6 +3419,7 @@ html[data-pmx-glass="1"]
   transform: translateZ(0);
   will-change: filter;
   animation: pmx-rgb-border-hue-flow 3.2s linear infinite;
+  animation-delay: var(--pmx-rgb-phase-delay, 0s);
 }
 
 [data-agent-logo-breathing="1"] {
@@ -3423,8 +3427,10 @@ html[data-pmx-glass="1"]
   align-items: center;
   justify-content: center;
   transform-origin: center;
-  will-change: transform, opacity, filter;
+  backface-visibility: hidden;
+  will-change: transform, opacity;
   animation: pmx-agent-logo-breathe 2.2s ease-in-out infinite;
+  animation-delay: var(--pmx-logo-phase-delay, 0s);
 }
 
 /* Active composer outer-ring constant-speed GPU-composited flowing RGB comet (Light, Dark, and all 6 Liquid Glass modes):
@@ -3655,19 +3661,81 @@ html[data-pmx-glass="1"][data-theme-id]
   animation: pmx-rgb-border-hue-flow 3.2s linear infinite;
 }
 
-/* Sidebar level-2 delegated agent file-tree SVG RGB branch energy conduction */
+/* Sidebar level-2 delegated agent file-tree continuous GPU-composited RGB energy conduction.
+ * Uses a single unified tree mask + one transform-only 112px repeating spectrum ribbon per tree
+ * so multi-agent trees have zero per-row color seams, constant physical velocity, and zero
+ * main-thread stroke-dashoffset SVG repaints. */
 @keyframes pmx-tree-rgb-flow {
   from {
-    stroke-dashoffset: 36;
+    transform: translate3d(0, -112px, 0);
   }
   to {
-    stroke-dashoffset: 0;
+    transform: translate3d(0, 0, 0);
   }
 }
 
+[data-pmx-tree-rgb-layer="1"] {
+  position: absolute;
+  top: 0;
+  inset-inline-start: 0;
+  width: 20px;
+  pointer-events: none;
+  overflow: hidden;
+  contain: strict;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+}
+
+[data-pmx-tree-rgb-base="1"] {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.44;
+  background: repeating-linear-gradient(
+    180deg,
+    #ff3b7f 0px,
+    #ff9f1c 18.67px,
+    #34d399 37.33px,
+    #38bdf8 56px,
+    #818cf8 74.67px,
+    #c084fc 93.33px,
+    #ff3b7f 112px
+  );
+}
+
 [data-pmx-tree-rgb-beam="1"] {
-  stroke-dasharray: 20 16;
-  animation: pmx-tree-rgb-flow 1.25s linear infinite;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: calc(100% + 112px);
+  pointer-events: none;
+  contain: strict;
+  backface-visibility: hidden;
+  will-change: transform;
+  background:
+    repeating-linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0) 0px,
+      rgba(255, 255, 255, 0.08) 28px,
+      rgba(255, 255, 255, 0.44) 54px,
+      rgba(255, 255, 255, 0.08) 76px,
+      rgba(255, 255, 255, 0) 112px
+    ),
+    repeating-linear-gradient(
+      180deg,
+      #ff3b7f 0px,
+      #ff9f1c 18.67px,
+      #34d399 37.33px,
+      #38bdf8 56px,
+      #818cf8 74.67px,
+      #c084fc 93.33px,
+      #ff3b7f 112px
+    );
+  animation: pmx-tree-rgb-flow 2.2s linear infinite;
+  animation-delay: var(--pmx-tree-phase-delay, 0s);
 }
 
 /* AGY flat large-radius user message capsule bubbles: distinct solid & Light/Dark Liquid Glass */
@@ -4042,7 +4110,8 @@ html:not(.dark)[data-pmx-glass="1"][data-theme-id]
 
   [data-pmx-tree-rgb-beam="1"] {
     animation: none !important;
-    stroke-dasharray: none !important;
+    transform: none !important;
+    will-change: auto !important;
     opacity: 0.85;
   }
 
@@ -4050,7 +4119,7 @@ html:not(.dark)[data-pmx-glass="1"][data-theme-id]
     animation: none !important;
     opacity: 1;
     transform: none;
-    filter: drop-shadow(0 0 3px rgba(56, 189, 248, 0.45));
+    will-change: auto !important;
   }
 }
 
@@ -6619,6 +6688,7 @@ html:is([data-pmx-occluded="1"], [data-pmx-window-blurred="1"])
 
   [data-pmx-tree-rgb-beam="1"],
   [data-pmx-tree-rgb-base="1"] {
+    background: Highlight !important;
     stroke: Highlight !important;
   }
 }

@@ -150,7 +150,7 @@ import {
   resolveSidebarModelShortName,
   type SidebarThreadSplitDragPayload,
 } from "./sidebarWorkspaceGrouping";
-import { DelegatedSubthreadTree } from "./DelegatedSubthreadTree";
+import { DelegatedSubthreadTree, useSyncedActivePhaseStyle } from "./DelegatedSubthreadTree";
 import { isDelegatedChildThreadActive } from "./delegatedThreadTree.logic";
 
 const DELEGATED_PILL_EXPANDED_STYLE: CSSProperties = {
@@ -1149,6 +1149,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   };
 
   const isAgentActive = agentLamp.state !== "idle";
+  const activePhaseStyle = useSyncedActivePhaseStyle(isAgentActive);
   const isCardVariant = variant === "card";
   const rowSurfaceClassName = cn(
     "group/sidebar-row relative w-full cursor-pointer overflow-hidden border text-left outline-none select-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
@@ -1675,6 +1676,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 aria-current={accessibility.current}
                 data-testid="sidebar-row-orca-compact"
                 aria-busy={isRegeneratingTitle || undefined}
+                style={activePhaseStyle}
                 className={cn(
                   "group/sidebar-row relative flex w-full cursor-pointer items-center gap-1.5 overflow-hidden rounded-md text-left text-xs outline-none select-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                   props.compactMode ? "h-6" : "h-7",
@@ -1909,6 +1911,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 aria-current={accessibility.current}
                 data-testid={inFolder ? "sidebar-row-folder" : "sidebar-row-slim"}
                 aria-busy={isRegeneratingTitle || undefined}
+                style={activePhaseStyle}
                 className={cn(
                   rowSurfaceClassName,
                   multiline
@@ -2094,6 +2097,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               aria-current={accessibility.current}
               data-testid="sidebar-row-card"
               aria-busy={isRegeneratingTitle || undefined}
+              style={activePhaseStyle}
               className={rowSurfaceClassName}
               onMouseEnter={() => prefetchThreadSnapshot(thread.environmentId, thread.id)}
               onClick={handleClick}
