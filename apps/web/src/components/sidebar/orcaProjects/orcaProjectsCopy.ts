@@ -136,6 +136,11 @@ export interface OrcaProjectsCopy {
   readonly cloneRunningBadge: string;
   readonly cloneFailedBadge: string;
   readonly cloneCancelledBadge: string;
+  readonly moveBranchUpAction: string;
+  readonly moveBranchDownAction: string;
+  readonly resetBranchOrderAction: string;
+  readonly reorderDragBadge: string;
+  readonly pinnedDragBadge: string;
 }
 
 const ZH_COPY: OrcaProjectsCopy = {
@@ -286,6 +291,11 @@ const ZH_COPY: OrcaProjectsCopy = {
   cloneRunningBadge: "克隆中",
   cloneFailedBadge: "克隆失败",
   cloneCancelledBadge: "已取消",
+  moveBranchUpAction: "上移分支",
+  moveBranchDownAction: "下移分支",
+  resetBranchOrderAction: "恢复默认分支排序",
+  reorderDragBadge: "调整顺序",
+  pinnedDragBadge: "置顶排序",
 };
 
 const EN_COPY: OrcaProjectsCopy = {
@@ -442,6 +452,11 @@ const EN_COPY: OrcaProjectsCopy = {
   cloneRunningBadge: "Cloning",
   cloneFailedBadge: "Failed",
   cloneCancelledBadge: "Cancelled",
+  moveBranchUpAction: "Move branch up",
+  moveBranchDownAction: "Move branch down",
+  resetBranchOrderAction: "Reset branch order",
+  reorderDragBadge: "Reorder",
+  pinnedDragBadge: "Pinned",
 };
 
 export const DEFAULT_PRIMARY_WORKSPACE_TITLES: ReadonlySet<string> = new Set([
