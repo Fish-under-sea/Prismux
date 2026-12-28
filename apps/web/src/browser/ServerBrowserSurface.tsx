@@ -22,6 +22,7 @@ import {
   type PreviewViewportSetting,
   ThreadId,
 } from "@prismux/core-contracts";
+import { resolveAdaptiveFillViewportSize } from "@prismux/core-shared/previewViewport";
 import {
   type ClipboardEvent,
   type FormEvent,
@@ -237,6 +238,7 @@ export function ServerBrowserSurface(props: {
   const keySentRef = useRef(false);
   const clientRef = useRef<PreviewStreamClient | null>(null);
   const readyViewportRef = useRef<PreviewStreamViewport | null>(null);
+  const boxSizeRef = useRef<PreviewStreamViewport | null>(null);
   const sizeRef = useRef<PreviewStreamViewport | null>(null);
   const resizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [frameReady, setFrameReady] = useState(false);
@@ -457,7 +459,10 @@ export function ServerBrowserSurface(props: {
       positionCursor();
       const rect = element.getBoundingClientRect();
       if (rect.width < 1 || rect.height < 1) return;
-      const size = { width: Math.round(rect.width), height: Math.round(rect.height) };
+      const box = { width: Math.round(rect.width), height: Math.round(rect.height) };
+      boxSizeRef.current = box;
+      const adaptive = resolveAdaptiveFillViewportSize(box);
+      const size = { width: adaptive.width, height: adaptive.height };
       const previous = sizeRef.current;
       if (sameSize(previous, size)) return;
       sizeRef.current = size;
@@ -487,6 +492,7 @@ export function ServerBrowserSurface(props: {
       !canvas
     )
       return;
+    const box = boxSizeRef.current ?? size;
     const ratio = canvas.ownerDocument.defaultView?.devicePixelRatio || 1;
     const initialFill = fillSize();
     const stream = {
@@ -662,8 +668,8 @@ export function ServerBrowserSurface(props: {
         access,
         threadId,
         tabId,
-        maxWidth: Math.round(size.width * ratio),
-        maxHeight: Math.round(size.height * ratio),
+        maxWidth: Math.round(box.width * ratio),
+        maxHeight: Math.round(box.height * ratio),
         ...(initialFill ? { fillSize: initialFill } : {}),
       };
       client = streamKey
@@ -982,6 +988,7 @@ export function ServerBrowserSurface(props: {
     <div
       className={cn("pmx-ego-host relative flex flex-col overflow-hidden", className)}
       data-agent-frame={isAgentControlled ? "1" : undefined}
+      data-ego-surface={inPopout ? "popout" : undefined}
       data-server-browser-surface={tabId}
       onMouseUp={handleMouseUp}
     >
@@ -1009,7 +1016,7 @@ export function ServerBrowserSurface(props: {
           ) : null}
         </div>
       ) : null}
-      <div className="relative min-h-0 flex-1">
+      <div className="relative min-h-0 flex-1 overflow-hidden rounded-[inherit]">
         {pdfUrl ? (
           <embed
             src={pdfUrl}
@@ -1021,7 +1028,7 @@ export function ServerBrowserSurface(props: {
         <canvas
           ref={canvasRef}
           className={cn(
-            "block size-full touch-none object-contain",
+            "block size-full touch-none rounded-[inherit] object-contain",
             isAgentControlled && "pointer-events-none",
           )}
           onPointerDown={handlePointer}

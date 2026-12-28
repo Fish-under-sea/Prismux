@@ -10,6 +10,7 @@ import {
   type PreviewSessionSnapshot,
 } from "@prismux/core-contracts";
 import { StrictMode } from "react";
+import { resolveAdaptiveFillViewportSize } from "@prismux/core-shared/previewViewport";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, fakeTimers, render, stubGlobal } from "../../test/render";
@@ -404,7 +405,10 @@ describe("ElectronBrowserHost", () => {
       if (docked) surface.present({ x: 0, y: 0, width: 540, height: 500 }, true);
       await using screen = await renderHost();
       const webview = screen.container.querySelector("webview")!;
-      const fill = docked ? { width: 540, height: 500 } : { width: 1280, height: 800 };
+      const adaptiveDocked = resolveAdaptiveFillViewportSize({ width: 540, height: 500 });
+      const fill = docked
+        ? { width: adaptiveDocked.width, height: adaptiveDocked.height }
+        : { width: 1280, height: 800 };
       const drawn = async (size: { width: number; height: number }) => {
         await vi.waitFor(() => {
           const content = useBrowserSurfaceStore.getState().byTabId[runtimeId]?.content;
@@ -430,6 +434,59 @@ describe("ElectronBrowserHost", () => {
       await drawn(fill);
     },
   );
+
+  it("置顶浏览器窗口同步大尺寸后，隐藏桌面 webview 自动扩至全宽且关闭后回退原侧栏布局", async () => {
+    using _state = setup();
+    const tabId = "tab_popout_resize";
+    const runtimeId = previewRuntimeTabId(threadRef, "server-popout", tabId);
+    reconcilePreviewServerSessions(threadRef, {
+      sessions: [{ ...snapshot(tabId, "2026-01-01T00:00:01.000Z"), viewport: { _tag: "fill" } }],
+      serverEpoch: "server-popout",
+      revision: 1,
+    });
+    const surface = acquireBrowserSurface(runtimeId);
+    surface.present({ x: 0, y: 0, width: 500, height: 600 }, true);
+    await using screen = await renderHost();
+    const webview = screen.container.querySelector("webview")!;
+    const sidebarAdaptive = resolveAdaptiveFillViewportSize({ width: 500, height: 600 });
+    await vi.waitFor(() => {
+      const fillContent = useBrowserSurfaceStore.getState().byTabId[runtimeId]?.fillContent;
+      expect(fillContent && Math.round(fillContent.width / fillContent.scale)).toBe(
+        sidebarAdaptive.width,
+      );
+      expect([webview.style.width, webview.style.height]).toEqual([
+        `${sidebarAdaptive.width}px`,
+        `${sidebarAdaptive.height}px`,
+      ]);
+    });
+
+    // 切至独立置顶大窗（1920x980）：隐藏 webview 立刻铺满独立窗真实宽度，不再保留 500px 竖条。
+    await act(() => {
+      surface.release();
+      useBrowserSurfaceStore.getState().setPopoutSize(runtimeId, { width: 1920, height: 980 });
+    });
+    await vi.waitFor(() => {
+      expect([webview.style.width, webview.style.height]).toEqual(["1920px", "980px"]);
+    });
+    expect(
+      webview.closest("[data-preview-rendering]")?.getAttribute("data-preview-rendering"),
+    ).toBe("active");
+
+    // 关闭置顶窗后恢复到原侧栏 fillContent 尺寸。
+    await act(() => {
+      useBrowserSurfaceStore.getState().setPopoutSize(runtimeId, null);
+    });
+    await vi.waitFor(() => {
+      const fillContent = useBrowserSurfaceStore.getState().byTabId[runtimeId]?.fillContent;
+      expect(fillContent && Math.round(fillContent.width / fillContent.scale)).toBe(
+        sidebarAdaptive.width,
+      );
+      expect([webview.style.width, webview.style.height]).toEqual([
+        `${sidebarAdaptive.width}px`,
+        `${sidebarAdaptive.height}px`,
+      ]);
+    });
+  });
 
   it("never moves a tab's webview when the server reorders tabs by last update", async () => {
     using _state = setup();

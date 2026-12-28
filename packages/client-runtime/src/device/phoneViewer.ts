@@ -171,7 +171,8 @@ export function createPhoneViewer(options: {
     const displayH = Math.max(0.1, phone.height - profile.bezel * 2);
     const halfW = displayW / 2;
     const halfH = displayH / 2;
-    const z = 0.044;
+    // 与 phoneScene.ts 中屏幕网格 display.position.z = 0.043 保持同一平面，避免透视外扩盖到暗色边框。
+    const z = 0.043;
     cornerVectors[0].set(-halfW, -halfH, z);
     cornerVectors[1].set(halfW, -halfH, z);
     cornerVectors[2].set(halfW, halfH, z);
@@ -196,8 +197,8 @@ export function createPhoneViewer(options: {
     }
     const longSide = Math.max(width, height);
     const radius = Math.min(
-      Math.min(width, height) * 0.18,
-      Math.max(8, (profile.screenRadius / Math.max(displayW, displayH)) * longSide),
+      Math.min(width, height) / 2,
+      Math.max(0, (profile.screenRadius / Math.max(displayW, displayH)) * longSide),
     );
     const next: PhoneScreenRect = {
       left: minX,

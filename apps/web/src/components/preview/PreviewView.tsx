@@ -273,6 +273,26 @@ export function PreviewView({
       setServerToolbarWidth(Math.max(1, Math.round(entry?.contentRect.width ?? 0))),
     );
   }, [serverToolbarShown]);
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 置顶浏览器窗口打开期间同步真实画布尺寸，驱动隐藏桌面 webview 按窗口尺寸排版
+  useEffect(() => {
+    if (!inPopout || !runtimeTabId) return;
+    const element = serverBodyRef.current;
+    if (!element) return;
+    const sync = () => {
+      const rect = element.getBoundingClientRect();
+      if (rect.width < 1 || rect.height < 1) return;
+      useBrowserSurfaceStore.getState().setPopoutSize(runtimeTabId, {
+        width: Math.max(1, Math.round(rect.width)),
+        height: Math.max(1, Math.round(rect.height)),
+      });
+    };
+    sync();
+    const stop = observeResize(element, sync);
+    return () => {
+      stop();
+      useBrowserSurfaceStore.getState().setPopoutSize(runtimeTabId, null);
+    };
+  }, [inPopout, runtimeTabId]);
   const [serverControlledTabId, setServerControlledTabId] = useState<string | null>(null);
   const [serverAgentControlledTabId, setServerAgentControlledTabId] = useState<string | null>(null);
   const serverInputDisabled =

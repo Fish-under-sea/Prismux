@@ -68,4 +68,41 @@ describe("browserSurfaceStore", () => {
       visible: true,
     });
   });
+
+  it("置顶浏览器窗口同步 popoutSize 时不覆盖原侧栏 fillContent，关闭后可干净清空", () => {
+    const tabId = "popout-browser-surface";
+    const sidebarContent = {
+      x: 0,
+      y: 0,
+      width: 520,
+      height: 960,
+      scale: 520 / 1280,
+      scrollLeft: 0,
+      scrollTop: 0,
+    };
+    const lease = acquireBrowserSurface(tabId);
+    lease.present({ x: 100, y: 50, width: 520, height: 960 }, true, 0, 30, "0px 0px 14px 14px");
+    useBrowserSurfaceStore.getState().presentContent(tabId, sidebarContent, true);
+    expect(useBrowserSurfaceStore.getState().byTabId[tabId]?.cornerRadiusCss).toBe(
+      "0px 0px 14px 14px",
+    );
+
+    useBrowserSurfaceStore.getState().setPopoutSize(tabId, { width: 1920, height: 1000 });
+    useBrowserSurfaceStore
+      .getState()
+      .presentContent(
+        tabId,
+        { x: 0, y: 0, width: 1920, height: 1000, scale: 1, scrollLeft: 0, scrollTop: 0 },
+        true,
+      );
+    expect(useBrowserSurfaceStore.getState().byTabId[tabId]?.popoutSize).toEqual({
+      width: 1920,
+      height: 1000,
+    });
+    expect(useBrowserSurfaceStore.getState().byTabId[tabId]?.fillContent).toEqual(sidebarContent);
+
+    useBrowserSurfaceStore.getState().setPopoutSize(tabId, null);
+    expect(useBrowserSurfaceStore.getState().byTabId[tabId]?.popoutSize).toBeNull();
+    lease.release();
+  });
 });

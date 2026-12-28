@@ -3,7 +3,53 @@ import type {
   PreviewViewportPresetId,
   PreviewViewportSetting,
 } from "@prismux/core-contracts";
-import { PREVIEW_VIEWPORT_PRESET_IDS } from "@prismux/core-contracts";
+import {
+  PREVIEW_VIEWPORT_MAX_AREA,
+  PREVIEW_VIEWPORT_MAX_DIMENSION,
+  PREVIEW_VIEWPORT_PRESET_IDS,
+} from "@prismux/core-contracts";
+
+/** 默认填充模式下的最小桌面布局宽度，避免窄侧栏中桌面网页（百科/B 站/居中弹窗等）左右对称裁切。 */
+export const PREVIEW_FILL_MIN_DESKTOP_WIDTH = 1280;
+
+export function resolveAdaptiveFillViewportSize(container: {
+  readonly width: number;
+  readonly height: number;
+}): {
+  readonly width: number;
+  readonly height: number;
+  readonly scale: number;
+} {
+  const containerWidth = Math.max(1, Math.round(container.width));
+  const containerHeight = Math.max(1, Math.round(container.height));
+  if (containerWidth >= PREVIEW_FILL_MIN_DESKTOP_WIDTH) {
+    return {
+      width: containerWidth,
+      height: containerHeight,
+      scale: 1,
+    };
+  }
+  const aspect = containerHeight / containerWidth;
+  const maxWidthByHeight = PREVIEW_VIEWPORT_MAX_DIMENSION / aspect;
+  const maxWidthByArea = Math.sqrt(PREVIEW_VIEWPORT_MAX_AREA / aspect);
+  const logicalWidth = Math.max(
+    containerWidth,
+    Math.min(
+      PREVIEW_VIEWPORT_MAX_DIMENSION,
+      Math.round(Math.min(PREVIEW_FILL_MIN_DESKTOP_WIDTH, maxWidthByHeight, maxWidthByArea)),
+    ),
+  );
+  const scale = containerWidth / logicalWidth;
+  const logicalHeight = Math.max(
+    containerHeight,
+    Math.min(PREVIEW_VIEWPORT_MAX_DIMENSION, Math.round(containerHeight / scale)),
+  );
+  return {
+    width: logicalWidth,
+    height: logicalHeight,
+    scale,
+  };
+}
 
 export interface PreviewViewportPreset {
   readonly id: PreviewViewportPresetId;

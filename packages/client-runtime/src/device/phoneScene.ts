@@ -25,17 +25,28 @@ import { IOS_PHONE_SHAPE, type DeviceShapeProfile } from "./shapeProfile.ts";
 const SCREEN_HEIGHT = 2.2;
 
 function roundedPath(width: number, height: number, radius: number, path = new Shape()) {
+  const r = Math.max(0, Math.min(radius, width / 2, height / 2));
   const x = -width / 2;
   const y = -height / 2;
-  path.moveTo(x + radius, y);
-  path.lineTo(x + width - radius, y);
-  path.quadraticCurveTo(x + width, y, x + width, y + radius);
-  path.lineTo(x + width, y + height - radius);
-  path.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
-  path.lineTo(x + radius, y + height);
-  path.quadraticCurveTo(x, y + height, x, y + height - radius);
-  path.lineTo(x, y + radius);
-  path.quadraticCurveTo(x, y, x + radius, y);
+  if (r <= 0) {
+    path.moveTo(x, y);
+    path.lineTo(x + width, y);
+    path.lineTo(x + width, y + height);
+    path.lineTo(x, y + height);
+    path.closePath();
+    return path;
+  }
+  // 使用真实 90° 圆弧而非二次贝塞尔，与 CSS border-radius 几何严格一致，消除三维屏幕边角动效缝隙。
+  path.moveTo(x + r, y);
+  path.lineTo(x + width - r, y);
+  path.absarc(x + width - r, y + r, r, -Math.PI / 2, 0, false);
+  path.lineTo(x + width, y + height - r);
+  path.absarc(x + width - r, y + height - r, r, 0, Math.PI / 2, false);
+  path.lineTo(x + r, y + height);
+  path.absarc(x + r, y + height - r, r, Math.PI / 2, Math.PI, false);
+  path.lineTo(x, y + r);
+  path.absarc(x + r, y + r, r, Math.PI, Math.PI * 1.5, false);
+  path.closePath();
   return path;
 }
 

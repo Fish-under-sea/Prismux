@@ -5574,15 +5574,47 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
   border-radius: var(--pmx-ego-radius);
   transition: box-shadow var(--pmx-dur-base) var(--pmx-ease-continuity);
 }
+.pmx-ego-host[data-ego-surface="popout"],
+[data-browser-popout] .pmx-ego-host,
+[data-pmx-split-flat="1"] .pmx-ego-host {
+  --pmx-ego-radius: 0px;
+}
+[data-preview-panel-maximized="true"] .pmx-ego-host {
+  border-top-left-radius: 0px;
+  border-top-right-radius: 0px;
+  border-bottom-left-radius: var(--pmx-inner-stage-radius, 14px);
+  border-bottom-right-radius: var(--pmx-inner-stage-radius, 14px);
+}
+html[data-pmx-right-corner-square~="tl"]
+  [data-preview-panel-mode="inline"]:not([data-preview-panel-maximized="true"])
+  .pmx-ego-host {
+  border-top-left-radius: 0px;
+}
+html[data-pmx-right-corner-square~="tr"]
+  [data-preview-panel-mode="inline"]:not([data-preview-panel-maximized="true"])
+  .pmx-ego-host {
+  border-top-right-radius: 0px;
+}
+html[data-pmx-right-corner-square~="br"]
+  [data-preview-panel-mode="inline"]:not([data-preview-panel-maximized="true"])
+  .pmx-ego-host {
+  border-bottom-right-radius: 0px;
+}
+html[data-pmx-right-corner-square~="bl"]
+  [data-preview-panel-mode="inline"]:not([data-preview-panel-maximized="true"])
+  .pmx-ego-host {
+  border-bottom-left-radius: 0px;
+}
 .pmx-ego-host[data-agent-frame="1"] {
   box-shadow: 0 0 18px -4px var(--pmx-ego-glow);
 }
 .pmx-ego-host .pmx-ego-control-surface {
-  border-radius: var(--pmx-ego-radius);
+  border-radius: inherit;
 }
 .pmx-ego-control-surface {
   container-type: size;
   anchor-scope: --pmx-agent-target;
+  overflow: hidden;
 }
 .pmx-ego-control-surface > :is([data-agent-control-lock-shield], [data-device-ai-touch-ripple]),
 .pmx-ego-pointer-plane {
@@ -5595,6 +5627,7 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
   inset: 0;
   border-radius: inherit;
   overflow: hidden;
+  contain: paint;
   pointer-events: none;
   transition: opacity var(--pmx-dur-base) var(--pmx-ease-continuity);
 }
@@ -5669,6 +5702,7 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
 }
 [data-agent-control-lock-shield] {
   border-radius: inherit;
+  overflow: hidden;
   background:
     linear-gradient(to top, var(--pmx-ego-light), transparent clamp(22px, 9cqh, 86px)),
     linear-gradient(to bottom, var(--pmx-ego-glow), transparent clamp(18px, 6cqh, 58px));

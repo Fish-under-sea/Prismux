@@ -7,6 +7,10 @@ import {
   previewPdfAssetUrl,
   resolveSearchUrlTemplate,
 } from "./preview.ts";
+import {
+  PREVIEW_FILL_MIN_DESKTOP_WIDTH,
+  resolveAdaptiveFillViewportSize,
+} from "./previewViewport.ts";
 
 describe("previewPdfAssetUrl", () => {
   it.each([
@@ -43,7 +47,41 @@ describe("previewPdfAssetUrl", () => {
     const source = "https://environment.test/api/assets/token/guide.pdf#page=2";
     expect(previewPdfAssetUrl(source, "https://environment.test")).toBe(source);
   });
+});
 
+describe("resolveAdaptiveFillViewportSize", () => {
+  it("宽屏或最大化窗口保持 1:1 原生视口尺寸", () => {
+    expect(resolveAdaptiveFillViewportSize({ width: 1920, height: 1000 })).toEqual({
+      width: 1920,
+      height: 1000,
+      scale: 1,
+    });
+    expect(
+      resolveAdaptiveFillViewportSize({ width: PREVIEW_FILL_MIN_DESKTOP_WIDTH, height: 800 }),
+    ).toEqual({
+      width: 1280,
+      height: 800,
+      scale: 1,
+    });
+  });
+
+  it("窄侧栏自动扩展至桌面最小宽度并按比例铺满高度，避免页面左右裁切和留白", () => {
+    const sidebar = resolveAdaptiveFillViewportSize({ width: 520, height: 960 });
+    expect(sidebar.width).toBe(1280);
+    expect(sidebar.scale).toBeCloseTo(520 / 1280, 6);
+    expect(sidebar.height).toBe(Math.round(960 / (520 / 1280)));
+    expect(sidebar.width / sidebar.height).toBeCloseTo(520 / 960, 2);
+  });
+
+  it("极端窄长容器下严格遵守最大高度与面积上限且保持纵横比", () => {
+    const ultraTall = resolveAdaptiveFillViewportSize({ width: 260, height: 1200 });
+    expect(ultraTall.height).toBeLessThanOrEqual(3840);
+    expect(ultraTall.width * ultraTall.height).toBeLessThanOrEqual(3840 * 2160);
+    expect(ultraTall.width / ultraTall.height).toBeCloseTo(260 / 1200, 2);
+  });
+});
+
+describe("previewPdfAssetUrl extra loopback", () => {
   it.each(["127.0.0.2", "localhost.", "[::1]"])(
     "remaps local assets on %s through the client connection",
     (host) => {

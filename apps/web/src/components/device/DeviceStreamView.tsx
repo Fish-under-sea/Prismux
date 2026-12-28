@@ -676,7 +676,7 @@ export function DeviceStreamView(props: {
         <div
           className={cn(
             "relative select-none",
-            showPhone && "invisible pointer-events-none",
+            showPhone ? "invisible pointer-events-none" : "overflow-hidden rounded-xl",
             isAgentControlled && "cursor-not-allowed",
           )}
           style={{ width: frame.width, height: frame.height }}
@@ -742,7 +742,7 @@ export function DeviceStreamView(props: {
             </div>
           ) : null}
           {!showPhone && status === "streaming" ? (
-            <AgentControlOverlay {...overlay} className="inset-0 z-20 rounded-xl">
+            <AgentControlOverlay {...overlay} className="inset-0 z-20 rounded-[inherit]">
               {touchFeedback}
             </AgentControlOverlay>
           ) : null}
@@ -786,22 +786,28 @@ export function DeviceStreamView(props: {
             className="z-20"
             style={
               phoneScreenRect
-                ? {
+                ? ({
                     left: phoneScreenRect.left,
                     top: phoneScreenRect.top,
                     width: phoneScreenRect.width,
                     height: phoneScreenRect.height,
                     borderRadius: phoneScreenRect.radius,
-                  }
+                    "--pmx-ego-radius": `${phoneScreenRect.radius}px`,
+                  } as React.CSSProperties)
                 : frame.width > 0 && frame.height > 0
-                  ? {
+                  ? ({
                       left: Math.max(0, (host.width - frame.width) / 2),
                       top: Math.max(0, (host.height - frame.height) / 2),
                       width: frame.width,
                       height: frame.height,
                       borderRadius: 28,
-                    }
-                  : { inset: 16, borderRadius: 28 }
+                      "--pmx-ego-radius": "28px",
+                    } as React.CSSProperties)
+                  : ({
+                      inset: 16,
+                      borderRadius: 28,
+                      "--pmx-ego-radius": "28px",
+                    } as React.CSSProperties)
             }
           >
             {touchFeedback}

@@ -12,7 +12,7 @@ export interface HostedBrowserWebviewWrapperStyle {
   readonly height: number;
   readonly zIndex: number;
   readonly pointerEvents: "auto" | "none";
-  readonly borderRadius?: number;
+  readonly borderRadius?: number | string;
   readonly visibility?: "hidden" | "visible";
 }
 
@@ -23,6 +23,7 @@ export function resolveHostedBrowserWebviewWrapperStyle(input: {
   readonly renderingActive: boolean;
   readonly keepPaintableWhenInactive?: boolean;
   readonly cornerRadius?: number;
+  readonly cornerRadiusCss?: string | null;
   readonly zIndex?: number;
   readonly rect: BrowserSurfaceRect | null;
   readonly hiddenSize: HostedBrowserWebviewSize;
@@ -30,6 +31,7 @@ export function resolveHostedBrowserWebviewWrapperStyle(input: {
   const {
     active,
     cornerRadius = 0,
+    cornerRadiusCss = null,
     hiddenSize,
     keepPaintableWhenInactive = false,
     rect,
@@ -44,7 +46,11 @@ export function resolveHostedBrowserWebviewWrapperStyle(input: {
       height: rect.height,
       zIndex,
       pointerEvents: "auto",
-      ...(cornerRadius > 0 ? { borderRadius: cornerRadius } : {}),
+      ...(cornerRadius > 0
+        ? { borderRadius: cornerRadius }
+        : cornerRadiusCss !== null
+          ? { borderRadius: cornerRadiusCss }
+          : {}),
     };
   }
 

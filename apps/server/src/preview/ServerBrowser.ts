@@ -15,6 +15,8 @@ import {
   PreviewReportProfilesInput,
   type PreviewReportStatusInput,
   PREVIEW_AUTOMATION_SERVER_OPERATIONS,
+  PREVIEW_VIEWPORT_MAX_AREA,
+  PREVIEW_VIEWPORT_MAX_DIMENSION,
   PreviewViewportSetting as PreviewViewportSettingSchema,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type PreviewAutomationActionEvent,
@@ -318,6 +320,7 @@ interface ViewerState {
   readonly push: (output: ServerBrowserViewerOutput) => void;
   readonly pause: () => Promise<void>;
   readonly resume: () => Promise<void>;
+  readonly ensureScreencastBounds?: (width: number, height: number) => void;
   scrolledAt: number;
   desktopWindow?: { generation: number; confirmed: boolean };
   confirmation?: { readonly challenge: string; readonly accept: () => Promise<void> };
@@ -978,13 +981,22 @@ const make = Effect.gen(function* () {
   const broadcastViewport = async (tab: ServerTab) => {
     const size = await layoutSize(tab);
     if (!size || tab.closing) return;
-    for (const viewer of tab.viewers) viewer.push({ _tag: "viewport", ...size });
+    for (const viewer of tab.viewers) {
+      viewer.ensureScreencastBounds?.(size.width, size.height);
+      viewer.push({ _tag: "viewport", ...size });
+    }
   };
 
   const panelSize = (request: { readonly width?: unknown; readonly height?: unknown }) => {
-    const width = Math.min(Math.round(num(request.width)), 3840);
-    const height = Math.min(Math.round(num(request.height)), 2160);
-    return width < 100 || height < 100 ? null : { width, height, order: ++viewerResizeOrder };
+    let width = Math.min(Math.round(num(request.width)), PREVIEW_VIEWPORT_MAX_DIMENSION);
+    let height = Math.min(Math.round(num(request.height)), PREVIEW_VIEWPORT_MAX_DIMENSION);
+    if (width < 100 || height < 100) return null;
+    if (width * height > PREVIEW_VIEWPORT_MAX_AREA) {
+      const scale = Math.sqrt(PREVIEW_VIEWPORT_MAX_AREA / (width * height));
+      width = Math.max(100, Math.floor(width * scale));
+      height = Math.max(100, Math.floor(height * scale));
+    }
+    return { width, height, order: ++viewerResizeOrder };
   };
 
   const applyPageSize = async (tab: ServerTab, size: { width: number; height: number }) => {
@@ -3431,6 +3443,8 @@ const make = Effect.gen(function* () {
     const recentFrames: Array<number> = [];
     let screencastParams = Promise.resolve();
     let screencastScale = 1;
+    let screencastMaxWidth = input.maxWidth;
+    let screencastMaxHeight = input.maxHeight;
     const startScreencast = (scale: number) => {
       screencastScale = scale;
       screencastParams = screencastParams.then(async () => {
@@ -3440,8 +3454,8 @@ const make = Effect.gen(function* () {
           .send("Page.startScreencast", {
             format: "jpeg",
             quality: screencastScale < 1 ? Math.min(quality, SCREENCAST_MOTION_QUALITY) : quality,
-            maxWidth: Math.max(1, Math.round(input.maxWidth * screencastScale)),
-            maxHeight: Math.max(1, Math.round(input.maxHeight * screencastScale)),
+            maxWidth: Math.max(1, Math.round(screencastMaxWidth * screencastScale)),
+            maxHeight: Math.max(1, Math.round(screencastMaxHeight * screencastScale)),
           })
           .catch(constVoid);
       });
@@ -3495,6 +3509,20 @@ const make = Effect.gen(function* () {
         return screencastParams;
       },
       resume: () => startScreencast(screencastScale),
+      ensureScreencastBounds: (width: number, height: number) => {
+        const nextMaxWidth = Math.min(
+          7680,
+          Math.max(screencastMaxWidth, Math.round(width * RENDER_SCALE)),
+        );
+        const nextMaxHeight = Math.min(
+          4320,
+          Math.max(screencastMaxHeight, Math.round(height * RENDER_SCALE)),
+        );
+        if (nextMaxWidth === screencastMaxWidth && nextMaxHeight === screencastMaxHeight) return;
+        screencastMaxWidth = nextMaxWidth;
+        screencastMaxHeight = nextMaxHeight;
+        void startScreencast(screencastScale);
+      },
       scrolledAt: 0,
       requestedSize: null,
     };

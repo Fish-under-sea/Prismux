@@ -14,12 +14,36 @@ export const supportsBrowserPopout = () =>
   typeof window !== "undefined" &&
   (isElectron || typeof documentPip()?.requestWindow === "function");
 
+const MIN_POPOUT_WIDTH = 340;
+const MIN_POPOUT_HEIGHT = 240;
+const FALLBACK_POPOUT_WIDTH = 960;
+const FALLBACK_POPOUT_HEIGHT = 680;
+
+/** 置顶浏览器窗口默认按当前 Prismux 主窗尺寸打开，避免以窄小固定尺寸截断页面。 */
+export function resolvePopoutWindowSize(
+  hostWindow: Pick<Window, "outerWidth" | "outerHeight" | "innerWidth" | "innerHeight"> = window,
+): { readonly width: number; readonly height: number } {
+  const rawWidth = hostWindow.outerWidth > 0 ? hostWindow.outerWidth : hostWindow.innerWidth;
+  const rawHeight = hostWindow.outerHeight > 0 ? hostWindow.outerHeight : hostWindow.innerHeight;
+  return {
+    width: Math.max(
+      MIN_POPOUT_WIDTH,
+      Math.round(Number.isFinite(rawWidth) && rawWidth > 0 ? rawWidth : FALLBACK_POPOUT_WIDTH),
+    ),
+    height: Math.max(
+      MIN_POPOUT_HEIGHT,
+      Math.round(Number.isFinite(rawHeight) && rawHeight > 0 ? rawHeight : FALLBACK_POPOUT_HEIGHT),
+    ),
+  };
+}
+
 /** 不向空壳传递网址、用户数据或脚本。Electron 必须先完成真实导航，避免继承主窗权限。 */
 export async function requestBrowserWindow(signal: AbortSignal): Promise<Window | null> {
+  const targetSize = resolvePopoutWindowSize();
   if (!isElectron) {
     const pip = documentPip();
     if (!pip) return null;
-    const child = await pip.requestWindow({ width: 880, height: 640 });
+    const child = await pip.requestWindow(targetSize);
     if (!signal.aborted) return child;
     child.close();
     return null;
@@ -29,7 +53,7 @@ export async function requestBrowserWindow(signal: AbortSignal): Promise<Window 
   const child = window.open(
     url,
     PREVIEW_WINDOW_NAME_PREFIX + randomUUID(),
-    "popup,width=960,height=680",
+    `popup,width=${targetSize.width},height=${targetSize.height}`,
   );
   if (!child) throw new Error("Window blocked");
   try {

@@ -3,6 +3,7 @@ import {
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
+  PREVIEW_VIEWPORT_MAX_DIMENSION,
   PreviewStreamHostSetup,
 } from "@prismux/core-contracts";
 import * as Effect from "effect/Effect";
@@ -76,8 +77,8 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
   const params = url.value.searchParams;
   const canOperate =
     session.scopes.includes(AuthPreviewOperateScope) && params.get("interactive") !== "false";
-  const fillWidth = intParam(params, "fillWidth", 0, 3840);
-  const fillHeight = intParam(params, "fillHeight", 0, 2160);
+  const fillWidth = intParam(params, "fillWidth", 0, PREVIEW_VIEWPORT_MAX_DIMENSION);
+  const fillHeight = intParam(params, "fillHeight", 0, PREVIEW_VIEWPORT_MAX_DIMENSION);
   const threadId = params.get("threadId") ?? "";
   const tabId = params.get("tabId") ?? "";
   if (threadId.length === 0 || tabId.length === 0) {

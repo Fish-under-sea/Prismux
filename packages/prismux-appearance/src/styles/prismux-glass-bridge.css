@@ -3422,6 +3422,11 @@ html[data-pmx-glass="1"]
   animation-delay: var(--pmx-rgb-phase-delay, 0s);
 }
 
+/* 卡片自带 1px 透明外边框，将光环外扩 -1px 使其与卡片真实圆角边框盒完全贴合。 */
+[data-sidebar-card="1"][data-sidebar-agent-active="1"]::before {
+  inset: -1px;
+}
+
 [data-agent-logo-breathing="1"] {
   display: inline-flex;
   align-items: center;

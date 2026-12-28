@@ -61,7 +61,11 @@ import {
 import { isLinuxTilingWindowManagerEnv } from "../ipc/methods/window.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
-import { previewPopoutOptions, restrictPreviewPopout } from "./PreviewPopout.ts";
+import {
+  previewPopoutOptions,
+  resolvePreviewPopoutBounds,
+  restrictPreviewPopout,
+} from "./PreviewPopout.ts";
 import {
   PASSKEY_BRIDGE_ARGUMENT,
   PRIMARY_PASTE_DISABLED_ARGUMENT,
@@ -630,6 +634,50 @@ describe("DesktopWindow", () => {
     events.get("will-attach-webview")!(e, url);
     expect(e.preventDefault).toHaveBeenCalledTimes(3);
     assert.deepEqual(open.mock.calls[0]![0](), { action: "deny" });
+  });
+
+  it("置顶浏览器窗口自动匹配 Prismux 主窗尺寸，主窗最大化时采用工作区并最大化展示", () => {
+    const origin = "prismux://app/";
+    const blank = {
+      url: origin + "preview-window.html",
+      frameName: "prismux-preview-8c539729-2083-4618-a65e-d19f36fd2b92",
+      disposition: "new-window" as const,
+      features: "popup",
+    };
+
+    const normal = previewPopoutOptions(origin, blank, {
+      bounds: { x: 140, y: 70, width: 1480, height: 920 },
+      maximized: false,
+      fullScreen: false,
+      workArea: { x: 0, y: 0, width: 1920, height: 1040 },
+    });
+    assert.equal(normal?.x, 140);
+    assert.equal(normal?.y, 70);
+    assert.equal(normal?.width, 1480);
+    assert.equal(normal?.height, 920);
+
+    // Windows 最大化窗口 bounds 带 -8px DWM 边框，必须改用 workArea 并同步 maximize()。
+    const maximized = resolvePreviewPopoutBounds({
+      bounds: { x: -8, y: -8, width: 1936, height: 1056 },
+      maximized: true,
+      workArea: { x: 0, y: 0, width: 1920, height: 1040 },
+    });
+    assert.deepEqual(maximized, { x: 0, y: 0, width: 1920, height: 1040 });
+
+    const readyHandlers: Array<() => void> = [];
+    const popup = {
+      webContents: { on: vi.fn(), setWindowOpenHandler: vi.fn() },
+      once: vi.fn((event: string, fn: () => void) => {
+        if (event === "ready-to-show") readyHandlers.push(fn);
+      }),
+      isDestroyed: vi.fn(() => false),
+      maximize: vi.fn(),
+      show: vi.fn(),
+    };
+    restrictPreviewPopout(popup as never, blank.url, { maximize: true });
+    readyHandlers[0]!();
+    expect(popup.maximize).toHaveBeenCalledTimes(1);
+    expect(popup.show).toHaveBeenCalledTimes(1);
   });
 
   it("rejects renderer navigations whose origin only serializes as null", () => {

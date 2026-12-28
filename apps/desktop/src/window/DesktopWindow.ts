@@ -967,12 +967,29 @@ export const make = Effect.gen(function* () {
       void runPromise(previewManager.prepareWebview(contents));
     });
 
+    const readPreviewPopoutHost = () => {
+      const bounds = window.getBounds();
+      const display =
+        typeof Electron.screen.getDisplayMatching === "function"
+          ? Electron.screen.getDisplayMatching(bounds)
+          : Electron.screen.getAllDisplays()[0];
+      const workArea = display?.workArea ?? display?.bounds;
+      return {
+        bounds,
+        maximized: window.isMaximized(),
+        fullScreen: window.isFullScreen(),
+        ...(workArea ? { workArea } : {}),
+      };
+    };
+
     window.webContents.on("did-create-window", (popup, details) => {
-      restrictPreviewPopout(popup, details.url);
+      restrictPreviewPopout(popup, details.url, {
+        maximize: window.isMaximized() || window.isFullScreen(),
+      });
     });
     window.webContents.setWindowOpenHandler((details) => {
       const { url } = details;
-      const options = previewPopoutOptions(applicationUrl, details);
+      const options = previewPopoutOptions(applicationUrl, details, readPreviewPopoutHost());
       if (
         options &&
         isSameOriginRendererNavigation({

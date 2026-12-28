@@ -1,4 +1,5 @@
 import { EnvironmentId } from "@prismux/core-contracts";
+import { resolveAdaptiveFillViewportSize } from "@prismux/core-shared/previewViewport";
 import type {
   PreviewStreamControl,
   PreviewStreamEvents,
@@ -223,8 +224,13 @@ it("置顶窗口按所属文档测量画面，中文输入只发送最终文本"
     });
     expect(mocks.sent).toEqual([{ type: "text", text: "完成" }]);
     dest.style.width = "520px";
+    const expectedPopout = resolveAdaptiveFillViewportSize({ width: 520, height: 300 });
     await vi.waitFor(() =>
-      expect(mocks.sent).toContainEqual({ type: "resize", width: 520, height: 300 }),
+      expect(mocks.sent).toContainEqual({
+        type: "resize",
+        width: expectedPopout.width,
+        height: expectedPopout.height,
+      }),
     );
     expect(view.container.querySelector("canvas")).toBeNull();
   } finally {
@@ -233,7 +239,7 @@ it("置顶窗口按所属文档测量画面，中文输入只发送最终文本"
 });
 
 describe("流式浏览器面板填充尺寸", () => {
-  it("首连与重获 AI 控制时上报包含设备栏的区域", async () => {
+  it("首连与重获 AI 控制时上报防裁切桌面填充尺寸", async () => {
     setup();
     using _timers = fakeTimers();
     const container = document.createElement("div");
@@ -253,7 +259,8 @@ describe("流式浏览器面板填充尺寸", () => {
     await waitForResize(container);
     expect(mocks.createClient).toHaveBeenCalledTimes(1);
     const [target, handlers] = mocks.createClient.mock.calls.at(-1)!;
-    const panel = { width: 540, height: 1100 };
+    const adaptive = resolveAdaptiveFillViewportSize({ width: 540, height: 1100 });
+    const panel = { width: adaptive.width, height: adaptive.height };
     expect(target).toMatchObject({ fillSize: panel });
     const agent = { canOperate: true, controller: "agent", generation: 1, dialog: null } as const;
     await act(() => handlers.onControl?.(agent));
@@ -262,13 +269,14 @@ describe("流式浏览器面板填充尺寸", () => {
     expect(mocks.sent.at(-1)).toEqual({ type: "resize", ...panel });
   });
 
-  it("面板放大只在原连接上更新尺寸，人工接管保持有效", async () => {
+  it("面板放大只在原连接上更新尺寸，人工接管保持有效，宽屏按 1:1 填充", async () => {
     setup();
     const { screen, handlers, input } = await renderSurface("you", true);
     await using _screen = screen;
     using _timers = fakeTimers();
+    const initial = resolveAdaptiveFillViewportSize({ width: 400, height: 300 });
     expect(mocks.createClient.mock.calls[0]![0]).toMatchObject({
-      fillSize: { width: 400, height: 300 },
+      fillSize: { width: initial.width, height: initial.height },
       maxWidth: Math.round(400 * window.devicePixelRatio),
       maxHeight: Math.round(300 * window.devicePixelRatio),
     });
@@ -276,14 +284,27 @@ describe("流式浏览器面板填充尺寸", () => {
     screen.container.style.height = "480px";
     await waitForResize(screen.container);
     await act(() => vi.advanceTimersByTime(500));
+    const expanded = resolveAdaptiveFillViewportSize({ width: 600, height: 480 });
     expect(mocks.createClient).toHaveBeenCalledTimes(1);
-    expect(mocks.sent).toEqual([{ type: "resize", width: 600, height: 480 }]);
+    expect(mocks.sent).toEqual([
+      { type: "resize", width: expanded.width, height: expanded.height },
+    ]);
     expect(input.disabled).toBe(false);
     const agent = { canOperate: true, controller: "agent", generation: 2, dialog: null } as const;
     await act(() => handlers.onControl?.(agent));
     mocks.sent.length = 0;
     await act(() => handlers.onControl?.({ ...agent, generation: 3 }));
-    expect(mocks.sent).toEqual([{ type: "resize", width: 600, height: 480 }]);
+    expect(mocks.sent).toEqual([
+      { type: "resize", width: expanded.width, height: expanded.height },
+    ]);
+
+    // 宽屏窗口（>= 1280px）1:1 直接上报真实宽高。
+    mocks.sent.length = 0;
+    screen.container.style.width = "1440px";
+    screen.container.style.height = "900px";
+    await waitForResize(screen.container);
+    await act(() => vi.advanceTimersByTime(500));
+    expect(mocks.sent).toEqual([{ type: "resize", width: 1440, height: 900 }]);
   });
 
   it("其他观看者持有控制权时只记录面板尺寸，接管时再上报", async () => {
@@ -298,7 +319,8 @@ describe("流式浏览器面板填充尺寸", () => {
     await act(() =>
       handlers.onControl?.({ canOperate: true, controller: "you", generation: 2, dialog: null }),
     );
-    expect(mocks.sent).toEqual([{ type: "resize", width: 360, height: 300 }]);
+    const narrow = resolveAdaptiveFillViewportSize({ width: 360, height: 300 });
+    expect(mocks.sent).toEqual([{ type: "resize", width: narrow.width, height: narrow.height }]);
 
     // 节流期间交还控制权后，旧定时器不能再次覆盖其他观看者的尺寸。
     mocks.sent.length = 0;
@@ -308,11 +330,41 @@ describe("流式浏览器面板填充尺寸", () => {
       handlers.onControl?.({ canOperate: true, controller: "agent", generation: 3, dialog: null }),
     );
     await act(() => vi.advanceTimersByTime(500));
-    expect(mocks.sent).toEqual([{ type: "resize", width: 480, height: 300 }]);
+    const wider = resolveAdaptiveFillViewportSize({ width: 480, height: 300 });
+    expect(mocks.sent).toEqual([{ type: "resize", width: wider.width, height: wider.height }]);
   });
 });
 
 describe("流式浏览器的 AI 控制反馈", () => {
+  it("独立置顶窗口不留四角黑缺口，操控层严格继承并裁切宿主圆角", async () => {
+    setup();
+    const container = document.createElement("div");
+    container.style.cssText = "width: 800px; height: 600px; display: flex;";
+    await using _screen = await render(
+      <ServerBrowserSurface
+        environmentId={EnvironmentId.make("environment-popout")}
+        threadId="thread-popout"
+        tabId="tab-popout"
+        visible
+        inPopout
+        fillContainer={{ current: container }}
+        className="flex-1"
+      />,
+      { container },
+    );
+    await vi.waitFor(() => expect(mocks.createClient).toHaveBeenCalled());
+    const handlers = mocks.createClient.mock.calls.at(-1)![1];
+    await act(() => {
+      handlers.onConnectedChange(true);
+      handlers.onControl?.({ canOperate: true, controller: "agent", generation: 1, dialog: null });
+    });
+    const host = container.querySelector<HTMLElement>("[data-server-browser-surface]")!;
+    const overlay = host.querySelector<HTMLElement>("[data-agent-control-overlay]")!;
+    expect(host.dataset.egoSurface).toBe("popout");
+    expect(getComputedStyle(host).borderBottomRightRadius).toBe("0px");
+    expect(getComputedStyle(overlay).borderBottomRightRadius).toBe("0px");
+    expect(getComputedStyle(overlay).overflow).toBe("hidden");
+  });
   it("与实测窗口一致，圆角内显示同步光带、点阵、动作名牌和停驻指针", async () => {
     setup();
     const { screen, canvas, handlers } = await renderSurface("agent");

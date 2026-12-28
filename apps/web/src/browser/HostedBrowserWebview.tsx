@@ -4,8 +4,16 @@ import type {
   PreviewViewportSetting,
   ScopedThreadRef,
 } from "@prismux/core-contracts";
+import { resolveAdaptiveFillViewportSize } from "@prismux/core-shared/previewViewport";
 import { useShallow } from "zustand/react/shallow";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { AgentControlOverlay } from "~/components/AgentControlOverlay";
 import { AgentBrowserCursor } from "~/components/preview/AgentBrowserCursor";
@@ -100,8 +108,8 @@ export function resolveHostedWebviewRenderStyle(input: {
 } {
   const safeScale =
     Number.isFinite(input.viewportScale) && input.viewportScale > 0 ? input.viewportScale : 1;
-  const width = input.viewportWidth / safeScale;
-  const height = input.viewportHeight / safeScale;
+  const width = Math.max(1, Math.round(input.viewportWidth / safeScale));
+  const height = Math.max(1, Math.round(input.viewportHeight / safeScale));
   return {
     width,
     height,
@@ -162,7 +170,9 @@ export function HostedBrowserWebview(props: {
       const current = state.byTabId[runtimeTabId];
       return {
         fillContent: current?.fillContent ?? null,
+        popoutSize: current?.popoutSize ?? null,
         cornerRadius: current?.cornerRadius ?? 0,
+        cornerRadiusCss: current?.cornerRadiusCss ?? null,
         fitSourceContent: current?.fitSourceContent ?? false,
         fittedSourceContent: current?.fittedSourceContent ?? null,
         rect: resolveBrowserSurfacePanelRect(state.byTabId, runtimeTabId),
@@ -344,18 +354,26 @@ export function HostedBrowserWebview(props: {
     setAspectRatioLocked(aspectRatio !== null);
   };
   const content = presentation.fillContent;
+  const popoutFillSize =
+    viewport._tag === "fill" && presentation.popoutSize
+      ? resolveAdaptiveFillViewportSize(presentation.popoutSize)
+      : null;
   const hiddenWidth =
     viewport._tag !== "fill"
       ? viewport.width * layoutZoomFactor
-      : content
-        ? content.width / content.scale
-        : 1280;
+      : popoutFillSize
+        ? popoutFillSize.width
+        : content
+          ? content.width / content.scale
+          : 1280;
   const hiddenHeight =
     viewport._tag !== "fill"
       ? viewport.height * layoutZoomFactor
-      : content
-        ? content.height / content.scale
-        : 800;
+      : popoutFillSize
+        ? popoutFillSize.height
+        : content
+          ? content.height / content.scale
+          : 800;
   // Build from primitives on each side of the resize hook to keep both objects cached.
   const containerSize =
     active && lastRect ? lastRect : { width: hiddenWidth, height: hiddenHeight };
@@ -443,7 +461,8 @@ export function HostedBrowserWebview(props: {
   }, [clientSettingsHydrated, revealRequestId, runtimeTabId, serverDriven, shown]);
 
   // Captures copy the guest's raster, which a scaled guest only keeps at full detail on request.
-  const fullDetail = backgroundActivity || pictureInPicture || recordingActive;
+  const popoutActive = presentation.popoutSize !== null;
+  const fullDetail = backgroundActivity || pictureInPicture || popoutActive || recordingActive;
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- tells the desktop host once the guest is drawn at full detail, so its screenshot waits for that frame
   useEffect(() => {
     const bridge = window.desktopBridge?.preview;
@@ -482,7 +501,8 @@ export function HostedBrowserWebview(props: {
     else void previewBridge?.goForward(runtimeTabId);
   };
 
-  const renderingActive = active || backgroundActivity || pictureInPicture || recordingActive;
+  const renderingActive =
+    active || backgroundActivity || pictureInPicture || popoutActive || recordingActive;
   const webviewRenderStyle = resolveHostedWebviewRenderStyle({
     viewportWidth: layout.viewportWidth,
     viewportHeight: layout.viewportHeight,
@@ -496,17 +516,22 @@ export function HostedBrowserWebview(props: {
     // Electron 43 can permanently blank a macOS webview after `visibility: hidden`.
     keepPaintableWhenInactive: isMacPlatform(navigator.platform),
     cornerRadius: presentation.cornerRadius,
+    cornerRadiusCss: presentation.cornerRadiusCss,
     zIndex: presentation.zIndex,
     rect: lastRect,
     hiddenSize: { width: hiddenWidth, height: hiddenHeight },
   });
+  const egoRadiusStyle =
+    active && presentation.cornerRadius > 0
+      ? ({ "--pmx-ego-radius": `${presentation.cornerRadius}px` } as CSSProperties)
+      : undefined;
 
   return (
     <div
       ref={wrapperRef}
       className="pmx-ego-host fixed overflow-hidden bg-muted/35"
       data-agent-frame={active && isAgentControlled && layout.fillsPanel ? "1" : undefined}
-      style={{ ...wrapperStyle, overscrollBehavior: "contain" }}
+      style={{ ...wrapperStyle, ...egoRadiusStyle, overscrollBehavior: "contain" }}
       onScroll={syncContentPresentation}
       onMouseDown={preventThumbButtonFocus}
       onMouseUp={(event) => takeThumbButtonNavigation(event, navigateThumb)}
@@ -514,7 +539,7 @@ export function HostedBrowserWebview(props: {
       data-preview-viewport={runtimeTabId}
     >
       <div
-        className="relative overflow-hidden"
+        className="relative overflow-hidden rounded-[inherit]"
         style={{ width: layout.canvasWidth, height: layout.canvasHeight }}
       >
         {deviceToolbarVisible && effectiveViewport._tag !== "fill" ? (
@@ -533,7 +558,8 @@ export function HostedBrowserWebview(props: {
           key={webviewGeneration}
           className={cn(
             "absolute z-20 transition-[left,top,width,height] duration-250 ease-(--pmx-ease-out) motion-reduce:transition-none",
-            !preserveFullDetailTransform && !isAgentControlled && "overflow-hidden",
+            layout.fillsPanel && "rounded-[inherit]",
+            !preserveFullDetailTransform && "overflow-hidden",
           )}
           style={{
             left: layout.viewportX,
@@ -559,19 +585,26 @@ export function HostedBrowserWebview(props: {
               fittedSourceViewport
                 ? fittedSourceViewport.width
                 : effectiveViewport._tag === "fill"
-                  ? Math.max(1, Math.round(layout.viewportWidth / layoutZoomFactor))
+                  ? Math.max(
+                      1,
+                      Math.round(layout.viewportWidth / layout.viewportScale / layoutZoomFactor),
+                    )
                   : effectiveViewport.width
             }
             data-preview-css-height={
               fittedSourceViewport
                 ? fittedSourceViewport.height
                 : effectiveViewport._tag === "fill"
-                  ? Math.max(1, Math.round(layout.viewportHeight / layoutZoomFactor))
+                  ? Math.max(
+                      1,
+                      Math.round(layout.viewportHeight / layout.viewportScale / layoutZoomFactor),
+                    )
                   : effectiveViewport.height
             }
             aria-hidden={active ? undefined : true}
             className={cn(
               "absolute top-0 left-0 flex overflow-hidden bg-white",
+              layout.fillsPanel && "rounded-[inherit]",
               active && !layout.fillsPanel && "ring-1 ring-border/70 shadow-sm",
               isAgentControlled && "pointer-events-none",
             )}
@@ -587,12 +620,20 @@ export function HostedBrowserWebview(props: {
               compact={pictureInPicture}
               onTakeOver={() => props.onTakeOver?.()}
               onReturnToAgent={() => props.onReturnToAgent?.()}
-              className="inset-0 z-30"
-              style={
-                layout.fillsPanel && presentation.cornerRadius
-                  ? { borderRadius: presentation.cornerRadius }
-                  : undefined
-              }
+              className={cn("inset-0 z-30", layout.fillsPanel && "rounded-[inherit]")}
+              style={{
+                ...(!layout.fillsPanel
+                  ? { borderRadius: 0 }
+                  : presentation.cornerRadius > 0
+                    ? { borderRadius: presentation.cornerRadius }
+                    : {}),
+                ...(preserveFullDetailTransform
+                  ? {
+                      // 避免 preserve-3d 下 matrix3d 正向 z 深度盖过操控层；父级无 perspective，translateZ 不产生视觉缩放。
+                      transform: `translateZ(${Math.ceil(webviewRenderStyle.width + webviewRenderStyle.height + 1)}px)`,
+                    }
+                  : {}),
+              }}
             >
               {pointerMode === "visible" ? (
                 <AgentBrowserCursor

@@ -2,15 +2,58 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   resizeBrowserViewportFromRail,
+  resolveBrowserViewportLayout,
   resolveBrowserViewportTransform,
   resolveFittedBrowserViewport,
 } from "./browserViewportLayout";
+import { resolvePopoutWindowSize } from "./browserPopoutWindow";
 
 describe("resolveBrowserViewportLayout", () => {
   it("preserves the last logical viewport when fitting a fill-mode surface", () => {
     expect(
       resolveFittedBrowserViewport({ _tag: "fill" }, { width: 320, height: 200, scale: 0.25 }),
     ).toEqual({ _tag: "freeform", width: 1280, height: 800 });
+  });
+
+  it("窄侧栏填充模式自动按桌面最低宽度等比缩放铺满，宽屏窗口保持 1:1", () => {
+    const narrow = resolveBrowserViewportLayout({ width: 520, height: 960 }, { _tag: "fill" });
+    expect(narrow.fillsPanel).toBe(true);
+    expect(narrow.viewportX).toBe(0);
+    expect(narrow.viewportY).toBe(0);
+    expect(narrow.viewportWidth).toBe(520);
+    expect(narrow.viewportHeight).toBe(960);
+    expect(narrow.viewportWidth / narrow.viewportScale).toBeCloseTo(1280, 1);
+
+    const wide = resolveBrowserViewportLayout({ width: 1920, height: 1000 }, { _tag: "fill" });
+    expect(wide).toEqual({
+      canvasWidth: 1920,
+      canvasHeight: 1000,
+      viewportX: 0,
+      viewportY: 0,
+      viewportWidth: 1920,
+      viewportHeight: 1000,
+      viewportScale: 1,
+      fillsPanel: true,
+    });
+  });
+
+  it("置顶浏览器窗口自动读取当前主窗尺寸并遵守最小宽高下限", () => {
+    expect(
+      resolvePopoutWindowSize({
+        outerWidth: 1680,
+        outerHeight: 1020,
+        innerWidth: 1664,
+        innerHeight: 980,
+      }),
+    ).toEqual({ width: 1680, height: 1020 });
+    expect(
+      resolvePopoutWindowSize({
+        outerWidth: 0,
+        outerHeight: 0,
+        innerWidth: 280,
+        innerHeight: 180,
+      }),
+    ).toEqual({ width: 340, height: 240 });
   });
 
   it("keeps the grabbed rail under the pointer across centered layout boundaries", () => {

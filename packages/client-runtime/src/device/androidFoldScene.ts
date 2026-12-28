@@ -41,21 +41,22 @@ function panelPath(
   const right = side === "left" ? -CREASE / 2 - hingeInset : halfWidth - inset;
   const bottom = -HEIGHT / 2 + inset;
   const top = HEIGHT / 2 - inset;
+  const r = Math.max(0, Math.min(radius, (right - left) / 2, (top - bottom) / 2));
   const path = new Shape();
   if (side === "left") {
-    path.moveTo(left + radius, bottom);
+    path.moveTo(left + r, bottom);
     path.lineTo(right, bottom);
     path.lineTo(right, top);
-    path.lineTo(left + radius, top);
-    path.quadraticCurveTo(left, top, left, top - radius);
-    path.lineTo(left, bottom + radius);
-    path.quadraticCurveTo(left, bottom, left + radius, bottom);
+    path.lineTo(left + r, top);
+    path.absarc(left + r, top - r, r, Math.PI / 2, Math.PI, false);
+    path.lineTo(left, bottom + r);
+    path.absarc(left + r, bottom + r, r, Math.PI, Math.PI * 1.5, false);
   } else {
     path.moveTo(left, bottom);
-    path.lineTo(right - radius, bottom);
-    path.quadraticCurveTo(right, bottom, right, bottom + radius);
-    path.lineTo(right, top - radius);
-    path.quadraticCurveTo(right, top, right - radius, top);
+    path.lineTo(right - r, bottom);
+    path.absarc(right - r, bottom + r, r, -Math.PI / 2, 0, false);
+    path.lineTo(right, top - r);
+    path.absarc(right - r, top - r, r, 0, Math.PI / 2, false);
     path.lineTo(left, top);
   }
   path.closePath();
@@ -63,16 +64,17 @@ function panelPath(
 }
 
 function roundedRectPath(width: number, height: number, radius: number) {
+  const r = Math.max(0, Math.min(radius, width / 2, height / 2));
   const path = new Shape();
-  path.moveTo(-width / 2 + radius, -height / 2);
-  path.lineTo(width / 2 - radius, -height / 2);
-  path.quadraticCurveTo(width / 2, -height / 2, width / 2, -height / 2 + radius);
-  path.lineTo(width / 2, height / 2 - radius);
-  path.quadraticCurveTo(width / 2, height / 2, width / 2 - radius, height / 2);
-  path.lineTo(-width / 2 + radius, height / 2);
-  path.quadraticCurveTo(-width / 2, height / 2, -width / 2, height / 2 - radius);
-  path.lineTo(-width / 2, -height / 2 + radius);
-  path.quadraticCurveTo(-width / 2, -height / 2, -width / 2 + radius, -height / 2);
+  path.moveTo(-width / 2 + r, -height / 2);
+  path.lineTo(width / 2 - r, -height / 2);
+  path.absarc(width / 2 - r, -height / 2 + r, r, -Math.PI / 2, 0, false);
+  path.lineTo(width / 2, height / 2 - r);
+  path.absarc(width / 2 - r, height / 2 - r, r, 0, Math.PI / 2, false);
+  path.lineTo(-width / 2 + r, height / 2);
+  path.absarc(-width / 2 + r, height / 2 - r, r, Math.PI / 2, Math.PI, false);
+  path.lineTo(-width / 2, -height / 2 + r);
+  path.absarc(-width / 2 + r, -height / 2 + r, r, Math.PI, Math.PI * 1.5, false);
   path.closePath();
   return path;
 }

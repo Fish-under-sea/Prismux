@@ -5,6 +5,7 @@ import {
   type PreviewViewportSetting,
   type PreviewViewportSize,
 } from "@prismux/core-contracts";
+import { resolveAdaptiveFillViewportSize } from "@prismux/core-shared/previewViewport";
 
 export interface BrowserViewportLayout {
   readonly canvasWidth: number;
@@ -92,6 +93,10 @@ export function resolveBrowserViewportLayout(
   const containerWidth = Math.max(1, Math.round(container.width));
   const containerHeight = Math.max(1, Math.round(container.height));
   if (setting._tag === "fill") {
+    const adaptive = resolveAdaptiveFillViewportSize({
+      width: containerWidth,
+      height: containerHeight,
+    });
     return {
       canvasWidth: containerWidth,
       canvasHeight: containerHeight,
@@ -99,7 +104,7 @@ export function resolveBrowserViewportLayout(
       viewportY: 0,
       viewportWidth: containerWidth,
       viewportHeight: containerHeight,
-      viewportScale: 1,
+      viewportScale: adaptive.scale,
       fillsPanel: true,
     };
   }
