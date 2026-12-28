@@ -715,6 +715,19 @@ export async function emitTerminalMetadata(event: TerminalMetadataStreamEvent): 
   await Effect.runPromise(Queue.offer(terminalMetadataSubscriber, event));
 }
 
+/** 通过全局订阅推送未打开会话的摘要，不必为它订阅完整对话。 */
+export async function emitThreadShell(thread: OrchestrationV2ThreadShell): Promise<void> {
+  if (shellSubscriber === null) throw new Error("会话列表尚未订阅");
+  await Effect.runPromise(
+    Queue.offer(shellSubscriber, {
+      kind: "thread.updated",
+      sequence: ++sequence,
+      location: "active",
+      thread,
+    }),
+  );
+}
+
 /** Whether the app holds a live subscription to the thread, so events reach it. */
 export function isThreadSubscribed(threadId: ThreadId): boolean {
   return threadSubscribers.has(threadId);

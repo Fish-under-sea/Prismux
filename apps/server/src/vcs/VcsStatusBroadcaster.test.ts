@@ -76,6 +76,7 @@ function layerTestFor(state: {
   currentLocalStatus: VcsStatusLocalResult;
   currentRemoteStatus: VcsStatusRemoteResult | null;
   currentDivergence?: Pick<VcsStatusRemoteResult, "aheadCount" | "behindCount">;
+  divergenceCalls?: number;
   localStatusCalls: number;
   remoteStatusCalls: number;
   localInvalidationCalls: number;
@@ -158,6 +159,7 @@ function layerTestFor(state: {
           }),
         upstreamDivergence: () =>
           Effect.sync(() => {
+            state.divergenceCalls = (state.divergenceCalls ?? 0) + 1;
             const refName = state.currentLocalStatus.refName;
             if (!state.currentRemoteStatus?.hasUpstream || refName === null) return null;
             const { aheadCount, behindCount } =
@@ -821,6 +823,68 @@ describe("VcsStatusBroadcaster", () => {
       }).pipe(Effect.provide(layerTestFor(state)));
     },
   );
+
+  it.effect("同一仓库的并发回合集中结束时，合并后续工作区和上游差异读取", () => {
+    const state = newState();
+    state.currentRemoteStatus = remoteStatusWithPr;
+    return Effect.gen(function* () {
+      const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+      yield* broadcaster.getStatus({ cwd: "/repo" });
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      state.beforeLocalStatus = Deferred.succeed(started, undefined).pipe(
+        Effect.andThen(Deferred.await(release)),
+      );
+      const first = yield* broadcaster.refreshLocalStatus("/repo").pipe(Effect.forkScoped);
+      yield* Deferred.await(started);
+      state.currentLocalStatus = { ...baseLocalStatus, hasWorkingTreeChanges: true };
+      state.currentDivergence = { aheadCount: 3, behindCount: 1 };
+      const queued = yield* Effect.forEach(Array.from({ length: 32 }), () =>
+        broadcaster.refreshLocalStatus("/repo").pipe(Effect.forkScoped({ startImmediately: true })),
+      );
+      yield* Deferred.succeed(release, undefined);
+      assert.isFalse((yield* Fiber.join(first)).hasWorkingTreeChanges);
+      for (const waiter of queued) assert.isTrue((yield* Fiber.join(waiter)).hasWorkingTreeChanges);
+      // 首次预热一次，回合结束刷新两次。随后直接查询还会按需补读分支统计。
+      assert.equal(state.localStatusCalls, 3);
+      const latest = yield* broadcaster.getStatus({ cwd: "/repo" });
+      assert.deepStrictEqual(latest.pr, remoteStatusWithPr.pr);
+      assert.equal(latest.aheadCount, 3);
+      assert.equal(latest.behindCount, 1);
+      assert.equal(state.divergenceCalls, 2);
+    }).pipe(Effect.provide(layerTestFor(state)));
+  });
+
+  it.effect("同仓库并发读取只补查一次 HEAD，其他目录独立返回", () => {
+    const state = newState();
+    state.currentRemoteStatus = baseRemoteStatus;
+    return Effect.gen(function* () {
+      const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+      yield* broadcaster.getStatus({ cwd: "/repo" });
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      let reads = 0;
+      state.branchRead = () =>
+        (++reads === 1
+          ? Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release)))
+          : Effect.void
+        ).pipe(Effect.as(state.currentLocalStatus.refName));
+      const first = yield* broadcaster.getStatus({ cwd: "/repo" }).pipe(Effect.forkScoped);
+      yield* Deferred.await(started);
+      const queued = yield* Effect.forEach(Array.from({ length: 32 }), () =>
+        broadcaster.getStatus({ cwd: "/repo" }).pipe(Effect.forkScoped({ startImmediately: true })),
+      );
+      const other = yield* broadcaster.getStatus({ cwd: "/other" });
+      assert.equal(other.refName, baseLocalStatus.refName);
+      const beforeRelease = reads;
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(first);
+      for (const waiter of queued) assert.equal((yield* Fiber.join(waiter)).refName, other.refName);
+      assert.equal(reads - beforeRelease, 1);
+      state.currentLocalStatus = { ...baseLocalStatus, refName: "main" };
+      assert.equal((yield* broadcaster.getStatus({ cwd: "/repo" })).refName, "main");
+    }).pipe(Effect.provide(layerTestFor(state)));
+  });
 
   it.effect("the turn-end PR lookup reuses the upstream read it follows, once", () => {
     const state: Parameters<typeof layerTestFor>[0] = {

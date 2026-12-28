@@ -1,5 +1,6 @@
 import { createServer as createStorageServer } from "node:http";
 import assert from "node:assert/strict";
+import * as NodeDiagnosticsChannel from "node:diagnostics_channel";
 import {
   existsSync,
   mkdirSync,
@@ -57,6 +58,70 @@ function makeTempDir(prefix: string): string {
 }
 
 describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService", () => {
+  test("并发冷启动仅执行一次等价的 CLI 探测，返回值和缓存各自独立", async () => {
+    clearCliDiscoveryCaches();
+    const probe = () => defaultCliProbe(process.execPath, ["-p", "process.pid"], 10_000);
+    const results = await Promise.all(Array.from({ length: 16 }, probe));
+    const version = results[0]!.version;
+    assert.match(version ?? "", /^\d+$/);
+    assert.equal(new Set(results.map((result) => result.version)).size, 1);
+    results[0]!.version = "changed";
+    assert.equal(results[1]!.version, version);
+    assert.equal((await probe()).version, version);
+  });
+
+  test("CLI 探测隔离超时、显式刷新、绕过缓存和不同环境", async () => {
+    clearCliDiscoveryCaches();
+    const args = ["-p", "process.pid + '-' + process.hrtime.bigint()"];
+    const results = await Promise.all([
+      defaultCliProbe(process.execPath, args, 10_000),
+      defaultCliProbe(process.execPath, args, 20_000),
+      defaultCliProbe(process.execPath, args, 10_000, { refresh: true }),
+      defaultCliProbe(process.execPath, args, 10_000, { bypassCache: true }),
+      defaultCliProbe(process.execPath, args, 10_000, { env: { ...process.env } }),
+    ]);
+    for (const result of results) assert.match(result.version ?? "", /^\d+-\d+$/);
+    assert.equal(new Set(results.map((result) => result.version)).size, results.length);
+  });
+
+  test("清理缓存后仍在执行的旧探测不能回填新缓存", async () => {
+    clearCliDiscoveryCaches();
+    const probe = () =>
+      defaultCliProbe(
+        process.execPath,
+        ["-p", "process.pid + '-' + process.hrtime.bigint()"],
+        10_000,
+      );
+    const pending = probe();
+    clearCliDiscoveryCaches();
+    const old = await pending;
+    const fresh = await probe();
+    assert.ok(old.version && fresh.version);
+    assert.notEqual(fresh.version, old.version);
+    assert.equal((await probe()).version, fresh.version);
+  });
+
+  test("CLI 探测超时后释放等待队列，下一次可重新执行", async () => {
+    clearCliDiscoveryCaches();
+    const probe = () =>
+      defaultCliProbe(process.execPath, ["-e", "setTimeout(() => {}, 5000)"], 100);
+    const channel = NodeDiagnosticsChannel.channel("child_process");
+    let spawned = 0;
+    const countSpawn = () => {
+      spawned += 1;
+    };
+    channel.subscribe(countSpawn);
+    try {
+      const batch = await Promise.all([probe(), probe()]);
+      assert.ok(batch.every((result) => result.timedOut));
+      assert.equal(spawned, 1);
+      assert.equal((await probe()).timedOut, true);
+      assert.equal(spawned, 2);
+    } finally {
+      channel.unsubscribe(countSpawn);
+    }
+  });
+
   test("negative & positive CLI discovery cache hits and clears on explicit refresh / clearCliDiscoveryCaches()", async () => {
     clearCliDiscoveryCaches();
     const root = makeTempDir("pmx-cli-cache-");

@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef, scopeThreadRef } from "@prismux/client-runtime/environment";
 import type { EnvironmentProject } from "@prismux/client-runtime/state/shell";
+import { toSortableTimestamp } from "@prismux/client-runtime/state/thread-sort";
 import {
   DEFAULT_MODEL_BY_PROVIDER,
   DEFAULT_SERVER_SETTINGS,
@@ -18,6 +19,8 @@ import { createModelSelection } from "@prismux/core-shared/model";
 import { resolveProjectSettings } from "@prismux/core-shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@prismux/core-shared/usageLimits";
 import { useNavigate } from "@tanstack/react-router";
+import { Atom } from "effect/reactivity";
+import { useGT } from "gt-react";
 import {
   lazy,
   memo,
@@ -58,6 +61,7 @@ import {
   type ProviderInstanceEntry,
 } from "../../providerInstances";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../../rightPanelLayout";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import {
   selectPaneOverviewOpen,
   useRightPanelStore,
@@ -68,7 +72,7 @@ import {
   readThreadShell,
   useProjects,
   useQuietThreadShell,
-  useVisibleThreadShells,
+  useQuietThreadShells,
 } from "../../state/entities";
 import { useEnvironmentProviders, usePrimaryEnvironmentId } from "../../state/environments";
 import { environmentServerConfigsAtom } from "../../state/server";
@@ -135,7 +139,7 @@ import {
   type SplitDropZone,
   type SplitPaneEdges,
 } from "./splitAnything.logic";
-import { mountThreadStateAtom } from "../../state/threads";
+import { environmentThreadShells, mountThreadStateAtom } from "../../state/threads";
 import { isChiefWorkspaceProject } from "../sidebar/sidebarWorkspaceGrouping";
 import { WorkspaceTabBar } from "./WorkspaceTabBar";
 import {
@@ -1007,7 +1011,7 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
 
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const projects = useProjects();
-  const visibleThreads = useVisibleThreadShells();
+  const visibleThreads = useQuietThreadShells();
   const environmentServerConfigs = useAtomValue(environmentServerConfigsAtom);
   const { defaultProjectRef, handleNewThread } = useHandleNewThread();
   const { scratchEnvironmentId, openScratchProject, scratchWorkspaceRootFor } = useScratchProject();
@@ -1241,11 +1245,18 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
     return ids;
   }, [projects, visibleThreads]);
 
-  const historyThreads = useMemo<ReadonlyArray<QuickLaunchHistoryThread>>(() => {
-    return [...visibleThreads]
-      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+  // 仅弹层打开时订阅实时历史。分屏和分组命令在点击时读取同一份最新排序。
+  const gt = useGT();
+  const untitledThread = gt("Untitled thread");
+  const quickLaunchAtom = Atom.map(environmentThreadShells.visibleThreadShellsAtom, (threads) => {
+    const historyThreads = threads
+      .map((thread) => ({
+        thread,
+        timestamp: toSortableTimestamp(thread.updatedAt) ?? Number.NaN,
+      }))
+      .sort((a, b) => b.timestamp - a.timestamp)
       .slice(0, 40)
-      .map((thread) => {
+      .map(({ thread }) => {
         const instanceId =
           thread.runtime?.providerInstanceId ??
           thread.modelSelection?.instanceId ??
@@ -1257,24 +1268,22 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
         return {
           environmentId: thread.environmentId,
           threadId: thread.id,
-          title: thread.title || "未命名会话",
+          title: thread.title || untitledThread,
           projectName: projectNameByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null,
           providerId: entry ? resolveProviderBrandIdForEntry(entry) : instanceId,
           instanceId,
           updatedAt: thread.updatedAt,
         };
       });
-  }, [instanceEntries, projectNameByKey, visibleThreads]);
-
-  const quickLaunchAgents = useMemo(
-    () =>
-      buildQuickLaunchAgentOptions({
+    return {
+      historyThreads,
+      agents: buildQuickLaunchAgentOptions({
         instanceEntries,
         historyThreads,
         providerOrder: activeServerSettings.providerOrder,
       }),
-    [activeServerSettings.providerOrder, historyThreads, instanceEntries],
-  );
+    };
+  }).pipe(Atom.withLabel("web-workspace-quick-launch"));
 
   // Sync active T3 route target into the primary workspace pane seamlessly
   const routeKey = shownTarget
@@ -2404,13 +2413,15 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
           reuseExisting: false,
         };
       } else {
-        const alternateThread = historyThreads.find(
-          (candidate) =>
-            !(
-              sourceActiveTab?.environmentId === candidate.environmentId &&
-              sourceActiveTab?.threadId === candidate.threadId
-            ),
-        );
+        const alternateThread = appAtomRegistry
+          .get(quickLaunchAtom)
+          .historyThreads.find(
+            (candidate) =>
+              !(
+                sourceActiveTab?.environmentId === candidate.environmentId &&
+                sourceActiveTab?.threadId === candidate.threadId
+              ),
+          );
         if (alternateThread) {
           initialTab = {
             kind: "thread",
@@ -2444,7 +2455,7 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
 
       store.splitPane(paneId, direction, initialTab, "after");
     },
-    [activeHostThreadRef, historyThreads],
+    [activeHostThreadRef, quickLaunchAtom],
   );
 
   const handleLaunchAgentInSplit = useCallback(
@@ -2809,7 +2820,7 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
   const handleOpenTabInGroup = useStableCallback(async (groupId: string, paneId: string) => {
     const store = useWorkspaceTabsStore.getState();
     const resolvedPaneId = store.panes[paneId] ? paneId : store.primaryPaneId;
-    const defaultAgent = quickLaunchAgents[0] ?? null;
+    const defaultAgent = appAtomRegistry.get(quickLaunchAtom).agents[0] ?? null;
     const resolvedProject = await resolveProjectRefForMainLaunch();
     if (defaultAgent && resolvedProject) {
       const { projectRef } = resolvedProject;
@@ -2877,8 +2888,7 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
   const newTabPopoverBase = useMemo(
     () => ({
       openTabs: openTabsList,
-      historyThreads,
-      agents: quickLaunchAgents,
+      quickLaunchAtom,
       chiefThreadIds,
       onActivateOpenTab: handleActivateTab,
       onOpenHistoryThread: handleOpenHistoryThread,
@@ -2902,12 +2912,11 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
       handleOpenHistoryThread,
       handleOpenUrl,
       handleRunQuickTool,
-      historyThreads,
       launchAgentCliInPane,
       launchAgentInPane,
       navigate,
       openTabsList,
-      quickLaunchAgents,
+      quickLaunchAtom,
     ],
   );
 
@@ -3246,7 +3255,6 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
                   environmentId={activeEnvironmentId}
                   instanceEntries={instanceEntries}
                   modelOptionsByInstance={modelOptionsByInstance}
-                  historyThreads={historyThreads}
                   onUpdateTab={stableUpdateTab}
                   onOpenHistoryThreadInPane={handleOpenHistoryThread}
                   onLaunchAgentPrompt={handleLaunchAgentPromptStable}

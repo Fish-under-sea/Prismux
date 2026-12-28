@@ -1,4 +1,5 @@
 import { ThreadId } from "@prismux/core-contracts";
+import { Atom } from "effect/reactivity";
 import { GTProvider, initializeGT } from "gt-react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
@@ -195,8 +196,7 @@ describe("Chief avatar surface separation: sidebar + tab + QQBOT synced, topbar 
         touchesRightEdge
         newTabPopover={{
           openTabs: [],
-          historyThreads: [],
-          agents: [],
+          quickLaunchAtom: Atom.make({ historyThreads: [], agents: [] }),
           onActivateOpenTab: () => undefined,
           onOpenHistoryThread: () => undefined,
           onLaunchAgent: () => undefined,

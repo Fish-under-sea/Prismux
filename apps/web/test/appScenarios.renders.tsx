@@ -20,6 +20,7 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter, type AppRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { readThreadShell } from "~/state/entities";
 import { useUsage } from "~/state/usage";
 import { vcsEnvironment } from "~/state/vcs";
 import {
@@ -28,6 +29,7 @@ import {
   assistantItem,
   emitTerminalMetadata,
   emitThreadEvent,
+  emitThreadShell,
   emitVcsStatus,
   installFakeEnvironment,
   isThreadSubscribed,
@@ -333,6 +335,39 @@ it("app-stream-assistant-turn", async () => {
   expect(counted.components.SessionOverviewPanelContent).toBe(1);
   expect(counted.components.ArtifactPreviewDialog).toBe(1);
   await report("app-stream-assistant-turn", [counted], { commits: false });
+});
+
+it("app-stream-in-other-thread", async () => {
+  using _clock = frozenClock();
+  await using _app = (await openThread(A)).screen;
+  const ref = scopeThreadRef(ENVIRONMENT_ID, B);
+  const original = readThreadShell(ref)!.source;
+  const run = runningRun(B, "background-run", HISTORY_TURNS + 1, "background-user");
+  const running = {
+    ...original,
+    activeRunId: run.id,
+    latestRunId: run.id,
+    status: "running" as const,
+  };
+  const push = async (delta: number) => {
+    const itemCount = original.itemCount + delta;
+    await act(() => emitThreadShell({ ...running, itemCount, visibleItemCount: itemCount }));
+    // 等待每一条真正到达前端，防止合批或丢事件造成零次渲染的假象。
+    await vi.waitFor(() => expect(readThreadShell(ref)?.source.itemCount).toBe(itemCount));
+  };
+  try {
+    await push(1);
+    const counted = await measure(async () => {
+      for (let delta = 2; delta <= STREAM_DELTAS + 1; delta++) await push(delta);
+    });
+    await report("app-stream-in-other-thread", [counted]);
+    expect(counted.components.ChatView).toBeUndefined();
+    expect(counted.components.WorkspaceSplitContainer).toBeUndefined();
+    expect(counted.components.Sidebar).toBeUndefined();
+    expect(counted.components.ComposerWorkspaceLocationBar).toBeUndefined();
+  } finally {
+    await act(() => emitThreadShell(original));
+  }
 });
 
 it("app-terminal-updates-in-other-thread", async () => {

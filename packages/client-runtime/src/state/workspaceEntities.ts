@@ -37,14 +37,19 @@ export function createEnvironmentWorkspaceAtoms(input: {
     environmentId: EnvironmentId,
   ) => Atom.Atom<OrchestrationV2ShellSnapshot | null>;
 }) {
+  // 旧服务端只发项目列表。线程更新复用该列表时，也复用合成的主工作区。
+  const primaryWorkspaces = new WeakMap<
+    OrchestrationV2ShellSnapshot["projects"],
+    ReadonlyArray<OrchestrationWorkspaceShell>
+  >();
   const environmentWorkspacesAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): ReadonlyArray<OrchestrationWorkspaceShell> => {
       const snapshot = get(input.snapshotAtom(environmentId));
       if (snapshot === null) return EMPTY_WORKSPACES;
       if (snapshot.workspaces !== undefined) return snapshot.workspaces;
-      // Compatibility fallback for older remote servers without first-class workspaces:
-      // synthesize one unique primary workspace per project so the 3-tier UI never breaks.
-      return snapshot.projects.map((project) => ({
+      const cached = primaryWorkspaces.get(snapshot.projects);
+      if (cached) return cached;
+      const workspaces = snapshot.projects.map((project) => ({
         id: primaryWorkspaceId(project.id),
         projectId: project.id,
         kind: "primary" as const,
@@ -61,6 +66,8 @@ export function createEnvironmentWorkspaceAtoms(input: {
         createdAt: project.createdAt,
         updatedAt: project.updatedAt,
       }));
+      primaryWorkspaces.set(snapshot.projects, workspaces);
+      return workspaces;
     }).pipe(Atom.withLabel(`environment-workspaces:${environmentId}`)),
   );
 

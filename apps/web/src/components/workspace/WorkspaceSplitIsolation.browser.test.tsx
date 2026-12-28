@@ -423,8 +423,7 @@ function SplitWorkspaceHarness() {
                 }
                 newTabPopover={{
                   openTabs: [],
-                  historyThreads: [],
-                  agents: [],
+                  quickLaunchAtom: Atom.make({ historyThreads: [], agents: [] }),
                   onActivateOpenTab: noop,
                   onOpenHistoryThread: noop,
                   onLaunchAgent: noop,

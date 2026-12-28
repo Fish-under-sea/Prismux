@@ -52,6 +52,37 @@ function fileItem(relativePath: string): FileItem {
   };
 }
 
+it.live("同一索引并发刷新只补扫一次，取消等待者不影响其他会话", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "prismux-index-burst-" });
+    const index = yield* WorkspaceSearchIndex.make(cwd);
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const scan = vi
+      .spyOn(FileFinder.prototype, "scanFilesAsync")
+      .mockImplementationOnce(async () => {
+        started.resolve();
+        await release.promise;
+        return { ok: true, value: undefined };
+      });
+    const first = yield* index.refresh().pipe(Effect.forkScoped);
+    yield* Effect.promise(() => started.promise);
+    const queued = yield* Effect.forEach(Array.from({ length: 32 }), () =>
+      index.refresh().pipe(Effect.forkScoped({ startImmediately: true })),
+    );
+    yield* Fiber.interrupt(queued[0]!);
+    const beforeRelease = scan.mock.calls.length;
+    release.resolve();
+    yield* Fiber.join(first);
+    for (const waiter of queued.slice(1)) yield* Fiber.join(waiter);
+    expect(scan).toHaveBeenCalledTimes(2);
+    expect(beforeRelease).toBe(1);
+    yield* index.refresh();
+    expect(scan).toHaveBeenCalledTimes(3);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 it.live("image searches match the image subset of a file search without fetching every file", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;

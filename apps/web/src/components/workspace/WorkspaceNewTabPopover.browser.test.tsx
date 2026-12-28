@@ -1,4 +1,7 @@
+import "../../index.css";
+
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@prismux/core-contracts";
+import { Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -57,18 +60,24 @@ const AGENTS: ReadonlyArray<QuickLaunchAgentOption> = [
   },
 ];
 
+async function expectPopoverClosed() {
+  await expect
+    .poll(() => document.querySelector('[data-workspace-new-tab-popover="true"]'))
+    .toBeNull();
+}
+
 describe("WorkspaceNewTabPopover (browser interaction)", () => {
   it("launches Codex / Claude Code / Antigravity directly in the main workspace on primary row click", async () => {
     const onLaunchAgent = vi.fn();
     const onLaunchAgentInSplit = vi.fn();
+    const readQuickLaunch = vi.fn(() => ({ historyThreads: [HISTORY_THREAD], agents: AGENTS }));
 
     await using screen = await render(
       <TooltipProvider>
         <WorkspaceNewTabPopover
           paneId="pane-main"
           openTabs={[]}
-          historyThreads={[HISTORY_THREAD]}
-          agents={AGENTS}
+          quickLaunchAtom={Atom.make(() => readQuickLaunch())}
           onActivateOpenTab={vi.fn()}
           onOpenHistoryThread={vi.fn()}
           onLaunchAgent={onLaunchAgent}
@@ -80,14 +89,16 @@ describe("WorkspaceNewTabPopover (browser interaction)", () => {
       </TooltipProvider>,
     );
 
+    expect(readQuickLaunch).not.toHaveBeenCalled();
     for (const brandId of ["codex", "claude-code", "antigravity"] as const) {
       await userEvent.click(screen.getByRole("button", { name: "新建标签页" }));
+      expect(readQuickLaunch).toHaveBeenCalled();
       const rowButton = document.querySelector<HTMLButtonElement>(
         `[data-workspace-agent-launch="${brandId}"]`,
       );
       expect(rowButton).not.toBeNull();
       await userEvent.click(rowButton!);
-      expect(document.querySelector('[data-workspace-new-tab-popover="true"]')).toBeNull();
+      await expectPopoverClosed();
     }
 
     expect(onLaunchAgent).toHaveBeenCalledTimes(3);
@@ -110,8 +121,7 @@ describe("WorkspaceNewTabPopover (browser interaction)", () => {
         <WorkspaceNewTabPopover
           paneId="pane-main"
           openTabs={[]}
-          historyThreads={[HISTORY_THREAD]}
-          agents={AGENTS}
+          quickLaunchAtom={Atom.make({ historyThreads: [HISTORY_THREAD], agents: AGENTS })}
           onActivateOpenTab={vi.fn()}
           onOpenHistoryThread={onOpenHistoryThread}
           onLaunchAgent={onLaunchAgent}
@@ -140,7 +150,7 @@ describe("WorkspaceNewTabPopover (browser interaction)", () => {
     expect(onLaunchAgent).toHaveBeenCalledTimes(1);
     expect(onLaunchAgent).toHaveBeenCalledWith(AGENTS[0], "pane-main");
     expect(onLaunchAgentInSplit).not.toHaveBeenCalled();
-    expect(document.querySelector('[data-workspace-new-tab-popover="true"]')).toBeNull();
+    await expectPopoverClosed();
 
     // 2. Open Claude Code submenu -> click "在右侧边栏打开 Claude Code" -> must fire onLaunchAgentInSplit
     await userEvent.click(screen.getByRole("button", { name: "新建标签页" }));
@@ -157,7 +167,7 @@ describe("WorkspaceNewTabPopover (browser interaction)", () => {
 
     expect(onLaunchAgentInSplit).toHaveBeenCalledTimes(1);
     expect(onLaunchAgentInSplit).toHaveBeenCalledWith(AGENTS[1], "pane-main");
-    expect(document.querySelector('[data-workspace-new-tab-popover="true"]')).toBeNull();
+    await expectPopoverClosed();
 
     // 3. Open Antigravity submenu -> click recent history thread -> must fire onOpenHistoryThread
     await userEvent.click(screen.getByRole("button", { name: "新建标签页" }));
@@ -175,6 +185,7 @@ describe("WorkspaceNewTabPopover (browser interaction)", () => {
 
     expect(onOpenHistoryThread).toHaveBeenCalledTimes(1);
     expect(onOpenHistoryThread).toHaveBeenCalledWith(HISTORY_THREAD, "pane-main");
+    await expectPopoverClosed();
 
     // 4. Open Codex submenu -> click "新建 Codex CLI 模式会话" -> must fire onLaunchAgentCli
     await userEvent.click(screen.getByRole("button", { name: "新建标签页" }));
@@ -190,6 +201,6 @@ describe("WorkspaceNewTabPopover (browser interaction)", () => {
 
     expect(onLaunchAgentCli).toHaveBeenCalledTimes(1);
     expect(onLaunchAgentCli).toHaveBeenCalledWith(AGENTS[0], "pane-main");
-    expect(document.querySelector('[data-workspace-new-tab-popover="true"]')).toBeNull();
+    await expectPopoverClosed();
   });
 });

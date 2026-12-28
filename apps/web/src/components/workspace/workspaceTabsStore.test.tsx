@@ -13,6 +13,7 @@ import {
   type ServerProvider,
   type ServerSettings,
 } from "@prismux/core-contracts";
+import { Atom } from "effect/reactivity";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -562,8 +563,7 @@ describe("WorkspaceTabBar markup", () => {
   it("renders shellFrame glass zone, canonical brand tabs, + trigger, and pane ⋯ menu without standalone outer split buttons", () => {
     const newTabPopover = {
       openTabs: [],
-      historyThreads: [],
-      agents: [],
+      quickLaunchAtom: Atom.make({ historyThreads: [], agents: [] }),
       onActivateOpenTab: vi.fn(),
       onOpenHistoryThread: vi.fn(),
       onLaunchAgent: vi.fn(),
@@ -901,7 +901,6 @@ describe("WorkspaceTabBar markup", () => {
             makeProvider({ instanceId: "codex", driver: "codex" }),
           ])}
           modelOptionsByInstance={new Map()}
-          historyThreads={[]}
           onUpdateTab={vi.fn()}
           onOpenHistoryThreadInPane={vi.fn()}
           onLaunchAgentPrompt={vi.fn()}
@@ -1668,8 +1667,7 @@ describe("single unused draft tab invariant", () => {
           touchesRightEdge
           newTabPopover={{
             openTabs: [],
-            historyThreads: [],
-            agents: [],
+            quickLaunchAtom: Atom.make({ historyThreads: [], agents: [] }),
             onActivateOpenTab: vi.fn(),
             onOpenHistoryThread: vi.fn(),
             onLaunchAgent: vi.fn(),
