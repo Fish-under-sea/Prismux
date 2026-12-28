@@ -5504,89 +5504,334 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
   }
 }
 
-/* Ego-Lite + Apple Intelligence inspired screen-bound agent-control motion:
-   prismatic flowing inner rim glow, deep breathing ambient halo, dual-arc spinner,
-   shimmering status copy, pill nudge, and damped touch ripple (Light / Dark / Glass). */
-@property --pmx-ego-angle {
-  syntax: "<angle>";
-  initial-value: 0deg;
-  inherits: false;
+/* 浏览器与模拟器共用同一组主题色。边框只绘制一次，让两束短光沿圆角移动。 */
+.pmx-ego-host,
+.pmx-ego-control-surface,
+.pmx-ego-pointer-plane {
+  --pmx-ego-accent: var(--pmx-accent, var(--primary));
+  --pmx-ego-ink: var(--pmx-accent-ink, var(--primary-foreground));
+  /* 从强调色自身的色度取光谱。黑白与低饱和度主题不额外染色。 */
+  --pmx-ego-cool: oklch(
+    from var(--pmx-ego-accent) clamp(0.52, l + 0.14, 0.94) calc(c * 0.84) calc(h - 26)
+  );
+  --pmx-ego-warm: oklch(
+    from var(--pmx-ego-accent) clamp(0.47, l + 0.06, 0.88) calc(c * 0.92) calc(h + 29)
+  );
+  --pmx-ego-glow: color-mix(in oklab, var(--pmx-ego-accent) 30%, transparent);
+  --pmx-ego-rim: color-mix(
+    in oklab,
+    var(--pmx-ego-accent) 54%,
+    var(--pmx-glass-base-rim, var(--border))
+  );
+  --pmx-ego-halo:
+    0 0 0 1px var(--pmx-ego-rim), 0 0 10px 1px var(--pmx-ego-glow),
+    0 0 26px -3px var(--pmx-glass-base-glow, var(--pmx-ego-glow));
 }
 
-@keyframes pmx-ego-prism-spin {
+.pmx-ego-host {
+  transition: box-shadow var(--pmx-dur-base) var(--pmx-ease-continuity);
+}
+.pmx-ego-host[data-agent-frame="1"] {
+  box-shadow: var(--pmx-ego-halo);
+}
+
+.pmx-ego-control-surface {
+  container-type: size;
+}
+.pmx-ego-control-surface > :is([data-agent-control-lock-shield], [data-device-ai-touch-ripple]),
+.pmx-ego-pointer-plane {
+  border-radius: inherit;
+}
+
+.pmx-ego-control-halo,
+.pmx-ego-control-aura {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  transition: opacity var(--pmx-dur-base) var(--pmx-ease-continuity);
+}
+
+.pmx-ego-control-halo {
+  box-shadow: var(--pmx-ego-halo);
+}
+
+.pmx-ego-control-aura {
+  overflow: hidden;
+  box-shadow:
+    inset 0 0 10px var(--pmx-ego-glow),
+    inset 0 0 32px -9px var(--pmx-glass-base-glow, var(--pmx-ego-glow));
+}
+
+.pmx-ego-control-aura::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: conic-gradient(
+    from 26deg,
+    var(--pmx-ego-accent),
+    var(--pmx-ego-cool) 16%,
+    var(--pmx-ego-rim) 29%,
+    var(--pmx-ego-warm) 42%,
+    var(--pmx-ego-accent) 58%,
+    var(--pmx-ego-rim) 71%,
+    var(--pmx-ego-cool) 89%,
+    var(--pmx-ego-accent)
+  );
+  mask:
+    linear-gradient(black 0 0) content-box,
+    linear-gradient(black 0 0);
+  mask-composite: exclude;
+  opacity: 0.68;
+  transition: opacity 540ms var(--pmx-ease-out);
+}
+
+/* 操作时增强边缘反射。静止时保持低亮度，正文后面不需要循环重绘。 */
+.pmx-ego-control-surface:has(.pmx-ego-pointer-plane[data-active="1"], [data-device-ai-touch-ripple])
+  .pmx-ego-control-aura::before {
+  opacity: 1;
+  transition-duration: var(--pmx-dur-micro);
+}
+
+/* 两条窄反光只沿边缘平移。浏览器和手机沿用同一组投影坐标，不监听鼠标或逐帧读布局。 */
+:is(.pmx-ego-pointer-plane, [data-device-ai-touch-ripple])::before,
+:is(.pmx-ego-pointer-plane, [data-device-ai-touch-ripple])::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  transition:
+    translate var(--pmx-dur-fast) var(--pmx-ease-continuity),
+    opacity var(--pmx-dur-panel) var(--pmx-ease-out);
+}
+:is(.pmx-ego-pointer-plane, [data-device-ai-touch-ripple])::before {
+  width: clamp(76px, 30cqw, 236px);
+  height: 100%;
+  --pmx-touch-from-y: 0px;
+  translate: calc(var(--pmx-pointer-x) - 50%) 0;
+  background:
+    radial-gradient(ellipse 50% 17px at 50% 0, var(--pmx-ego-glow), transparent),
+    radial-gradient(ellipse 50% 17px at 50% 100%, var(--pmx-ego-glow), transparent);
+}
+:is(.pmx-ego-pointer-plane, [data-device-ai-touch-ripple])::after {
+  height: clamp(76px, 30cqh, 236px);
+  width: 100%;
+  --pmx-touch-from-x: 0px;
+  translate: 0 calc(var(--pmx-pointer-y) - 50%);
+  background:
+    radial-gradient(ellipse 17px 50% at 0 50%, var(--pmx-ego-glow), transparent),
+    radial-gradient(ellipse 17px 50% at 100% 50%, var(--pmx-ego-glow), transparent);
+}
+.pmx-ego-pointer-plane[data-active="0"]::before,
+.pmx-ego-pointer-plane[data-active="0"]::after {
+  opacity: 0;
+}
+[data-device-ai-touch-ripple]::before,
+[data-device-ai-touch-ripple]::after {
+  animation:
+    pmx-ego-swipe var(--pmx-touch-duration) var(--pmx-ease-out) var(--pmx-touch-delay) both,
+    pmx-ego-trail-fade 480ms var(--pmx-ease-out)
+      calc(var(--pmx-touch-duration) + var(--pmx-touch-delay)) forwards;
+}
+@keyframes pmx-ego-orbit {
   to {
-    --pmx-ego-angle: 360deg;
+    offset-distance: 100%;
   }
 }
 
-@keyframes pmx-ego-aura-breathe {
-  0%,
+@supports (offset-path: border-box) {
+  .pmx-ego-control-halo::before,
+  .pmx-ego-control-halo::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: clamp(38px, min(26cqi, 32cqb), 168px);
+    height: 2px;
+    border-radius: 100%;
+    offset-path: border-box;
+    color: var(--pmx-ego-cool);
+    background: linear-gradient(
+      90deg,
+      transparent,
+      currentColor 45%,
+      color-mix(in oklab, currentColor 32%, white) 68%,
+      currentColor 76%,
+      transparent
+    );
+    filter: drop-shadow(0 0 3px currentColor) drop-shadow(0 0 7px currentColor);
+    animation: pmx-ego-orbit 8s linear infinite;
+  }
+  .pmx-ego-control-halo::after {
+    color: var(--pmx-ego-warm);
+    animation-delay: -4s;
+  }
+}
+
+@starting-style {
+  .pmx-ego-control-halo,
+  .pmx-ego-control-aura,
+  .pmx-ego-pill-dock {
+    opacity: 0;
+  }
+}
+
+.pmx-ego-pointer {
+  /* 标签先避让，箭头仅在自身即将出界时翻转。热点从不跟随回弹。 */
+  --pmx-flip-x: max(0, sign(var(--pmx-pointer-x) - max(50cqw, 100cqw - 142px)));
+  --pmx-flip-y: max(0, sign(var(--pmx-pointer-y) - max(50cqh, 100cqh - 102px)));
+  transition:
+    transform 122ms var(--pmx-ease-continuity),
+    opacity 200ms var(--pmx-ease-out);
+  pointer-events: none;
+}
+.pmx-ego-pointer::before {
+  content: "";
+  position: absolute;
+  width: 38px;
+  height: 38px;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(circle, var(--pmx-ego-glow), transparent 70%);
+}
+
+.pmx-ego-pointer-arrow {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  top: -4px;
+  left: -4px;
+  transform-origin: 4px 4px;
+  scale: calc(1 - 2 * max(0, sign(var(--pmx-pointer-x) - 100cqw + 23px)))
+    calc(1 - 2 * max(0, sign(var(--pmx-pointer-y) - 100cqh + 23px)));
+  fill: var(--pmx-ego-accent);
+  stroke: var(--pmx-ego-ink);
+  stroke-linejoin: round;
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 46%)) drop-shadow(0 3px 4px var(--pmx-ego-glow));
+}
+
+.pmx-ego-pointer-plane[data-phase="click"] .pmx-ego-pointer-arrow {
+  animation: pmx-ego-press 340ms both;
+}
+@keyframes pmx-ego-press {
+  0% {
+    transform: scale(1);
+    animation-timing-function: var(--pmx-ease-press);
+  }
+  26% {
+    transform: scale(0.77) rotate(-5deg);
+    animation-timing-function: var(--pmx-ease-spring-snappy);
+  }
   100% {
-    opacity: 0.92;
-    animation-timing-function: cubic-bezier(0.33, 0, 0.67, 1);
+    transform: scale(1);
   }
-  38% {
-    opacity: 0.48;
-    animation-timing-function: linear;
+}
+
+.pmx-ego-pointer-label {
+  position: absolute;
+  top: 19px;
+  left: 17px;
+  translate: calc((-100% - 34px) * var(--pmx-flip-x)) calc((-100% - 38px) * var(--pmx-flip-y));
+  transform-origin: calc(var(--pmx-flip-x) * 100%) calc(var(--pmx-flip-y) * 100%);
+  padding: 3px 9px 4px;
+  max-width: min(114px, 50cqw - 23px);
+  width: max-content;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border-radius: 999px;
+  color: var(--pmx-ego-ink);
+  background-color: var(--pmx-ego-accent);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 15px;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 28%),
+    0 0 0 1px color-mix(in oklab, var(--pmx-ego-ink) 42%, transparent),
+    0 2px 5px rgb(0 0 0 / 18%),
+    0 4px 14px -4px var(--pmx-ego-glow);
+  transition:
+    opacity var(--pmx-dur-micro) var(--pmx-ease-out),
+    scale var(--pmx-dur-base) var(--pmx-ease-spring-snappy);
+}
+.pmx-ego-pointer-plane[data-active="0"] .pmx-ego-pointer-label {
+  opacity: 0;
+  scale: 0.88;
+}
+@starting-style {
+  .pmx-ego-pointer-label {
+    opacity: 0;
+    scale: 0.76;
   }
-  62% {
-    opacity: 0.48;
-    animation-timing-function: cubic-bezier(0.33, 0, 0.67, 1);
+}
+
+/* 落点瞬间显现，外圈稍后扩散。两层都以目标为中心，不参与箭头的位置插值。 */
+.pmx-ego-pointer-impact {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  border: 1.5px solid var(--pmx-ego-accent);
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 78%),
+    0 0 0 2px rgb(0 0 0 / 12%),
+    0 0 12px var(--pmx-ego-glow),
+    inset 0 0 7px var(--pmx-ego-glow);
+  animation: pmx-ego-touch-pulse 550ms var(--pmx-ease-out) forwards;
+}
+.pmx-ego-pointer-impact::after {
+  content: "";
+  position: absolute;
+  inset: 7px;
+  border-radius: inherit;
+  background: var(--pmx-ego-accent);
+  box-shadow:
+    0 0 0 1.5px white,
+    0 1px 4px rgb(0 0 0 / 28%);
+  animation: pmx-ego-contact 260ms var(--pmx-ease-out) forwards;
+}
+@keyframes pmx-ego-contact {
+  to {
+    opacity: 0;
+    scale: 0.55;
+  }
+}
+
+@container (width < 180px) or (height < 105px) {
+  .pmx-ego-pointer-label {
+    display: none;
+  }
+  .pmx-ego-pill-dock {
+    inset-inline: 4px;
+    bottom: 4px;
   }
 }
 
 @keyframes pmx-ego-pill-nudge {
-  0% {
-    transform: scale(1);
-    box-shadow: 0 0 0 0 color-mix(in oklch, var(--primary) 65%, transparent);
-  }
-  35% {
-    transform: scale(1.045);
-    box-shadow: 0 0 0 6px color-mix(in oklch, var(--primary) 26%, transparent);
-  }
+  0%,
   100% {
     transform: scale(1);
-    box-shadow: 0 0 0 12px transparent;
   }
-}
-
-@keyframes pmx-ego-spinner-rotate {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes pmx-ego-spinner-dash {
-  0% {
-    stroke-dasharray: 1 150;
-    stroke-dashoffset: 0;
-  }
-  50% {
-    stroke-dasharray: 90 150;
-    stroke-dashoffset: -35px;
-  }
-  100% {
-    stroke-dasharray: 90 150;
-    stroke-dashoffset: -124px;
-  }
-}
-
-@keyframes pmx-ego-text-shimmer {
-  0% {
-    background-position: 200% center;
-  }
-  100% {
-    background-position: 0% center;
+  32% {
+    transform: scale(1.035);
   }
 }
 
 @keyframes pmx-ego-touch-pulse {
   0% {
-    transform: translate(-50%, -50%) scale(0.45);
-    opacity: 0.92;
+    transform: translate(-50%, -50%) scale(0.45)
+      translate(var(--pmx-wave-x, 0px), var(--pmx-wave-y, 0px));
+    opacity: 1;
+  }
+  48% {
+    opacity: 0.8;
   }
   100% {
-    transform: translate(-50%, -50%) scale(2.05);
+    transform: translate(-50%, -50%) scale(1.72)
+      translate(var(--pmx-wave-x, 0px), var(--pmx-wave-y, 0px));
     opacity: 0;
   }
 }
@@ -5606,128 +5851,234 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
   }
 }
 
-.pmx-ego-control-aura {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  overflow: hidden;
-  pointer-events: none;
-}
-
-/* Flowing prismatic luminous rim hugging the inner perimeter of the controlled screen */
-.pmx-ego-control-aura::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  padding: 3px;
-  background: conic-gradient(
-    from var(--pmx-ego-angle),
-    color-mix(in oklch, var(--primary) 95%, #38bdf8) 0deg,
-    #38bdf8 80deg,
-    #818cf8 165deg,
-    #c084fc 235deg,
-    color-mix(in oklch, var(--primary) 92%, #34d399) 310deg,
-    color-mix(in oklch, var(--primary) 95%, #38bdf8) 360deg
-  );
-  -webkit-mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  mask-composite: exclude;
-  opacity: 0.94;
-  animation: pmx-ego-prism-spin 4.2s linear infinite;
-}
-
-/* Deep breathing soft diffused inner screen halo + subtle diagonal glass sheen */
-.pmx-ego-control-aura::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  box-shadow:
-    inset 0 0 22px 4px color-mix(in oklch, var(--primary) 42%, #38bdf8 22%),
-    inset 0 0 54px 10px color-mix(in oklch, #818cf8 26%, var(--primary) 24%),
-    inset 0 -36px 48px -18px color-mix(in oklch, var(--primary) 28%, transparent);
-  background: linear-gradient(
-    112deg,
-    color-mix(in oklch, var(--primary) 9%, transparent) 0%,
-    transparent 38%,
-    transparent 66%,
-    color-mix(in oklch, #818cf8 10%, transparent) 100%
-  );
-  animation: pmx-ego-aura-breathe 4000ms infinite;
-  will-change: opacity;
+.pmx-ego-pill-dock {
+  transition: opacity var(--pmx-dur-fast) var(--pmx-ease-out);
 }
 
 .pmx-ego-control-pill {
-  background: color-mix(in oklab, #0d1117 82%, var(--background) 18%);
-  color: rgba(255, 255, 255, 0.96);
-  border: 1px solid color-mix(in oklab, #ffffff 22%, var(--primary) 18%);
+  --pmx-pill-base: var(--pmx-glass-base-pop-solid, var(--popover));
+  --pmx-pill-ink: var(--popover-foreground, var(--foreground));
+  background:
+    var(--pmx-glass-zone-overlays-sheen, none),
+    linear-gradient(
+      125deg,
+      color-mix(in oklab, var(--pmx-ego-accent) 9%, transparent),
+      transparent 48%
+    ),
+    color-mix(in oklab, var(--pmx-pill-base) 91%, transparent);
+  color: var(--pmx-pill-ink);
+  border: 1px solid color-mix(in oklab, var(--pmx-ego-rim) 44%, var(--border));
   box-shadow:
-    0 10px 28px -6px rgba(0, 0, 0, 0.52),
-    0 2px 8px rgba(0, 0, 0, 0.3),
-    inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  backdrop-filter: blur(18px) saturate(1.4);
-  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+    inset 0 1px 0 rgb(255 255 255 / 22%),
+    0 1px 3px rgb(0 0 0 / 12%),
+    0 6px 18px -6px rgb(0 0 0 / 24%),
+    0 6px 22px -8px var(--pmx-glass-base-glow, var(--pmx-ego-glow));
+  backdrop-filter: blur(var(--pmx-glass-zone-overlays-blur, var(--pmx-glass-card-blur, 14px)))
+    saturate(1.3);
 }
 
 .pmx-ego-pill-nudge {
-  animation: pmx-ego-pill-nudge 460ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: pmx-ego-pill-nudge 420ms var(--pmx-ease-continuity);
 }
-
 .pmx-ego-spinner-svg {
-  animation: pmx-ego-spinner-rotate 1.8s linear infinite;
+  color: var(--pmx-accent-text, var(--pmx-ego-accent));
 }
-
-.pmx-ego-spinner-arc {
-  stroke-linecap: round;
-  animation: pmx-ego-spinner-dash 1.4s ease-in-out infinite;
-}
-
 .pmx-ego-shimmer-text {
-  background: linear-gradient(
-    90deg,
-    rgba(255, 255, 255, 0.54) 0%,
-    rgba(255, 255, 255, 0.98) 50%,
-    rgba(255, 255, 255, 0.54) 100%
-  );
-  background-size: 200% auto;
-  color: transparent;
-  background-clip: text;
-  -webkit-background-clip: text;
-  animation: pmx-ego-text-shimmer 1.6s linear infinite;
+  color: var(--pmx-pill-ink);
 }
 
-.pmx-ego-touch-ring {
-  animation: pmx-ego-touch-pulse 720ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-.pmx-ego-touch-core {
-  animation: pmx-ego-touch-core 520ms ease-out forwards;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .pmx-ego-control-aura::before,
-  .pmx-ego-control-aura::after {
-    animation: none;
-    opacity: 0.7;
+@container (width <= 420px) and (height >= 140px) {
+  .pmx-ego-control-pill {
+    border-radius: 22px;
+    font-size: max(11px, 0.7rem);
   }
-  .pmx-ego-pill-nudge,
-  .pmx-ego-spinner-svg,
-  .pmx-ego-spinner-arc,
-  .pmx-ego-touch-ring,
-  .pmx-ego-touch-core {
+  .pmx-ego-control-pill > [data-slot="tooltip-trigger"] {
+    display: -webkit-box;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+    text-wrap: pretty;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+}
+@container (width < 220px) {
+  .pmx-ego-control-pill {
+    padding-inline: 6px;
+    gap: 4px;
+  }
+}
+
+@keyframes pmx-ego-trace {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes pmx-ego-swipe {
+  from {
+    transform: translate(var(--pmx-touch-from-x), var(--pmx-touch-from-y));
+  }
+  to {
+    transform: translate(0, 0);
+  }
+}
+
+@keyframes pmx-ego-trail-fade {
+  to {
+    opacity: 0;
+  }
+}
+
+.pmx-ego-touch-trail {
+  stroke-dasharray: 1;
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 32%)) drop-shadow(0 0 3px var(--pmx-ego-cool));
+  animation:
+    pmx-ego-trace var(--pmx-touch-duration) var(--pmx-ease-out) var(--pmx-touch-delay) both,
+    pmx-ego-trail-fade 440ms ease-out calc(var(--pmx-touch-duration) + var(--pmx-touch-delay))
+      forwards;
+}
+
+.pmx-ego-touch-contact {
+  --pmx-touch-release: calc(var(--pmx-touch-duration) + var(--pmx-touch-delay));
+  /* 只有波纹和进度环向内展开，圆心、滑动轨迹和方向箭头都保留真实落点。 */
+  --pmx-wave-x: clamp(18px - var(--pmx-pointer-x), 0px, 100cqw - var(--pmx-pointer-x) - 18px);
+  --pmx-wave-y: clamp(18px - var(--pmx-pointer-y), 0px, 100cqh - var(--pmx-pointer-y) - 18px);
+}
+
+[data-gesture="swipe"] .pmx-ego-touch-contact {
+  animation: pmx-ego-swipe var(--pmx-touch-duration) var(--pmx-ease-out) var(--pmx-touch-delay) both;
+}
+
+.pmx-ego-swipe-direction,
+.pmx-ego-hold-progress {
+  position: absolute;
+  color: var(--pmx-ego-accent);
+  filter: drop-shadow(0 0 1px white) drop-shadow(0 1px 2px rgb(0 0 0 / 42%));
+  animation: pmx-ego-trail-fade 440ms ease-out var(--pmx-touch-release) forwards;
+}
+
+.pmx-ego-swipe-direction {
+  left: -28px;
+  top: -9px;
+  transform-origin: right center;
+  transform: rotate(var(--pmx-touch-angle));
+}
+
+.pmx-ego-hold-progress {
+  width: 40px;
+  height: 40px;
+  transform: translate(-50%, -50%) translate(var(--pmx-wave-x), var(--pmx-wave-y)) rotate(-90deg);
+}
+
+.pmx-ego-hold-progress circle:last-child {
+  stroke-dasharray: 1;
+  animation: pmx-ego-trace var(--pmx-touch-duration) linear var(--pmx-touch-delay) both;
+}
+
+.pmx-ego-touch-ring,
+.pmx-ego-touch-core {
+  transform: translate(-50%, -50%);
+  box-shadow:
+    0 0 0 1.5px white,
+    0 1px 3px 2px rgb(0 0 0 / 46%),
+    0 0 12px var(--pmx-ego-glow);
+}
+.pmx-ego-touch-ring {
+  transform: translate(-50%, -50%) translate(var(--pmx-wave-x), var(--pmx-wave-y));
+  animation: pmx-ego-touch-pulse 620ms var(--pmx-ease-continuity) var(--pmx-touch-release) both;
+}
+.pmx-ego-touch-core {
+  animation: pmx-ego-touch-core 510ms ease-out var(--pmx-touch-release) both;
+}
+
+:is([data-pmx-gpu="0"], [data-prismux-gpu="0"], [data-pmx-reduced-transparency="1"]) {
+  .pmx-ego-control-halo::before,
+  .pmx-ego-control-halo::after {
     animation: none;
+    display: none;
+  }
+  .pmx-ego-control-pill {
+    backdrop-filter: none;
+    background: var(--pmx-pill-base);
+  }
+  .pmx-ego-control-halo,
+  .pmx-ego-control-aura,
+  .pmx-ego-host[data-agent-frame] {
+    box-shadow: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .pmx-ego-control-pill {
+    backdrop-filter: none;
+    background: var(--pmx-pill-base);
+  }
+  .pmx-ego-control-halo,
+  .pmx-ego-control-aura,
+  .pmx-ego-host[data-agent-frame] {
+    box-shadow: none;
+  }
+  .pmx-ego-control-halo {
+    display: none;
+  }
+}
+
+.pmx-ego-control-surface {
+  --pmx-ego-motion: 1;
+}
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .pmx-ego-host {
+    transition: none;
+  }
+  .pmx-ego-control-surface {
+    --pmx-ego-motion: 0;
+  }
+}
+:is([data-pmx-reduced-motion="1"], [data-pmx-gpu="0"], [data-prismux-gpu="0"]) {
+  .pmx-ego-host {
+    transition: none;
+  }
+  .pmx-ego-control-surface {
+    --pmx-ego-motion: 0;
+  }
+}
+@container style(--pmx-ego-motion: 0) {
+  .pmx-ego-control-surface *,
+  .pmx-ego-control-surface ::before,
+  .pmx-ego-control-surface ::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  .pmx-ego-control-halo::before,
+  .pmx-ego-control-halo::after,
+  :is(.pmx-ego-pointer-plane, [data-device-ai-touch-ripple])::before,
+  :is(.pmx-ego-pointer-plane, [data-device-ai-touch-ripple])::after {
+    display: none;
   }
   .pmx-ego-shimmer-text {
-    animation: none;
     background: none;
-    color: rgba(255, 255, 255, 0.96);
-    -webkit-background-clip: border-box;
-    background-clip: border-box;
+    color: inherit;
+  }
+}
+
+@media (forced-colors: active) {
+  .pmx-ego-control-aura {
+    border: 2px solid Highlight;
+  }
+  .pmx-ego-pointer-arrow {
+    fill: CanvasText;
+    stroke: Canvas;
+    filter: none;
+  }
+  .pmx-ego-pointer-impact,
+  .pmx-ego-touch-ring {
+    border-color: Highlight;
+  }
+  .pmx-ego-touch-core {
+    background: Highlight;
   }
 }

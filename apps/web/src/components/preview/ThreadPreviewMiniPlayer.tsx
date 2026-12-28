@@ -63,8 +63,8 @@ import {
   usePreviewMiniPlayerStore,
 } from "~/previewMiniPlayerStore";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { deviceEnvironment, useDeviceState, useDeviceSupportEnabled } from "~/state/device";
-import { useAtomCommand } from "~/state/use-atom-command";
+import { useDeviceState, useDeviceSupportEnabled } from "~/state/device";
+import { useDeviceControlTransfer } from "../device/useDeviceControls";
 import { resolveDeviceControlOwner } from "../device/DeviceControlBanner";
 
 const DeviceStreamView = lazy(() =>
@@ -410,8 +410,12 @@ function DeviceMiniPlayer({
   const { state: deviceState } = useDeviceState(
     deviceSupportEnabled ? threadRef.environmentId : null,
   );
-  const setControlCmd = useAtomCommand(deviceEnvironment.setControl, { reportFailure: false });
-  const [controlPending, setControlPending] = useState(false);
+  const { controlPending, toggleControlMode } = useDeviceControlTransfer({
+    environmentId: threadRef.environmentId,
+    threadId: threadRef.threadId,
+    hostId: source.hostId,
+    deviceId: source.deviceId,
+  });
   const viewId = miniPlayerDeviceViewId(threadRef, source);
   const screen = useAtomValue(deviceStreamScreenAtom(viewId));
   if (!deviceSupportEnabled) {
@@ -435,22 +439,6 @@ function DeviceMiniPlayer({
   const controlOwner = resolveDeviceControlOwner(controlState, sessionActivity);
   const cornerRadius = (player: PreviewMiniPlayerSize) =>
     resolveDeviceMiniPlayerCornerRadius(source.platform, player);
-
-  const toggleControlMode = (controlMode: "ai" | "user") => {
-    if (controlPending) return;
-    setControlPending(true);
-    void setControlCmd({
-      environmentId: threadRef.environmentId,
-      input: {
-        threadId: threadRef.threadId,
-        hostId: source.hostId,
-        deviceId: source.deviceId,
-        controlMode,
-      },
-    }).finally(() => {
-      setControlPending(false);
-    });
-  };
 
   const openInPanel = () => {
     usePreviewMiniPlayerStore.getState().close(threadRef);

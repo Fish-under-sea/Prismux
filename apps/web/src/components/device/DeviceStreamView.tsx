@@ -44,17 +44,143 @@ const NO_AX_ATOM = Atom.make(AsyncResult.initial<ReadonlyArray<DeviceAxElement>,
 );
 const CONTROLS_RAIL_WIDTH = 56;
 
-function screenAspect(platform: DevicePlatform, screen: DeviceScreenSize | null): number {
-  if (!screen) return platform === "ios" ? 9 / 19.5 : 9 / 20;
+function displaySize(screen: DeviceScreenSize) {
   const landscape =
     screen.orientation === "landscape_left" || screen.orientation === "landscape_right";
-  const w = landscape
-    ? Math.max(screen.width, screen.height)
-    : Math.min(screen.width, screen.height);
-  const h = landscape
-    ? Math.min(screen.width, screen.height)
-    : Math.max(screen.width, screen.height);
-  return w / h;
+  const short = Math.min(screen.width, screen.height);
+  const long = Math.max(screen.width, screen.height);
+  return landscape ? { width: long, height: short } : { width: short, height: long };
+}
+
+function DeviceTouchFeedback(props: {
+  readonly touch: DeviceSessionTouchIndicator;
+  readonly width: number;
+  readonly height: number;
+}) {
+  const { touch, width, height } = props;
+  const gradientId = useId();
+  const gesture = touch.gesture ?? "tap";
+  const duration = touch.durationMs ?? (gesture === "swipe" ? 280 : 0);
+  // 小窗或三维视图重新挂载时，按事件发生时刻扣除已过去的时间。
+  const [remaining] = useState(() => {
+    const elapsed = Date.now() - Date.parse(touch.at);
+    return Number.isFinite(elapsed) ? duration + 800 - Math.max(0, elapsed) : 0;
+  });
+  const elapsedMs = duration + 800 - remaining;
+  const [expired, setExpired] = useState(remaining <= 0);
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 仅销毁当前手势的装饰层，不让计时器重绘设备流或三维画布
+  useEffect(() => {
+    if (remaining <= 0) return;
+    const timer = window.setTimeout(() => setExpired(true), remaining);
+    return () => window.clearTimeout(timer);
+  }, [remaining]);
+  if (expired) return null;
+  const percentage = (value: number, size: number) =>
+    Math.max(0, Math.min(100, (value / size) * 100));
+  const x = percentage(touch.x, width);
+  const y = percentage(touch.y, height);
+  const swipe = gesture === "swipe" && touch.endX !== undefined && touch.endY !== undefined;
+  const endX = swipe ? percentage(touch.endX!, width) : x;
+  const endY = swipe ? percentage(touch.endY!, height) : y;
+  return (
+    <div
+      aria-hidden="true"
+      data-device-ai-touch-ripple="1"
+      data-gesture={gesture}
+      className="pointer-events-none absolute inset-0 z-20 overflow-hidden"
+      style={
+        {
+          "--pmx-touch-duration": `${duration}ms`,
+          "--pmx-touch-delay": `${-elapsedMs}ms`,
+          "--pmx-pointer-x": `${endX}cqw`,
+          "--pmx-pointer-y": `${endY}cqh`,
+          "--pmx-touch-from-x": `${x - endX}cqw`,
+          "--pmx-touch-from-y": `${y - endY}cqh`,
+        } as React.CSSProperties
+      }
+    >
+      {swipe ? (
+        <svg className="absolute inset-0 size-full text-primary" fill="none">
+          <defs>
+            <linearGradient
+              id={gradientId}
+              gradientUnits="userSpaceOnUse"
+              x1={`${x}%`}
+              y1={`${y}%`}
+              x2={`${endX}%`}
+              y2={`${endY}%`}
+            >
+              <stop stopColor="currentColor" stopOpacity="0.16" />
+              <stop offset="0.6" stopColor="currentColor" stopOpacity="0.76" />
+              <stop offset="1" stopColor="var(--pmx-ego-cool)" />
+            </linearGradient>
+          </defs>
+          <line
+            className="pmx-ego-touch-trail"
+            x1={`${x}%`}
+            y1={`${y}%`}
+            x2={`${endX}%`}
+            y2={`${endY}%`}
+            pathLength="1"
+            stroke={`url(#${gradientId})`}
+            strokeWidth="3"
+            strokeLinecap="round"
+            vectorEffect="non-scaling-stroke"
+          />
+        </svg>
+      ) : null}
+      <div
+        className="pmx-ego-touch-contact absolute size-full"
+        style={
+          {
+            left: `${endX}%`,
+            top: `${endY}%`,
+            "--pmx-touch-angle": `${Math.atan2((endY - y) * height, (endX - x) * width)}rad`,
+            "--pmx-touch-from-x": `${x - endX}%`,
+            "--pmx-touch-from-y": `${y - endY}%`,
+          } as React.CSSProperties
+        }
+      >
+        {swipe ? (
+          <svg
+            className="pmx-ego-swipe-direction"
+            width="28"
+            height="18"
+            viewBox="0 0 28 18"
+            fill="none"
+          >
+            <path
+              d="m9 4 6 5-6 5"
+              stroke="currentColor"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        ) : gesture === "long_press" ? (
+          <svg
+            data-device-hold-progress=""
+            className="pmx-ego-hold-progress"
+            viewBox="0 0 40 40"
+            fill="none"
+          >
+            <circle cx="20" cy="20" r="16" stroke="currentColor" opacity="0.28" strokeWidth="3" />
+            <circle
+              cx="20"
+              cy="20"
+              r="16"
+              pathLength="1"
+              stroke="currentColor"
+              strokeLinecap="round"
+              strokeWidth="3"
+            />
+          </svg>
+        ) : null}
+        <span className="pmx-ego-touch-ring absolute left-0 top-0 size-9 rounded-full border border-primary/70 bg-primary/15" />
+        <span className="pmx-ego-touch-core absolute left-0 top-0 size-3 rounded-full bg-primary shadow-md" />
+      </div>
+    </div>
+  );
 }
 
 // serve-sim sends raw portrait framebuffers even when iOS reports landscape; rotate the display.
@@ -147,20 +273,6 @@ export function DeviceStreamView(props: {
   const [presentation, setPresentation] = useState<"phone" | "flat">("phone");
   const [keyboardAttached, setKeyboardAttached] = useState(false);
   const [phoneScreenRect, setPhoneScreenRect] = useState<PhoneScreenRect | null>(null);
-  const [dismissedTouchAt, setDismissedTouchAt] = useState<string | null>(null);
-  const touchAt = props.aiTouchIndicator?.at ?? null;
-  const visibleTouch =
-    props.aiTouchIndicator && touchAt && touchAt !== dismissedTouchAt
-      ? props.aiTouchIndicator
-      : null;
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- clears transient AI touch ripple overlay after 800ms timer
-  useEffect(() => {
-    if (!touchAt) return;
-    const timer = window.setTimeout(() => {
-      setDismissedTouchAt(touchAt);
-    }, 800);
-    return () => window.clearTimeout(timer);
-  }, [touchAt]);
   const cancelPhoneInputRef = useRef<(() => void) | null>(null);
   const cancelPhoneInput = () => cancelPhoneInputRef.current?.();
   const resetViewRef = useRef<(() => void) | null>(null);
@@ -206,7 +318,17 @@ export function DeviceStreamView(props: {
     return () => canvas.remove();
   };
 
-  const aspect = screenAspect(props.platform, screen);
+  const display = screen && screen.width > 0 && screen.height > 0 ? displaySize(screen) : null;
+  const aspect = display
+    ? display.width / display.height
+    : props.platform === "ios"
+      ? 9 / 19.5
+      : 9 / 20;
+  const touch = props.controlState ? props.controlState.lastTouch : props.aiTouchIndicator;
+  const touchFeedback =
+    isAgentControlled && touch && display ? (
+      <DeviceTouchFeedback key={touch.at} touch={touch} {...display} />
+    ) : null;
 
   const retainingFrame =
     status === "connecting" && hasFrame && inputState.connected && screen !== null;
@@ -270,6 +392,13 @@ export function DeviceStreamView(props: {
       activePointer.current = null;
     };
   }, [client, inputState.connected]);
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 接管时释放已捕获的手指，防止旧指针继续向模拟器发包
+  useEffect(() => {
+    const active = activePointer.current;
+    if (!isAgentControlled || !active) return;
+    activePointer.current = null;
+    client?.sendTouch("end", active.x, active.y);
+  }, [client, isAgentControlled]);
   const normalizedPoint = (event: React.PointerEvent<HTMLElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     const x = (event.clientX - rect.left) / rect.width;
@@ -527,7 +656,7 @@ export function DeviceStreamView(props: {
             client?.sendTouch("begin", x, y);
           }}
           onPointerMove={(event) => {
-            if (activePointer.current?.id !== event.pointerId) return;
+            if (isAgentControlled || activePointer.current?.id !== event.pointerId) return;
             const { x, y } = normalizedPoint(event);
             activePointer.current = { id: event.pointerId, x, y };
             client?.sendTouch("move", x, y);
@@ -585,27 +714,7 @@ export function DeviceStreamView(props: {
               onReturnToAgent={() => props.onReturnToAgent?.()}
               className="inset-0 z-20 rounded-xl"
             >
-              {visibleTouch && screen && screen.width > 0 && screen.height > 0 ? (
-                <div
-                  data-device-ai-touch-ripple="1"
-                  className="pointer-events-none absolute inset-0 z-20 overflow-hidden"
-                >
-                  <span
-                    className="pmx-ego-touch-ring absolute size-9 rounded-full border border-primary/70 bg-primary/15"
-                    style={{
-                      left: `${Math.max(0, Math.min(100, (visibleTouch.x / screen.width) * 100))}%`,
-                      top: `${Math.max(0, Math.min(100, (visibleTouch.y / screen.height) * 100))}%`,
-                    }}
-                  />
-                  <span
-                    className="pmx-ego-touch-core absolute size-3 rounded-full bg-primary shadow-md"
-                    style={{
-                      left: `${Math.max(0, Math.min(100, (visibleTouch.x / screen.width) * 100))}%`,
-                      top: `${Math.max(0, Math.min(100, (visibleTouch.y / screen.height) * 100))}%`,
-                    }}
-                  />
-                </div>
-              ) : null}
+              {touchFeedback}
             </AgentControlOverlay>
           ) : null}
         </div>
@@ -673,27 +782,7 @@ export function DeviceStreamView(props: {
                   : { inset: 16, borderRadius: 28 }
             }
           >
-            {visibleTouch && screen && screen.width > 0 && screen.height > 0 ? (
-              <div
-                data-device-ai-touch-ripple="1"
-                className="pointer-events-none absolute inset-0 z-20 overflow-hidden"
-              >
-                <span
-                  className="pmx-ego-touch-ring absolute size-9 rounded-full border border-primary/70 bg-primary/15"
-                  style={{
-                    left: `${Math.max(0, Math.min(100, (visibleTouch.x / screen.width) * 100))}%`,
-                    top: `${Math.max(0, Math.min(100, (visibleTouch.y / screen.height) * 100))}%`,
-                  }}
-                />
-                <span
-                  className="pmx-ego-touch-core absolute size-3 rounded-full bg-primary shadow-md"
-                  style={{
-                    left: `${Math.max(0, Math.min(100, (visibleTouch.x / screen.width) * 100))}%`,
-                    top: `${Math.max(0, Math.min(100, (visibleTouch.y / screen.height) * 100))}%`,
-                  }}
-                />
-              </div>
-            ) : null}
+            {touchFeedback}
           </AgentControlOverlay>
         ) : null}
         {props.allowPhoneView && !props.renderControls && status === "streaming" ? (

@@ -1,4 +1,9 @@
-import { EnvironmentId, type DeviceDetail, type DeviceSummary } from "@prismux/core-contracts";
+import {
+  EnvironmentId,
+  ThreadId,
+  type DeviceDetail,
+  type DeviceSummary,
+} from "@prismux/core-contracts";
 import type { DeviceHubAccess } from "@prismux/client-runtime/device/hub-access";
 import type { AtomCommandConcurrency } from "@prismux/client-runtime/state/runtime";
 import { RegistryContext } from "@effect/atom-react";
@@ -60,7 +65,12 @@ vi.mock(import("./deviceHubApi"), async (original) => ({
 }));
 
 import { deviceDetailReadAtom } from "~/state/device";
-import { useDeviceControls, type DeviceControls } from "./useDeviceControls";
+import { toastManager } from "~/components/ui/toast";
+import {
+  useDeviceControlTransfer,
+  useDeviceControls,
+  type DeviceControls,
+} from "./useDeviceControls";
 
 const offline = Cause.fail(new Error("Device offline"));
 const device: DeviceSummary = {
@@ -90,8 +100,18 @@ function deferred() {
   return { promise, resolve };
 }
 let controls: DeviceControls;
+let transfer: ReturnType<typeof useDeviceControlTransfer>;
 const environmentId = EnvironmentId.make("environment");
 function Probe({ visible, access = null }: { visible: boolean; access?: DeviceHubAccess | null }) {
+  const nextTransfer = useDeviceControlTransfer({
+    environmentId,
+    threadId: ThreadId.make("device-thread"),
+    hostId: device.hostId,
+    deviceId: device.id,
+  });
+  useEffect(() => {
+    transfer = nextTransfer;
+  }, [nextTransfer]);
   const next = useDeviceControls({ environmentId, device, access, visible });
   useEffect(() => {
     controls = next;
@@ -118,6 +138,33 @@ function setup() {
   };
   return { view, hide };
 }
+
+it("切换控制权防重复提交，失败可见且可再次操作", async () => {
+  const { view } = setup();
+  using toast = vi.spyOn(toastManager, "add").mockReturnValue("control-error");
+  await using _screen = await render(view(true));
+  const response = deferred();
+  action.mockReturnValueOnce(response.promise);
+  await act(() => {
+    transfer.toggleControlMode("ai");
+    transfer.toggleControlMode("ai");
+  });
+  expect(transfer.controlPending).toBe(true);
+  expect(action).toHaveBeenCalledOnce();
+  await act(() => response.resolve({ _tag: "Failure", cause: offline }));
+  await vi.waitFor(() => expect(transfer.controlPending).toBe(false));
+  expect(toast).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "error",
+      description: expect.stringContaining("Device offline"),
+    }),
+  );
+  action.mockResolvedValueOnce(snapshot("dark"));
+  await act(() => transfer.toggleControlMode("user"));
+  await vi.waitFor(() => expect(transfer.controlPending).toBe(false));
+  expect(action).toHaveBeenCalledTimes(2);
+  expect(toast).toHaveBeenCalledOnce();
+});
 
 it("serializes rapid actions and retains confirmed settings while pending or after failure", async () => {
   const { view } = setup();

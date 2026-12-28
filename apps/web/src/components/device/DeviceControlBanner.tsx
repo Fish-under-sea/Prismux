@@ -7,6 +7,8 @@ import { Hand, RotateCcw } from "lucide-react";
 import { useGT } from "gt-react";
 
 import { Button } from "~/components/ui/button";
+import { Spinner } from "~/components/ui/spinner";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { cn } from "~/lib/utils";
 
 export function resolveDeviceControlOwner(
@@ -20,31 +22,7 @@ export function resolveDeviceControlOwner(
   return "unclaimed";
 }
 
-function EgoControlSpinner() {
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 24 24"
-      className="pmx-ego-spinner-svg size-3.5 shrink-0 text-primary"
-      fill="none"
-    >
-      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity="0.22" strokeWidth="2.2" />
-      <circle
-        cx="12"
-        cy="12"
-        r="9"
-        stroke="currentColor"
-        strokeWidth="2.2"
-        className="pmx-ego-spinner-arc"
-      />
-    </svg>
-  );
-}
-
-/**
- * Ego-Lite inspired elevated frosted floating control pill rendered cleanly INSIDE
- * the controlled device screen or browser viewport — high contrast over dark & light pages.
- */
+/** 浏览器和设备共用一个状态条，保留当前主题、控制人及接管入口。 */
 export function DeviceControlBanner(props: {
   readonly owner?: DeviceControlOwner | undefined;
   readonly agentName?: string | undefined;
@@ -83,27 +61,40 @@ export function DeviceControlBanner(props: {
   return (
     <div
       data-device-control-banner={owner}
+      aria-busy={props.pending}
       data-device-ego-control-pill="1"
       className={cn(
-        "pmx-ego-control-pill flex max-w-full min-w-0 items-center gap-2 rounded-full transition-all",
+        "pmx-ego-control-pill flex max-w-full min-w-0 items-center gap-2 rounded-full transition-opacity motion-reduce:transition-none",
         props.compact ? "px-2.5 py-1 text-2xs" : "px-3 py-1.5 text-xs",
         props.nudged && "pmx-ego-pill-nudge",
         props.className,
       )}
     >
-      {isHuman ? <Hand className="size-3.5 shrink-0 opacity-80" /> : <EgoControlSpinner />}
-      <span
-        className={cn(
-          "min-w-0 flex-1 truncate font-medium select-none",
-          !isHuman && "pmx-ego-shimmer-text",
-        )}
-      >
-        {statusText}
-      </span>
+      {props.pending ? (
+        <Spinner size="sm" />
+      ) : isHuman ? (
+        <Hand className="size-3.5 shrink-0 opacity-80" />
+      ) : (
+        <span className="pmx-ego-spinner-svg shrink-0" aria-hidden="true">
+          <Spinner size="md" />
+        </span>
+      )}
+      <Tooltip disabled={props.pending || isHuman || !lastAction}>
+        <TooltipTrigger
+          render={<span dir="auto" />}
+          className={cn(
+            "min-w-0 flex-1 truncate font-medium select-none",
+            !isHuman && "pmx-ego-shimmer-text",
+          )}
+        >
+          {props.pending ? gt("Working") : statusText}
+        </TooltipTrigger>
+        <TooltipPopup side="top">{statusText}</TooltipPopup>
+      </Tooltip>
       {props.canToggle ? (
         <Button
-          size="micro"
-          variant={isHuman ? "default" : "secondary"}
+          size="sm-pill"
+          variant={isHuman ? "secondary" : "default"}
           className="shrink-0"
           disabled={props.pending}
           onClick={isHuman ? props.onReturnToAgent : props.onTakeOver}

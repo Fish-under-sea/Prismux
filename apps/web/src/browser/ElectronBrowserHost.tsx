@@ -219,6 +219,7 @@ export function ElectronBrowserHost() {
               });
             }}
             serverDriven={snapshot.runtime === "server"}
+            revealRequestId={snapshot.revealRequest?.id}
             {...(snapshot.runtime === "server"
               ? {
                   serverRendering: {
