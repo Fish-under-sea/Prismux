@@ -61,7 +61,10 @@ describe("右侧栏边缘", () => {
   it("全高命中隐形分隔条，双击只复位当前面板，最大化后不再占用边缘", async () => {
     const key = "test:preview-sidebar-reset";
     const layout = (maximized: boolean) => (
-      <div style={{ display: "flex", width: 1040, height: 360, paddingLeft: 24 }}>
+      <div style={{ display: "flex", width: 1040, height: 360 }}>
+        {/* 独立玻璃分区使侧栏成为独立层叠上下文，主会话画布位于第 1 层。 */}
+        <style>{`[data-preview-panel-mode="inline"] { backdrop-filter: blur(6px); }`}</style>
+        <div style={{ width: 24, zIndex: 1, position: "relative" }} />
         <PreviewPanelShell
           mode="inline"
           open

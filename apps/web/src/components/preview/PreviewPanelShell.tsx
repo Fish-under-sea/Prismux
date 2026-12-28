@@ -168,7 +168,8 @@ function PreviewPanelShellFrame(
               // keep the outer shell transparent in glass/wallpaper modes so the inner
               // PrismuxStageFrame owns the single-pass canvas fill & 4 concave corners.
               "flex-1 bg-sidebar [[data-pmx-glass='1']_&]:bg-transparent [[data-pmx-wallpaper='1']_&]:bg-transparent [[data-pmx-wallpaper-visible='1']_&]:bg-transparent"
-            : "shrink-0 bg-sidebar [[data-pmx-glass='1']_&]:bg-transparent"
+            : // 独立玻璃的背景滤镜会隔离子级层叠。整栏须高于相邻会话画布的第 1 层。
+              "z-2 shrink-0 bg-sidebar [[data-pmx-glass='1']_&]:bg-transparent"
           : "w-full bg-background",
         collapsible &&
           "[[data-panel-animations=true]_&]:transition-[width] [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:ease-out",
