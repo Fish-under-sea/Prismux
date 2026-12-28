@@ -1,15 +1,7 @@
 import { createHash } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  statSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
-import { writeFileAtomicSync } from "./version.js";
+import { backupCorruptConfigFileSync, writeFileAtomicSync } from "./version.js";
 
 export const STICKER_EMOTIONS = [
   "happy",
@@ -343,7 +335,9 @@ export class StickerLibraryStore {
   private lastLoadedSize = -1;
   private lastLoadedRaw = "";
 
-  constructor(pluginDataDir: string) {
+  private readonly limits: { maxCount: number; maxBytes: number };
+  constructor(pluginDataDir: string, limits = { maxCount: 500, maxBytes: 100 * 1024 * 1024 }) {
+    this.limits = limits;
     this.rootDir = resolve(pluginDataDir, "stickers");
     this.assetsDir = join(this.rootDir, "assets");
     this.indexPath = join(this.rootDir, "stickers.json");
@@ -651,11 +645,24 @@ export class StickerLibraryStore {
       return { ok: true, entry: existing, deduplicated: true };
     }
 
+    if (
+      this.entries.length >= this.limits.maxCount ||
+      this.entries.reduce(
+        (sum, item) =>
+          sum +
+          (Number.isSafeInteger(item.sizeBytes) && item.sizeBytes >= 0
+            ? item.sizeBytes
+            : this.limits.maxBytes),
+        buffer.length,
+      ) > this.limits.maxBytes
+    )
+      return { ok: false, error: "贴纸库已达容量上限，请先清理旧贴纸" };
     mkdirSync(this.assetsDir, { recursive: true });
     const id = `stk_${sha256.slice(0, 12)}`;
     const fileName = `${id}${ext}`;
     const absPath = join(this.assetsDir, fileName);
-    writeFileSync(absPath, buffer);
+    const alreadyStored = existsSync(absPath);
+    writeFileAtomicSync(absPath, buffer);
 
     const now = Date.now();
     const defaultCaption = input.fileName
@@ -683,7 +690,17 @@ export class StickerLibraryStore {
       updatedAt: now,
     };
     this.entries.unshift(entry);
-    this.save();
+    try {
+      this.save();
+    } catch (error) {
+      this.entries.shift();
+      try {
+        if (!alreadyStored) unlinkSync(absPath);
+      } catch {
+        /* 保留索引写入错误。 */
+      }
+      throw error;
+    }
     return { ok: true, entry, deduplicated: false };
   }
 
@@ -789,6 +806,7 @@ export class StickerLibraryStore {
         deduplicated += 1;
         continue;
       }
+      if (this.entries.length >= this.limits.maxCount) break;
       const id = `qqfav_${sha256.slice(0, 12)}`;
       this.entries.unshift({
         id,
@@ -949,7 +967,7 @@ export class StickerLibraryStore {
             enabled: item.enabled !== false,
           };
         });
-    }
+    } else throw new SyntaxError("贴纸索引应为数组");
     this.lastLoadedMtimeMs = mtimeMs;
     this.lastLoadedSize = size;
     this.lastLoadedRaw = rawText;
@@ -967,7 +985,8 @@ export class StickerLibraryStore {
       const st = statSync(this.indexPath);
       const rawText = readFileSync(this.indexPath, "utf8");
       this.parseAndApplyRaw(rawText, st.mtimeMs, st.size);
-    } catch {
+    } catch (error) {
+      if (error instanceof SyntaxError) backupCorruptConfigFileSync(this.indexPath);
       this.entries = [];
       this.lastLoadedMtimeMs = -1;
       this.lastLoadedSize = -1;

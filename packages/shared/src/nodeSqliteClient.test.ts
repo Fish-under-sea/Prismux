@@ -29,12 +29,15 @@ const startedWorkers = vi.hoisted((): Array<NodeWorkerThreads.Worker> => []);
 const workerExits = vi.hoisted(() => new WeakMap<NodeWorkerThreads.Worker, Promise<void>>());
 const silentWorkers = vi.hoisted(() => ({ on: false, readyOnTerminate: false }));
 const failingWorkers = vi.hoisted(() => ({ message: undefined as string | undefined }));
+const missingReaderFiles = vi.hoisted(() => new Set<string>());
 const checkpointWorkers = vi.hoisted((): Array<NodeWorkerThreads.Worker> => []);
 
 vi.mock("node:worker_threads", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeWorkerThreads>();
   class RecordedWorker extends actual.Worker {
     constructor(...args: ConstructorParameters<typeof actual.Worker>) {
+      const data = args[1]?.workerData;
+      if (data?.readOnly && missingReaderFiles.has(data.filename)) data.filename += ".missing";
       super(
         ...((silentWorkers.on
           ? ["setInterval(() => {}, 1 << 30);", { eval: true }]
@@ -634,7 +637,11 @@ const withFileClient = <A, E>(
   setup: (
     sql: SqlClient.SqlClient,
     filename: string,
-  ) => Effect.Effect<A, E, SqlClient.SqlClient | FileSystem.FileSystem>,
+  ) => Effect.Effect<
+    A,
+    E,
+    SqlClient.SqlClient | FileSystem.FileSystem | import("effect/Scope").Scope
+  >,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -652,7 +659,13 @@ it.effect("uses the writer when the reader cannot open the database", () =>
       yield* sql`PRAGMA journal_mode = WAL`;
       yield* sql`CREATE TABLE entries(name TEXT NOT NULL)`;
       yield* sql`INSERT INTO entries VALUES ('kept')`;
-      yield* (yield* FileSystem.FileSystem).remove(filename);
+      // Windows 不允许解除写连接正在使用的文件，改由真实只读连接打开不存在的路径。
+      missingReaderFiles.add(filename);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          missingReaderFiles.delete(filename);
+        }),
+      );
       const startedBefore = startedWorkers.length;
 
       assert.equal(yield* sql.withTransaction(countEntries(sql)).pipe(SqliteClient.readOnly), 1);
@@ -994,6 +1007,7 @@ it.effect("keeps writes moving while an outside reader pins the WAL, then trims 
       Effect.map((info) => Number(info.size)),
       Effect.orDie,
     );
+    let sawClose = () => false;
     const limit = 8 * 1024 * 1024;
     const payload = new Uint8Array(1024 * 1024).fill(7);
     yield* Effect.gen(function* () {
@@ -1006,6 +1020,8 @@ it.effect("keeps writes moving while an outside reader pins the WAL, then trims 
       assert.isAbove(yield* walSize, limit);
       outside.exec("COMMIT");
       const checkpointer = checkpointWorkers.at(-1)!;
+      const closeSpy = vi.spyOn(checkpointer, "postMessage");
+      sawClose = () => closeSpy.mock.calls.some(([m]) => m?.type === "close");
       const caughtUp = Effect.callback<void>((resume) => {
         const onMessage = (message: { type?: unknown; log?: unknown; checkpointed?: unknown }) => {
           if (
@@ -1030,6 +1046,7 @@ it.effect("keeps writes moving while an outside reader pins the WAL, then trims 
       assert.isAtMost(yield* walSize, limit);
       assert.deepEqual(yield* sql`SELECT COUNT(*) FROM blobs`.values, [[23]]);
     }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
+    assert.isTrue(sawClose());
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

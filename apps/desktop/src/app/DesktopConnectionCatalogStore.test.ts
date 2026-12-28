@@ -28,9 +28,12 @@ const encodeLegacySavedEnvironments = Schema.encodeEffect(
     Schema.Struct({ version: Schema.Literal(1), records: Schema.Array(Schema.Unknown) }),
   ),
 );
-function layerSafeStorageFor(available: boolean, failDecrypt: Ref.Ref<boolean> | null = null) {
+function layerSafeStorageFor(
+  available: boolean | "basic_text",
+  failDecrypt: Ref.Ref<boolean> | null = null,
+) {
   return Layer.succeed(ElectronSafeStorage.ElectronSafeStorage, {
-    isEncryptionAvailable: Effect.succeed(available),
+    isEncryptionAvailable: Effect.succeed(available !== false),
     encryptString: (value) => Effect.succeed(textEncoder.encode(`encrypted:${value}`)),
     decryptString: (value) => {
       return Effect.gen(function* () {
@@ -46,20 +49,22 @@ function layerSafeStorageFor(available: boolean, failDecrypt: Ref.Ref<boolean> |
         return decoded.slice("encrypted:".length);
       });
     },
-    selectedStorageBackend: Effect.succeedNone,
+    selectedStorageBackend: Effect.succeed(
+      available === "basic_text" ? Option.some(available) : Option.none(),
+    ),
   } satisfies ElectronSafeStorage.ElectronSafeStorage["Service"]);
 }
 
 function layerFor(
   baseDir: string,
-  encryptionAvailable = true,
+  encryptionAvailable: boolean | "basic_text" = true,
   failDecrypt: Ref.Ref<boolean> | null = null,
   fileSystemLayer: Layer.Layer<FileSystem.FileSystem> = NodeServices.layer,
 ) {
   const layerEnvironment = DesktopEnvironment.layer({
     dirname: "/repo/apps/desktop/src",
     homeDirectory: baseDir,
-    platform: "darwin",
+    platform: encryptionAvailable === "basic_text" ? "linux" : "darwin",
     processArch: "arm64",
     appVersion: "1.2.3",
     appPath: "/repo",
@@ -91,7 +96,7 @@ function layerFor(
 
 const withStore = <A, E, R>(
   effect: Effect.Effect<A, E, R | DesktopConnectionCatalogStore.DesktopConnectionCatalogStore>,
-  encryptionAvailable = true,
+  encryptionAvailable: boolean | "basic_text" = true,
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -363,3 +368,20 @@ describe("DesktopConnectionCatalogStore", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 });
+
+it.effect("Linux 弱后端禁止落盘连接目录", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
+      const error = yield* store.set("{}").pipe(Effect.flip);
+      assert.include(error.message, "gnome-keyring");
+      const env = yield* DesktopEnvironment.DesktopEnvironment;
+      assert.isFalse(
+        yield* (yield* FileSystem.FileSystem).exists(
+          env.path.join(env.stateDir, "connection-catalog.json"),
+        ),
+      );
+    }),
+    "basic_text",
+  ),
+);

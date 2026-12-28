@@ -270,10 +270,10 @@ export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(functi
     return yield* new OlderBootServiceError({ baseDir: olderServiceHome });
   }
 
+  let ownershipLost = lock.replacedDuringAcquire;
   yield* Effect.gen(function* () {
-    let lost = lock.replacedDuringAcquire;
     let statWarningLogged = false;
-    while (!lost) {
+    while (!ownershipLost) {
       yield* Effect.sleep("5 seconds");
       // Closing another descriptor for this inode releases SQLite's POSIX locks. Stat by path only.
       const current = yield* Effect.sync(() => {
@@ -293,17 +293,19 @@ export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(functi
         continue;
       }
       statWarningLogged = false;
-      lost =
+      ownershipLost =
         current === undefined ||
         current.dev !== lock.identity.dev ||
         current.ino !== lock.identity.ino;
     }
+
     yield* Effect.logError(
       `Server ownership lock at ${lockPath} was deleted or replaced. Another server may now share this Prismux home. Stop any other server using this home, then restart this server. Do not delete server-owner.sqlite while a server is running.`,
     );
   }).pipe(Effect.forkScoped);
 
   return {
+    isLost: Effect.sync(() => ownershipLost),
     publish: (state: PersistedServerRuntimeState) =>
       persistServerRuntimeState({ path: statePath, state: { ...state, ownerId } }),
   };

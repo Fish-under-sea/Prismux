@@ -2,17 +2,77 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { vi } from "vite-plus/test";
+import * as ServerConfig from "../config.ts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { CheckpointRef } from "@prismux/core-contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 
 import { makeNonGitCheckpointOps } from "./NonGitCheckpointOps.ts";
+
+vi.mock("node:os", async (original) => ({ ...(await original<typeof NodeOS>()) }));
 
 function makeTempDir(prefix: string): string {
   return NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), prefix));
 }
 
 describe("NonGitCheckpointOps", () => {
+  it.effect("快照写入指定数据目录", () =>
+    Effect.gen(function* () {
+      using work = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "pmx-base-"));
+      using store = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "pmx-store-"));
+      const ops = makeNonGitCheckpointOps({ baseDir: store.path });
+      yield* ops.captureCheckpoint({ cwd: work.path, checkpointRef: CheckpointRef.make("base") });
+      expect(NodeFS.existsSync(NodePath.join(store.path, "checkpoints", "non-git"))).toBe(true);
+    }),
+  );
+  it.effect("运行时使用服务配置并能跨新旧目录读取与删除快照", () =>
+    Effect.gen(function* () {
+      using home = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "pmx-legacy-"));
+      using work = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "pmx-cwd-"));
+      const config = yield* ServerConfig.ServerConfig;
+      const cwd = work.path;
+      const legacyRoot = NodePath.join(home.path, ".prismux", "checkpoints", "non-git");
+      const spy = vi.spyOn(NodeOS, "homedir").mockReturnValue(home.path);
+      try {
+        const fromCheckpointRef = CheckpointRef.make("old");
+        const toCheckpointRef = CheckpointRef.make("new");
+        const file = NodePath.join(cwd, "a.txt");
+        NodeFS.writeFileSync(file, "old");
+        yield* makeNonGitCheckpointOps({ storageRoot: legacyRoot }).captureCheckpoint({
+          cwd,
+          checkpointRef: fromCheckpointRef,
+        });
+        const ops = makeNonGitCheckpointOps();
+        NodeFS.writeFileSync(file, "new");
+        yield* ops.captureCheckpoint({ cwd, checkpointRef: toCheckpointRef });
+        expect(NodeFS.existsSync(NodePath.join(config.baseDir, "checkpoints", "non-git"))).toBe(
+          true,
+        );
+        expect(
+          yield* ops.diffCheckpoints({
+            cwd,
+            fromCheckpointRef,
+            toCheckpointRef,
+            ignoreWhitespace: false,
+          }),
+        ).toContain("old");
+        yield* ops.deleteCheckpointRefs({ cwd, checkpointRefs: [fromCheckpointRef] });
+        expect(yield* ops.hasCheckpointRef({ cwd, checkpointRef: fromCheckpointRef })).toBe(false);
+        expect(yield* ops.hasCheckpointRef({ cwd, checkpointRef: toCheckpointRef })).toBe(true);
+      } finally {
+        spy.mockRestore();
+      }
+    }).pipe(
+      Effect.provide(
+        ServerConfig.layerTest(".", { prefix: "pmx-config-" }).pipe(
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    ),
+  );
   it.effect("工作区已不存在时不发布空快照", () =>
     Effect.gen(function* () {
       using store = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "pmx-missing-"));

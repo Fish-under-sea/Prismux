@@ -1,3 +1,4 @@
+import * as NodeSqliteClient from "@prismux/core-shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -103,6 +104,7 @@ export const layerIdAllocator = Layer.unwrap(
       SELECT thread_id AS "threadId" FROM orchestration_v2_projection_threads
       WHERE thread_id LIKE 'thread:provider:%'
     `.pipe(
+      NodeSqliteClient.readOnly,
       Effect.catch((cause) =>
         Effect.logWarning("orchestration-v2.legacy-subagent-thread-ids-unavailable", {
           cause,

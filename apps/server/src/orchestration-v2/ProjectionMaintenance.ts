@@ -265,30 +265,95 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       return { deletedEventCount, deletedReceiptCount };
     });
 
-    const pruneOldV2Receipts = Effect.fnUntraced(function* (
-      cutoffIso: string,
+    const pruneExpiredMetadata = Effect.fnUntraced(function* (
+      cutoff: string,
       betweenPages: Effect.Effect<void>,
     ) {
-      let deleted = 0;
-      for (let cursor = 0; ;) {
-        const rows = yield* sql<{ readonly row_id: number; readonly command_id: string }>`
-          SELECT rowid AS row_id, command_id
-          FROM orchestration_v2_command_receipts
-          WHERE rowid > ${cursor} AND accepted_at < ${cutoffIso}
-          ORDER BY rowid ASC
-          LIMIT ${PAGE_SIZE}
-        `.pipe(NodeSqliteClient.readOnly);
-        if (rows.length === 0) break;
-        const ids = rows.map((row) => row.command_id);
-        yield* Effect.yieldNow;
-        yield* sql`DELETE FROM orchestration_v2_command_receipts WHERE command_id IN ${sql.in(ids)}`;
-        deleted += ids.length;
-        yield* Effect.yieldNow;
-        yield* betweenPages;
-        if (rows.length < PAGE_SIZE) break;
-        cursor = rows.at(-1)?.row_id ?? cursor;
+      for (const removePage of [
+        sql`DELETE FROM auth_pairing_links WHERE rowid IN (
+          SELECT rowid FROM auth_pairing_links WHERE expires_at < ${cutoff}
+          OR consumed_at < ${cutoff} OR revoked_at < ${cutoff} LIMIT ${PAGE_SIZE}
+        ) RETURNING rowid`,
+        sql`DELETE FROM orchestration_v2_effect_outbox WHERE rowid IN (
+          SELECT rowid FROM orchestration_v2_effect_outbox
+          WHERE status IN ('failed','completed','succeeded')
+          AND COALESCE(completed_at,updated_at) < ${cutoff} LIMIT ${PAGE_SIZE}
+        ) RETURNING rowid`,
+      ]) {
+        for (;;) {
+          const rows = yield* removePage;
+          if (!rows.length) break;
+          yield* betweenPages;
+          if (rows.length < PAGE_SIZE) break;
+        }
       }
-      return deleted;
+    });
+
+    const pruneDeletedThreads = Effect.fnUntraced(function* (
+      cutoff: string,
+      betweenPages: Effect.Effect<void>,
+    ) {
+      for (;;) {
+        const count = yield* sql.withTransaction(
+          Effect.gen(function* () {
+            // 选择和删除共享写事务，防止选中之后线程被还原或新增分叉。
+            const rows = yield* sql<{ thread_id: string }>`
+            WITH RECURSIVE retained(thread_id) AS (
+              SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
+              UNION
+              SELECT json_extract(t.payload_json,'$.forkedFrom.threadId')
+              FROM orchestration_v2_projection_threads t JOIN retained r ON r.thread_id=t.thread_id
+              WHERE json_extract(t.payload_json,'$.forkedFrom.threadId') IS NOT NULL
+            )
+            DELETE FROM orchestration_v2_projection_threads WHERE thread_id IN (
+              SELECT t.thread_id FROM orchestration_v2_projection_threads t
+              WHERE t.deleted_at IS NOT NULL AND t.deleted_at < ${cutoff}
+              AND NOT EXISTS (SELECT 1 FROM retained r WHERE r.thread_id=t.thread_id)
+              AND NOT EXISTS (SELECT 1 FROM orchestration_v2_effect_outbox e
+                WHERE e.thread_id=t.thread_id AND e.status IN ('pending','running'))
+              LIMIT ${PAGE_SIZE}
+            ) RETURNING thread_id`;
+            if (!rows.length) return 0;
+            const ids = sql.in(rows.map((r) => r.thread_id));
+            // 共享会话仍有其他线程绑定时保留会话实体。
+            yield* sql`DELETE FROM orchestration_v2_projection_provider_sessions AS s
+            WHERE (s.thread_id IN ${ids} OR EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_provider_session_bindings b
+              WHERE b.provider_session_id=s.provider_session_id AND b.thread_id IN ${ids}))
+            AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_session_bindings b
+              WHERE b.provider_session_id=s.provider_session_id AND b.thread_id NOT IN ${ids})
+            AND (s.thread_id IS NULL OR s.thread_id IN ${ids} OR NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_threads t WHERE t.thread_id=s.thread_id))`;
+            yield* sql`DELETE FROM orchestration_v2_projection_context_transfers
+            WHERE source_thread_id IN ${ids} OR target_thread_id IN ${ids}`;
+            for (const name of [
+              "messages",
+              "turn_items",
+              "turn_item_counts",
+              "thread_item_counts",
+              "plans",
+              "runtime_requests",
+              "provider_turns",
+              "provider_threads",
+              "provider_session_bindings",
+              "nodes",
+              "run_attempts",
+              "runs",
+              "checkpoints",
+              "checkpoint_scopes",
+              "context_handoffs",
+              "subagents",
+            ]) {
+              yield* sql`DELETE FROM ${sql("orchestration_v2_projection_" + name)} WHERE thread_id IN ${ids}`;
+            }
+            yield* sql`DELETE FROM provider_session_runtime WHERE thread_id IN ${ids}`;
+            return rows.length;
+          }),
+        );
+        if (!count) break;
+        yield* betweenPages;
+        if (count < PAGE_SIZE) break;
+      }
     });
 
     const pruneExpiredAuthSessions = Effect.fnUntraced(function* (
@@ -409,7 +474,8 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           betweenPages,
         );
         deletedEventCount += legacy.deletedEventCount;
-        const deletedV2ReceiptCount = yield* pruneOldV2Receipts(metadataCutoffIso, betweenPages);
+        yield* pruneExpiredMetadata(metadataCutoffIso, betweenPages);
+        yield* pruneDeletedThreads(metadataCutoffIso, betweenPages);
         const deletedAuthSessionCount = yield* pruneExpiredAuthSessions(
           metadataCutoffIso,
           betweenPages,
@@ -426,7 +492,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
 
         return {
           deletedEventCount,
-          deletedReceiptCount: legacy.deletedReceiptCount + deletedV2ReceiptCount,
+          deletedReceiptCount: legacy.deletedReceiptCount,
           deletedAuthSessionCount,
           deletedReviewGuideCount,
           reclaimableBytes,

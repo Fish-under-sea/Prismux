@@ -1,5 +1,9 @@
 import { pipe } from "effect/Function";
-import { THEME_CSS_MAX_LENGTH, type EnvironmentTheme } from "@prismux/core-contracts";
+import {
+  THEME_CSS_MAX_LENGTH,
+  type EnvironmentId,
+  type EnvironmentTheme,
+} from "@prismux/core-contracts";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -30,6 +34,7 @@ import {
   type ContextChipAccentKind,
 } from "./lib/contextChipAccents";
 
+import { registerEnvironmentDataCleaner } from "./connection/environmentCleanup";
 import { m } from "./i18n/messages";
 import { appAtomRegistry, subscribeAtomChanges } from "./rpc/atomRegistry";
 import { applyThemeBackground, registerCustomThemeIdMatcher } from "./themeBackground";
@@ -366,6 +371,18 @@ export function storePublishedEnvironmentThemes(definitions: ReadonlyArray<Theme
     // Without the stored copy the next launch paints stock colors until connect.
   }
 }
+
+export function clearEnvironmentThemesCache(_environmentId?: EnvironmentId): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(ENVIRONMENT_THEMES_STORAGE_KEY);
+  } catch {
+    // Ignore storage removal errors in restricted browser contexts.
+  }
+  notifyCustomThemeListeners();
+}
+
+registerEnvironmentDataCleaner("themePalette", clearEnvironmentThemesCache);
 
 function getEnvironmentThemes(): ReadonlyArray<ThemeDefinition> {
   return appAtomRegistry.get(environmentThemeDefinitionsAtom);

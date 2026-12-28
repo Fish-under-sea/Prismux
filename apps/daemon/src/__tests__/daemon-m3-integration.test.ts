@@ -159,6 +159,17 @@ test("daemon M3 integration: zero preinstalled plugins, reversible plugin toggle
     },
     async apply(ctx) {
       applyCount += 1;
+      assert.ok(ctx.host?.queryMemory);
+      await assert.rejects(
+        ctx.host.queryMemory({
+          callerScope: "owner_chief",
+          namespaces: ["private/chief"],
+          query: "禁止私密读取",
+        }),
+      );
+      await assert.rejects(
+        ctx.host.queryMemory({ callerScope: "qq_group:88888", query: "禁止未授权读取" }),
+      );
       await ctx.credentials.set("apiSecret", "secret-val");
       ctx.registerRoute?.("GET", "/smoke/health", () => ({ ok: true }));
       ctx.onHook?.("Notification", () => undefined);

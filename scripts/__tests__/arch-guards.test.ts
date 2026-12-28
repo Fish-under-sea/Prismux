@@ -1351,4 +1351,163 @@ NodeTest.describe("Architecture Governance Guards", () => {
       },
     );
   });
+
+  NodeTest.describe("Storage single-owner, modularization & anti-bloat ratchet guards", () => {
+    NodeTest.it(
+      "enforces single-owner SQLite boundaries: apps/daemon must not open statev2.sqlite directly or hand-roll renameSync",
+      () => {
+        const daemonSrc = NodePath.resolve(REPO_ROOT, "apps/daemon/src");
+        const allowedRenameSync = new Set<string>(["apps/daemon/src/utils/atomicWrite.ts"]);
+        // Only DaemonStateDb (owned daemon-state.db) and AgentAuxService (read-only external Codex session sqlite)
+        // may import node:sqlite directly inside apps/daemon/src.
+        const allowedSqliteFiles = new Set<string>([
+          "apps/daemon/src/storage/DaemonStateDb.ts",
+          "apps/daemon/src/agentAux/AgentAuxService.ts",
+        ]);
+        const violations: string[] = [];
+
+        for (const file of walkProductionTsFiles(daemonSrc)) {
+          const relPath = NodePath.relative(REPO_ROOT, file).replace(/\\/g, "/");
+          const stripped = stripCommentsPreservingStrings(NodeFS.readFileSync(file, "utf8"));
+
+          if (!allowedRenameSync.has(relPath) && /\brenameSync\s*\(/.test(stripped)) {
+            violations.push(
+              `${relPath}: calls raw renameSync() instead of shared apps/daemon/src/utils/atomicWrite.ts`,
+            );
+          }
+
+          if (!allowedSqliteFiles.has(relPath) && /node:sqlite/.test(stripped)) {
+            violations.push(
+              `${relPath}: imports node:sqlite directly outside DaemonStateDb.ts (must use @prismux/memory-core, DaemonStateDb, or Server /api/internal/storage/*)`,
+            );
+          }
+
+          if (/DatabaseSync[\s\S]{0,160}statev2\.sqlite/.test(stripped)) {
+            violations.push(
+              `${relPath}: attempts to open server-owned statev2.sqlite directly via DatabaseSync`,
+            );
+          }
+        }
+
+        NodeAssert.deepEqual(
+          violations,
+          [],
+          `Detected daemon storage ownership or atomic-write violations:\n${violations.join("\n")}`,
+        );
+      },
+    );
+
+    NodeTest.it(
+      "enforces modular facade line-count ratchets so refactored monoliths cannot regress into god files",
+      () => {
+        const facadeRatchets: ReadonlyArray<{
+          readonly relPath: string;
+          readonly maxLines: number;
+          readonly extensionDir: string;
+        }> = [
+          {
+            relPath: "apps/server/src/orchestration-v2/ProjectionStore.ts",
+            maxLines: 400,
+            extensionDir: "apps/server/src/orchestration-v2/storage/*",
+          },
+          {
+            relPath: "apps/daemon/src/server/DaemonRpcServer.ts",
+            maxLines: 2200,
+            extensionDir: "apps/daemon/src/server/routes/*",
+          },
+          {
+            relPath: "apps/web/src/prismux/daemonClient.ts",
+            maxLines: 750,
+            extensionDir: "apps/web/src/prismux/daemon/*",
+          },
+          {
+            relPath: "apps/web/src/composerDraftStore.ts",
+            maxLines: 3100,
+            extensionDir: "apps/web/src/composer/*",
+          },
+          {
+            relPath: "apps/web/src/rightPanelStore.ts",
+            maxLines: 1800,
+            extensionDir: "apps/web/src/rightPanel/*",
+          },
+        ];
+
+        const violations: string[] = [];
+        for (const entry of facadeRatchets) {
+          const absPath = NodePath.resolve(REPO_ROOT, entry.relPath);
+          const lineCount = NodeFS.readFileSync(absPath, "utf8").split("\n").length;
+          if (lineCount > entry.maxLines) {
+            violations.push(
+              `${entry.relPath} grew to ${lineCount} lines (ratchet max: ${entry.maxLines}); add new logic under ${entry.extensionDir}`,
+            );
+          }
+        }
+
+        NodeAssert.deepEqual(
+          violations,
+          [],
+          `Modular facade ratchet violations:\n${violations.join("\n")}`,
+        );
+      },
+    );
+
+    NodeTest.it(
+      "keeps retired cloud IDB, Tailscale CLI flags removed, and preserves Desktop dev-daemon isolation & Linux basic_text guard",
+      () => {
+        const dpopSource = stripCommentsPreservingStrings(
+          NodeFS.readFileSync(NodePath.resolve(REPO_ROOT, "apps/web/src/cloud/dpop.ts"), "utf8"),
+        );
+        NodeAssert.equal(
+          /\bindexedDB\.open\s*\(/.test(dpopSource),
+          false,
+          "apps/web/src/cloud/dpop.ts must not reopen the retired prismux:cloud-auth IndexedDB",
+        );
+
+        const cliConfigSource = stripCommentsPreservingStrings(
+          NodeFS.readFileSync(NodePath.resolve(REPO_ROOT, "apps/server/src/cli/config.ts"), "utf8"),
+        );
+        NodeAssert.equal(
+          /--tailscale-serve/.test(cliConfigSource),
+          false,
+          "apps/server/src/cli/config.ts must not reintroduce --tailscale-serve CLI flags",
+        );
+
+        const daemonSvcSource = stripCommentsPreservingStrings(
+          NodeFS.readFileSync(
+            NodePath.resolve(REPO_ROOT, "apps/desktop/src/prismux/PrismuxDaemonService.ts"),
+            "utf8",
+          ),
+        );
+        NodeAssert.ok(
+          daemonSvcSource.includes('"--data-dir"'),
+          "PrismuxDaemonService.ts must explicitly pass --data-dir to isolate dev and prod daemon data",
+        );
+
+        const safeStorageSource = stripCommentsPreservingStrings(
+          NodeFS.readFileSync(
+            NodePath.resolve(REPO_ROOT, "apps/desktop/src/electron/ElectronSafeStorage.ts"),
+            "utf8",
+          ),
+        );
+        NodeAssert.ok(
+          safeStorageSource.includes("canProtectCredentials") &&
+            safeStorageSource.includes('"basic_text"'),
+          "ElectronSafeStorage.ts must expose canProtectCredentials guarding against Linux basic_text",
+        );
+
+        for (const relPath of [
+          "apps/desktop/src/app/DesktopConnectionCatalogStore.ts",
+          "apps/desktop/src/settings/DesktopSavedEnvironments.ts",
+        ]) {
+          const source = stripCommentsPreservingStrings(
+            NodeFS.readFileSync(NodePath.resolve(REPO_ROOT, relPath), "utf8"),
+          );
+          NodeAssert.ok(
+            source.includes("canProtectCredentials"),
+            `${relPath} must guard credential persistence via ElectronSafeStorage.canProtectCredentials()`,
+          );
+        }
+      },
+    );
+  });
 });

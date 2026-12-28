@@ -60,6 +60,7 @@ const seedSavedEnvironmentRegistry = Effect.fn(function* (encryptedBearerToken?:
 
 function layerSafeStorageFor(input: {
   readonly available: boolean;
+  readonly basicText?: boolean;
   readonly availabilityError?: unknown;
   readonly decryptError?: unknown;
 }) {
@@ -92,7 +93,9 @@ function layerSafeStorageFor(input: {
       }
       return Effect.succeed(decoded.slice("enc:".length));
     },
-    selectedStorageBackend: Effect.succeedNone,
+    selectedStorageBackend: Effect.succeed(
+      input.basicText ? Option.some("basic_text") : Option.none(),
+    ),
   } satisfies ElectronSafeStorage.ElectronSafeStorage["Service"]);
 }
 
@@ -100,6 +103,7 @@ function layer(
   baseDir: string,
   options?: {
     readonly availableSecretStorage?: boolean;
+    readonly basicText?: boolean;
     readonly availabilityError?: unknown;
     readonly decryptError?: unknown;
   },
@@ -108,7 +112,7 @@ function layer(
   const layerEnvironment = DesktopEnvironment.layer({
     dirname: "/repo/apps/desktop/src",
     homeDirectory: baseDir,
-    platform: "darwin",
+    platform: options?.basicText ? "linux" : "darwin",
     processArch: "x64",
     appVersion: "1.2.3",
     appPath: "/repo",
@@ -122,6 +126,7 @@ function layer(
   );
 
   const layerSafeStorage = layerSafeStorageFor({
+    basicText: options?.basicText ?? false,
     available: options?.availableSecretStorage ?? true,
     availabilityError: options?.availabilityError,
     decryptError: options?.decryptError,
@@ -140,6 +145,7 @@ const withSavedEnvironments = <A, E, R>(
   effect: Effect.Effect<A, E, R | DesktopSavedEnvironments.DesktopSavedEnvironments>,
   options?: {
     readonly availableSecretStorage?: boolean;
+    readonly basicText?: boolean;
     readonly availabilityError?: unknown;
     readonly decryptError?: unknown;
   },
@@ -218,3 +224,15 @@ describe("DesktopSavedEnvironments", () => {
     ),
   );
 });
+
+it.effect("Linux 弱后端拒绝读取旧环境令牌", () =>
+  withSavedEnvironments(
+    Effect.gen(function* () {
+      const saved = yield* DesktopSavedEnvironments.DesktopSavedEnvironments;
+      yield* seedSavedEnvironmentRegistry(Base64.encode(textEncoder.encode("enc:bearer-token")));
+      const error = yield* saved.getSecret(savedRegistryRecord.environmentId).pipe(Effect.flip);
+      assert.include(error.message, "gnome-keyring");
+    }),
+    { basicText: true },
+  ),
+);

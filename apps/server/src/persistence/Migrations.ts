@@ -119,6 +119,7 @@ import Migration0108 from "./Migrations/108_UsageLedger.ts";
 import Migration0109 from "./Migrations/109_Workspaces.ts";
 import Migration0110 from "./Migrations/110_UsageLedgerRepairAndTiming.ts";
 import Migration0111 from "./Migrations/111_PruneEmptyPrimaryWorkspaces.ts";
+import Migration0112 from "./Migrations/112_DropDeadV2TablesAndOptimizeIndexes.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -233,6 +234,7 @@ const migrationEntries = [
   [109, "Workspaces", Migration0109],
   [110, "UsageLedgerRepairAndTiming", Migration0110],
   [111, "PruneEmptyPrimaryWorkspaces", Migration0111],
+  [112, "DropDeadV2TablesAndOptimizeIndexes", Migration0112],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

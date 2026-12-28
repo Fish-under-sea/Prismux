@@ -1,6 +1,7 @@
 import { scopedThreadKey } from "@prismux/client-runtime/environment";
 import {
   ChatFileAttachment,
+  type EnvironmentId,
   INCOGNITO_BROWSER_PROFILE_ID,
   PreviewSessionSnapshot,
   ScopedThreadRef,
@@ -9,9 +10,15 @@ import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
-import { decodeLinkedThreadSurface } from "./linkedThreadSurface";
-import { resolveStorage } from "./lib/storage";
+import { registerEnvironmentDataCleaner } from "./connection/environmentCleanup";
+import {
+  createSafeStorageAdapter,
+  getBrowserLocalStorage,
+  toZustandStateStorage,
+} from "./lib/storageFacade";
 import { randomUUID } from "./lib/utils";
+import { decodeLinkedThreadSurface } from "./linkedThreadSurface";
+import { subscribeClosedPanelSurface } from "./rightPanel/closedSurfaceBus";
 import { decodeThreadSurface, type RightPanelSurface } from "./rightPanelSurface";
 
 export type ClosedView =
@@ -29,6 +36,7 @@ interface ClosedViewStoreState {
   remember: (view: ClosedView) => string;
   defer: (id: string) => void;
   remove: (id: string) => void;
+  clearEnvironment: (environmentId: EnvironmentId) => void;
 }
 
 const sameTarget = (entry: ClosedViewEntry, view: ClosedView): boolean => {
@@ -117,7 +125,6 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
   }
 };
 
-/** A closed side chat tab saved before its surface became `thread`. */
 const renamedSideChatTab = (entry: unknown): unknown => {
   const view = entry as { kind?: unknown; surface?: { kind?: unknown } | null } | null;
   if (view?.kind !== "panel-tab" || view.surface?.kind !== "side-chat") return entry;
@@ -147,11 +154,18 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
         }),
       remove: (id) =>
         set((state) => ({ entries: state.entries.filter((entry) => entry.id !== id) })),
+      clearEnvironment: (environmentId) =>
+        set((state) => {
+          const retained = state.entries.filter(
+            (entry) => entry.threadRef.environmentId !== environmentId,
+          );
+          return retained.length === state.entries.length ? state : { entries: retained };
+        }),
     }),
     {
       name: "prismux:closed-views:v2",
       storage: createJSONStorage(() =>
-        resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
+        toZustandStateStorage(createSafeStorageAdapter(getBrowserLocalStorage())),
       ),
       version: 3,
       migrate: (persisted) => {
@@ -167,3 +181,13 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
     },
   ),
 );
+
+subscribeClosedPanelSurface(({ threadRef, surface }) => {
+  useClosedViewStore.getState().remember({ kind: "panel-tab", threadRef, surface });
+});
+
+export function clearClosedViewsEnvironment(environmentId: EnvironmentId): void {
+  useClosedViewStore.getState().clearEnvironment(environmentId);
+}
+
+registerEnvironmentDataCleaner("closedViewStore", clearClosedViewsEnvironment);
