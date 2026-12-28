@@ -1,8 +1,10 @@
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Record from "effect/Record";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
@@ -16,17 +18,20 @@ import {
   PreviewAutomationNavigateInput,
   PreviewAutomationOpenInput,
   PreviewAutomationResizeInput,
+  PreviewAutomationSelectResult,
   PreviewAutomationSetColorSchemeInput,
+  PreviewAutomationSnapshotMetadata,
   PreviewAutomationWaitForInput,
   OrchestratorMcpFailure,
   type ToolActivityIcon,
   type ThreadId,
+  type PreviewAutomationAction,
+  type PreviewAutomationError,
   type PreviewAutomationOperation,
   type PreviewAutomationRecordingStatus,
   type PreviewAutomationResizeResult,
   type PreviewAutomationSetColorSchemeResult,
   type PreviewAutomationSnapshot,
-  type PreviewAutomationSnapshotMetadata,
   type PreviewAutomationStatus,
   type PreviewTabId,
 } from "@prismux/core-contracts";
@@ -45,7 +50,8 @@ import { resolveThreadManagedArtifactLocation } from "../../threadArtifactLocati
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
-import { unavailable } from "../../threadAccess.ts";
+import { assertLiveCaller, loadCaller, unavailable } from "../../threadAccess.ts";
+import { boundSnapshotMetadata } from "./snapshot.ts";
 import { PreviewInspectToolkit, PreviewStandardToolkit, PreviewToolkit } from "./tools.ts";
 
 /** Whether a preview the agent
@@ -144,9 +150,126 @@ const invokeTargeted = <A extends object>(
   );
 };
 
-const decodeActInput = Record.map(PreviewAutomationActInputs, (schema) =>
-  Schema.decodeUnknownEffect(schema),
+const decodeActInput = Record.map(
+  {
+    ...PreviewAutomationActInputs,
+    dialog: PreviewAutomationDialogInput,
+    wait_for: PreviewAutomationWaitForInput,
+  },
+  (schema) => Schema.decodeUnknownEffect(schema),
 );
+
+const validActionTimeout = Schema.is(PreviewAutomationWaitForInput.fields.timeoutMs);
+const decodeSnapshotMetadata = Schema.decodeUnknownEffect(PreviewAutomationSnapshotMetadata);
+const decodeSelection = Schema.decodeUnknownOption(PreviewAutomationSelectResult);
+
+interface PreviewStep {
+  readonly operation: PreviewAutomationAction | "dialog" | "waitFor";
+  readonly input: object;
+  readonly timeoutMs?: number | undefined;
+}
+
+const actionFailureReason = (error: PreviewAutomationError | OrchestratorMcpFailure) => {
+  if (error._tag === "OrchestratorMcpFailure")
+    return error.code === "orchestration_error" ? error.message : error.code;
+  if (error._tag === "PreviewAutomationTimeoutError") return "动作超时";
+  if (error._tag === "PreviewAutomationNoAvailableHostError")
+    return "原浏览器已断开或不支持整组操作";
+  if (error._tag === "PreviewAutomationControlInterruptedError" && error.reason)
+    return error.reason;
+  if (error._tag === "PreviewAutomationInvalidSelectorError" && error.staleRef)
+    return "引用已失效，请重新读取快照";
+  return error._tag;
+};
+
+// 每一步仍由原 Broker 和标签控制队列执行。仅省略用于获取网站图标的额外 status。
+const runPreviewSteps = Effect.fn("PreviewToolkit.runSteps")(function* (
+  steps: readonly PreviewStep[],
+  tabId: PreviewTabId | undefined,
+  timeoutMs: number = 15_000,
+  snapshot: boolean = false,
+) {
+  const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
+  const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+  const deadline = (yield* Clock.currentTimeMillis) + timeoutMs;
+  let targetTabId = tabId;
+  let selection: PreviewAutomationSelectResult | undefined;
+  let connectionId: string | undefined;
+  for (const [index, { operation, input, timeoutMs: stepTimeout }] of steps.entries()) {
+    const result = yield* Effect.gen(function* () {
+      // actsAsCaller 已校验首步，长等待后需再次确认调用线程仍持有运行权。
+      if (index > 0) yield* loadCaller().pipe(Effect.flatMap(assertLiveCaller));
+      const remaining = deadline - (yield* Clock.currentTimeMillis);
+      if (remaining <= 0) {
+        return yield* new OrchestratorMcpFailure({
+          code: "orchestration_error",
+          message: "批量操作已超时",
+        });
+      }
+      const budget = Math.min(remaining, stepTimeout ?? remaining);
+      return yield* broker.invoke<unknown>({
+        scope,
+        operation,
+        input: operation === "dialog" ? input : { ...input, timeoutMs: budget },
+        timeoutMs: budget,
+        ...(tabId === undefined ? {} : { tabId }),
+        ...(connectionId === undefined
+          ? { requiredOperations: steps.map((step) => step.operation) }
+          : { expectedConnectionId: connectionId }),
+        onTargetTab: (resolved, id) => {
+          targetTabId = resolved;
+          connectionId = id;
+        },
+      });
+    }).pipe(
+      Effect.mapError((error) =>
+        steps.length === 1
+          ? error
+          : new OrchestratorMcpFailure({
+              code: "orchestration_error",
+              message: `第 ${index + 1} 步（${operation}）停止，已完成 ${index} 步。${actionFailureReason(error)}。请先确认页面状态，不要重复执行。`,
+            }),
+      ),
+    );
+    if (operation === "select") {
+      selection = Option.getOrUndefined(decodeSelection(result));
+    }
+  }
+  const receipt = { completed: steps.length, ...selection };
+  if (!snapshot) return receipt;
+
+  // 动作已生效。回读失败仍返回成功回执，避免调用方重试已执行的动作。
+  const unreadable = (reason: string) => ({
+    ...receipt,
+    snapshotError: `动作已执行，快照未读取（${reason}）。请单独读取快照，不要重复执行。`,
+  });
+  if (targetTabId === undefined) return unreadable("未绑定 tabId");
+  const caller = yield* loadCaller().pipe(Effect.flatMap(assertLiveCaller), Effect.result);
+  if (Result.isFailure(caller)) return unreadable(actionFailureReason(caller.failure));
+  const remaining = deadline - (yield* Clock.currentTimeMillis);
+  if (remaining <= 0) return unreadable("已超时");
+  return yield* broker
+    .invoke<unknown>({
+      scope,
+      operation: "snapshot",
+      input: { pixelsRequired: false, viewportOnly: true },
+      tabId: targetTabId,
+      timeoutMs: remaining,
+      ...(connectionId === undefined ? {} : { expectedConnectionId: connectionId }),
+      updateCurrentTab: false,
+    })
+    .pipe(
+      Effect.flatMap(decodeSnapshotMetadata),
+      Effect.match({
+        onFailure: (error) =>
+          unreadable(error._tag === "SchemaError" ? "快照格式无效" : actionFailureReason(error)),
+        onSuccess: (metadata) => ({
+          ...receipt,
+          snapshot: boundSnapshotMetadata(metadata, true).structuredContent,
+        }),
+      }),
+    );
+});
 
 const UploadedRecordingArtifact = Schema.Struct({
   ...PreviewAutomationRecordingArtifact.fields,
@@ -390,6 +513,10 @@ const handlers = {
           >("snapshot", {
             ...(input.tabId === undefined ? {} : { tabId: input.tabId }),
             ...(input.save === true ? { fullScreenshot: true } : {}),
+            ...(input.scope === "viewport" ||
+            (input.scope === undefined && (input.includeImage || !input.save))
+              ? { viewportOnly: true }
+              : {}),
             ...(input.includeImage === true || input.save === true
               ? {}
               : { pixelsRequired: false }),
@@ -423,29 +550,54 @@ const handlers = {
       }),
     ),
   ),
-  preview_act: McpToolAccess.actsAsCaller(({ action, accept, promptText, ...input }) => {
-    if (action === "dialog") {
-      return decodeOrInvalid(PreviewAutomationDialogInput, {
-        ...(input.tabId === undefined ? {} : { tabId: input.tabId }),
-        accept,
-        ...(promptText === undefined ? {} : { promptText }),
-      }).pipe(
-        Effect.flatMap((decoded) => invokeTargeted<PreviewAutomationStatus>("dialog", decoded)),
-      );
-    }
-    return decodeActInput[action](input).pipe(
-      Effect.mapError(
-        (cause) => new OrchestratorMcpFailure({ code: "invalid_request", message: cause.message }),
-      ),
-      Effect.flatMap((decoded) =>
-        invokeTargeted<object>(
-          action,
-          decoded,
-          "timeoutMs" in decoded ? decoded.timeoutMs : undefined,
-        ),
-      ),
-    );
-  }),
+  preview_act: McpToolAccess.actsAsCaller(
+    ({ action, steps, snapshot, tabId, timeoutMs, ...input }) =>
+      Effect.gen(function* () {
+        const invalid = (message: string) =>
+          new OrchestratorMcpFailure({ code: "invalid_request", message });
+        if (!validActionTimeout(timeoutMs)) {
+          return yield* invalid("timeoutMs 必须为 1 到 60000 的整数。");
+        }
+        if (action === "batch") {
+          if (!steps || !tabId || Object.values(input).some((value) => value !== undefined)) {
+            return yield* invalid("批量操作需要 tabId 和 steps，动作参数仅可放在步骤内。");
+          }
+          // 全部步骤解码成功后才允许首步生效，严禁在子步骤切换标签或调用未许可动作。
+          const decoded = yield* Effect.forEach(
+            steps,
+            ({ action, timeoutMs, ...params }, index) => {
+              const failure = invalid(`第 ${index + 1} 步（${action}）参数无效，已完成 0 步。`);
+              if (Object.hasOwn(params, "tabId")) return Effect.fail(failure);
+              return decodeActInput[action](params, { onExcessProperty: "error" }).pipe(
+                Effect.mapError(() => failure),
+                Effect.map((input): PreviewStep => ({
+                  operation: action === "wait_for" ? "waitFor" : action,
+                  input,
+                  timeoutMs,
+                })),
+              );
+            },
+          );
+          return yield* runPreviewSteps(decoded, tabId, timeoutMs, snapshot);
+        }
+        if (steps !== undefined) return yield* invalid("只有 action='batch' 可以指定 steps。");
+        const decoded = yield* decodeActInput[action]({
+          ...input,
+          ...(tabId === undefined ? {} : { tabId }),
+          ...(timeoutMs === undefined ? {} : { timeoutMs }),
+        }).pipe(Effect.mapError((cause) => invalid(cause.message)));
+        if (snapshot) {
+          const { tabId: target, ...params } = decoded;
+          return yield* runPreviewSteps(
+            [{ operation: action, input: params }],
+            target,
+            timeoutMs,
+            true,
+          );
+        }
+        return yield* invokeTargeted<object>(action, decoded, timeoutMs);
+      }),
+  ),
   preview_record: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       if (input.action === "start") {

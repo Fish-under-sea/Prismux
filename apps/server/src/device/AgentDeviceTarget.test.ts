@@ -18,6 +18,7 @@ import {
 } from "./AgentDeviceShim.ts";
 import {
   agentDeviceConfigPath,
+  withAgentDeviceTarget,
   agentDeviceSession,
   writeAgentDeviceConfig,
 } from "./AgentDeviceTarget.ts";
@@ -37,6 +38,28 @@ const listeningPort = Effect.acquireRelease(
 ).pipe(Effect.map((server) => (server.address() as NodeNet.AddressInfo).port));
 
 describe("host-bound agent commands", () => {
+  it.each(["--", "--settle", "-hello", "--session", "你好 世界"])(
+    "目标参数始终放在原文分隔符之前，保留输入 %s",
+    (text) => {
+      const target = ["--platform", "android", "--serial", "device", "--session", "thread"];
+      for (const command of [["fill", "@e2", "--settle"], ["type"]]) {
+        expect(withAgentDeviceTarget([...command, "--", text], target)).toEqual([
+          ...command,
+          ...target,
+          "--",
+          text,
+        ]);
+      }
+    },
+  );
+  it("非文本操作继续按原顺序绑定目标", () => {
+    expect(withAgentDeviceTarget(["press", "@e1"], ["--session", "thread"])).toEqual([
+      "press",
+      "@e1",
+      "--session",
+      "thread",
+    ]);
+  });
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "runs both desktop hops as Node with a stripped environment, preserving arguments and exit code",
     () =>

@@ -67,6 +67,35 @@ const requestsFrom = (
     }),
   );
 
+it.effect("原连接已失效的后续动作不可派发给替代宿主", () =>
+  Effect.gen(function* () {
+    const broker = yield* makeBroker;
+    const requests = requestsFrom(yield* broker.connect(makeHost()));
+    const received: string[] = [];
+    yield* Stream.runForEach(requests, (request) => {
+      received.push(request.operation);
+      return broker.respond({
+        clientId: "client-1",
+        connectionId: request.connectionId,
+        requestId: request.requestId,
+        ok: true,
+        result: {},
+      });
+    }).pipe(Effect.forkScoped);
+    yield* Effect.yieldNow;
+    const outcome = yield* broker
+      .invoke({
+        scope,
+        operation: "click",
+        input: { x: 1, y: 1 },
+        expectedConnectionId: "disconnected",
+      })
+      .pipe(Effect.exit);
+    expect(received).toHaveLength(0);
+    expect(outcome._tag).toBe("Failure");
+  }).pipe(Effect.scoped),
+);
+
 it.effect("atomically registers a connected host and correlates its response", () =>
   Effect.gen(function* () {
     const broker = yield* makeBroker;

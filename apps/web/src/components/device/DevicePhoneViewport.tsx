@@ -93,10 +93,8 @@ export function DevicePhoneViewport(props: {
                 foldAngle: foldAngleRef.current,
               }),
         ),
-      touch: (phase, point) => {
-        if (lockedRef.current) return;
-        client.sendTouch(phase, point.x, point.y);
-      },
+      lockedRef,
+      touch: (phase, point) => client.sendTouch(phase, point.x, point.y),
       viewerRef,
       interactionRef,
       onInputCancel,

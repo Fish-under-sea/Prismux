@@ -4,6 +4,7 @@ import {
   DeviceControlInterruptedError,
   DeviceHostUnavailableError,
   DeviceId,
+  DeviceOperationError,
   EnvironmentId,
   ProviderInstanceId,
   ThreadId,
@@ -14,6 +15,7 @@ import * as Option from "effect/Option";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as ServerConfig from "../config.ts";
+import { DeviceControlRegistry } from "../device/DeviceControlState.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
@@ -496,6 +498,495 @@ describe("device targeting across hosts", () => {
   const text = (result: McpSchema.CallToolResult) =>
     result.content.flatMap((entry) => (entry.type === "text" ? [entry.text] : [])).join("\n");
 
+  const pixel = session("local", localPixel.id, "android");
+  const actionFixture = () => {
+    const control = new DeviceControlRegistry();
+    const nowIso = openSession.openedAt;
+    const commands: Array<
+      Parameters<DeviceService.DeviceService["Service"]["runAgentDeviceCommand"]>[0]
+    > = [];
+    const hostCalls: Array<ReadonlyArray<string>> = [];
+    const audit: string[] = [];
+    const reply = { code: 0, stdout: "", stderr: "" };
+    const service = {
+      assertAgentControl: (input) => control.assertAgentCanControl(input),
+      reportAgentActivity: (input) =>
+        Effect.sync(() => {
+          const before = control.getState(input.hostId, input.deviceId, nowIso);
+          const owner = control.claimForAgent({ ...input, nowIso });
+          return {
+            ...owner,
+            threadId: input.threadId,
+            controlMode: "ai" as const,
+            aiActive:
+              owner.controllerThreadId === input.threadId &&
+              before.generation === input.expectedGeneration,
+          };
+        }),
+      recordAgentSnapshot: (input) =>
+        Effect.sync(() =>
+          control.recordSnapshot(
+            input.hostId,
+            input.deviceId,
+            input.threadId,
+            nowIso,
+            input.expectedGeneration,
+          ),
+        ),
+      appendAudit: (entry) =>
+        Effect.sync(() => {
+          audit.push(entry.summary);
+        }),
+      dispatchAction: (input) =>
+        Effect.sync(() => {
+          hostCalls.push([input.type]);
+        }),
+      getPrivilegedConfig: Effect.succeed({
+        allowRemoteDevicePrivilegedControl: false,
+        preferredDeviceLocale: null,
+      }),
+      readiness: () =>
+        Effect.succeed({
+          ...readiness,
+          run: (_command: string, args: ReadonlyArray<string>) =>
+            Effect.sync(() => {
+              hostCalls.push(args);
+              return reply;
+            }),
+        }),
+      runAgentDeviceCommand: (input) =>
+        Effect.sync(() => {
+          commands.push(input);
+          return reply;
+        }),
+    } satisfies Partial<DeviceService.DeviceService["Service"]>;
+    return { control, nowIso, service, commands, hostCalls, audit, reply };
+  };
+
+  it.effect("触点回执只在命令成功后发布一次，失败不显示新落点", () => {
+    const { service, reply } = actionFixture();
+    const reported: Array<{ readonly x: number; readonly y: number }> = [];
+    return run(
+      [pixel],
+      ({ call }) =>
+        Effect.gen(function* () {
+          reply.code = 1;
+          reply.stderr = "Command failed";
+          const failed = yield* call("device_act", { action: "tap", x: 71, y: 18 });
+          expect(failed.isError).toBe(true);
+          expect.soft(reported).toEqual([]);
+          reply.code = 0;
+          reply.stderr = "";
+          const tap = yield* call("device_act", { action: "tap", x: 72, y: 19 });
+          expect(tap.isError).toBe(false);
+          expect(reported).toMatchObject([{ x: 72, y: 19, gesture: "tap" }]);
+        }),
+      {
+        ...service,
+        reportAgentActivity: (input) => {
+          if (input.lastTouch) reported.push(input.lastTouch);
+          return service.reportAgentActivity(input);
+        },
+      },
+    );
+  });
+
+  it.effect("快照截断只保留完整的引用行，超长首行和表情不产生假引用", () => {
+    const { service, reply } = actionFixture();
+    return run(
+      [pixel],
+      ({ call }) =>
+        Effect.gen(function* () {
+          const first = "@e12 [button] 付款";
+          const overlong = "@e13 [group] " + "🧭".repeat(12_000);
+          for (const prefix of [first + "\r\n", ""]) {
+            reply.stdout = prefix + overlong;
+            const result = yield* call("device_inspect", { mode: "snapshot" });
+            expect(result.isError).toBe(false);
+            const { snapshot } = result.structuredContent as { snapshot: string };
+            expect.soft(snapshot.length).toBeLessThanOrEqual(24_000);
+            expect.soft(snapshot.includes("截断")).toBe(true);
+            expect.soft(snapshot.includes("@e13")).toBe(false);
+            expect.soft(snapshot.startsWith(first)).toBe(Boolean(prefix));
+          }
+          reply.stdout = first.padEnd(24_000, "字");
+          const short = yield* call("device_inspect", { mode: "snapshot" });
+          expect(short.structuredContent).toMatchObject({ snapshot: reply.stdout });
+        }),
+      {
+        ...service,
+        detail: () =>
+          Effect.succeed({
+            hostId: pixel.hostId,
+            deviceId: pixel.deviceId,
+            settings: { appearance: "dark" as const },
+            foregroundApp: null,
+            readAt: openSession.openedAt,
+          }),
+      },
+    );
+  });
+
+  it.effect("缺少必填参数时不认领设备，也不发布活动或下发命令", () => {
+    const { service, control, commands, hostCalls, audit } = actionFixture();
+    return run(
+      [pixel],
+      ({ call }) =>
+        Effect.gen(function* () {
+          for (const args of [
+            { action: "type" },
+            { action: "type", ref: "@e3" },
+            { action: "type", text: "" },
+            { action: "type", text: "a\0b" },
+            { action: "open_url" },
+            { action: "launch_app" },
+            { action: "terminate_app" },
+            { action: "launch_app", appId: "--help" },
+            { action: "launch_app", appId: "com.example", url: "--session=other" },
+            { action: "press_key" },
+            { action: "tap", x: 1 },
+            { action: "long_press", y: 1 },
+            { action: "swipe", x: 1, y: 2, endX: 3 },
+            { action: "tap", x: 1, y: 2, durationMs: 100 },
+          ]) {
+            const result = yield* call("device_act", args);
+            expect.soft(result.isError, JSON.stringify(args)).toBe(true);
+            expect.soft(control.listStates(), JSON.stringify(args)).toEqual([]);
+          }
+          expect(commands).toEqual([]);
+          expect(hostCalls).toEqual([]);
+          expect(audit).toEqual([]);
+        }),
+      service,
+    );
+  });
+
+  it.effect("拒绝可能被当成选项的引用，不改变已有快照的控制状态", () => {
+    const { service, control, commands, nowIso } = actionFixture();
+    control.recordSnapshot(pixel.hostId, pixel.deviceId, threadId, nowIso);
+    const before = control.listStates();
+    return run(
+      [pixel],
+      ({ call }) =>
+        Effect.gen(function* () {
+          for (const ref of ["--", "--help", "--text-stdin"]) {
+            const result = yield* call("device_act", { action: "type", ref, text: "--settle" });
+            expect.soft(result.isError).toBe(true);
+            expect.soft(text(result)).not.toContain("--settle");
+          }
+          expect.soft(control.listStates()).toEqual(before);
+          expect(commands).toEqual([]);
+        }),
+      service,
+    );
+  });
+
+  it.effect("按键使用平台支持的命令，保留认领后的控制代次，失败不报成功", () => {
+    const { service, commands, hostCalls, reply, audit } = actionFixture();
+    return run(
+      [pixel, openSession],
+      ({ call }) =>
+        Effect.gen(function* () {
+          for (const target of [pixel, openSession]) {
+            for (const [key, args] of [
+              ["home", ["home"]],
+              ["back", ["back"]],
+              ["enter", ["keyboard", "enter"]],
+              ...(target === pixel
+                ? [
+                    ["volume_up", ["hardware-button", "volume-up"]],
+                    ["volume_down", ["hardware-button", "volume-down"]],
+                  ]
+                : []),
+            ]) {
+              const result = yield* call("device_act", {
+                deviceId: target.deviceId,
+                action: "press_key",
+                key,
+              });
+              expect(result.isError).toBe(false);
+              expect.soft(commands.at(-1)).toMatchObject({
+                args,
+                threadId,
+                deviceId: target.deviceId,
+                expectedGeneration: target === pixel ? 1 : 2,
+              });
+            }
+          }
+          const menu = { action: "press_key", key: "menu", deviceId: pixel.deviceId };
+          expect((yield* call("device_act", menu)).isError).toBe(false);
+          expect
+            .soft(hostCalls)
+            .toEqual([["-s", pixel.deviceId, "shell", "input", "keyevent", "KEYCODE_MENU"]]);
+          reply.code = 1;
+          reply.stderr = "按键未发送，not settled after 500ms";
+          for (const key of ["menu", "enter", "volume_down"]) {
+            const result = yield* call("device_act", { ...menu, key, settle: true });
+            expect(result.isError).toBe(true);
+            expect(audit.at(-1)).toContain("失败");
+          }
+        }),
+      service,
+    );
+  });
+
+  it.effect("iOS 模拟器不支持菜单键和音量键，远程菜单键遵循系统控制权限", () => {
+    const { service, control, commands, hostCalls } = actionFixture();
+    return run(
+      [openSession, session(macHost.id, macPixel.id, "android")],
+      ({ call }) =>
+        Effect.gen(function* () {
+          for (const key of ["menu", "volume_up", "volume_down"]) {
+            const result = yield* call("device_act", {
+              action: "press_key",
+              key,
+              deviceId: device.id,
+            });
+            expect.soft(result.isError).toBe(true);
+            expect.soft(text(result)).toContain("iOS");
+            expect.soft(text(result)).toContain(key);
+          }
+          const remote = yield* call("device_act", {
+            action: "press_key",
+            key: "menu",
+            deviceId: macPixel.id,
+          });
+          expect.soft(remote.isError).toBe(true);
+          expect.soft(text(remote)).toContain("remote");
+          expect.soft(control.listStates()).toEqual([]);
+          expect.soft(commands).toEqual([]);
+          expect(hostCalls).toEqual([]);
+        }),
+      service,
+    );
+  });
+
+  it.effect("系统写入在校验通过后才认领，参数错误和只读检查均保留空闲状态", () => {
+    const { service, control, nowIso, hostCalls } = actionFixture();
+    const owner = () => control.getState(pixel.hostId, pixel.deviceId, nowIso).owner;
+    return run(
+      [pixel],
+      ({ call }) =>
+        Effect.gen(function* () {
+          for (const action of ["input_key", "input_text", "settings_put", "ime_set"]) {
+            const bad = yield* call("device_system", { action });
+            expect.soft(bad.isError).toBe(true);
+            expect.soft(owner()).toBe("unclaimed");
+          }
+          expect.soft(hostCalls).toHaveLength(0);
+          expect((yield* call("device_system", { action: "ime_list" })).isError).toBe(false);
+          expect.soft(owner()).toBe("unclaimed");
+          expect(
+            (yield* call("device_system", { action: "input_key", keycode: "66" })).isError,
+          ).toBe(false);
+          expect(owner()).toBe("agent");
+          expect(hostCalls.at(-1)).toContain("keyevent");
+        }),
+      service,
+    );
+  });
+
+  it.effect("系统输入准备时接管再交还也要阻断旧动作，只读请求仍然可用", () => {
+    const { service, control, nowIso, hostCalls } = actionFixture();
+    return run(
+      [pixel],
+      ({ call }) =>
+        Effect.gen(function* () {
+          const result = yield* call("device_system", { action: "input_key", keycode: "66" });
+          expect(result.isError).toBe(true);
+          expect(text(result)).toContain("device_inspect");
+          expect(hostCalls).toEqual([]);
+          const read = yield* call("device_system", { action: "ime_list" });
+          expect(read.isError).toBe(false);
+          expect(hostCalls).toHaveLength(1);
+        }),
+      {
+        ...service,
+        readiness: () =>
+          Effect.suspend(() => {
+            control.takeOverByHuman({ ...pixel, nowIso });
+            control.returnToAgent({ ...pixel, nowIso });
+            return service.readiness();
+          }),
+      },
+    );
+  });
+
+  it.effect("系统多步中文输入在中途接管后停止，保留输入法恢复", () => {
+    const { service, control, nowIso, hostCalls, reply } = actionFixture();
+    const previous = "input.previous/.Keyboard";
+    return run(
+      [pixel],
+      ({ call }) =>
+        Effect.gen(function* () {
+          const result = yield* call("device_system", { action: "input_text", text: "私有测试" });
+          expect(result.isError).toBe(true);
+          expect(text(result)).toContain("device_inspect");
+          expect(text(result)).not.toContain("私有测试");
+          expect(
+            hostCalls.some((args) => args.includes("broadcast") || args.includes("clipboard")),
+          ).toBe(false);
+          expect(hostCalls.at(-1)).toContain(previous);
+        }),
+      {
+        ...service,
+        readiness: () =>
+          Effect.succeed({
+            ...readiness,
+            run: (_command: string, args: ReadonlyArray<string>) =>
+              Effect.sync(() => {
+                hostCalls.push(args);
+                if (args.includes("default_input_method")) return { ...reply, stdout: previous };
+                if (args.includes("ime") && args.includes("set") && !args.includes(previous)) {
+                  control.takeOverByHuman({ ...pixel, nowIso });
+                  control.returnToAgent({ ...pixel, nowIso });
+                }
+                return reply;
+              }),
+          }),
+      },
+    );
+  });
+
+  it.effect("菜单键准备期间接管并归还后，旧代次不得下发按键", () => {
+    const { service, control, nowIso, commands, hostCalls } = actionFixture();
+    return run(
+      [pixel],
+      ({ call }) =>
+        Effect.gen(function* () {
+          const result = yield* call("device_act", { action: "press_key", key: "menu" });
+          expect.soft(result.isError).toBe(true);
+          expect.soft(text(result)).toContain("device_inspect");
+          expect.soft(commands).toEqual([]);
+          expect(hostCalls).toEqual([]);
+        }),
+      {
+        ...service,
+        readiness: () =>
+          Effect.suspend(() => {
+            control.takeOverByHuman({ ...pixel, nowIso });
+            control.returnToAgent({ ...pixel, nowIso });
+            return service.readiness();
+          }),
+      },
+    );
+  });
+
+  it.effect("按原文传递输入，保留稳定引用且不回显输入内容", () => {
+    const { service, control, commands, nowIso, reply, audit } = actionFixture();
+    return run(
+      [pixel, openSession],
+      ({ call }) =>
+        Effect.gen(function* () {
+          const value = "--session=私密输入";
+          for (const target of [pixel, openSession]) {
+            control.recordSnapshot(target.hostId, target.deviceId, threadId, nowIso);
+            for (const original of [
+              "-",
+              "--",
+              "-hello",
+              "--help",
+              "--settle",
+              "",
+              " 中 文 🌊\n",
+              value,
+            ]) {
+              const settle = original !== "--settle";
+              reply.stdout = `Filled ${value}\nsettled after 120ms: +1 -0 (~1 unchanged)\n+ @e5~s24 [text-field] "${value}"\n= @e7~s24 [button] 确认`;
+              reply.stderr = `警告 ${value}`;
+              const result = yield* call("device_act", {
+                deviceId: target.deviceId,
+                action: "type",
+                ref: "@e3~s23",
+                text: original,
+                settle,
+              });
+              expect(result.isError).toBe(false);
+              expect
+                .soft(commands.at(-1)?.args)
+                .toEqual(["fill", "@e3~s23", ...(settle ? ["--settle"] : []), "--", original]);
+              if (settle) {
+                expect(result.structuredContent).toMatchObject({
+                  settled: true,
+                  changed: true,
+                  refHint: expect.stringContaining("~s"),
+                });
+                expect(text(result)).toContain("+ @e5~s24");
+                expect(text(result)).toContain("= @e7~s24");
+              }
+              if (original === value) expect.soft(JSON.stringify(result)).not.toContain(value);
+            }
+          }
+          const type = { deviceId: device.id, action: "type", text: value };
+          const typed = yield* call("device_act", type);
+          expect(typed.isError).toBe(false);
+          expect.soft(commands.at(-1)?.args).toEqual(["type", "--", value]);
+          expect.soft(JSON.stringify(typed)).not.toContain(value);
+          reply.code = 1;
+          const failed = yield* call("device_act", type);
+          expect(failed.isError).toBe(true);
+          expect.soft(JSON.stringify(failed)).not.toContain(value);
+          expect(audit.join("\n")).not.toContain(value);
+        }),
+      service,
+    );
+  });
+
+  it.effect("文本输入的底层错误不会把原文或参数透传到 MCP", () => {
+    const { service } = actionFixture();
+    const value = "-离线口令";
+    const failed = () =>
+      Effect.fail(
+        new DeviceOperationError({
+          operation: "inputText",
+          reason: "command_failed",
+          cause: `输入失败 ${value}`,
+        }),
+      );
+    return run(
+      [pixel, openSession],
+      ({ call }) =>
+        Effect.gen(function* () {
+          for (const target of [pixel, openSession]) {
+            const result = yield* call("device_act", {
+              deviceId: target.deviceId,
+              action: "type",
+              text: value,
+            });
+            expect(result.isError).toBe(true);
+            expect.soft(JSON.stringify(result)).not.toContain(value);
+          }
+        }),
+      { ...service, dispatchAction: failed, runAgentDeviceCommand: failed },
+    );
+  });
+
+  it.effect("只把协议明确报告的等待超时识别为已下发，忽略标签中的相似字样", () => {
+    const { service, control, reply, nowIso } = actionFixture();
+    control.recordSnapshot(pixel.hostId, pixel.deviceId, threadId, nowIso);
+    return run(
+      [pixel],
+      ({ call }) =>
+        Effect.gen(function* () {
+          reply.code = 1;
+          reply.stderr = "Command failed: page not settled after 10252ms";
+          const timedOut = yield* call("device_act", {
+            action: "type",
+            ref: "@e3",
+            text: "--help",
+            settle: true,
+          });
+          expect.soft(timedOut.isError).toBe(false);
+          expect.soft(timedOut.structuredContent).toMatchObject({ ok: true, settled: false });
+          expect.soft(text(timedOut)).not.toContain("--help");
+          reply.stderr = "Target not found: label 'not settled after 2ms'.";
+          const failed = yield* call("device_act", { action: "tap", ref: "@e2", settle: true });
+          expect.soft(failed.isError).toBe(true);
+        }),
+      service,
+    );
+  });
+
   it.effect("opens a device id that exists only on another host", () =>
     run([], ({ opened, call }) =>
       Effect.gen(function* () {
@@ -722,6 +1213,9 @@ describe("structured server-side mobile debugging MCP tools", () => {
         Effect.gen(function* () {
           let controlMode: "ai" | "user" = "ai";
           const recordedCommands: Array<ReadonlyArray<string>> = [];
+          const details: Array<string | undefined> = [];
+          const dispatched: string[] = [];
+          const snapshots: Array<number | undefined> = [];
           const reportedActivities: Array<{
             readonly aiActive: boolean;
             readonly lastAction?: string | undefined;
@@ -738,15 +1232,25 @@ describe("structured server-side mobile debugging MCP tools", () => {
                   ? Option.some(openSession)
                   : Option.none(),
               ),
-            detail: () =>
-              Effect.succeed({
+            detail: (_target, scope) => {
+              details.push(scope);
+              return Effect.succeed({
                 hostId: "local",
                 deviceId: DeviceId.make("UDID-1"),
                 settings: { appearance: "dark" as const },
                 foregroundApp: { id: "com.example.demo", name: "Demo" },
                 readAt: "2026-12-17T00:00:00.000Z",
+              });
+            },
+            dispatchAction: (input) =>
+              Effect.sync(() => {
+                dispatched.push(input.type);
               }),
-            recordAgentSnapshot: () => Effect.succeed(1),
+            recordAgentSnapshot: (input) =>
+              Effect.sync(() => {
+                snapshots.push(input.expectedGeneration);
+                return input.expectedGeneration ?? 0;
+              }),
             appendAudit: () => Effect.void,
             getControlState: (input) =>
               Effect.succeed({
@@ -838,11 +1342,48 @@ describe("structured server-side mobile debugging MCP tools", () => {
                   stderr: "Element @missing not found in accessibility tree",
                 });
               }
+              if (input.args[0] === "press" && input.args[1] === "50") {
+                return Effect.succeed({
+                  code: 0,
+                  stdout:
+                    "Tapped (50, 90)\nsettled after 150ms: +1 -2 (~3 unchanged)\n- @e1~s23 [button]\n+ @e5~s23 [group] 语言\n= @e3~s23 [text] 系统",
+                  stderr: "",
+                });
+              }
+              if (input.args[0] === "press" && input.args[1] === "@e5~s23") {
+                return Effect.succeed({
+                  code: 0,
+                  stdout: "Tapped @e5 (30, 80)\nnot settled after 900ms: +0 -0 (~3 unchanged)",
+                  stderr: "",
+                });
+              }
               if (input.args[0] === "press" && input.args.includes("--settle")) {
                 return Effect.succeed({
                   code: 1,
                   stdout: "",
                   stderr: "Command failed: page not settled after 10252ms",
+                });
+              }
+              if (input.args[0] === "press" && input.args[1] === "@e1~s2") {
+                return Effect.succeed({
+                  code: 0,
+                  stdout: "Tapped @e1 (22.5, 130)\n",
+                  stderr: "",
+                });
+              }
+              if (input.args[0] === "longpress" && input.args[1] === "@e4~s23") {
+                return Effect.succeed({
+                  code: 0,
+                  stdout:
+                    "Long pressed @e4 (80, 160)\r\nsettled after 320ms: +0 -0 (~8 unchanged)\r\nunchanged interactive (1):\r\n= @e4~s24 [button] 系统",
+                  stderr: "",
+                });
+              }
+              if (input.args[0] === "longpress" && input.args[1] === "@e4~s24") {
+                return Effect.succeed({
+                  code: 0,
+                  stdout: "Long pressed @e4~s23 (80, 160)",
+                  stderr: "",
                 });
               }
               return Effect.succeed({ code: 0, stdout: "ok", stderr: "" });
@@ -896,6 +1437,14 @@ describe("structured server-side mobile debugging MCP tools", () => {
               includeScreenshot: true,
             });
             expect(snap.isError).toBe(false);
+            expect(snap.content.map((item) => item.type)).toEqual(["text", "image"]);
+            expect(snap.structuredContent).not.toHaveProperty("screenshot.data");
+            const [text, image] = snap.content;
+            expect(text?.type === "text" ? text.text : "").not.toContain(
+              Buffer.from(png).toString("base64"),
+            );
+            expect(image?.type === "image" ? image.data : null).toEqual(new Uint8Array(png));
+            expect.soft(details).toEqual(["foregroundApp"]);
             expect(snap.structuredContent).toMatchObject({
               mode: "snapshot",
               snapshot: "@e1 Button 'Login'",
@@ -949,6 +1498,127 @@ describe("structured server-side mobile debugging MCP tools", () => {
             expect(
               reportedActivities.some((a) => a.lastTouch?.x === 120 && a.lastTouch?.y === 340),
             ).toBe(true);
+
+            const priorCommands = recordedCommands.length;
+            const refTap = yield* call("device_act", { action: "tap", ref: "@e1~s2", x: 1, y: 2 });
+            expect(refTap.isError).toBe(false);
+            expect(recordedCommands.slice(priorCommands)).toEqual([["press", "@e1~s2"]]);
+            expect.soft(reportedActivities.at(-1)?.lastTouch).toMatchObject({ x: 22.5, y: 130 });
+            expect.soft(reportedActivities.at(-2)?.lastTouch).toBeUndefined();
+
+            const previousSnapshots = snapshots.length;
+            const changed = yield* call("device_act", {
+              action: "tap",
+              x: 50,
+              y: 90,
+              settle: true,
+            });
+            expect.soft(changed.structuredContent).toMatchObject({
+              ok: true,
+              settled: true,
+              changed: true,
+              refHint: expect.stringContaining("~s"),
+            });
+            expect.soft(snapshots.slice(previousSnapshots)).toEqual([1]);
+            const unchanged = yield* call("device_act", {
+              action: "tap",
+              ref: "@e5~s23",
+              settle: true,
+            });
+            expect.soft(recordedCommands.at(-1)).toEqual(["press", "@e5~s23", "--settle"]);
+            expect.soft(unchanged.structuredContent).toMatchObject({
+              ok: true,
+              settled: false,
+              changed: false,
+            });
+            expect.soft(snapshots.slice(previousSnapshots)).toEqual([1]);
+
+            const held = yield* call("device_act", {
+              action: "long_press",
+              ref: "@e4~s23",
+              settle: true,
+            });
+            expect
+              .soft(recordedCommands.at(-1))
+              .toEqual(["longpress", "@e4~s23", "600", "--settle"]);
+            expect.soft(held.structuredContent).toMatchObject({ settled: true, changed: false });
+            expect
+              .soft(reportedActivities.at(-1)?.lastTouch)
+              .toMatchObject({ gesture: "long_press", x: 80, y: 160, durationMs: 600 });
+            yield* call("device_act", {
+              action: "long_press",
+              ref: "@e4~s23",
+              durationMs: 875,
+            });
+            expect(recordedCommands.at(-1)).toEqual(["longpress", "@e4~s23", "875"]);
+            expect.soft(reportedActivities.at(-1)?.lastTouch).toMatchObject({
+              gesture: "long_press",
+              x: 80,
+              y: 160,
+              durationMs: 875,
+            });
+            const unknown = yield* call("device_act", {
+              action: "long_press",
+              ref: "@e4~s24",
+              settle: true,
+            });
+            expect.soft(unknown.structuredContent).not.toHaveProperty("settled");
+            expect.soft(unknown.structuredContent).not.toHaveProperty("changed");
+            expect.soft(reportedActivities.at(-1)?.lastTouch).toBeUndefined();
+
+            const swipe = yield* call("device_act", {
+              action: "swipe",
+              x: 20.4,
+              y: 448.9,
+              endX: 320,
+              endY: 30.6,
+              durationMs: 440,
+            });
+            expect(swipe.isError).toBe(false);
+            expect
+              .soft(recordedCommands.at(-1))
+              .toEqual(["gesture", "pan", "20", "449", "300", "-418", "440"]);
+            expect.soft(reportedActivities.at(-2)?.lastTouch).toBeUndefined();
+            expect.soft(reportedActivities.at(-1)?.lastTouch).toMatchObject({
+              x: 20,
+              y: 449,
+              endX: 320,
+              endY: 31,
+              durationMs: 440,
+              gesture: "swipe",
+            });
+            yield* call("device_act", { action: "swipe", x: 0, y: 0, endX: 10, endY: 20 });
+            expect(recordedCommands.at(-1)).toEqual(["swipe", "0", "0", "10", "20"]);
+            expect.soft(reportedActivities.at(-2)?.lastTouch).toBeUndefined();
+            expect.soft(reportedActivities.at(-1)?.lastTouch).toMatchObject({
+              x: 0,
+              y: 0,
+              endX: 10,
+              endY: 20,
+              gesture: "swipe",
+            });
+
+            const launchUrl = yield* call("device_act", {
+              action: "open_url",
+              url: "https://example.test/",
+            });
+            expect(launchUrl.isError).toBe(false);
+            expect.soft(dispatched).toEqual(["openUrl"]);
+            const longPress = yield* call("device_act", {
+              action: "long_press",
+              x: 30,
+              y: 70,
+              durationMs: 850,
+            });
+            expect.soft(longPress.isError).toBe(false);
+            expect.soft(recordedCommands.at(-1)).toEqual(["longpress", "30", "70", "850"]);
+            expect.soft(reportedActivities.at(-2)?.lastTouch).toBeUndefined();
+            expect.soft(reportedActivities.at(-1)?.lastTouch).toMatchObject({
+              x: 30,
+              y: 70,
+              gesture: "long_press",
+              durationMs: 850,
+            });
 
             // Explicit settle: true degrades gracefully on continuously animated pages instead of hard-failing
             const animatedTap = yield* call("device_act", {

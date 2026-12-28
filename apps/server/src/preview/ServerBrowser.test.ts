@@ -16,6 +16,7 @@ import {
   type PreviewAutomationLoadError,
   type PreviewAutomationResizeResult,
   type PreviewAutomationSnapshot,
+  type PreviewAutomationSnapshotMetadata,
   type PreviewAutomationStatus,
 } from "@prismux/core-contracts";
 import * as Deferred from "effect/Deferred";
@@ -365,6 +366,10 @@ function makeEncoderPage() {
     document: { createElement: (tag: string) => (tag === "video" ? video : canvas) },
     Path2D: function Path2D() {},
     MediaRecorder: FakeMediaRecorder,
+    // Node 24 的 VM 缺少 Chromium 的原生解码方法，只在录屏测试环境中补齐。
+    Uint8Array: Object.assign(class extends Uint8Array {}, {
+      fromBase64: (value: string) => Uint8Array.from(Buffer.from(value, "base64")),
+    }),
     createImageBitmap: async (blob: Blob) => {
       await decodeGate?.promise;
       return { width: 1280, height: 800, pixels: await blob.text(), close() {} };
@@ -897,6 +902,177 @@ it.effect.each([
   ).pipe(Effect.ensuring(Effect.sync(() => vi.useRealTimers())), Effect.provide(layer)),
 );
 
+it.live("连续导航后，快照仍保留各次请求和后续操作，诊断不回显查询参数或输入", () =>
+  Effect.gen(function* () {
+    const native = yield* Effect.acquireRelease(
+      Effect.promise(() => chromium.launch({ headless: true })),
+      (browser) => Effect.promise(() => browser.close()),
+    );
+    const context = yield* Effect.promise(() => native.newContext());
+    yield* Effect.promise(() =>
+      context.route("**/*", (route) =>
+        route.fulfill({
+          contentType: "text/html",
+          body: '<input id="search"><button>Go</button><div style="height:2000px"></div>',
+        }),
+      ),
+    );
+    realContextOverride = context;
+    yield* Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const snapshot = () =>
+        broker.invoke<PreviewAutomationSnapshotMetadata>({
+          scope,
+          tabId,
+          operation: "snapshot",
+          input: { pixelsRequired: false },
+        });
+      for (const host of ["first.test", "second.test"]) {
+        yield* broker.invoke({
+          scope,
+          tabId,
+          operation: "navigate",
+          input: { url: `https://${host}/search?token=private#anchor` },
+        });
+        if (host === "first.test") expect((yield* snapshot()).actionTimeline).toHaveLength(1);
+      }
+      yield* broker.invoke({ scope, tabId, operation: "click", input: { locator: "#search" } });
+      yield* broker.invoke({
+        scope,
+        tabId,
+        operation: "type",
+        input: { text: "user-input", clear: true },
+      });
+      yield* broker.invoke({ scope, tabId, operation: "press", input: { key: "Enter" } });
+      yield* broker.invoke({ scope, tabId, operation: "scroll", input: { deltaY: 900 } });
+      const { actionTimeline, networkEntries } = yield* snapshot();
+      expect(actionTimeline.map((event) => event.action)).toEqual([
+        "navigate",
+        "navigate",
+        "click",
+        "type",
+        "press",
+        "scroll",
+      ]);
+      expect(
+        actionTimeline.every((event) => event.status === "succeeded" && event.completedAt),
+      ).toBe(true);
+      expect(
+        networkEntries.filter((entry) => entry.url.includes("/search")).map((entry) => entry.url),
+      ).toEqual(["https://first.test/search", "https://second.test/search"]);
+      expect(JSON.stringify([actionTimeline, networkEntries])).not.toMatch(
+        /private|anchor|user-input/,
+      );
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.scoped),
+);
+
+it.effect("导航在解析阶段失败时也终结动作，网络错误诊断中不保留凭据或查询参数", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const page = contexts[0]!.page;
+      const rejected = (url: string) =>
+        broker
+          .invoke<PreviewAutomationStatus>({ scope, tabId, operation: "navigate", input: { url } })
+          .pipe(Effect.flip);
+      yield* rejected("file:///private");
+      const url = "https://user:secret@fixture.test/missing?token=private#fragment";
+      page.goto.mockImplementationOnce(async () => {
+        const request = {
+          url: () => url,
+          method: () => "GET",
+          isNavigationRequest: () => true,
+          frame: () => page,
+          failure: () => ({ errorText: "net::ERR_NAME_NOT_RESOLVED" }),
+        };
+        page.emit("request", request);
+        page.emit("requestfailed", request);
+        throw new Error(`page.goto: net::ERR_NAME_NOT_RESOLVED at ${url}`);
+      });
+      const error = yield* rejected(url);
+      expect(error).toMatchObject({
+        reason: "Navigation to https://fixture.test/missing failed: ERR_NAME_NOT_RESOLVED",
+      });
+      const { actionTimeline, networkEntries } = yield* broker.invoke<PreviewAutomationSnapshot>({
+        scope,
+        tabId,
+        operation: "snapshot",
+        input: {},
+      });
+      expect(actionTimeline).toMatchObject([
+        { action: "navigate", status: "failed", completedAt: expect.any(String) },
+        {
+          action: "navigate",
+          status: "failed",
+          completedAt: expect.any(String),
+          error: "PreviewAutomationExecutionError",
+        },
+      ]);
+      expect(networkEntries).toMatchObject([
+        {
+          url: "https://fixture.test/missing",
+          failed: true,
+          errorText: "net::ERR_NAME_NOT_RESOLVED",
+        },
+      ]);
+      expect(JSON.stringify([error, actionTimeline, networkEntries])).not.toMatch(
+        /secret|private|fragment/,
+      );
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("桌面重连后只记录当前标签的新请求与动作，旧连接不污染新快照", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId: siblingId } = yield* ready;
+      desktopRendersNext = true;
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { reuseExistingTab: false, open: false },
+      });
+      const tabId = PreviewTabId.make(opened.tabId!);
+      const snapshot = (id: PreviewTabId) =>
+        broker.invoke<PreviewAutomationSnapshot>({
+          scope,
+          tabId: id,
+          operation: "snapshot",
+          input: {},
+        });
+      const navigate = (path: string) =>
+        broker.invoke({
+          scope,
+          tabId,
+          operation: "navigate",
+          input: { url: `https://fixture.test/${path}` },
+        });
+      const respond = (index: number, path: string) =>
+        desktopConnections[index]!.context.page.emit("response", {
+          url: () => `https://fixture.test/${path}?token=private`,
+          request: () => ({ method: () => "GET" }),
+          status: () => 200,
+        });
+      yield* navigate("old");
+      respond(0, "old");
+      expect((yield* snapshot(tabId)).networkEntries).toHaveLength(1);
+      yield* Effect.promise(() => desktopDetachReady.promise);
+      desktopDetaches.emit("detach", { threadId: scope.thread.threadId, tabId });
+      yield* Effect.promise(() => desktopReleased.promise);
+      yield* navigate("new");
+      respond(0, "late");
+      respond(1, "new");
+      const current = yield* snapshot(tabId);
+      expect(current.networkEntries).toMatchObject([
+        { url: "https://fixture.test/new", status: 200 },
+      ]);
+      expect(current.actionTimeline).toMatchObject([{ action: "navigate", status: "succeeded" }]);
+      expect(yield* snapshot(siblingId)).toMatchObject({ networkEntries: [], actionTimeline: [] });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.live("navigate fails when the page never commits within its timeout", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -1325,6 +1501,26 @@ it.effect.each([
     ).pipe(Effect.provide(layer)),
 );
 
+it.effect("录屏从客户端配置读取实时指针的强调色与对比描边", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      const report = yield* browser.profileReporter;
+      const encoder = makeEncoderPage();
+      encoderPageOverride = encoder as unknown as Page;
+      yield* report({
+        profiles: [],
+        defaultProfileId: "default",
+        recordingCursorTheme: { primary: "#cf295a", primaryForeground: "#fafafa" },
+      });
+      yield* broker.invoke({ scope, tabId, operation: "recordingStart", input: {} });
+      const script = encoder.evaluate.mock.calls.find(([code]) => typeof code === "string")?.[0];
+      expect(String(script)).toContain("#cf295a");
+      expect(String(script)).toContain("#fafafa");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 // Chrome stops sending screencast frames while too many are unacked.
 it.effect("recordings ack screencast frames without waiting for the encoder to decode them", () =>
   Effect.scoped(
@@ -1572,6 +1768,436 @@ it.effect("a first still that never returns does not stall the tab's later captu
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("操作提示事件不能把已经切回填充的页面短暂调回上次尺寸", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const page = contexts[0]!.page;
+      const resize = (input: Record<string, unknown>) =>
+        broker.invoke<PreviewAutomationResizeResult>({ scope, tabId, operation: "resize", input });
+      const read = () =>
+        broker.invoke({ scope, tabId, operation: "evaluate", input: { expression: "innerWidth" } });
+      yield* resize({ mode: "freeform", width: 640, height: 480 });
+      yield* read();
+      page.setViewportSize.mockClear();
+      const restored = yield* resize({ mode: "fill" });
+      yield* read();
+      expect(page.setViewportSize.mock.calls).toEqual([[restored.viewport]]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("隐藏标签跨导航切回填充时，网页实际视口与响应一致且按标签隔离", () =>
+  Effect.gen(function* () {
+    const native = yield* Effect.acquireRelease(
+      Effect.promise(() => chromium.launch({ headless: true })),
+      (browser) => Effect.promise(() => browser.close()),
+    );
+    const context = yield* Effect.promise(() => native.newContext());
+    yield* Effect.promise(() =>
+      context.route("**/*", (route) =>
+        route.fulfill({ contentType: "text/html", body: "<main>ok</main>" }),
+      ),
+    );
+    realContextOverride = context;
+    yield* Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      const panel = { width: 540, height: 1100 };
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+          yield* viewer.input({ type: "resize", ...panel });
+        }),
+      );
+      const second = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { reuseExistingTab: false, open: false },
+      });
+      const [firstPage, secondPage] = context.pages();
+      const actual = (page: Page) =>
+        Effect.promise(() => page.evaluate("({width:innerWidth,height:innerHeight})"));
+      for (const [id, page, fill] of [
+        [tabId, firstPage!, panel],
+        [PreviewTabId.make(second.tabId!), secondPage!, { width: 1280, height: 800 }],
+      ] as const) {
+        const resize = (input: Record<string, unknown>) =>
+          broker.invoke<PreviewAutomationResizeResult>({
+            scope,
+            tabId: id,
+            operation: "resize",
+            input,
+          });
+        for (const fixed of [
+          { mode: "preset", preset: "iphone-12-pro" },
+          { mode: "freeform", width: 640, height: 480 },
+        ]) {
+          const before = yield* resize(fixed);
+          expect(yield* actual(page)).toEqual(before.viewport);
+          expect(before.viewport).not.toEqual(fill);
+          const navigated = yield* broker.invoke<PreviewAutomationStatus>({
+            scope,
+            tabId: id,
+            operation: "navigate",
+            input: { url: "https://viewport.test/" + fixed.mode },
+          });
+          expect(navigated.visible).toBe(false);
+          const restored = yield* resize({ mode: "fill" });
+          expect(restored.viewport).toEqual(fill);
+          expect(yield* actual(page)).toEqual(fill);
+        }
+      }
+      const manager = yield* Manager.PreviewManager;
+      const zoomed = yield* manager.open({
+        threadId: scope.thread.threadId,
+        runtime: "server",
+        zoomFactor: 1.5,
+      });
+      const target = { scope, tabId: PreviewTabId.make(zoomed.tabId) };
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        ...target,
+        operation: "open",
+        input: { open: false },
+      });
+      const zoomedPage = context.pages()[2]!;
+      expect(opened.viewport).toEqual(yield* actual(zoomedPage));
+      for (const input of [{ mode: "freeform", width: 640, height: 480 }, { mode: "fill" }]) {
+        const resized = yield* broker.invoke<PreviewAutomationResizeResult>({
+          ...target,
+          operation: "resize",
+          input,
+        });
+        expect(resized.viewport).toEqual(yield* actual(zoomedPage));
+      }
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.scoped),
+);
+
+it.effect("滚动动作沿用宿主剩余时限，不能重新取得完整预算", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const timeouts: number[] = [];
+      contexts[0]!.page.locator.mockReturnValue({
+        evaluate: async (_fn: unknown, _delta: unknown, options: { timeout: number }) => {
+          timeouts.push(options.timeout);
+        },
+      });
+      yield* broker.invoke({
+        scope,
+        tabId,
+        operation: "scroll",
+        input: { locator: "#list", deltaY: 80, timeoutMs: 900 },
+        timeoutMs: 200,
+      });
+      expect(timeouts[0]).toBeGreaterThan(0);
+      expect(timeouts[0]).toBeLessThanOrEqual(200);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("视口固定为当前实测尺寸时，无需等待不会发生的绘制事件", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker } = yield* ready;
+      desktopRendersNext = true;
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { reuseExistingTab: false, open: false },
+      });
+      const tabId = PreviewTabId.make(opened.tabId!);
+      shownDesktopTabs.add(tabId);
+      const events = yield* (yield* Manager.PreviewManager).subscribeEvents;
+      const viewport = { width: 1920, height: 1080 };
+      expect(opened.viewport).toEqual(viewport);
+      const resizing = yield* broker
+        .invoke<PreviewAutomationResizeResult>({
+          scope,
+          tabId,
+          operation: "resize",
+          input: { mode: "freeform", ...viewport },
+        })
+        .pipe(Effect.forkScoped);
+      let event;
+      do event = yield* PubSub.take(events);
+      while (event.type !== "resized" || event.snapshot.viewport?._tag !== "freeform");
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust(50);
+      const instant = resizing.pollUnsafe() !== undefined;
+      yield* TestClock.adjust(1_000);
+      expect((yield* Fiber.join(resizing)).viewport).toEqual(viewport);
+      expect(instant).toBe(true);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("控制回归：桌面重新附加保留人工接管，明确交还后才允许操作", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      desktopRendersNext = true;
+      const { tabId: id } = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { open: false, reuseExistingTab: false },
+      });
+      const tabId = PreviewTabId.make(id!);
+      const threadId = scope.thread.threadId;
+      const evaluate = broker.invoke<string>({
+        scope,
+        tabId,
+        operation: "evaluate",
+        input: { expression: "document.title" },
+      });
+      yield* manager.adjust({ threadId, tabId, controlOwner: "human" });
+      expect(yield* Effect.flip(evaluate)).toMatchObject({ reason: "humanControl" });
+      yield* Effect.promise(() => desktopDetachReady.promise);
+      desktopDetaches.emit("detach", { threadId, tabId });
+      yield* Effect.promise(() => desktopReleased.promise);
+      desktopDetaches.emit("attach", { threadId, tabId });
+      yield* Effect.yieldNow;
+      expect(yield* Effect.flip(evaluate)).toMatchObject({ reason: "humanControl" });
+      expect(desktopConnections).toHaveLength(2);
+      yield* manager.adjust({ threadId, tabId, controlOwner: "agent" });
+      yield* evaluate;
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("控制回归：其他标签的未完成命令不阻塞桌面接管", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      desktopRendersNext = true;
+      const target = PreviewTabId.make(
+        (yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { reuseExistingTab: false, open: false },
+        })).tabId!,
+      );
+      const started = Promise.withResolvers<void>();
+      const finish = Promise.withResolvers<{ result: { value: string } }>();
+      const session = contexts[0]!.sessions[0]!;
+      session.send.mockImplementationOnce(async () => {
+        started.resolve();
+        return finish.promise;
+      });
+      const slow = yield* broker
+        .invoke({ scope, tabId, operation: "evaluate", input: { expression: "pending()" } })
+        .pipe(Effect.forkScoped);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => finish.resolve({ result: { value: "done" } })),
+      );
+      yield* Effect.promise(() => started.promise);
+      yield* Effect.yieldNow;
+      yield* manager.adjust({
+        threadId: scope.thread.threadId,
+        tabId: target,
+        controlOwner: "human",
+      });
+      const result = yield* broker
+        .invoke({
+          scope,
+          tabId: target,
+          operation: "evaluate",
+          input: { expression: "document.title" },
+        })
+        .pipe(Effect.exit);
+      finish.resolve({ result: { value: "done" } });
+      yield* Fiber.join(slow);
+      expect(result._tag).toBe("Failure");
+      const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
+      expect(sessions.find((s) => s.tabId === target)?.controlOwner).toBe("human");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("控制回归：接管者断开后普通缩放不会制造不存在的桌面接管者", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      const threadId = scope.thread.threadId;
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const taking = yield* browser.attachViewer(viewerInput(tabId, true));
+          yield* taking.input({ type: "takeControl" });
+          yield* Effect.yieldNow;
+          expect((yield* manager.list({ threadId })).sessions[0]?.controlOwner).toBe("human");
+        }),
+      );
+      yield* manager.adjust({ threadId, tabId, zoomFactor: 1.25 });
+      yield* Effect.yieldNow;
+      expect((yield* manager.list({ threadId })).sessions[0]?.controlOwner).not.toBe("human");
+      yield* viewer.input({ type: "takeControl" });
+      expect(
+        (yield* Queue.clear(viewer.output)).findLast((entry) => entry._tag === "control"),
+      ).toMatchObject({ controller: "you" });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("控制回归：用户标签交还后按序通知 Agent 指针，回合结束收起提示", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const browser = yield* ServerBrowser.ServerBrowser;
+      const broker = yield* Broker.PreviewAutomationBroker;
+      const manager = yield* Manager.PreviewManager;
+      const threadId = scope.thread.threadId;
+      const { tabId: id } = yield* manager.open({ threadId, runtime: "server" });
+      const tabId = PreviewTabId.make(id);
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "releaseControl" });
+      yield* Effect.yieldNow;
+      yield* Queue.clear(viewer.output);
+      const activity = yield* PreviewAgentActivity.PreviewAgentActivity;
+      const end = yield* activity.begin(threadId);
+      Object.assign(contexts[0]!.page, { mouse: { click: async () => {} } });
+      yield* broker.invoke({ scope, tabId, operation: "click", input: { x: 20, y: 20 } });
+      const messages = (yield* Queue.clear(viewer.output)).filter(
+        (entry) => entry._tag === "control" || entry._tag === "pointer",
+      );
+      expect(messages[0]).toMatchObject({ _tag: "control", controller: "agent" });
+      expect(messages.at(-1)).toMatchObject({ _tag: "pointer", phase: "click" });
+      yield* end;
+      yield* Effect.yieldNow;
+      expect(
+        (yield* Queue.clear(viewer.output)).findLast((entry) => entry._tag === "control"),
+      ).toMatchObject({ controller: "unclaimed" });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("控制回归：查看者退出时填充尺寸恢复为剩余面板的最近测量", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const panel = { width: 540, height: 1100 };
+      const page = contexts[0]!.page;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "resize", ...panel });
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const larger = yield* browser.attachViewer(viewerInput(tabId, true));
+          yield* larger.input({ type: "resize", width: 1200, height: 600 });
+          expect(page.viewportSize()).toEqual({ width: 1200, height: 600 });
+        }),
+      );
+      yield* Effect.yieldNow;
+      expect(page.viewportSize()).toEqual(panel);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("控制回归：只读画中画先到也要等到可交互面板完成填充测量", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      yield* browser.attachViewer(viewerInput(tabId, false));
+      const manager = yield* Manager.PreviewManager;
+      const events = yield* manager.subscribeEvents;
+      const opening = yield* broker
+        .invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "open",
+          input: { open: true },
+        })
+        .pipe(Effect.forkScoped);
+      let event;
+      do event = yield* PubSub.take(events);
+      while (event.type !== "navigated" || !event.snapshot.revealRequest);
+      yield* Effect.yieldNow;
+      const fillSize = { width: 540, height: 1100 };
+      yield* browser.attachViewer({ ...viewerInput(tabId, true), fillSize });
+      expect((yield* Fiber.join(opening)).viewport).toEqual(fillSize);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("控制回归：满队列保留点击、控制消息顺序及文件选择关闭通知", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      const page = contexts[0]!.page;
+      Object.assign(page, { mouse: { click: async () => {} } });
+      yield* Effect.yieldNow;
+      yield* Queue.clear(viewer.output);
+      yield* viewer.input({ type: "takeControl" });
+      yield* viewer.input({ type: "releaseControl" });
+      const acked = stallViewer(viewer);
+      yield* broker.invoke({ scope, tabId, operation: "click", input: { x: 20, y: 20 } });
+      const messages = yield* Queue.clear(viewer.output);
+      const before = messages.findLastIndex((entry) => entry._tag === "control");
+      const after = messages.findLastIndex(
+        (entry) => entry._tag === "pointer" && entry.phase === "click",
+      );
+      expect(before).toBeGreaterThanOrEqual(0);
+      expect(after).toBeGreaterThan(before);
+      yield* acked;
+      yield* viewer.input({ type: "takeControl" });
+      let valid = true;
+      page.emit("filechooser", {
+        element: () => ({ getAttribute: async () => "text/plain", evaluate: async () => valid }),
+        isMultiple: () => false,
+        setFiles: async () => {},
+      });
+      let chooser = yield* Queue.take(viewer.output);
+      while (chooser._tag !== "fileChooser") chooser = yield* Queue.take(viewer.output);
+      const released = stallViewer(viewer);
+      valid = false;
+      page.emit("framenavigated", page);
+      yield* Effect.yieldNow;
+      expect(yield* Queue.clear(viewer.output)).toContainEqual({
+        _tag: "fileChooserClosed",
+        id: chooser.id,
+      });
+      yield* released;
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("AI 控制期间同步填充区域，固定视口、只读与人工接管仍受保护", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      const page = contexts[0]!.page;
+      const operator = yield* browser.attachViewer(viewerInput(tabId, true));
+      const second = yield* browser.attachViewer(viewerInput(tabId, true));
+      const reader = yield* browser.attachViewer(viewerInput(tabId, false));
+      const resize = (input: Record<string, unknown>) =>
+        broker.invoke<PreviewAutomationResizeResult>({ scope, tabId, operation: "resize", input });
+      const panel = { width: 540, height: 1100 };
+      yield* operator.input({ type: "resize", ...panel });
+      expect(page.viewportSize()).toEqual(panel);
+      const phone = { width: 390, height: 844 };
+      expect((yield* resize({ mode: "preset", preset: "iphone-12-pro" })).viewport).toEqual(phone);
+      const wider = { width: 720, height: 1050 };
+      yield* operator.input({ type: "resize", ...wider });
+      yield* reader.input({ type: "resize", width: 701, height: 702 });
+      yield* second.input({ type: "resize", width: NaN, height: 703 });
+      yield* second.input({ type: "viewport", setting: { _tag: "fill" } });
+      expect(page.viewportSize()).toEqual(phone);
+      expect((yield* resize({ mode: "fill" })).viewport).toEqual(wider);
+      yield* operator.input({ type: "takeControl" });
+      yield* second.input({ type: "resize", width: 702, height: 703 });
+      expect(page.viewportSize()).toEqual(wider);
+      yield* operator.input({ type: "releaseControl" });
+      expect((yield* resize({ mode: "freeform", width: 640, height: 480 })).viewport).toEqual({
+        width: 640,
+        height: 480,
+      });
+      expect((yield* resize({ mode: "fill" })).viewport).toEqual(wider);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("keeps a tab's zoom when its viewer resizes", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -1668,6 +2294,11 @@ it.effect(
           Effect.sync(() => finish.resolve({ result: { value: "finished" } })),
         );
         yield* Effect.promise(() => started.promise);
+        const page = contexts[0]!.page;
+        const initialSize = page.viewportSize();
+        const queued = yield* viewer
+          .input({ type: "resize", width: 640, height: 480 })
+          .pipe(Effect.forkChild({ startImmediately: true }));
         const takeover = yield* viewer.input({ type: "takeControl" }).pipe(Effect.forkScoped);
         let control = yield* Queue.take(viewer.output);
         while (control._tag !== "control" || control.controller !== "you") {
@@ -1682,6 +2313,8 @@ it.effect(
         });
         finish.resolve({ result: { value: "finished" } });
         expect(yield* Fiber.join(running)).toBe("finished");
+        yield* Fiber.join(queued);
+        expect(page.viewportSize()).toEqual(initialSize);
         yield* Fiber.join(takeover);
         yield* viewer.input({ type: "releaseControl" });
         const stale = yield* broker
@@ -1699,6 +2332,105 @@ it.effect(
         ).toBe("evaluated");
       }),
     ).pipe(Effect.provide(layer)),
+);
+
+it.effect("纯文本视口快照不为计算宽高而暂停直播和抓取像素", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      let initial = yield* Queue.take(viewer.output);
+      while (initial._tag !== "frame") initial = yield* Queue.take(viewer.output);
+      yield* initial.ack;
+      const sessions = contexts[0]!.sessions;
+      const before = new Map(sessions.map((cdp) => [cdp, cdp.send.mock.calls.length]));
+      const result = yield* broker.invoke<PreviewAutomationSnapshotMetadata>({
+        scope,
+        tabId,
+        operation: "snapshot",
+        input: { pixelsRequired: false, viewportOnly: true },
+      });
+      expect(result.screenshot.width).toBeGreaterThan(0);
+      expect(result.screenshot.height).toBeGreaterThan(0);
+      expect(result.screenshot).not.toHaveProperty("data");
+      const commands = sessions.flatMap((cdp) =>
+        cdp.send.mock.calls.slice(before.get(cdp) ?? 0).map(([name]) => name),
+      );
+      expect(commands).not.toContain("Page.captureScreenshot");
+      expect(commands).not.toContain("Page.stopScreencast");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("无人观看且未录屏时由 Playwright 一次完成定位、滚动和输入", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const click = vi.fn(async () => {});
+      const hover = vi.fn(async () => {});
+      const dragTo = vi.fn(async () => {});
+      const measure = vi.fn(async () => ({ x: 0, y: 0, width: 20, height: 20 }));
+      const probe = vi.fn(async () => false);
+      const scroll = vi.fn(async () => {});
+      const target = {
+        click,
+        hover,
+        dragTo,
+        evaluate: probe,
+        evaluateAll: probe,
+        boundingBox: measure,
+        scrollIntoViewIfNeeded: scroll,
+      };
+      contexts[0]!.page.locator.mockReturnValue(target);
+      yield* broker.invoke({
+        scope,
+        tabId,
+        operation: "click",
+        input: { locator: "#save", clickCount: 2 },
+      });
+      yield* broker.invoke({ scope, tabId, operation: "hover", input: { locator: "#save" } });
+      yield* broker.invoke({
+        scope,
+        tabId,
+        operation: "drag",
+        input: { source: "#save", target: "#drop" },
+      });
+      expect(click).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ clickCount: 2 }));
+      expect(hover).toHaveBeenCalledTimes(1);
+      expect(dragTo).toHaveBeenCalledExactlyOnceWith(target, expect.objectContaining({ steps: 5 }));
+      expect(probe).not.toHaveBeenCalled();
+      expect(measure).not.toHaveBeenCalled();
+      expect(scroll).not.toHaveBeenCalled();
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("实时点击只发一次带落点的事件，动作无需等待指针动画", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, false));
+      const clicks: number[][] = [];
+      Object.assign(contexts[0]!.page, {
+        mouse: { click: async (x: number, y: number) => void clicks.push([x, y]) },
+      });
+      for (const x of [10, 86]) {
+        yield* broker.invoke({ scope, tabId, operation: "click", input: { x, y: 42 } });
+      }
+      expect(clicks).toEqual([
+        [10, 42],
+        [86, 42],
+      ]);
+      const pointers = (yield* Queue.takeAll(viewer.output)).filter(
+        (item) => item._tag === "pointer",
+      );
+      expect(pointers).toMatchObject([
+        { phase: "click", x: 10, y: 42 },
+        { phase: "click", x: 86, y: 42 },
+      ]);
+      expect(pointers[1]!.sequence).toBeGreaterThan(pointers[0]!.sequence);
+    }),
+  ).pipe(Effect.provide(layer)),
 );
 
 it.effect(
@@ -3027,16 +3759,27 @@ it.effect("a desktop tab reports the size the desktop draws after a resize", () 
       const status = broker
         .invoke<PreviewAutomationStatus>({ scope, tabId, operation: "status", input: {} })
         .pipe(Effect.map((result) => result.viewport));
-      // The desktop draws the new size once the session update reaches it.
+      // 接管和动作提示也发布 resized，只有目标设置抵达才能模拟桌面完成绘制。
+      const waitForSetting = (input: Record<string, unknown>) =>
+        Effect.gen(function* () {
+          while (true) {
+            const event = yield* PubSub.take(events);
+            if (event.type !== "resized" || event.tabId !== tabId) continue;
+            const setting = event.snapshot.viewport;
+            if (!setting || setting._tag !== input.mode) continue;
+            if (
+              setting._tag === "fill" ||
+              (setting.width === input.width && setting.height === input.height)
+            )
+              return;
+          }
+        });
       const resize = (input: Record<string, unknown>, width: number, height: number) =>
         Effect.gen(function* () {
           const result = yield* broker
             .invoke<PreviewAutomationResizeResult>({ scope, tabId, operation: "resize", input })
             .pipe(Effect.forkScoped);
-          let event = yield* PubSub.take(events);
-          while (event.type !== "resized" || event.tabId !== tabId) {
-            event = yield* PubSub.take(events);
-          }
+          yield* waitForSetting(input);
           Object.assign(context.cssViewport, { width, height });
           yield* Effect.promise(() => cdp.emitAsync("Page.frameResized"));
           return (yield* Fiber.join(result)).viewport;
@@ -3079,10 +3822,7 @@ it.effect("a desktop tab reports the size the desktop draws after a resize", () 
           input: { mode: "fill" },
         })
         .pipe(Effect.forkScoped);
-      let keptEvent = yield* PubSub.take(events);
-      while (keptEvent.type !== "resized" || keptEvent.tabId !== tabId) {
-        keptEvent = yield* PubSub.take(events);
-      }
+      yield* waitForSetting({ mode: "fill" });
       yield* TestClock.adjust("1 second");
       expect((yield* Fiber.join(kept)).viewport).toEqual({ width: 560, height: 760 });
       // A desktop that never draws the new size, such as a minimized window, fails the resize.
@@ -3094,10 +3834,7 @@ it.effect("a desktop tab reports the size the desktop draws after a resize", () 
           input: { mode: "freeform", width: 1440, height: 900 },
         })
         .pipe(Effect.exit, Effect.forkScoped);
-      let undrawnEvent = yield* PubSub.take(events);
-      while (undrawnEvent.type !== "resized" || undrawnEvent.tabId !== tabId) {
-        undrawnEvent = yield* PubSub.take(events);
-      }
+      yield* waitForSetting({ mode: "freeform", width: 1440, height: 900 });
       yield* TestClock.adjust("1 second");
       expect(Exit.isFailure(yield* Fiber.join(undrawn))).toBe(true);
       // The same size again still waits for a draw rather than reporting the old size.
@@ -3109,10 +3846,7 @@ it.effect("a desktop tab reports the size the desktop draws after a resize", () 
           input: { mode: "freeform", width: 1440, height: 900 },
         })
         .pipe(Effect.exit, Effect.forkScoped);
-      let retriedEvent = yield* PubSub.take(events);
-      while (retriedEvent.type !== "resized" || retriedEvent.tabId !== tabId) {
-        retriedEvent = yield* PubSub.take(events);
-      }
+      yield* waitForSetting({ mode: "freeform", width: 1440, height: 900 });
       yield* TestClock.adjust("1 second");
       expect(Exit.isFailure(yield* Fiber.join(retried))).toBe(true);
       heldStill = null;
@@ -3379,6 +4113,32 @@ it.effect(
     ).pipe(Effect.provide(layer)),
 );
 
+it.effect("显式展示时首次响应使用流式面板上报的 CSS 尺寸", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const browser = yield* ServerBrowser.ServerBrowser;
+      const broker = yield* Broker.PreviewAutomationBroker;
+      const manager = yield* Manager.PreviewManager;
+      const events = yield* manager.subscribeEvents;
+      const panel = { width: 540, height: 1100 };
+      yield* Effect.yieldNow;
+      yield* Effect.gen(function* () {
+        let event;
+        do event = yield* PubSub.take(events);
+        while (event.type !== "navigated" || !event.snapshot.revealRequest);
+        yield* browser.attachViewer({ ...viewerInput(event.tabId, true), fillSize: panel });
+      }).pipe(Effect.forkScoped);
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { reuseExistingTab: false, open: true },
+      });
+      expect(opened.viewport).toEqual(panel);
+      expect(contexts[0]!.page.viewportSize()).toEqual(panel);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("preview_open reports a tab it shows as visible once the client attaches", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -3402,6 +4162,50 @@ it.effect("preview_open reports a tab it shows as visible once the client attach
       });
 
       expect(opened.visible).toBe(true);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect.each([
+  { open: true, reuse: false },
+  { open: undefined, reuse: false },
+  { open: true, reuse: true },
+  { open: undefined, reuse: true },
+])("桌面打开后先应用展示布局再返回视口（open = $open，复用 = $reuse）", ({ open, reuse }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const broker = yield* Broker.PreviewAutomationBroker;
+      const manager = yield* Manager.PreviewManager;
+      yield* ServerBrowser.ServerBrowser;
+      const events = yield* manager.subscribeEvents;
+      yield* Effect.yieldNow;
+      desktopRendersNext = true;
+      const created = reuse
+        ? yield* broker.invoke<PreviewAutomationStatus>({
+            scope,
+            operation: "open",
+            input: { reuseExistingTab: false, open: false },
+          })
+        : undefined;
+      if (created) expect(created.viewport).toEqual({ width: 1920, height: 1080 });
+      const panel = { width: 540, height: 1100 };
+      yield* Effect.gen(function* () {
+        let event;
+        do event = yield* PubSub.take(events);
+        while (event.type !== "navigated" || !event.snapshot.revealRequest);
+        // Webview 的布局回报与 CDP 的下一条 frameResized 可沿不同管道到达。
+        yield* Effect.yieldNow;
+        Object.assign(desktopConnections.at(-1)!.context.cssViewport, panel);
+        shownDesktopTabs.add(event.tabId);
+      }).pipe(Effect.forkScoped);
+      const result = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        ...(created ? { tabId: PreviewTabId.make(created.tabId!) } : {}),
+        operation: "open",
+        input: { reuseExistingTab: reuse, ...(open === undefined ? {} : { open }) },
+      });
+      expect(result.viewport).toEqual(panel);
+      expect(result.visible).toBe(true);
     }),
   ).pipe(Effect.provide(layer)),
 );
@@ -3744,6 +4548,12 @@ it.effect("profiles reported by one client survive another client's report", () 
       );
       yield* reportFromA({ profiles: [work, shared], defaultProfileId: work.id });
       yield* reportFromB({ profiles: [shared], defaultProfileId: shared.id });
+      // 先前的客户端只切换主题时，不能夺回默认配置或录屏帧率。
+      yield* reportFromA({
+        profiles: [{ ...work }, { ...shared }],
+        defaultProfileId: work.id,
+        recordingCursorTheme: { primary: "#ffa000", primaryForeground: "#000000" },
+      });
       expect(yield* openWork()).toMatchObject({
         defaultProfileId: shared.id,
         profiles: [

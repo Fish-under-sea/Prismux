@@ -20,14 +20,13 @@ import {
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
-import { deviceEnvironment, refreshDeviceHubAccess, useDeviceHubAccess } from "~/state/device";
-import { useAtomCommand } from "~/state/use-atom-command";
+import { refreshDeviceHubAccess, useDeviceHubAccess } from "~/state/device";
 import { resolveDeviceControlOwner } from "./DeviceControlBanner";
 import { DeviceControlsRail } from "./DeviceControlsRail";
 import { mapAppLocaleToDeviceBcp47 } from "./DeviceSetup";
 import { DeviceStreamView } from "./DeviceStreamView";
 import { DeviceToolsPanel } from "./DeviceToolsPanel";
-import { useDeviceControls } from "./useDeviceControls";
+import { useDeviceControls, useDeviceControlTransfer } from "./useDeviceControls";
 
 export { mapAppLocaleToDeviceBcp47 };
 
@@ -55,30 +54,18 @@ export function DeviceWorkspace(props: {
   const [screenshotPending, setScreenshotPending] = useState(false);
   const [screenshotError, setScreenshotError] = useState<string | null>(null);
   const [pendingCloseKind, setPendingCloseKind] = useState<"close" | "powerOff" | null>(null);
-  const [controlPending, setControlPending] = useState(false);
   const [streamResetNonce, setStreamResetNonce] = useState(0);
-  const setControlCmd = useAtomCommand(deviceEnvironment.setControl, { reportFailure: false });
+  const { controlPending, toggleControlMode } = useDeviceControlTransfer({
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+    hostId: props.device.hostId,
+    deviceId: props.device.id,
+  });
   const i18nSnapshot = useSyncExternalStore(subscribeI18n, getI18nSnapshot, getI18nSnapshot);
   const syncedLocaleRef = useRef<string | null>(null);
 
   const controlOwner = resolveDeviceControlOwner(props.controlState, props.sessionActivity);
   const isAiActive = controlOwner === "agent";
-
-  const toggleControlMode = (controlMode: "ai" | "user") => {
-    if (!props.threadId || controlPending) return;
-    setControlPending(true);
-    void setControlCmd({
-      environmentId: props.environmentId,
-      input: {
-        threadId: props.threadId,
-        hostId: props.device.hostId,
-        deviceId: props.device.id,
-        controlMode,
-      },
-    }).finally(() => {
-      setControlPending(false);
-    });
-  };
 
   const requestClose = (kind: "close" | "powerOff") => {
     if (isAiActive) {

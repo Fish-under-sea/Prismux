@@ -38,6 +38,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceHost from "./DeviceHost.ts";
+import { AGENT_DEVICE_IME_HELPER } from "./DeviceActions.ts";
 import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
 import { NodeRuntimeUnavailableError } from "@prismux/core-shared/nodeRuntime";
 
@@ -182,6 +183,7 @@ const fixture = Effect.fn("fixture")(function* (
   const starts: string[] = [];
   const agentStarts: string[] = [];
   const agentStops: string[] = [];
+  const inventory = { reads: 0, warm: false };
   const requests: string[] = [];
   const closedSessions: unknown[] = [];
   const devices: Array<Omit<DeviceSummary, "hostId">> = [];
@@ -284,11 +286,11 @@ const fixture = Effect.fn("fixture")(function* (
       );
     }),
   );
-  const run = (command: string) =>
+  const run: DeviceHost.DeviceHostReady["run"] = (command) =>
     command === "emulator"
       ? Effect.succeed({ code: 0, stdout: "Pixel_API_35\n", stderr: "" })
       : Ref.get(encoderResult);
-  const ready: DeviceHost.DeviceHostReady = {
+  const ready = {
     nodePath: process.execPath,
     hub: { origin: "http://device.test" },
     devices: {
@@ -305,7 +307,7 @@ const fixture = Effect.fn("fixture")(function* (
     helpers: { serveSimAxSettings: null, serveSimCli: null },
     run,
     ...(options.routesStreams ? { upstream: () => Effect.succeed(null) } : {}),
-  };
+  } satisfies DeviceHost.DeviceHostReady;
   const host: DeviceHost.DeviceHost["Service"] = {
     ...(inspectError
       ? {
@@ -320,17 +322,20 @@ const fixture = Effect.fn("fixture")(function* (
       : {}),
     id: LOCAL_DEVICE_HOST_ID,
     label: "This machine",
-    summary: Effect.sync(() => ({
-      id: LOCAL_DEVICE_HOST_ID,
-      kind: connection.kind,
-      label: "Test server",
-      platforms: [
-        { platform: "android", available: true },
-        { platform: "ios", available: true },
-      ],
-      hubInstalled: true,
-      agentDeviceInstalled: false,
-    })),
+    summary: Effect.sync(() => {
+      inventory.reads += 1;
+      return {
+        id: LOCAL_DEVICE_HOST_ID,
+        kind: connection.kind,
+        label: "Test server",
+        platforms: [
+          { platform: "android", available: true },
+          { platform: "ios", available: true },
+        ],
+        hubInstalled: true,
+        agentDeviceInstalled: false,
+      };
+    }),
     platformAvailability: (platform) =>
       (options.onPlatformAvailability ?? Effect.void).pipe(
         Effect.as({ platform, available: true }),
@@ -347,7 +352,7 @@ const fixture = Effect.fn("fixture")(function* (
       Effect.gen(function* () {
         if (runtimeFailure) return yield* runtimeFailure;
         agentStarts.push("start");
-        yield* onPhase("starting");
+        if (!inventory.warm) yield* onPhase("starting");
         return {
           ...ready,
           agentDevice: { baseUrl: "http://agent.test", token: "test", entryPath: "/agent" },
@@ -412,9 +417,11 @@ const fixture = Effect.fn("fixture")(function* (
   return {
     service,
     host,
+    ready,
     starts,
     agentStarts,
     agentStops,
+    inventory,
     requests,
     settings,
     closedSessions,
@@ -431,6 +438,32 @@ const fixture = Effect.fn("fixture")(function* (
 });
 
 describe("device setup consent", () => {
+  it.effect("同一设备热会话不重复扫描工具清单和广播状态，仍检查权限与代理存活", () =>
+    Effect.gen(function* () {
+      const { service, agentStarts, inventory, settings } = yield* fixture();
+      yield* service.configure({ enabled: true, agentAccessEnabled: true });
+      const session = yield* service.open({
+        threadId: ThreadId.make("warm-agent"),
+        deviceId: "Pixel_API_35",
+        platform: "android",
+      });
+      inventory.warm = true;
+      const before = inventory.reads;
+      const probes = agentStarts.length;
+      const revision = (yield* service.state).revision;
+      yield* service.agentTarget(session);
+      yield* service.agentTarget(session);
+      expect(agentStarts.length).toBe(probes + 2);
+      expect(inventory.reads - before).toBe(0);
+      expect((yield* service.state).revision).toBe(revision);
+      yield* Ref.update(settings, (current) => ({ ...current, enableAgentDeviceAccess: false }));
+      expect(yield* service.agentTarget(session).pipe(Effect.flip)).toMatchObject({
+        _tag: "DeviceHostUnavailableError",
+      });
+      expect(agentStarts.length).toBe(probes + 2);
+    }),
+  );
+
   it.effect("exposes daemon startup diagnostics through agent readiness and host status", () =>
     Effect.gen(function* () {
       const startupError = new DeviceHost.AgentDeviceStartError({
@@ -1976,11 +2009,192 @@ it.effect.each(["exit", "missing"] as const)(
 );
 
 describe("agent session release on close", () => {
+  it.effect("接管后清除设备和线程两份活动记录中的触点", () =>
+    Effect.gen(function* () {
+      const { service } = yield* fixture();
+      yield* service.configure({ enabled: true, agentAccessEnabled: true });
+      const session = yield* service.open({
+        threadId: ThreadId.make("touch-feedback"),
+        deviceId: "Pixel_API_35",
+        platform: "android",
+      });
+      const lastTouch = { x: 77, y: 88, at: "2026-12-01T00:00:00.000Z" };
+      const claim = yield* service.reportAgentActivity({ ...session, aiActive: true, lastTouch });
+      expect(claim.lastTouch).toEqual(lastTouch);
+      const human = yield* service.setControl({ ...session, controlMode: "user" });
+      expect(human.lastTouch).toBeUndefined();
+      yield* service.setControl({ ...session, controlMode: "ai" });
+      const stale = yield* service.reportAgentActivity({
+        ...session,
+        aiActive: true,
+        expectedGeneration: claim.generation,
+        lastTouch,
+      });
+      expect(stale.aiActive).toBe(false);
+      const state = yield* service.state;
+      expect(state.sessionActivities?.[0]?.lastTouch).toBeUndefined();
+      expect(state.controlStates?.[0]?.lastTouch).toBeUndefined();
+    }),
+  );
+
   const openClaim = (
     service: DeviceService.DeviceService["Service"],
     threadId: ThreadId,
     deviceId = "Pixel_API_35",
   ) => service.open({ threadId, deviceId, platform: "android" });
+
+  it.effect("准备命令期间发生接管或归还，禁止旧操作在控制切换后落地", () =>
+    Effect.gen(function* () {
+      const { service } = yield* fixture();
+      yield* service.configure({ enabled: true, agentAccessEnabled: true });
+      const session = yield* openClaim(service, ThreadId.make("dispatch-control"));
+      const claim = yield* service.reportAgentActivity({ ...session, aiActive: true });
+      const command = { ...session, type: "openUrl", url: "https://example.test" } as const;
+      const guard = { threadId: session.threadId, expectedGeneration: claim.generation };
+      yield* service.setControl({ ...session, controlMode: "user" });
+      expect(yield* service.dispatchAction(command, guard).pipe(Effect.flip)).toMatchObject({
+        _tag: "DeviceControlInterruptedError",
+        reason: "humanControl",
+      });
+      yield* service.setControl({ ...session, controlMode: "ai" });
+      expect(yield* service.dispatchAction(command, guard).pipe(Effect.flip)).toMatchObject({
+        _tag: "DeviceControlInterruptedError",
+        reason: "interrupted",
+      });
+    }),
+  );
+
+  it.effect("打开设备自动同步语言时发生接管又归还，保留会话并停止后续写入", () =>
+    Effect.gen(function* () {
+      const { service, ready, devices } = yield* fixture();
+      const target = {
+        hostId: LOCAL_DEVICE_HOST_ID,
+        deviceId: DeviceId.make("ios-locale"),
+        threadId: ThreadId.make("open-locale"),
+      };
+      devices.push({
+        id: target.deviceId,
+        name: "iPhone",
+        platform: "ios",
+        version: "iOS 26",
+        physical: false,
+        booted: true,
+      });
+      yield* service.configure({ enabled: true, agentAccessEnabled: true });
+      const writes: string[] = [];
+      ready.run = (_command, args) =>
+        Effect.gen(function* () {
+          writes.push(args[6]!);
+          if (writes.length === 1) {
+            yield* service.setControl({ ...target, controlMode: "user" });
+            yield* service.setControl({ ...target, controlMode: "ai" });
+          }
+          return { code: 0, stdout: "", stderr: "" };
+        }).pipe(Effect.orDie);
+      const session = yield* service.open({ ...target, platform: "ios", preferredLocale: "zh" });
+      expect(session).toMatchObject(target);
+      expect(writes).toEqual(["AppleLanguages"]);
+    }),
+  );
+
+  const userIme = "com.android.inputmethod.latin/.LatinIME";
+  const enableHelper = `ime enable ${AGENT_DEVICE_IME_HELPER}`;
+  const switchHelper = `ime set ${AGENT_DEVICE_IME_HELPER}`;
+  const restoreIme = `ime set ${userIme}`;
+  it.effect.each([
+    { stage: "读取原输入法", cut: "settings get secure" },
+    { stage: "启用临时输入法", cut: enableHelper },
+    { stage: "切换临时输入法", cut: switchHelper },
+    { stage: "切换临时输入法并立即归还", cut: switchHelper, handBack: true },
+    { stage: "切换临时输入法失败", cut: switchHelper, unavailable: true },
+    { stage: "回退写入剪贴板", cut: "cmd clipboard set", unavailable: true },
+  ])("中文输入在「$stage」时接管，仅允许必要的恢复命令", ({ cut, handBack, unavailable }) =>
+    Effect.gen(function* () {
+      const { service, ready } = yield* fixture();
+      yield* service.configure({ enabled: true, agentAccessEnabled: true });
+      const session = yield* openClaim(service, ThreadId.make("input-control"));
+      const claim = yield* service.reportAgentActivity({ ...session, aiActive: true });
+      const text = "离线验收";
+      const steps: string[] = [];
+      ready.run = (_command, args) =>
+        Effect.gen(function* () {
+          // 仅记录命令类别，避免把剪贴板正文或广播载荷写入断言日志。
+          const step = args.slice(3, 6).join(" ");
+          steps.push(step);
+          if (step === cut) {
+            yield* service.setControl({ ...session, controlMode: "user" });
+            if (handBack) yield* service.setControl({ ...session, controlMode: "ai" });
+          }
+          return {
+            code: unavailable && step === switchHelper ? 1 : 0,
+            stdout: step === "settings get secure" ? userIme : "",
+            stderr: "",
+          };
+        }).pipe(Effect.orDie);
+      const result = yield* service
+        .dispatchAction(
+          { ...session, type: "inputText", text },
+          { threadId: session.threadId, expectedGeneration: claim.generation },
+        )
+        .pipe(Effect.result);
+      const path = ["settings get secure", enableHelper, switchHelper, "cmd clipboard set"];
+      const expected = path.slice(0, path.indexOf(cut) + 1);
+      if (expected.includes(switchHelper)) expected.push(restoreIme);
+      expect(steps).toEqual(expected);
+      const state = yield* service.getControlState(session);
+      expect(state.owner).toBe(handBack ? "agent" : "human");
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          _tag: "DeviceControlInterruptedError",
+          reason: handBack ? "interrupted" : "humanControl",
+          generation: state.generation,
+        },
+      });
+      expect(JSON.stringify(result)).not.toContain(text);
+      expect(JSON.stringify(result)).not.toContain(Buffer.from(text).toString("base64"));
+    }),
+  );
+
+  it.effect("未指定代次的动作也会失效，只有获授权线程的新输入能继续", () =>
+    Effect.gen(function* () {
+      const { service, ready } = yield* fixture();
+      yield* service.configure({ enabled: true, agentAccessEnabled: true });
+      const session = yield* openClaim(service, ThreadId.make("input-renew"));
+      yield* service.reportAgentActivity({ ...session, aiActive: true });
+      const guard = { threadId: session.threadId };
+      const steps: string[] = [];
+      ready.run = (_command, args) =>
+        Effect.gen(function* () {
+          steps.push(args.slice(3, 5).join(" "));
+          if (steps.length === 1) {
+            yield* service.setControl({ ...session, controlMode: "user" });
+            yield* service.setControl({ ...session, controlMode: "ai" });
+          }
+          return { code: 0, stdout: userIme, stderr: "" };
+        }).pipe(Effect.orDie);
+      const command = { ...session, type: "inputText", text: "离线验收" } as const;
+      const stale = yield* service.dispatchAction(command, guard).pipe(Effect.flip);
+      expect(stale).toMatchObject({ _tag: "DeviceControlInterruptedError", reason: "interrupted" });
+      const other = yield* service
+        .dispatchAction(command, { threadId: ThreadId.make("input-other") })
+        .pipe(Effect.flip);
+      expect(other).toMatchObject({
+        _tag: "DeviceControlInterruptedError",
+        reason: "agentMismatch",
+      });
+      expect(steps).toEqual(["settings get"]);
+      const generation = yield* service.assertAgentControl(session);
+      yield* service.dispatchAction(command, { ...guard, expectedGeneration: generation });
+      expect(steps.slice(1)).toEqual([
+        "settings get",
+        "ime enable",
+        "ime set",
+        "am broadcast",
+        "ime set",
+      ]);
+    }),
+  );
 
   it.effect("releases only the caller's session, keeps the device booted, and is idempotent", () =>
     Effect.gen(function* () {

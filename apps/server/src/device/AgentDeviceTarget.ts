@@ -42,6 +42,12 @@ export const agentDeviceConfigPath = (
     Effect.map((hash) => path.join(stateDir, "device", "hosts", `${hash}.json`)),
   );
 
+/** 与绑定启动器保持一致，首个 -- 后只能出现用户原文，不能拼接设备、会话或配置路径。 */
+export const withAgentDeviceTarget = (args: readonly string[], target: readonly string[]) => {
+  const end = args.indexOf("--");
+  return end === -1 ? [...args, ...target] : [...args.slice(0, end), ...target, ...args.slice(end)];
+};
+
 export const agentDeviceSession = (threadId: string, hostId: string, deviceId: string) =>
   key(JSON.stringify([threadId, hostId, deviceId])).pipe(Effect.map((hash) => `prismux-${hash}`));
 

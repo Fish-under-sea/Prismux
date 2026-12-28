@@ -566,6 +566,7 @@ const makeTestPictureInPictureWindow = (loadURL: () => Promise<void> = async () 
   const send = vi.fn();
   let destroyed = false;
   const webContents = {
+    ipc: { on: vi.fn(), off: vi.fn() },
     on: vi.fn((event: string, listener: () => void) => {
       webContentsListeners.set(event, listener);
     }),

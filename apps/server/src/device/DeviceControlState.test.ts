@@ -11,6 +11,88 @@ const threadB = ThreadId.make("thread-b");
 const nowIso = "2026-12-18T00:00:00.000Z";
 
 describe("DeviceControlRegistry", () => {
+  it("接管、归还和会话结束均清除触点，延迟回执不能污染新控制者", () => {
+    const registry = new DeviceControlRegistry();
+    const target = { hostId, deviceId, threadId: threadA, nowIso };
+    const lastTouch = { x: 10, y: 30, at: nowIso };
+    const claim = registry.claimForAgent({ ...target, lastTouch });
+    expect(claim.lastTouch).toEqual(lastTouch);
+    expect(registry.takeOverByHuman(target).lastTouch).toBeUndefined();
+    expect(registry.claimForAgent({ ...target, lastTouch }).lastTouch).toBeUndefined();
+    expect(registry.returnToAgent(target).lastTouch).toBeUndefined();
+    expect(
+      registry.claimForAgent({ ...target, lastTouch, expectedGeneration: claim.generation })
+        .lastTouch,
+    ).toBeUndefined();
+    registry.claimForAgent({ ...target, lastTouch });
+    registry.releaseThreadControl(target);
+    expect(registry.getState(hostId, deviceId, nowIso).lastTouch).toBeUndefined();
+    const next = registry.claimForAgent({ ...target, threadId: threadB });
+    expect(registry.claimForAgent({ ...target, lastTouch })).toEqual(next);
+  });
+
+  it("AI 结束时保留人工接管锁", () => {
+    const registry = new DeviceControlRegistry();
+    const target = { hostId, deviceId, threadId: threadA, nowIso };
+    registry.claimForAgent(target);
+    registry.takeOverByHuman(target);
+    registry.releaseThreadControl(target);
+    expect(registry.getState(hostId, deviceId, nowIso).owner).toBe("human");
+    expect(registry.returnToAgent(target).owner).toBe("agent");
+  });
+
+  it("设备关机后重新打开，旧命令回执不能匹配同线程重建的控制记录", () => {
+    const registry = new DeviceControlRegistry();
+    const target = { hostId, deviceId, threadId: threadA, nowIso };
+    const previous = registry.claimForAgent(target);
+    registry.releaseDevice(hostId, deviceId);
+    const reopened = registry.claimForAgent(target);
+    expect(reopened.generation).toBeGreaterThan(previous.generation);
+    const stale = registry.claimForAgent({
+      ...target,
+      expectedGeneration: previous.generation,
+      lastTouch: { x: 1, y: 1, at: nowIso },
+    });
+    expect(stale.lastTouch).toBeUndefined();
+  });
+
+  it.effect("跨越接管的慢快照和未获取快照的线程不能为引用解锁", () =>
+    Effect.gen(function* () {
+      const registry = new DeviceControlRegistry();
+      const target = { hostId, deviceId, threadId: threadA, nowIso };
+      const claim = registry.claimForAgent(target);
+      registry.takeOverByHuman(target);
+      registry.returnToAgent(target);
+      const input = { ...target, requiresFreshSnapshot: true };
+      expect((yield* registry.assertAgentCanControl(input).pipe(Effect.result))._tag).toBe(
+        "Failure",
+      );
+      registry.recordSnapshot(hostId, deviceId, threadA, nowIso, claim.generation);
+      expect((yield* registry.assertAgentCanControl(input).pipe(Effect.result))._tag).toBe(
+        "Failure",
+      );
+      const generation = registry.recordSnapshot(hostId, deviceId, threadA, nowIso);
+      expect(yield* registry.assertAgentCanControl(input)).toBe(generation);
+    }),
+  );
+
+  it.effect("已有命令在归还控制后仍然过期，新命令可以正常执行", () =>
+    Effect.gen(function* () {
+      const registry = new DeviceControlRegistry();
+      const target = { hostId, deviceId, threadId: threadA, nowIso };
+      const claim = registry.claimForAgent(target);
+      const guarded = { ...target, expectedGeneration: claim.generation };
+      expect(yield* registry.assertAgentCanControl(guarded)).toBe(claim.generation);
+      registry.takeOverByHuman(target);
+      const returned = registry.returnToAgent(target);
+      expect(yield* registry.assertAgentCanControl(guarded).pipe(Effect.flip)).toMatchObject({
+        reason: "interrupted",
+        generation: returned.generation,
+      });
+      expect(yield* registry.assertAgentCanControl(target)).toBe(returned.generation);
+    }),
+  );
+
   it.effect(
     "enforces human takeover lock, cross-thread isolation, and fresh snapshot generation",
     () =>

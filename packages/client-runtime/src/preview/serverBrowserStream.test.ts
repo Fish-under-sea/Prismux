@@ -63,6 +63,30 @@ describe("preview stream control", () => {
     dialog: null,
   };
 
+  it("首连区分填充区域与设备像素，AI 控制时只接受面板测量", () => {
+    const client = createPreviewStreamClient(
+      { ...target, fillSize: { width: 400, height: 300 } },
+      {
+        onFrame: vi.fn(),
+        onViewport: vi.fn(),
+        onConnectedChange: vi.fn(),
+        onUnauthorized: vi.fn(),
+      },
+    );
+    const socket = FakeSocket.current;
+    const query = new URL(socket.url).searchParams;
+    expect(query.get("fillWidth")).toBe("400");
+    expect(query.get("fillHeight")).toBe("300");
+    expect(query.get("maxWidth")).toBe("800");
+    socket.control(agent);
+    expect(client.send({ type: "resize", width: 540, height: 1100 })).toBe(true);
+    expect(client.send({ type: "viewport", setting: { _tag: "fill" } })).toBe(false);
+    expect(client.send({ type: "reload" })).toBe(false);
+    socket.control({ ...agent, controller: "another-viewer" });
+    expect(client.send({ type: "resize", width: 540, height: 1100 })).toBe(false);
+    client.stop();
+  });
+
   it("does not grant control from malformed dialog metadata", () => {
     const { client, socket, onControl } = connect();
     socket.message(

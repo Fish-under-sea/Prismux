@@ -1,11 +1,20 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import {
+  DeviceControlInterruptedError,
+  LOCAL_DEVICE_HOST_ID,
+  type DeviceActionInput,
+  type DevicePlatform,
+} from "@prismux/core-contracts";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
+  AGENT_DEVICE_IME_HELPER,
   normalizeDeviceLocale,
   parseAndroidActiveLocale,
   parseAndroidNetworkDiagnostics,
@@ -36,16 +45,17 @@ const makeReady = (
       screenshot: () => unused,
     },
     helpers,
-    run: (command, args, options) => {
-      const call = { command, args, ...(options?.stdin ? { stdin: options.stdin } : {}) };
-      calls.push(call);
-      const result = respond(call);
-      return Effect.succeed({
-        stdout: result.stdout ?? "",
-        stderr: result.stderr ?? "",
-        code: result.code ?? 0,
-      });
-    },
+    run: (command, args, options) =>
+      Effect.sync(() => {
+        const call = { command, args, ...(options?.stdin ? { stdin: options.stdin } : {}) };
+        calls.push(call);
+        const result = respond(call);
+        return {
+          stdout: result.stdout ?? "",
+          stderr: result.stderr ?? "",
+          code: result.code ?? 0,
+        };
+      }),
   };
   return { ready, calls };
 };
@@ -53,6 +63,204 @@ const makeReady = (
 const udid = "SIM-1";
 
 describe("runDeviceAction", () => {
+  const deviceId = "emulator-5554";
+  const userIme = "com.android.inputmethod.latin/.LatinIME";
+
+  const guardedActions = [
+    {
+      name: "启用网络",
+      input: { type: "setToggle", setting: "networkEnabled", value: true },
+      steps: 3,
+    },
+    {
+      name: "关闭网络",
+      input: { type: "setToggle", setting: "networkEnabled", value: false },
+      steps: 2,
+    },
+    {
+      name: "减少动态效果",
+      input: { type: "setToggle", setting: "reduceMotion", value: true },
+      steps: 3,
+    },
+    {
+      name: "调整方向和重力传感器",
+      input: { type: "setOrientation", value: "portrait" },
+      steps: 4,
+    },
+    {
+      name: "批量授权",
+      input: {
+        type: "setPermission",
+        permission: "contacts",
+        decision: "grant",
+        appId: "com.example.app",
+      },
+      steps: 2,
+    },
+    { name: "语言设置和广播", input: { type: "setLocale", locale: "zh" }, steps: 8 },
+    { name: "iOS 语言设置", input: { type: "setLocale", locale: "zh" }, steps: 2, platform: "ios" },
+    { name: "手动切换输入法", input: { type: "setIme", imeId: userIme }, steps: 2 },
+    { name: "手动恢复输入法", input: { type: "restoreIme" }, steps: 5 },
+    { name: "清除缓存定位", input: { type: "clearLocation" }, steps: 1 },
+    { name: "ASCII 输入", input: { type: "inputText", text: "safe" }, steps: 1 },
+    { name: "iOS 输入", input: { type: "inputText", text: "样本" }, steps: 1, platform: "ios" },
+  ] as const;
+  it.effect.each(
+    guardedActions.flatMap((action) =>
+      Array.from({ length: action.steps }, (_, completed) => ({ ...action, completed })),
+    ),
+  )("「$name」完成 $completed 步时接管，停止后续命令并保留中断原因", (scenario) =>
+    Effect.gen(function* () {
+      const platform: DevicePlatform = "platform" in scenario ? scenario.platform : "android";
+      const input: DeviceActionInput = { deviceId, ...scenario.input };
+      const { ready, calls } = makeReady(({ args }) => {
+        if (args.at(-1) === "default_input_method") return { stdout: AGENT_DEVICE_IME_HELPER };
+        if (args.at(-1) === "agent_device_ime_helper_previous_ime") return { stdout: userIme };
+        if (args.at(-1) === "root") return { code: 1 };
+        return {};
+      });
+      const interrupted = new DeviceControlInterruptedError({
+        hostId: LOCAL_DEVICE_HOST_ID,
+        deviceId,
+        reason: "humanControl",
+      });
+      const check = Effect.suspend(() =>
+        calls.length < scenario.completed ? Effect.void : Effect.fail(interrupted),
+      );
+      const result = yield* runDeviceAction(ready, platform, input, check).pipe(Effect.result);
+      expect(calls).toHaveLength(scenario.completed);
+      expect(result).toMatchObject({ _tag: "Failure", failure: interrupted });
+    }),
+  );
+
+  it.effect.each(["ascii", "ime", "paste"] as const)("合法输入 %s 保持命令顺序和原文", (path) =>
+    Effect.gen(function* () {
+      const text = path === "ascii" ? "hello world" : "离线验收 🌊";
+      const { ready, calls } = makeReady(({ args }) => {
+        if (args.at(-1) === "default_input_method") return { stdout: userIme };
+        if (path === "paste" && args[4] === "set" && args[5] === AGENT_DEVICE_IME_HELPER) {
+          return { code: 1 };
+        }
+        return {};
+      });
+      yield* runDeviceAction(ready, "android", { type: "inputText", deviceId, text }, Effect.void);
+      const steps = calls.map(({ args }) => args.slice(3));
+      if (path === "ascii") {
+        expect(steps).toEqual([["input", "text", "hello%sworld"]]);
+        return;
+      }
+      expect(steps.slice(0, 3)).toEqual([
+        ["settings", "get", "secure", "default_input_method"],
+        ["ime", "enable", AGENT_DEVICE_IME_HELPER],
+        ["ime", "set", AGENT_DEVICE_IME_HELPER],
+      ]);
+      if (path === "ime") {
+        expect(steps).toHaveLength(5);
+        expect(steps[3]?.slice(0, 3)).toEqual(["am", "broadcast", "-p"]);
+        expect(steps[3]?.at(-1)).toBe(Buffer.from(text).toString("base64"));
+      } else {
+        expect(steps.slice(3, -1)).toEqual([
+          ["cmd", "clipboard", "set", "text", `'${text}'`],
+          ["input", "keyevent", "279"],
+        ]);
+      }
+      expect(steps.at(-1)).toEqual(["ime", "set", userIme]);
+    }),
+  );
+
+  it.effect.each(["ascii", "ime", "paste", "ios"] as const)(
+    "输入 %s 失败时不回传宿主回显的正文或编码",
+    (path) =>
+      Effect.gen(function* () {
+        const text = path === "ascii" ? "sample-secret" : "合成的隐私样本";
+        const encoded = Buffer.from(text).toString("base64");
+        const { ready } = makeReady(({ args }) => {
+          if (args.at(-1) === "default_input_method") return { stdout: userIme };
+          if (path === "paste" && args[4] === "set" && args[5] === AGENT_DEVICE_IME_HELPER) {
+            return { code: 1 };
+          }
+          return args[3] === "ime" ? {} : { code: 7, stdout: encoded, stderr: text };
+        });
+        const error = yield* runDeviceAction(ready, path === "ios" ? "ios" : "android", {
+          type: "inputText",
+          deviceId,
+          text,
+        }).pipe(Effect.flip);
+        expect(error).toMatchObject({ _tag: "DeviceOperationError", exitCode: 7 });
+        expect(JSON.stringify(error)).not.toContain(text);
+        expect(JSON.stringify(error)).not.toContain(encoded);
+      }),
+  );
+
+  it.effect("切换前未取得原输入法时，接管后仍能从系统记录恢复且不发送文字", () =>
+    Effect.gen(function* () {
+      let switched = false;
+      const { ready, calls } = makeReady(({ args }) => {
+        if (args[4] === "set" && args[5] === AGENT_DEVICE_IME_HELPER) switched = true;
+        if (switched && args.at(-1) === "default_input_method") {
+          return { stdout: AGENT_DEVICE_IME_HELPER };
+        }
+        if (switched && args.at(-1) === "agent_device_ime_helper_previous_ime") {
+          return { stdout: userIme };
+        }
+        return {};
+      });
+      const interrupted = new DeviceControlInterruptedError({
+        hostId: LOCAL_DEVICE_HOST_ID,
+        deviceId,
+        reason: "humanControl",
+      });
+      const check = Effect.suspend(() => (switched ? Effect.fail(interrupted) : Effect.void));
+      const error = yield* runDeviceAction(
+        ready,
+        "android",
+        { type: "inputText", deviceId, text: "恢复验证" },
+        check,
+      ).pipe(Effect.flip);
+      expect(error).toBe(interrupted);
+      expect(calls.every(({ args }) => args[3] === "ime" || args[3] === "settings")).toBe(true);
+      expect(calls.slice(-2).map(({ args }) => args.slice(3))).toEqual([
+        ["ime", "enable", userIme],
+        ["ime", "set", userIme],
+      ]);
+    }),
+  );
+
+  it.effect("广播已下发时取消任务，仍恢复原输入法一次且不改走粘贴", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const { ready, calls } = makeReady(({ args }) =>
+        args.at(-1) === "default_input_method" ? { stdout: userIme } : {},
+      );
+      const run: DeviceHostReady["run"] = (command, args, options) =>
+        ready
+          .run(command, args, options)
+          .pipe(
+            Effect.tap(() =>
+              args[4] === "broadcast"
+                ? Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never))
+                : Effect.void,
+            ),
+          );
+      const action = yield* runDeviceAction(
+        { ...ready, run },
+        "android",
+        { type: "inputText", deviceId, text: "取消验证" },
+        Effect.void,
+      ).pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+      yield* Fiber.interrupt(action);
+      expect(calls.map(({ args }) => args.slice(3, 5).join(" "))).toEqual([
+        "settings get",
+        "ime enable",
+        "ime set",
+        "am broadcast",
+        "ime set",
+      ]);
+      expect(calls.at(-1)?.args.at(-1)).toBe(userIme);
+    }),
+  );
+
   it.live.each([
     "https://example.com/callback?code=1&state=2",
     "https://example.com/it's?a=1&b=2",
@@ -125,10 +333,10 @@ describe("runDeviceAction", () => {
             decision,
           }),
         );
-        expect(error._tag).toBe("DeviceOperationError");
-        expect(error.operation).toBe("permission");
-        expect(error._tag === "DeviceOperationError" && error.cause).toMatchObject({
-          stderr: `Unknown package: ${firstPermission}`,
+        expect(error).toMatchObject({
+          _tag: "DeviceOperationError",
+          operation: "permission",
+          cause: { stderr: `Unknown package: ${firstPermission}` },
         });
       }),
   );
@@ -161,6 +369,26 @@ describe("runDeviceAction", () => {
 });
 
 describe("readDeviceDetail", () => {
+  it.effect("仅查询前台应用时，Android 只读取一次窗口信息，iOS 不读取设置", () =>
+    Effect.gen(function* () {
+      const { ready, calls } = makeReady((call) =>
+        call.args.join(" ").endsWith("shell dumpsys window")
+          ? { stdout: "mCurrentFocus=Window{0d356b8 u0 com.example.todo/.MainActivity}" }
+          : { code: 1 },
+      );
+      const app = yield* readDeviceDetail(ready, "android", "emulator-5554", "foregroundApp");
+      expect(app.foregroundApp).toEqual({ id: "com.example.todo" });
+      expect(calls.map((entry) => entry.args)).toEqual([
+        ["-s", "emulator-5554", "shell", "dumpsys", "window"],
+      ]);
+      expect(yield* readDeviceDetail(ready, "ios", udid, "foregroundApp")).toEqual({
+        settings: {},
+        foregroundApp: null,
+      });
+      expect(calls).toHaveLength(1);
+    }),
+  );
+
   it.effect("reads the smallest iOS text size as small", () =>
     Effect.gen(function* () {
       const { ready } = makeReady((call) =>

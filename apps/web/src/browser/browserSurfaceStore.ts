@@ -12,6 +12,8 @@ export interface BrowserSurfacePresentation {
   readonly visible: boolean;
   readonly zIndex: number;
   readonly content: BrowserSurfaceContentPresentation | null;
+  /** 离开面板后仍要恢复原填充尺寸，固定设备和悬浮缩放不能覆盖它。 */
+  readonly fillContent: BrowserSurfaceContentPresentation | null;
   readonly fittedSourceContent: BrowserSurfaceContentPresentation | null;
   readonly fitSourceContent: boolean;
   readonly cornerRadius: number;
@@ -42,7 +44,11 @@ interface BrowserSurfaceStoreState {
     cornerRadius: number,
     zIndex: number,
   ) => void;
-  readonly presentContent: (tabId: string, content: BrowserSurfaceContentPresentation) => void;
+  readonly presentContent: (
+    tabId: string,
+    content: BrowserSurfaceContentPresentation,
+    fill?: boolean,
+  ) => void;
   readonly release: (tabId: string, owner: symbol) => void;
 }
 
@@ -106,7 +112,8 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
             visible: false,
             zIndex: current?.zIndex ?? 30,
             content: current?.content ?? null,
-            fittedSourceContent: fitSourceContent ? (current?.content ?? null) : null,
+            fillContent: current?.fillContent ?? null,
+            fittedSourceContent: fitSourceContent ? (current?.fillContent ?? null) : null,
             fitSourceContent,
             cornerRadius: current?.cornerRadius ?? 0,
             updatedAt: Date.now(),
@@ -135,7 +142,7 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
         },
       };
     }),
-  presentContent: (tabId, content) =>
+  presentContent: (tabId, content, fill = true) =>
     set((state) => {
       const current = state.byTabId[tabId];
       if (!current) {
@@ -147,6 +154,7 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
               visible: false,
               zIndex: 30,
               content,
+              fillContent: fill ? content : null,
               fittedSourceContent: null,
               fitSourceContent: false,
               cornerRadius: 0,
@@ -157,8 +165,10 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
         };
       }
       const previous = current.content;
+      const rememberFill = fill && !current.fitSourceContent;
       if (
         previous &&
+        (!rememberFill || current.fillContent === previous) &&
         previous.x === content.x &&
         previous.y === content.y &&
         previous.width === content.width &&
@@ -175,8 +185,9 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
           [tabId]: {
             ...current,
             content,
+            fillContent: rememberFill ? content : current.fillContent,
             fittedSourceContent:
-              current.fitSourceContent && current.fittedSourceContent === null
+              fill && current.fitSourceContent && current.fittedSourceContent === null
                 ? content
                 : current.fittedSourceContent,
             updatedAt: Date.now(),

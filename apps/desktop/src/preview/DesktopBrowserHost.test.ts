@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeEvents from "node:events";
+import * as NodePath from "node:path";
 
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 
@@ -267,6 +268,19 @@ describe("DesktopBrowserHost", () => {
         { type: "detached", ...key },
         { type: "attached", ...key },
         { type: "shown", ...key, shown: true },
+      ]);
+    }),
+  );
+
+  it.effect("未展示的同一标签也按展示请求分别回复，重连保留最后一次确认", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      host.setShown(key, false, "reveal-a");
+      host.attach(key, makeDebuggee().tab);
+      host.setShown(key, false, "reveal-b");
+      expect(yield* takeEvents(host, 2)).toEqual([
+        { type: "attached", ...key },
+        { type: "shown", ...key, shown: false, revealRequestId: "reveal-b" },
       ]);
     }),
   );
@@ -1309,7 +1323,7 @@ describe("DesktopBrowserHost", () => {
       debuggee.emit("Page.downloadWillBegin", { guid: "guid-1", suggestedFilename: "r.csv" });
       expect(host.placeDownload(makeDebuggee().tab.webContents, item)).toBe(false);
       expect(host.placeDownload(debuggee.tab.webContents, item)).toBe(true);
-      expect(paths).toEqual(["/srv/downloads/guid-1"]);
+      expect(paths).toEqual([NodePath.normalize("/srv/downloads/guid-1")]);
       expect(host.placeDownload(debuggee.tab.webContents, item)).toBe(false);
     }),
   );

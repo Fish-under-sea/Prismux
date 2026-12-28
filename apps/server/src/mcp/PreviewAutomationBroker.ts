@@ -52,7 +52,10 @@ export interface PreviewAutomationInvokeInput {
   readonly timeoutMs?: number;
   /** Background metadata reads must not change the agent's current tab. */
   readonly updateCurrentTab?: boolean;
-  readonly onTargetTab?: (tabId: PreviewTabId | undefined) => void;
+  /** 多步操作须在第一步前验证宿主能力，后续动作和回读只认首次绑定的连接。 */
+  readonly requiredOperations?: readonly PreviewAutomationOperation[];
+  readonly expectedConnectionId?: string;
+  readonly onTargetTab?: (tabId: PreviewTabId | undefined, connectionId: string) => void;
 }
 
 export interface PreviewAutomationConnectOptions {
@@ -564,7 +567,12 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
                     Number(right.focused) - Number(left.focused) ||
                     right.focusOrder - left.focusOrder,
                 )[0];
-      if (!connection) {
+      if (
+        !connection ||
+        (input.expectedConnectionId !== undefined &&
+          input.expectedConnectionId !== connection.connectionId) ||
+        input.requiredOperations?.some((operation) => !supportsOperation(connection, operation))
+      ) {
         if (!hasLiveAssignment) assignments.delete(assignmentKey);
         return [undefined, { ...current, assignments }] as const;
       }
@@ -620,7 +628,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     }
     const { connection, requestId, requestContext, requestSequence } = route;
     const { timeoutMs } = requestContext;
-    input.onTargetTab?.(requestContext.tabId);
+    input.onTargetTab?.(requestContext.tabId, connection.connectionId);
     const removePending = SynchronizedRef.update(state, (next) => {
       if (!next.pending.has(requestId)) return next;
       const pending = new Map(next.pending);

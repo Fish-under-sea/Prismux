@@ -8,10 +8,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { cn } from "~/lib/utils";
 import { DeviceControlBanner } from "./device/DeviceControlBanner";
 
-/**
- * Screen-bound Ego-Lite control overlay shared by mobile emulator screens and browser viewports.
- * Clips the aura inside the screen and blocks direct clicks until 「Take over」 is explicitly clicked.
- */
+/** 浏览器和模拟器共用控制层。外光晕可以漫出边缘，交互拦截和落点只作用于屏幕内部。 */
 export function AgentControlOverlay(props: {
   readonly owner: DeviceControlOwner;
   readonly agentName?: string | undefined;
@@ -60,12 +57,16 @@ export function AgentControlOverlay(props: {
   return (
     <div
       data-agent-control-overlay={props.owner}
-      className={cn("pointer-events-none absolute overflow-hidden", props.className)}
+      className={cn(
+        "pmx-ego-control-surface pointer-events-none absolute isolate",
+        props.className,
+      )}
       style={props.style}
     >
       {props.children}
       {isAgent ? (
         <>
+          <div aria-hidden="true" data-agent-control-halo="" className="pmx-ego-control-halo" />
           <div
             aria-hidden="true"
             data-device-ego-control-aura="1"
@@ -74,7 +75,7 @@ export function AgentControlOverlay(props: {
           <div
             data-agent-control-lock-shield="1"
             role="presentation"
-            className="pointer-events-auto absolute inset-0 z-20 cursor-not-allowed"
+            className="pointer-events-auto absolute inset-0 z-20 cursor-not-allowed touch-none overscroll-contain"
             onPointerDown={blockInteraction}
             onMouseDown={blockInteraction}
             onClick={blockInteraction}
@@ -85,7 +86,15 @@ export function AgentControlOverlay(props: {
         </>
       ) : null}
       {showPill ? (
-        <div className="pointer-events-none absolute inset-x-3 bottom-3 z-30 flex justify-center">
+        <div
+          className="pmx-ego-pill-dock pointer-events-none absolute inset-x-3 bottom-3 z-30 flex justify-center"
+          onPointerEnter={({ currentTarget }) => {
+            // 用户瞄准接管按钮后锁住当前位置，避免下一次自动操作把按钮移开。
+            currentTarget.style.bottom = getComputedStyle(currentTarget).bottom;
+          }}
+          onPointerLeave={({ currentTarget }) => currentTarget.style.removeProperty("bottom")}
+          onPointerDown={(event) => event.stopPropagation()}
+        >
           <DeviceControlBanner
             owner={props.owner}
             agentName={props.agentName}

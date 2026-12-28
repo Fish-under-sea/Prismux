@@ -33,6 +33,7 @@ const TAB_GONE_CODE = 4404;
 const DEFAULT_QUALITY = 70;
 const MAX_SOCKET_BUFFER_BYTES = 8 * 1024 * 1024;
 const textDecoder = new TextDecoder();
+const encodeMessage = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const intParam = (params: URLSearchParams, name: string, fallback: number, max: number) => {
   const value = Number(params.get(name));
@@ -75,6 +76,8 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
   const params = url.value.searchParams;
   const canOperate =
     session.scopes.includes(AuthPreviewOperateScope) && params.get("interactive") !== "false";
+  const fillWidth = intParam(params, "fillWidth", 0, 3840);
+  const fillHeight = intParam(params, "fillHeight", 0, 2160);
   const threadId = params.get("threadId") ?? "";
   const tabId = params.get("tabId") ?? "";
   if (threadId.length === 0 || tabId.length === 0) {
@@ -88,6 +91,9 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
           threadId,
           tabId,
           canOperate,
+          ...(canOperate && fillWidth && fillHeight
+            ? { fillSize: { width: fillWidth, height: fillHeight } }
+            : {}),
           maxWidth: intParam(params, "maxWidth", 1280, 7680),
           maxHeight: intParam(params, "maxHeight", 800, 4320),
           quality: intParam(params, "quality", DEFAULT_QUALITY, 100),
@@ -147,15 +153,26 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
         inFlight = frame.ack;
         return write(frame.data);
       };
-      const sendOutput = Queue.take(viewer.output).pipe(
-        Effect.flatMap((output) => {
+      // 立刻启动被替换帧的回执，异步等待 Chromium 的限速计时，不阻塞控制消息。
+      const releaseFrame = (frame: Frame) =>
+        Effect.forkScoped(frame.ack, { startImmediately: true });
+      const sendOutput = Effect.gen(function* () {
+        // 只取当前已入队的消息，避免空闲后先发旧帧，导致最新画面多等一次回执。
+        const batch = yield* Queue.takeAll(viewer.output);
+        const latestFrame = batch.findLastIndex((item) => item._tag === "frame");
+        for (const [index, output] of batch.entries()) {
           switch (output._tag) {
             case "frame": {
-              if (inFlight === null) return sendFrame(output);
-              const superseded = pending;
-              pending = output;
-              // Never sent, but Chromium still waits for its ack.
-              return superseded ? Effect.forkScoped(superseded.ack) : Effect.void;
+              if (inFlight !== null) {
+                const superseded = pending;
+                pending = output;
+                if (superseded) yield* releaseFrame(superseded);
+              } else if (index < latestFrame) {
+                yield* releaseFrame(output);
+              } else {
+                yield* sendFrame(output);
+              }
+              break;
             }
             case "viewport":
             case "control":
@@ -167,17 +184,18 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
             case "pointer":
             case "probe": {
               const { _tag: type, ...data } = output;
-              return write(JSON.stringify({ type, ...data }));
+              yield* write(encodeMessage({ type, ...data }));
+              break;
             }
             case "gone":
-              return gone.pipe(Effect.andThen(Effect.interrupt));
+              return yield* gone.pipe(Effect.andThen(Effect.interrupt));
             case "reconnect":
-              return writer
+              return yield* writer
                 .write(new Socket.CloseEvent(1012, "reconnect"))
                 .pipe(Effect.andThen(Effect.interrupt));
           }
-        }),
-      );
+        }
+      });
       // Incoming messages share the session span; frame acknowledgements are frequent.
       const receive = Effect.fnUntraced(function* (chunk: Uint8Array | string) {
         const message = parseMessage(chunk);

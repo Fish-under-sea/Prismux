@@ -8,13 +8,15 @@ import { useShallow } from "zustand/react/shallow";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
 import { AgentControlOverlay } from "~/components/AgentControlOverlay";
+import { AgentBrowserCursor } from "~/components/preview/AgentBrowserCursor";
+import { useBrowserPointerStore } from "./browserPointerStore";
 import { previewBridge } from "~/components/preview/previewBridge";
 import {
   preventThumbButtonFocus,
   takeThumbButtonNavigation,
 } from "~/components/preview/thumbButtons";
 import { usePreviewBridge } from "~/components/preview/usePreviewBridge";
-import { useClientSettingsHydrated } from "~/hooks/useSettings";
+import { getClientSettings, useClientSettingsHydrated } from "~/hooks/useSettings";
 import { cn, isMacPlatform } from "~/lib/utils";
 
 import {
@@ -127,6 +129,7 @@ export function HostedBrowserWebview(props: {
   readonly onTakeOver?: (() => void) | undefined;
   readonly onReturnToAgent?: (() => void) | undefined;
   readonly serverDriven?: boolean;
+  readonly revealRequestId?: string | undefined;
   readonly serverRendering?: {
     readonly colorScheme: DesktopPreviewColorScheme;
     readonly zoomFactor: number;
@@ -142,6 +145,7 @@ export function HostedBrowserWebview(props: {
     zoomFactor,
     profileId,
     serverDriven = false,
+    revealRequestId,
     serverRendering,
   } = props;
   const clientSettingsHydrated = useClientSettingsHydrated();
@@ -156,7 +160,7 @@ export function HostedBrowserWebview(props: {
     useShallow((state) => {
       const current = state.byTabId[runtimeTabId];
       return {
-        content: current?.content ?? null,
+        fillContent: current?.fillContent ?? null,
         cornerRadius: current?.cornerRadius ?? 0,
         fitSourceContent: current?.fitSourceContent ?? false,
         fittedSourceContent: current?.fittedSourceContent ?? null,
@@ -209,6 +213,8 @@ export function HostedBrowserWebview(props: {
   const shown = active || pictureInPicture;
   const reportedShown = useEffectEvent(() => serverDriven && shown);
   const remountCrashedWebview = useEffectEvent(() => {
+    // 新 guest 会重建指针组件，不能让它把旧页面的落点当作新点击。
+    useBrowserPointerStore.getState().clear(runtimeTabId);
     setRecoverySrc(initialUrl ?? initialSrc);
     setWebviewGeneration((generation) => generation + 1);
   });
@@ -222,9 +228,11 @@ export function HostedBrowserWebview(props: {
     const webview = webviewRef.current;
     const bridge = previewBridge;
     if (!clientSettingsHydrated || !webview || !config || !bridge) return;
-    let disposed = false;
-    let recoveryTimeout: ReturnType<typeof setTimeout> | null = null;
-    let registeredWebContentsId: number | null = null;
+    const registration = {
+      disposed: false,
+      recoveryTimeout: null as ReturnType<typeof setTimeout> | null,
+      webContentsId: null as number | null,
+    };
     const register = () => {
       const lease = tabLeaseRef.current;
       if (!lease) return;
@@ -232,24 +240,31 @@ export function HostedBrowserWebview(props: {
         try {
           // Tab creation and webview attachment use separate effects; wait to avoid PreviewTabNotFoundError.
           await lease.ready;
-          if (disposed || webviewRef.current !== webview) return;
+          if (registration.disposed || webviewRef.current !== webview) return;
           const webContentsId = webview.getWebContentsId();
           if (Number.isInteger(webContentsId) && webContentsId > 0) {
             await bridge.registerWebview(runtimeTabId, webContentsId);
-            registeredWebContentsId = webContentsId;
+            // 等待 IPC 期间，标签可能已关闭或崩溃重建，旧 guest 不能覆盖新状态。
+            if (
+              registration.disposed ||
+              webviewRef.current !== webview ||
+              webview.getWebContentsId() !== webContentsId
+            )
+              return;
+            registration.webContentsId = webContentsId;
             withDesktopTab(runtimeTabId, () => bridge.setShown(runtimeTabId, reportedShown()));
           }
         } catch {}
       })();
     };
     const recoverGuest = () => {
-      if (disposed || recoveryTimeout !== null) return;
+      if (registration.disposed || registration.recoveryTimeout !== null) return;
       const recovery = planWebviewCrashRecovery(crashRecoveryRef.current, Date.now());
       if (!recovery) return;
       crashRecoveryRef.current = recovery.state;
-      recoveryTimeout = setTimeout(() => {
-        recoveryTimeout = null;
-        if (!disposed) remountCrashedWebview();
+      registration.recoveryTimeout = setTimeout(() => {
+        registration.recoveryTimeout = null;
+        if (!registration.disposed) remountCrashedWebview();
       }, recovery.delayMs);
     };
     // Guest clicks never reach this document, so replay a pointerdown to dismiss host popups.
@@ -267,9 +282,9 @@ export function HostedBrowserWebview(props: {
     };
     // The desktop clears a destroyed guest's id; nothing reattaches this element, so remount it.
     const unsubscribeState = bridge.onStateChange((changedTabId, state) => {
-      if (changedTabId !== runtimeTabId || registeredWebContentsId === null) return;
+      if (changedTabId !== runtimeTabId || registration.webContentsId === null) return;
       if (state.webContentsId !== null) return;
-      registeredWebContentsId = null;
+      registration.webContentsId = null;
       recoverGuest();
     });
     webview.addEventListener("did-attach", register);
@@ -279,8 +294,8 @@ export function HostedBrowserWebview(props: {
     webview.addEventListener("ipc-message", guestPointerDown);
     register();
     return () => {
-      disposed = true;
-      if (recoveryTimeout !== null) clearTimeout(recoveryTimeout);
+      registration.disposed = true;
+      if (registration.recoveryTimeout !== null) clearTimeout(registration.recoveryTimeout);
       unsubscribeState();
       webview.removeEventListener("did-attach", register);
       webview.removeEventListener("dom-ready", register);
@@ -327,19 +342,19 @@ export function HostedBrowserWebview(props: {
   const handleAspectRatioChange = (aspectRatio: number | null) => {
     setAspectRatioLocked(aspectRatio !== null);
   };
-  const content = presentation.content;
+  const content = presentation.fillContent;
   const hiddenWidth =
     viewport._tag !== "fill"
       ? viewport.width * layoutZoomFactor
       : content
         ? content.width / content.scale
-        : (lastRect?.width ?? 1280);
+        : 1280;
   const hiddenHeight =
     viewport._tag !== "fill"
       ? viewport.height * layoutZoomFactor
       : content
         ? content.height / content.scale
-        : (lastRect?.height ?? 800);
+        : 800;
   // Build from primitives on each side of the resize hook to keep both objects cached.
   const containerSize =
     active && lastRect ? lastRect : { width: hiddenWidth, height: hiddenHeight };
@@ -371,15 +386,19 @@ export function HostedBrowserWebview(props: {
   const syncContentPresentation = () => {
     const wrapper = wrapperRef.current;
     if (!wrapper) return;
-    useBrowserSurfaceStore.getState().presentContent(runtimeTabId, {
-      x: layout.viewportX,
-      y: layout.viewportY,
-      width: layout.viewportWidth,
-      height: layout.viewportHeight,
-      scale: layout.viewportScale,
-      scrollLeft: wrapper.scrollLeft,
-      scrollTop: wrapper.scrollTop,
-    });
+    useBrowserSurfaceStore.getState().presentContent(
+      runtimeTabId,
+      {
+        x: layout.viewportX,
+        y: layout.viewportY,
+        width: layout.viewportWidth,
+        height: layout.viewportHeight,
+        scale: layout.viewportScale,
+        scrollLeft: wrapper.scrollLeft,
+        scrollTop: wrapper.scrollTop,
+      },
+      effectiveViewport._tag === "fill",
+    );
   };
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- schedules a frame that publishes the webview layout and scroll to the browser surface store
@@ -401,13 +420,26 @@ export function HostedBrowserWebview(props: {
     viewportWidth,
   ]);
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- Report the mounted webview's visibility to the desktop host.
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 卸载时撤销展示状态，切换展示请求不应短暂变成隐藏。
   useEffect(() => {
     const bridge = window.desktopBridge?.preview;
     if (!clientSettingsHydrated || !bridge || !serverDriven) return;
-    withDesktopTab(runtimeTabId, () => bridge.setShown(runtimeTabId, shown));
     return () => withDesktopTab(runtimeTabId, () => bridge.setShown(runtimeTabId, false));
-  }, [clientSettingsHydrated, runtimeTabId, serverDriven, shown]);
+  }, [clientSettingsHydrated, runtimeTabId, serverDriven]);
+
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 首帧提交后再回执，避免把之前的隐藏布局当作面板视口。
+  useEffect(() => {
+    const bridge = window.desktopBridge?.preview;
+    if (!clientSettingsHydrated || !bridge || !serverDriven) return;
+    const report = () =>
+      withDesktopTab(runtimeTabId, () => bridge.setShown(runtimeTabId, shown, revealRequestId));
+    if (!revealRequestId || (!shown && !getClientSettings().browserAutoShowFloatingPreview))
+      return report();
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(report);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [clientSettingsHydrated, revealRequestId, runtimeTabId, serverDriven, shown]);
 
   // Captures copy the guest's raster, which a scaled guest only keeps at full detail on request.
   const fullDetail = backgroundActivity || pictureInPicture || recordingActive;
@@ -426,11 +458,23 @@ export function HostedBrowserWebview(props: {
     };
   }, [clientSettingsHydrated, fullDetail, runtimeTabId, serverDriven]);
 
+  const controlOwner = props.controlOwner ?? "unclaimed";
+  const isAgentControlled = controlOwner === "agent";
+  const pointerMode =
+    controlOwner === "human" || recordingActive
+      ? "blocked"
+      : isAgentControlled && active && clientSettingsHydrated && config
+        ? "visible"
+        : "waiting";
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 在绘制前同步指针的展示权限，避免交还时短暂显示旧落点
+  useLayoutEffect(
+    () => useBrowserPointerStore.getState().bind(runtimeTabId, pointerMode),
+    [runtimeTabId, pointerMode],
+  );
+
   if (!clientSettingsHydrated || !config) return null;
 
   // This fixed wrapper sits outside the right panel shell, so it takes thumb presses itself.
-  const controlOwner = props.controlOwner ?? "unclaimed";
-  const isAgentControlled = controlOwner === "agent";
   const navigateThumb = (direction: "back" | "forward") => {
     if (isAgentControlled) return;
     if (direction === "back") void previewBridge?.goBack(runtimeTabId);
@@ -459,7 +503,8 @@ export function HostedBrowserWebview(props: {
   return (
     <div
       ref={wrapperRef}
-      className="fixed overflow-hidden bg-muted/35"
+      className="pmx-ego-host fixed overflow-hidden bg-muted/35"
+      data-agent-frame={active && isAgentControlled && layout.fillsPanel ? "1" : undefined}
       style={{ ...wrapperStyle, overscrollBehavior: "contain" }}
       onScroll={syncContentPresentation}
       onMouseDown={preventThumbButtonFocus}
@@ -486,8 +531,8 @@ export function HostedBrowserWebview(props: {
           // Keyed here, not on the webview: a destroyed guest's element may already be detached.
           key={webviewGeneration}
           className={cn(
-            "absolute z-20 transition-[left,top,width,height] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
-            !preserveFullDetailTransform && "overflow-hidden",
+            "absolute z-20 transition-[left,top,width,height] duration-250 ease-(--pmx-ease-out) motion-reduce:transition-none",
+            !preserveFullDetailTransform && !isAgentControlled && "overflow-hidden",
           )}
           style={{
             left: layout.viewportX,
@@ -541,7 +586,16 @@ export function HostedBrowserWebview(props: {
               onTakeOver={() => props.onTakeOver?.()}
               onReturnToAgent={() => props.onReturnToAgent?.()}
               className="inset-0 z-30"
-            />
+              style={{ borderRadius: layout.fillsPanel ? presentation.cornerRadius : 0 }}
+            >
+              {pointerMode === "visible" ? (
+                <AgentBrowserCursor
+                  tabId={runtimeTabId}
+                  scale={layoutZoomFactor * layout.viewportScale}
+                  label={props.controlAgentName ?? props.controlAction}
+                />
+              ) : null}
+            </AgentControlOverlay>
           ) : null}
         </div>
         {active &&

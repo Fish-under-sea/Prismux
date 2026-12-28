@@ -1,7 +1,12 @@
 import type { EnvironmentServerConfig } from "@prismux/client-runtime/connection";
 import { runAtomCommand } from "@prismux/client-runtime/state/runtime";
-import { AuthPreviewOperateScope, type EnvironmentId } from "@prismux/core-contracts";
+import {
+  AuthPreviewOperateScope,
+  type EnvironmentId,
+  type PreviewReportProfilesInput,
+} from "@prismux/core-contracts";
 import type { ClientSettings } from "@prismux/core-contracts/settings";
+import { Debouncer } from "@tanstack/react-pacer";
 import { Atom } from "effect/reactivity";
 
 import {
@@ -14,11 +19,13 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentPresentations } from "~/state/presentation";
 import { previewEnvironment } from "~/state/preview";
 import { environmentSession, sessionHasScope } from "~/state/session";
+import { readRecordingCursorTheme } from "./annotationTheme";
 
 export interface ProfileReport {
   readonly profiles: ClientSettings["browserProfiles"];
   readonly defaultProfileId: ClientSettings["browserDefaultProfileId"];
   readonly recordingFrameRate: ClientSettings["browserRecordingFrameRate"];
+  readonly recordingCursorTheme?: PreviewReportProfilesInput["recordingCursorTheme"];
 }
 
 /** Server-browser environments this client may operate, with the config each currently runs. */
@@ -40,6 +47,8 @@ const reportTargetsAtom = Atom.make((get) => {
  */
 export function startBrowserProfileReporting(): () => void {
   const reported: ReportedProfiles = new Map();
+  const root = document.documentElement;
+  let recordingCursorTheme = readRecordingCursorTheme(root.style);
   const report = () => {
     if (!getClientSettingsHydratedSnapshot()) return;
     const settings = getClientSettings();
@@ -47,6 +56,7 @@ export function startBrowserProfileReporting(): () => void {
       profiles: settings.browserProfiles,
       defaultProfileId: settings.browserDefaultProfileId,
       recordingFrameRate: settings.browserRecordingFrameRate,
+      recordingCursorTheme,
     };
     const targets = appAtomRegistry.get(reportTargetsAtom);
     for (const environmentId of takeDueProfileReports(reported, targets, input)) {
@@ -58,6 +68,15 @@ export function startBrowserProfileReporting(): () => void {
       );
     }
   };
+  // 拖动取色器会连续写入主题变量。仅上报稳定后的取值，其他样式变动不会发出请求。
+  const notifyTheme = new Debouncer(report, { wait: 120 });
+  const observer = new MutationObserver(() => {
+    const current = readRecordingCursorTheme(root.style);
+    if (sameCursorTheme(current, recordingCursorTheme)) return;
+    recordingCursorTheme = current;
+    notifyTheme.maybeExecute();
+  });
+  observer.observe(root, { attributes: true, attributeFilter: ["style"] });
   const unsubscribes = [
     appAtomRegistry.subscribe(reportTargetsAtom, report),
     subscribeClientSettings(report),
@@ -65,6 +84,8 @@ export function startBrowserProfileReporting(): () => void {
   ];
   report();
   return () => {
+    observer.disconnect();
+    notifyTheme.cancel();
     for (const unsubscribe of unsubscribes) unsubscribe();
   };
 }
@@ -97,10 +118,18 @@ export function takeDueProfileReports(
   return due;
 }
 
+function sameCursorTheme(
+  left: ProfileReport["recordingCursorTheme"],
+  right: ProfileReport["recordingCursorTheme"],
+): boolean {
+  return left?.primary === right?.primary && left?.primaryForeground === right?.primaryForeground;
+}
+
 function sameReportInput(left: ProfileReport, right: ProfileReport): boolean {
   return (
     left.profiles === right.profiles &&
     left.defaultProfileId === right.defaultProfileId &&
-    left.recordingFrameRate === right.recordingFrameRate
+    left.recordingFrameRate === right.recordingFrameRate &&
+    sameCursorTheme(left.recordingCursorTheme, right.recordingCursorTheme)
   );
 }

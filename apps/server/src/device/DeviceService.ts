@@ -69,6 +69,7 @@ import * as ServerConfig from "../config.ts";
 import {
   agentDeviceConfigPath,
   agentDeviceSession,
+  withAgentDeviceTarget,
   writeAgentDeviceConfig,
 } from "./AgentDeviceTarget.ts";
 import {
@@ -258,7 +259,14 @@ export class DeviceService extends Context.Service<
     ) => Effect.Effect<DeviceSession, DeviceError>;
     readonly close: (input: DeviceCloseInput) => Effect.Effect<void, DeviceError>;
     readonly shutdown: (input: DeviceShutdownInput) => Effect.Effect<void, DeviceError>;
-    readonly detail: (input: DeviceDetailInput) => Effect.Effect<DeviceDetail, DeviceError>;
+    readonly detail: (
+      input: DeviceDetailInput,
+      scope?: "foregroundApp",
+    ) => Effect.Effect<DeviceDetail, DeviceError>;
+    readonly dispatchAction: (
+      input: DeviceActionInput,
+      guard?: { readonly threadId: ThreadId; readonly expectedGeneration?: number | undefined },
+    ) => Effect.Effect<void, DeviceError>;
     readonly action: (input: DeviceActionInput) => Effect.Effect<DeviceDetail, DeviceError>;
     readonly bootstrap: (
       input: DeviceBootstrapInput,
@@ -280,11 +288,13 @@ export class DeviceService extends Context.Service<
       readonly deviceId: DeviceId;
       readonly threadId: ThreadId;
       readonly requiresFreshSnapshot?: boolean | undefined;
+      readonly expectedGeneration?: number | undefined;
     }) => Effect.Effect<number, DeviceControlInterruptedError>;
     readonly recordAgentSnapshot: (input: {
       readonly hostId: DeviceHostId;
       readonly deviceId: DeviceId;
       readonly threadId: ThreadId;
+      readonly expectedGeneration?: number | undefined;
     }) => Effect.Effect<number>;
     readonly appendAudit: (entry: Omit<DeviceAuditEntry, "timestamp">) => Effect.Effect<void>;
     readonly getPrivilegedConfig: Effect.Effect<{
@@ -304,6 +314,7 @@ export class DeviceService extends Context.Service<
       readonly agentName?: string | undefined;
       readonly lastAction?: string | undefined;
       readonly lastTouch?: DeviceSessionTouchIndicator | undefined;
+      readonly expectedGeneration?: number | undefined;
     }) => Effect.Effect<DeviceSessionActivity>;
     readonly releaseThreadControl: (input: {
       readonly threadId: ThreadId;
@@ -316,6 +327,7 @@ export class DeviceService extends Context.Service<
       readonly deviceId: DeviceId;
       readonly platform: DevicePlatform;
       readonly args: ReadonlyArray<string>;
+      readonly expectedGeneration?: number | undefined;
     }) => Effect.Effect<
       { readonly code: number; readonly stdout: string; readonly stderr: string },
       DeviceError
@@ -622,60 +634,89 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     lifecycleLock.withPermit,
   );
 
+  const supportsDevices = (summary: DeviceHostSummary) =>
+    summary.kind !== "local" || summary.platforms.some((platform) => platform.available);
+
   const readinessIfSupported: DeviceService["Service"]["readinessIfSupported"] = Effect.fn(
     "DeviceService.readinessIfSupported",
   )(function* (hostId) {
     if (!(yield* readDeviceSettings).enabled) return null;
     const host = yield* resolveHost(hostId);
-    const summary = yield* host.summary;
-    if (summary.kind === "local" && !summary.platforms.some((platform) => platform.available))
-      return null;
+    if (!supportsDevices(yield* host.summary)) return null;
     return yield* readiness(host.id);
   });
 
-  const agentReadinessIfSupported: DeviceService["Service"]["agentReadinessIfSupported"] =
-    Effect.fn("DeviceService.agentReadinessIfSupported")(function* (hostId) {
-      const deviceSettings = yield* readDeviceSettings;
-      if (!deviceSettings.enabled || !deviceSettings.agentAccessEnabled) return null;
-      const host = yield* resolveHost(hostId);
-      const summary = yield* host.summary;
-      if (summary.kind === "local" && !summary.platforms.some((platform) => platform.available))
-        return null;
-      const ready = yield* host
-        .ensureAgentReady((phase, detail) =>
-          setHostStatus(host.id, { status: phase, detail }).pipe(Effect.asVoid),
-        )
-        .pipe(
-          Effect.tapError((error) =>
-            setHostStatus(host.id, {
-              status: "failed",
-              detail:
-                (error._tag === "DeviceHostError" && actionableHostFailure(error)) || error.message,
+  const agentReadinessIfSupported: (
+    hostId?: DeviceHostId,
+    target?: Pick<DeviceSession, "threadId" | "deviceId">,
+  ) => Effect.Effect<DeviceAgentReadiness | null, DeviceError> = Effect.fn(
+    "DeviceService.agentReadinessIfSupported",
+  )(function* (hostId, target) {
+    const deviceSettings = yield* readDeviceSettings;
+    if (!deviceSettings.enabled || !deviceSettings.agentAccessEnabled) return null;
+    const host = yield* resolveHost(hostId);
+    // 同一线程的已开设备沿用已发布的工具清单，命令仍逐次检查授权和宿主存活。
+    const { state } = yield* SynchronizedRef.get(stateRef);
+    const cached =
+      target &&
+      publishedHosts.get(host.id) === host &&
+      state.hostStatuses[host.id]?.status === "ready" &&
+      state.sessions.some(
+        (session) =>
+          session.hostId === host.id &&
+          session.threadId === target.threadId &&
+          session.deviceId === target.deviceId,
+      )
+        ? state.hosts.find((item) => item.id === host.id && supportsDevices(item))
+        : undefined;
+    if (!cached && !supportsDevices(yield* host.summary)) return null;
+    const ready = yield* host
+      .ensureAgentReady((phase, detail) =>
+        setHostStatus(host.id, { status: phase, detail }).pipe(Effect.asVoid),
+      )
+      .pipe(
+        Effect.tapError((error) =>
+          setHostStatus(host.id, {
+            status: "failed",
+            detail:
+              (error._tag === "DeviceHostError" && actionableHostFailure(error)) || error.message,
+          }),
+        ),
+        Effect.mapError(
+          (error) =>
+            new DeviceHostUnavailableError({
+              hostId: host.id,
+              hostLabel: host.label,
+              reason:
+                error._tag === "NodeRuntimeUnavailableError"
+                  ? nodeRuntimeUnavailableMessage("Local device support")
+                  : error._tag === "DeviceHostTimeoutError"
+                    ? `Agent tools did not start within ${error.timeoutMs} ms.`
+                    : error._tag === "AgentDeviceStartError"
+                      ? error.message
+                      : (actionableHostFailure(error) ??
+                        `Device support failed during ${error.step}.`),
+              cause: error,
             }),
-          ),
-          Effect.mapError(
-            (error) =>
-              new DeviceHostUnavailableError({
-                hostId: host.id,
-                hostLabel: host.label,
-                reason:
-                  error._tag === "NodeRuntimeUnavailableError"
-                    ? nodeRuntimeUnavailableMessage("Local device support")
-                    : error._tag === "DeviceHostTimeoutError"
-                      ? `Agent tools did not start within ${error.timeoutMs} ms.`
-                      : error._tag === "AgentDeviceStartError"
-                        ? error.message
-                        : (actionableHostFailure(error) ??
-                          `Device support failed during ${error.step}.`),
-                cause: error,
-              }),
-          ),
-        );
+        ),
+      );
+    if (hosts.get(host.id) !== host) {
+      return yield* new DeviceHostUnavailableError({
+        hostId: host.id,
+        hostLabel: host.label,
+        reason: "Host configuration changed. Retry the operation.",
+      });
+    }
+    if (
+      !cached ||
+      (yield* SynchronizedRef.get(stateRef)).state.hostStatuses[host.id]?.status !== "ready"
+    ) {
       const hostSummaries = yield* Effect.forEach(hosts.values(), (candidate) => candidate.summary);
-      yield* publish((state) => ({ ...state, hosts: hostSummaries }));
+      yield* publish((current) => ({ ...current, hosts: hostSummaries }));
       yield* setHostStatus(host.id, { status: "ready" });
-      return { hostId: host.id, ...ready };
-    }, lifecycleLock.withPermit);
+    }
+    return { hostId: host.id, ...ready };
+  }, lifecycleLock.withPermit);
 
   const currentReadiness: DeviceService["Service"]["currentReadiness"] = (hostId) =>
     resolveHost(hostId).pipe(
@@ -939,6 +980,18 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     }
   });
 
+  // 在异步准备前固定线程和代次。每次执行返回的 Effect 都重新读取注册表，
+  // 即使同一线程立即取回控制权，旧动作也不能继续。
+  const bindActionControl = Effect.fnUntraced(function* (
+    target: Pick<DeviceSession, "hostId" | "deviceId" | "threadId"> & {
+      readonly expectedGeneration?: number | undefined;
+    },
+  ) {
+    const expectedGeneration = yield* controlRegistry.assertAgentCanControl(target);
+    const control = { ...target, expectedGeneration };
+    return Effect.suspend(() => controlRegistry.assertAgentCanControl(control));
+  });
+
   let revealCounter = 0;
   const open: DeviceService["Service"]["open"] = Effect.fn("DeviceService.open")(
     function* (input, context) {
@@ -1032,7 +1085,15 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
                 : {}),
             }
           : undefined;
-      const wasBooted = device.booted;
+      const initialDeviceId = device.id;
+      const localeControl =
+        effectivePreferredLocale && (device.booted || device.platform === "ios")
+          ? yield* bindActionControl({
+              hostId: host.id,
+              deviceId: initialDeviceId,
+              threadId: input.threadId,
+            }).pipe(Effect.orElseSucceed(() => undefined))
+          : undefined;
       if (!device.booted && input.boot !== false) {
         const booting = { ...device, threadId: input.threadId };
         yield* publish((current) => ({
@@ -1112,14 +1173,19 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         }),
       );
       yield* touchDeviceActivity(host.id, device.id);
-      // Best-effort post-open sync: keep already-booted simulator locale aligned with Prismux settings & heal hijacked IME.
-      if (effectivePreferredLocale && (wasBooted || device.platform === "ios")) {
-        yield* runDeviceAction(ready, device.platform, {
-          hostId: host.id,
-          deviceId: device.id,
-          type: "setLocale",
-          locale: effectivePreferredLocale,
-        }).pipe(Effect.ignore);
+      // 自动同步语言被接管打断时仍保留已打开的会话，设备换号后也不能沿用旧授权。
+      if (effectivePreferredLocale && localeControl && device.id === initialDeviceId) {
+        yield* runDeviceAction(
+          ready,
+          device.platform,
+          {
+            hostId: host.id,
+            deviceId: device.id,
+            type: "setLocale",
+            locale: effectivePreferredLocale,
+          },
+          localeControl,
+        ).pipe(Effect.ignore);
       }
       if (device.platform === "android") {
         yield* restoreAndroidUserIme(ready.run, device.id).pipe(Effect.ignore);
@@ -1313,9 +1379,9 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   });
 
   const detail: DeviceService["Service"]["detail"] = Effect.fn("DeviceService.detail")(
-    function* (input) {
+    function* (input, scope) {
       const { ready, device } = yield* resolveDevice(input.hostId, input.deviceId);
-      const read = yield* readDeviceDetail(ready, device.platform, device.id);
+      const read = yield* readDeviceDetail(ready, device.platform, device.id, scope);
       return {
         hostId: ready.hostId,
         deviceId: device.id,
@@ -1326,34 +1392,52 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     },
   );
 
+  // MCP 只需要执行回执。设置面板仍走 action，按原约定返回完整最新状态。
+  const dispatchAction: DeviceService["Service"]["dispatchAction"] = Effect.fn(
+    "DeviceService.dispatchAction",
+  )(function* (input, guard) {
+    const checkControl = guard
+      ? yield* bindActionControl({
+          ...guard,
+          hostId: input.hostId ?? LOCAL_DEVICE_HOST_ID,
+          deviceId: input.deviceId,
+        })
+      : undefined;
+    const { ready, device } = yield* resolveDevice(input.hostId, input.deviceId);
+    yield* touchDeviceActivity(ready.hostId, device.id);
+    yield* runDeviceAction(ready, device.platform, input, checkControl);
+    if (input.type === "setLocale") {
+      if (checkControl) yield* checkControl;
+      const normalized = normalizeDeviceLocale(input.locale).bcp47;
+      yield* settings.updateSettings({ preferredDeviceLocale: normalized }).pipe(Effect.ignore);
+      const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+      if (
+        Option.isSome(serverConfigOpt) &&
+        ready.hostId === LOCAL_DEVICE_HOST_ID &&
+        device.platform === "android" &&
+        !device.physical
+      ) {
+        const avdKey = device.avdName ?? device.name;
+        if (checkControl) yield* checkControl;
+        yield* Effect.promise(() =>
+          writePersistedBootstrapConfig(serverConfigOpt.value.baseDir, {
+            avdLocales: {
+              // 仅 root 热更新后标记为已同步。Play Store 镜像下次启动仍需 -change-locale。
+              [avdKey]: device.supportsRoot === false ? "" : normalized,
+            },
+          }),
+        ).pipe(Effect.ignore);
+      }
+    }
+  });
+
   const action: DeviceService["Service"]["action"] = Effect.fn("DeviceService.action")(
     function* (input) {
-      const { ready, device } = yield* resolveDevice(input.hostId, input.deviceId);
-      yield* touchDeviceActivity(ready.hostId, device.id);
-      yield* runDeviceAction(ready, device.platform, input);
-      if (input.type === "setLocale") {
-        const normalized = normalizeDeviceLocale(input.locale).bcp47;
-        yield* settings.updateSettings({ preferredDeviceLocale: normalized }).pipe(Effect.ignore);
-        const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
-        if (
-          Option.isSome(serverConfigOpt) &&
-          ready.hostId === LOCAL_DEVICE_HOST_ID &&
-          device.platform === "android" &&
-          !device.physical
-        ) {
-          const avdKey = device.avdName ?? device.name;
-          yield* Effect.promise(() =>
-            writePersistedBootstrapConfig(serverConfigOpt.value.baseDir, {
-              avdLocales: {
-                // Only mark the AVD snapshot synced when root live-reloaded it; Play Store
-                // user builds require `-change-locale` on next boot so leave a marker mismatch.
-                [avdKey]: device.supportsRoot === false ? "" : normalized,
-              },
-            }),
-          ).pipe(Effect.ignore);
-        }
-      }
-      return yield* detail({ hostId: ready.hostId, deviceId: device.id });
+      yield* dispatchAction(input);
+      return yield* detail({
+        hostId: input.hostId ?? LOCAL_DEVICE_HOST_ID,
+        deviceId: input.deviceId,
+      });
     },
   );
 
@@ -1455,7 +1539,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       }),
       agentTarget: Effect.fn("DeviceService.agentTarget")(function* (input) {
         const host = yield* resolveHost(input.hostId);
-        const ready = yield* agentReadinessIfSupported(input.hostId);
+        const ready = yield* agentReadinessIfSupported(input.hostId, input);
         if (!ready)
           return yield* new DeviceHostUnavailableError({
             hostId: host.id,
@@ -1549,6 +1633,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       close,
       shutdown,
       detail,
+      dispatchAction,
       action,
       bootstrap: Effect.fn("DeviceService.bootstrapUnavailable")(function* () {
         return yield* new DeviceHostUnavailableError({
@@ -1602,7 +1687,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               ? { controllerAgentName: controlState.controllerAgentName }
               : {}),
             ...(nextLastAction !== undefined ? { lastAction: nextLastAction } : {}),
-            ...(existing?.lastTouch !== undefined ? { lastTouch: existing.lastTouch } : {}),
+            ...(controlState.lastTouch !== undefined ? { lastTouch: controlState.lastTouch } : {}),
             updatedAt,
           };
           nextActivity = next;
@@ -1647,7 +1732,13 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       ),
       recordAgentSnapshot: Effect.fn("DeviceService.recordAgentSnapshot")(function* (input) {
         const nowIso = DateTime.formatIso(yield* DateTime.now);
-        return controlRegistry.recordSnapshot(input.hostId, input.deviceId, input.threadId, nowIso);
+        return controlRegistry.recordSnapshot(
+          input.hostId,
+          input.deviceId,
+          input.threadId,
+          nowIso,
+          input.expectedGeneration,
+        );
       }),
       appendAudit: Effect.fn("DeviceService.appendAudit")(() => Effect.void),
       getPrivilegedConfig: settings.getSettings.pipe(
@@ -1676,6 +1767,21 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       reportAgentActivity: Effect.fn("DeviceService.reportAgentActivity")(function* (input) {
         yield* touchDeviceActivity(input.hostId, input.deviceId);
         const updatedAt = DateTime.formatIso(yield* DateTime.now);
+        if (input.expectedGeneration !== undefined) {
+          const current = controlRegistry.getState(input.hostId, input.deviceId, updatedAt);
+          if (current.generation !== input.expectedGeneration) {
+            return {
+              threadId: input.threadId,
+              hostId: input.hostId,
+              deviceId: input.deviceId,
+              owner: current.owner,
+              generation: current.generation,
+              controlMode: current.owner === "human" ? "user" : "ai",
+              aiActive: false,
+              updatedAt,
+            } satisfies DeviceSessionActivity;
+          }
+        }
         const controlState = input.aiActive
           ? controlRegistry.claimForAgent({
               hostId: input.hostId,
@@ -1684,6 +1790,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               agentName: input.agentName,
               lastAction: input.lastAction,
               lastTouch: input.lastTouch,
+              expectedGeneration: input.expectedGeneration,
               nowIso: updatedAt,
             })
           : controlRegistry.getState(input.hostId, input.deviceId, updatedAt);
@@ -1695,16 +1802,16 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               item.hostId === input.hostId &&
               item.deviceId === input.deviceId,
           );
-          const nextLastAction =
-            input.lastAction !== undefined ? input.lastAction : existing?.lastAction;
-          const nextLastTouch =
-            input.lastTouch !== undefined ? input.lastTouch : existing?.lastTouch;
+          const ownsDevice =
+            controlState.owner === "agent" && controlState.controllerThreadId === input.threadId;
+          const nextLastAction = ownsDevice ? controlState.lastAction : undefined;
+          const nextLastTouch = ownsDevice ? controlState.lastTouch : undefined;
           const next: DeviceSessionActivity = {
             threadId: input.threadId,
             hostId: input.hostId,
             deviceId: input.deviceId,
             controlMode: controlState.owner === "human" ? "user" : (existing?.controlMode ?? "ai"),
-            aiActive: controlState.owner === "human" ? false : input.aiActive,
+            aiActive: ownsDevice && input.aiActive,
             owner: controlState.owner,
             generation: controlState.generation,
             ...(controlState.controllerAgentName !== undefined
@@ -1715,6 +1822,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             updatedAt,
           };
           nextActivity = next;
+          if (input.aiActive && !ownsDevice) return current;
           return {
             ...current,
             sessionActivities: [
@@ -1944,11 +2052,14 @@ export const make = Effect.gen(function* () {
     ),
   );
   const agentCli = resolveNodeExecutable("Device automation").pipe(
-    Effect.andThen(ensureAgentDevice(config.baseDir)),
+    Effect.flatMap((nodePath) =>
+      ensureAgentDevice(config.baseDir).pipe(
+        Effect.map(({ entryPath }) => ({ nodePath, entryPath })),
+      ),
+    ),
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.provideService(Path.Path, path),
     Effect.provideService(ProcessRunner.ProcessRunner, runner),
-    Effect.map((tool) => tool.entryPath),
     Effect.mapError((error) =>
       error._tag === "NodeRuntimeUnavailableError"
         ? new DeviceHostUnavailableError({
@@ -1967,7 +2078,7 @@ export const make = Effect.gen(function* () {
   const launchers: AgentDeviceLaunchers = {
     bind: Effect.fn("DeviceService.bindLauncher")(
       function* (input) {
-        const entryPath = yield* agentCli;
+        const { entryPath } = yield* agentCli;
         // The unbound launcher stays current for agents that still call it with flags.
         yield* ensureAgentDeviceShim({ entryPath, stateDir: config.stateDir });
         return yield* bindAgentDeviceLauncher({ entryPath, stateDir: config.stateDir, ...input });
@@ -2428,19 +2539,7 @@ export const make = Effect.gen(function* () {
       hostId: input.hostId,
       deviceId: input.deviceId,
     });
-    const nodePath = yield* resolveNodeExecutable("Device automation").pipe(
-      Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.provideService(Path.Path, path),
-      Effect.mapError(
-        (cause) =>
-          new DeviceHostUnavailableError({
-            hostId: input.hostId,
-            reason: nodeRuntimeUnavailableMessage("Device automation"),
-            cause,
-          }),
-      ),
-    );
-    const entryPath = yield* agentCli;
+    const { nodePath, entryPath } = yield* agentCli;
     const deviceTargetArgs =
       target.agentDeviceId === null
         ? []
@@ -2454,10 +2553,15 @@ export const make = Effect.gen(function* () {
       !input.args.includes("--test-ime")
         ? [...input.args, "--no-test-ime"]
         : input.args;
+    // 运行时、宿主和会话准备可能跨越接管，真正下发前再核对一次控制代次。
+    if (input.expectedGeneration !== undefined) yield* service.assertAgentControl(input);
     const result = yield* runner
       .run({
         command: nodePath,
-        args: [entryPath, ...effectiveArgs, ...deviceTargetArgs, ...target.args],
+        args: [
+          entryPath,
+          ...withAgentDeviceTarget(effectiveArgs, [...deviceTargetArgs, ...target.args]),
+        ],
         env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
         timeout: "45 seconds",
         timeoutBehavior: "timedOutResult",

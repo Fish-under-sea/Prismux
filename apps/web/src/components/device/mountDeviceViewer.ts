@@ -37,6 +37,7 @@ export function mountDeviceViewer<V extends MountableViewer>(
     /** Resolves to the constructor, so a canvas unmounted while loading never builds a viewer. */
     readonly load: () => Promise<() => V>;
     readonly touch: (phase: "begin" | "move" | "end", point: { x: number; y: number }) => void;
+    readonly lockedRef: { readonly current: boolean };
     readonly viewerRef: { current: V | null };
     readonly interactionRef: { current: PhoneInteraction | null };
     readonly onInputCancel: (cancel: (() => void) | null) => void;
@@ -76,8 +77,13 @@ export function mountDeviceViewer<V extends MountableViewer>(
       options.onResetReady(viewer.resetPose);
       const interaction = createPhoneInteraction({
         screenPoint: (point, captured) => viewer.screenPoint(point.x, point.y, captured),
-        touch: options.touch,
-        orbit: viewer.orbit,
+        touch: (phase, point) => {
+          // 锁定仍须抬起接管前已经按下的手指，否则模拟器会一直收到长按。
+          if (phase === "end" || !options.lockedRef.current) options.touch(phase, point);
+        },
+        orbit: (x, y) => {
+          if (!options.lockedRef.current) viewer.orbit(x, y);
+        },
         zoomBy: () => {},
         onInteractionActive: viewer.setInteractionActive,
       });

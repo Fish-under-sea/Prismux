@@ -3,6 +3,7 @@ import {
   createPreviewStreamClient,
   previewStreamControlLabel,
   previewStreamModifiers,
+  type PreviewFramePainter,
   type PreviewStreamClient,
   type PreviewStreamControl,
   type PreviewStreamDownload,
@@ -26,6 +27,7 @@ import {
   type MouseEvent,
   type PointerEvent,
   type Ref,
+  type RefObject,
   useEffect,
   useEffectEvent,
   useImperativeHandle,
@@ -81,6 +83,35 @@ interface PagePoint {
   readonly x: number;
   readonly y: number;
   readonly scale: number;
+}
+
+function sameSize(previous: PreviewStreamViewport | null, next: PreviewStreamViewport) {
+  return previous?.width === next.width && previous.height === next.height;
+}
+
+function insideViewport(viewport: PreviewStreamViewport, x: number, y: number) {
+  return x >= 0 && y >= 0 && x <= viewport.width && y <= viewport.height;
+}
+
+// 截图、运动帧和视口可能各有不同的分辨率。按比例比对，容许缩放时短边的像素取整。
+function frameMatchesViewport(frame: PreviewStreamViewport, viewport: PreviewStreamViewport) {
+  return (
+    frame.width > 0 &&
+    frame.height > 0 &&
+    viewport.width > 0 &&
+    viewport.height > 0 &&
+    Math.abs(frame.width * viewport.height - frame.height * viewport.width) <=
+      Math.max(viewport.width, viewport.height) + Math.max(frame.width, frame.height)
+  );
+}
+
+// 鼠标命中与 Agent 落点共用 object-contain 的实际内容区，排除两侧或上下留白。
+function frameBounds(frame: PreviewStreamViewport, box: PreviewStreamViewport) {
+  const fit = Math.min(box.width / frame.width, box.height / frame.height);
+  const width = frame.width * fit;
+  const height = frame.height * fit;
+  if (!(width > 0 && height > 0)) return null;
+  return { left: (box.width - width) / 2, top: (box.height - height) / 2, width, height };
 }
 
 interface TouchGesture {
@@ -152,6 +183,7 @@ export function ServerBrowserSurface(props: {
   readonly tabId: string;
   readonly visible: boolean;
   readonly followSize?: boolean;
+  readonly fillContainer?: RefObject<HTMLElement | null>;
   readonly controlPosition?: "top" | "bottom";
   readonly onFirstFrame?: () => void;
   readonly onNoFrames?: () => void;
@@ -170,6 +202,7 @@ export function ServerBrowserSurface(props: {
     tabId,
     visible,
     followSize = true,
+    fillContainer,
     controlPosition = "top",
     onFirstFrame,
     onNoFrames,
@@ -188,13 +221,15 @@ export function ServerBrowserSurface(props: {
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const keySentRef = useRef(false);
   const clientRef = useRef<PreviewStreamClient | null>(null);
-  const viewportRef = useRef<PreviewStreamViewport | null>(null);
-  const sizeRef = useRef<{ width: number; height: number } | null>(null);
-  const hasFrameRef = useRef(false);
+  const readyViewportRef = useRef<PreviewStreamViewport | null>(null);
+  const sizeRef = useRef<PreviewStreamViewport | null>(null);
+  const resizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [frameReady, setFrameReady] = useState(false);
   const controlRef = useRef<PreviewStreamControl | null>(null);
   const [control, setControl] = useState<PreviewStreamControl | null>(null);
   const [promptText, setPromptText] = useState("");
   const [fileChooser, setFileChooser] = useState<PreviewStreamFileChooser | null>(null);
+  const pointerRef = useRef<PreviewStreamPointer | null>(null);
   const [agentCursor, setAgentCursor] = useState<AgentCursorPlacement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const answerFileChooser = (files: ReadonlyArray<File>) => {
@@ -236,14 +271,61 @@ export function ServerBrowserSurface(props: {
   );
   const controlChanged = useEffectEvent((next: PreviewStreamControl | null) => onControl?.(next));
   const popupOpened = useEffectEvent((popupTabId: string) => onPopup?.(popupTabId));
-  const [cap, setCap] = useState<{ width: number; height: number } | null>(null);
+  const [measured, setMeasured] = useState(false);
+  const fillSize = useEffectEvent(() => (followSize ? sizeRef.current : null));
+  const cancelResize = useEffectEvent(() => {
+    if (resizeTimerRef.current !== null) clearTimeout(resizeTimerRef.current);
+    resizeTimerRef.current = null;
+  });
+  const syncSize = useEffectEvent(() => {
+    cancelResize();
+    const size = fillSize();
+    const owner = controlRef.current;
+    if (size && owner?.canOperate && (owner.controller === "you" || owner.controller === "agent")) {
+      clientRef.current?.send({ type: "resize", ...size });
+    }
+  });
+  const clearCursor = useEffectEvent(() => {
+    pointerRef.current = null;
+    setAgentCursor(null);
+  });
+  const positionCursor = useEffectEvent(() => {
+    const pointer = pointerRef.current;
+    const canvas = canvasRef.current;
+    const viewport = readyViewportRef.current;
+    if (!pointer || !canvas || !viewport || controlRef.current?.controller !== "agent") return;
+    if (!insideViewport(viewport, pointer.x, pointer.y)) return clearCursor();
+    const next = placeAgentCursor(pointer, canvas, viewport);
+    if (!next) return;
+    setAgentCursor((previous) =>
+      previous?.sequence === next.sequence &&
+      previous.left === next.left &&
+      previous.top === next.top
+        ? previous
+        : next,
+    );
+  });
 
-  // Keep clearInput stable: a new identity reconnects the stream.
+  const canInput = () =>
+    readyViewportRef.current !== null &&
+    controlRef.current?.controller === "you" &&
+    controlRef.current.canOperate;
+
   const send = (input: PreviewStreamInput) => {
+    // 输入法提交、粘贴或排队的滚轮可能晚于断线或视口变化到达。
+    if (
+      (input.type === "mouse" ||
+        input.type === "wheel" ||
+        input.type === "key" ||
+        input.type === "text" ||
+        input.type === "probe") &&
+      !canInput()
+    )
+      return;
     clientRef.current?.send(input);
   };
 
-  const clearInput = () => {
+  const clearInput = useEffectEvent(() => {
     if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);
     inputFrameRef.current = null;
     pendingMoveRef.current = pendingWheelRef.current = null;
@@ -254,7 +336,7 @@ export function ServerBrowserSurface(props: {
     keySentRef.current = false;
     if (inputRef.current) inputRef.current.value = INPUT_SENTINEL;
     inputRef.current?.blur();
-  };
+  });
 
   const flushInput = () => {
     if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);
@@ -286,19 +368,15 @@ export function ServerBrowserSurface(props: {
 
   const pagePoint = (clientX: number, clientY: number, clamp: boolean): PagePoint | null => {
     const canvas = canvasRef.current;
-    const viewport = viewportRef.current;
-    if (!canvas || !viewport || !hasFrameRef.current || controlRef.current?.controller !== "you")
-      return null;
+    const viewport = readyViewportRef.current;
+    if (!canvas || !viewport || !canInput()) return null;
     const rect = canvas.getBoundingClientRect();
-    const fit = Math.min(rect.width / canvas.width, rect.height / canvas.height);
-    const width = canvas.width * fit;
-    const height = canvas.height * fit;
-    if (!(width > 0 && height > 0)) return null;
-    const scale = viewport.width / width;
-    const x = (clientX - rect.left - (rect.width - width) / 2) * scale;
-    const y = (clientY - rect.top - (rect.height - height) / 2) * (viewport.height / height);
-    const inside = x >= 0 && y >= 0 && x <= viewport.width && y <= viewport.height;
-    if (!inside && !clamp) return null;
+    const bounds = frameBounds(canvas, rect);
+    if (!bounds) return null;
+    const scale = viewport.width / bounds.width;
+    const x = (clientX - rect.left - bounds.left) * scale;
+    const y = (clientY - rect.top - bounds.top) * (viewport.height / bounds.height);
+    if (!clamp && !insideViewport(viewport, x, y)) return null;
     return {
       x: Math.min(Math.max(x, 0), viewport.width),
       y: Math.min(Math.max(y, 0), viewport.height),
@@ -330,83 +408,116 @@ export function ServerBrowserSurface(props: {
         send({ type: "reload", ...(options?.ignoreCache ? { ignoreCache: true } : {}) }),
       stopLoading: () => send({ type: "stopLoading" }),
       viewport: (setting) => send({ type: "viewport", setting }),
-      canvas: () => (!pdfUrl && hasFrameRef.current ? canvasRef.current : null),
+      canvas: () => (!pdfUrl && readyViewportRef.current ? canvasRef.current : null),
     }),
     [pdfUrl, send],
   );
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- observes the canvas container's size, sends resizes to the stream and grows the frame cap
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 首次测量后才建流，后续尺寸变化只通过当前连接上报
   useEffect(() => {
-    const element = canvasRef.current?.parentElement;
-    if (!element) return;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let capTimer: ReturnType<typeof setTimeout> | null = null;
-    const growCap = () => {
-      capTimer = null;
-      const size = sizeRef.current;
-      if (!size) return;
-      const ratio = window.devicePixelRatio || 1;
-      const width = Math.round(size.width * ratio);
-      const height = Math.round(size.height * ratio);
-      setCap((current) =>
-        current !== null && current.width >= width && current.height >= height
-          ? current
-          : {
-              width: Math.max(width, current?.width ?? 0),
-              height: Math.max(height, current?.height ?? 0),
-            },
-      );
-    };
-    const measure = () => {
-      timer = null;
+    // 预设视口会额外显示设备栏，切回填充时需要的是设备栏收起后的完整区域。
+    const canvas = canvasRef.current;
+    const element = fillContainer?.current ?? canvas?.parentElement;
+    if (!canvas || !element) return;
+    return observeResize([element, canvas], () => {
+      // 设备栏和控制栏会改变画布本身的尺寸，落点不能等待网络节流。
+      positionCursor();
       const rect = element.getBoundingClientRect();
       if (rect.width < 1 || rect.height < 1) return;
       const size = { width: Math.round(rect.width), height: Math.round(rect.height) };
       const previous = sizeRef.current;
-      if (previous?.width === size.width && previous.height === size.height) return;
+      if (sameSize(previous, size)) return;
       sizeRef.current = size;
-      if (followSize) clientRef.current?.send({ type: "resize", ...size });
-      // Growing the cap reconnects the stream; wait until resizing settles.
-      if (capTimer !== null) clearTimeout(capTimer);
-      capTimer = setTimeout(growCap, previous === null ? 0 : RESIZE_THROTTLE_MS * 2);
-    };
-    const stopObserving = observeResize(element, () => {
-      if (timer !== null) return;
-      timer = setTimeout(measure, sizeRef.current === null ? 0 : RESIZE_THROTTLE_MS);
+      if (!previous) return setMeasured(true);
+      if (!clientRef.current || !fillSize() || resizeTimerRef.current !== null) return;
+      resizeTimerRef.current = setTimeout(() => syncSize(), RESIZE_THROTTLE_MS);
     });
-    return () => {
-      stopObserving();
-      if (timer !== null) clearTimeout(timer);
-      if (capTimer !== null) clearTimeout(capTimer);
-    };
+  }, [fillContainer]);
+
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 切回跟随模式时同步已知尺寸，保留当前观看者的控制权
+  useEffect(() => {
+    if (followSize) syncSize();
+    else cancelResize();
   }, [followSize]);
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- opens the preview stream client and paints its frames onto the canvas while visible
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 面板可见且尺寸已知时连接串流，将收到的画面绘制到画布
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!visible || accessDenied || hostSetup || !access || !cap || !canvas) return;
-    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
-    let noFrameTimer: ReturnType<typeof setTimeout> | null = null;
-    const clearNoFrameTimer = () => {
-      if (noFrameTimer !== null) clearTimeout(noFrameTimer);
-      noFrameTimer = null;
+    const size = sizeRef.current;
+    if (!visible || accessDenied || hostSetup || !access || !measured || !size || !canvas) return;
+    const ratio = window.devicePixelRatio || 1;
+    const initialFill = fillSize();
+    const stream = {
+      refresh: null as ReturnType<typeof setTimeout> | null,
+      noFrame: null as ReturnType<typeof setTimeout> | null,
+      viewport: null as PreviewStreamViewport | null,
+      frame: null as PreviewStreamViewport | null,
+      painter: null as PreviewFramePainter | null,
+      painted: false,
+      lastSequence: -1,
     };
-    const painter = createPreviewFramePainter(canvas, () => {
-      if (hasFrameRef.current) return;
-      hasFrameRef.current = true;
+    const clearNoFrameTimer = () => {
+      if (stream.noFrame !== null) clearTimeout(stream.noFrame);
+      stream.noFrame = null;
+    };
+    const syncFrame = () => {
+      const { frame, viewport } = stream;
+      const ready = viewport && frame && frameMatchesViewport(frame, viewport) ? viewport : null;
+      if (readyViewportRef.current !== ready) {
+        readyViewportRef.current = ready;
+        setFrameReady(ready !== null);
+        if (!ready) clearInput();
+      }
+      if (ready) positionCursor();
+      if (stream.painted || !frame || (viewport && !ready)) return;
+      stream.painted = true;
       clearNoFrameTimer();
       setFramesStalled(false);
       firstFrame();
-    });
+    };
+    const startPainter = () => {
+      // 停掉上一轮尚未完成的解码，避免重连或同比例换尺寸时拿旧帧解锁输入。
+      stream.painter?.stop();
+      const current = createPreviewFramePainter(canvas, () => {
+        if (current !== stream.painter || sameSize(stream.frame, canvas)) return;
+        stream.frame = { width: canvas.width, height: canvas.height };
+        syncFrame();
+      });
+      stream.painter = current;
+    };
+    const disconnect = () => {
+      cancelResize();
+      stream.painter?.stop();
+      stream.painter = null;
+      stream.frame = stream.viewport = readyViewportRef.current = null;
+      stream.painted = false;
+      clearNoFrameTimer();
+      setFrameReady(false);
+      setFramesStalled(false);
+      setFileChooser(null);
+      clearCursor();
+      controlRef.current = null;
+      setControl(null);
+      controlChanged(null);
+      clearInput();
+    };
+    startPainter();
     const client = createPreviewStreamClient(
-      { access, threadId, tabId, maxWidth: cap.width, maxHeight: cap.height },
+      {
+        access,
+        threadId,
+        tabId,
+        maxWidth: Math.round(size.width * ratio),
+        maxHeight: Math.round(size.height * ratio),
+        ...(initialFill ? { fillSize: initialFill } : {}),
+      },
       {
         onFrame: (jpeg) => {
           unauthorizedRef.current = 0;
-          painter.paint(jpeg);
+          stream.painter?.paint(jpeg);
         },
         onProbe: (result) => {
-          if (controlRef.current?.controller !== "you") return;
+          if (!readyViewportRef.current || controlRef.current?.controller !== "you") return;
           lastProbeRef.current = { ...result, at: performance.now() };
           const probe = probeRef.current;
           if (!probe || probe.x !== result.x || probe.y !== result.y) return;
@@ -418,20 +529,36 @@ export function ServerBrowserSurface(props: {
           else inputRef.current?.blur();
         },
         onPointer: (pointer) => {
-          const placed = placeAgentCursor(pointer, canvasRef.current, viewportRef.current);
-          if (placed) setAgentCursor(placed);
+          // 清除动画时仍保留已见序号，交还控制权后不重播迟到或重复的点击。
+          if (pointer.sequence <= stream.lastSequence) return;
+          stream.lastSequence = pointer.sequence;
+          if (controlRef.current?.controller !== "agent") return;
+          pointerRef.current = pointer;
+          positionCursor();
         },
         onClipboard: (text) => void copyPageText(text),
         onDownload: offerDownload,
         onPopup: popupOpened,
         onFileChooser: setFileChooser,
-        onViewport: (viewport) => {
-          viewportRef.current = viewport;
-          viewportChanged(viewport);
+        onViewport: (next) => {
+          const { viewport } = stream;
+          if (!sameSize(viewport, next)) {
+            if (viewport) {
+              // 换向时唯一的新图可能已在解码。只有新旧比例无法区分时才取消在途解码。
+              if (frameMatchesViewport(viewport, next)) startPainter();
+              if (readyViewportRef.current) stream.frame = null;
+            }
+            stream.viewport = next;
+            syncFrame();
+          }
+          viewportChanged(next);
         },
         onControl: (next) => {
           const previous = controlRef.current;
           controlRef.current = next;
+          if (next.controller !== "agent" || previous?.generation !== next.generation) {
+            clearCursor();
+          }
           setControl(next);
           controlChanged(next);
           if (
@@ -439,28 +566,23 @@ export function ServerBrowserSurface(props: {
             next.dialog?.defaultValue !== previous?.dialog?.defaultValue
           )
             setPromptText(next.dialog?.defaultValue ?? "");
-          if (next.controller !== "you") {
-            clearInput();
-          } else if (previous?.controller !== "you") {
-            const size = sizeRef.current;
-            if (followSize && size) client.send({ type: "resize", ...size });
-          }
+          if (next.controller !== "you") clearInput();
+          if (
+            next.controller !== previous?.controller ||
+            next.generation !== previous.generation ||
+            next.canOperate !== previous.canOperate
+          )
+            syncSize();
         },
         onConnectedChange: (connected) => {
+          if (!connected) return disconnect();
+          if (!stream.painter) startPainter();
           clearNoFrameTimer();
-          if (connected) {
-            if (!hasFrameRef.current)
-              noFrameTimer = setTimeout(() => {
-                setFramesStalled(true);
-                noFrames();
-              }, NO_FRAME_TIMEOUT_MS);
-            return;
-          }
-          setFileChooser(null);
-          controlRef.current = null;
-          setControl(null);
-          controlChanged(null);
-          clearInput();
+          if (!stream.painted)
+            stream.noFrame = setTimeout(() => {
+              setFramesStalled(true);
+              noFrames();
+            }, NO_FRAME_TIMEOUT_MS);
         },
         onHostSetup: setHostSetup,
         onUnauthorized: () => {
@@ -470,7 +592,7 @@ export function ServerBrowserSurface(props: {
             setAccessDenied(true);
             return;
           }
-          refreshTimer = setTimeout(
+          stream.refresh = setTimeout(
             () => refreshPreviewStreamAccess(environmentId),
             refusals === 1 ? 0 : 1_000 * 2 ** (refusals - 1),
           );
@@ -479,28 +601,12 @@ export function ServerBrowserSurface(props: {
     );
     clientRef.current = client;
     return () => {
-      painter.stop();
-      clearNoFrameTimer();
-      if (refreshTimer !== null) clearTimeout(refreshTimer);
+      if (stream.refresh !== null) clearTimeout(stream.refresh);
       client.stop();
       if (clientRef.current === client) clientRef.current = null;
-      controlRef.current = null;
-      setControl(null);
-      controlChanged(null);
-      clearInput();
+      disconnect();
     };
-  }, [
-    access,
-    accessDenied,
-    cap,
-    clearInput,
-    environmentId,
-    followSize,
-    hostSetup,
-    tabId,
-    threadId,
-    visible,
-  ]);
+  }, [access, accessDenied, environmentId, hostSetup, measured, tabId, threadId, visible]);
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- registers a non-passive wheel listener on the canvas so it can stop the panel scrolling
   useEffect(() => {
@@ -515,7 +621,7 @@ export function ServerBrowserSurface(props: {
         event.deltaMode === WheelEvent.DOM_DELTA_LINE
           ? WHEEL_LINE_PX
           : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
-            ? (viewportRef.current?.height ?? 0)
+            ? (readyViewportRef.current?.height ?? 0)
             : 1;
       queueWheel(point, event.deltaX * unit, event.deltaY * unit, previewStreamModifiers(event));
     };
@@ -532,7 +638,7 @@ export function ServerBrowserSurface(props: {
   );
 
   const handlePointer = (event: PointerEvent<HTMLCanvasElement>) => {
-    if (controlRef.current?.controller !== "you") return;
+    if (!canInput()) return;
     // Thumb buttons drive this tab's history in handleMouseUp, never the page.
     if (historyDeltaOf(event.button) !== null) return;
     const { type, pointerId, clientX, clientY } = event;
@@ -678,7 +784,7 @@ export function ServerBrowserSurface(props: {
     const delta = historyDeltaOf(event.button);
     if (delta === null) return;
     event.preventDefault();
-    send({ type: "history", delta });
+    if (canInput()) send({ type: "history", delta });
   };
 
   const resetInput = (textarea: HTMLTextAreaElement) => {
@@ -699,12 +805,12 @@ export function ServerBrowserSurface(props: {
   const handleClipboard = (key: typeof COPY | typeof CUT, event: ClipboardEvent) => {
     // Keep the sentinel off the clipboard.
     event.preventDefault();
-    if (controlRef.current?.controller !== "you") return;
+    if (!canInput()) return;
     sendKeyPress(key, CTRL);
   };
 
   const handleKey = (action: "down" | "up", event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (controlRef.current?.controller !== "you") return;
+    if (!canInput()) return;
     keySentRef.current = false;
     if (
       event.nativeEvent.isComposing ||
@@ -778,7 +884,8 @@ export function ServerBrowserSurface(props: {
 
   return (
     <div
-      className={cn("relative flex flex-col overflow-hidden", className)}
+      className={cn("pmx-ego-host relative flex flex-col overflow-hidden", className)}
+      data-agent-frame={isAgentControlled ? "1" : undefined}
       data-server-browser-surface={tabId}
       onMouseUp={handleMouseUp}
     >
@@ -837,13 +944,18 @@ export function ServerBrowserSurface(props: {
             onTakeOver={() => send({ type: "takeControl" })}
             onReturnToAgent={() => send({ type: "releaseControl" })}
             className="inset-0 z-20"
-          />
-        ) : null}
-        {!pdfUrl && agentCursor && control?.controller !== "you" ? (
-          <AgentCursorMark
-            {...agentCursor}
-            controller={control?.controller === "agent" ? "agent" : "none"}
-          />
+          >
+            {/* 换向时暂时隐藏标记，保留同一次点击的淡出计时和动画节点。 */}
+            {!pdfUrl && agentCursor ? (
+              <div className={cn("contents", !frameReady && "invisible")}>
+                <AgentCursorMark
+                  {...agentCursor}
+                  controller="agent"
+                  label={controlAgentName ?? controlAction}
+                />
+              </div>
+            ) : null}
+          </AgentControlOverlay>
         ) : null}
         {/* Pin top-left to avoid focus scrolling; 16px prevents iOS focus zoom. */}
         <textarea
@@ -854,7 +966,9 @@ export function ServerBrowserSurface(props: {
           autoComplete="off"
           autoCorrect="off"
           spellCheck={false}
-          disabled={pdfUrl !== null || control?.controller !== "you"}
+          disabled={
+            pdfUrl !== null || !frameReady || control?.controller !== "you" || !control.canOperate
+          }
           defaultValue={INPUT_SENTINEL}
           onFocus={(event) => resetInput(event.currentTarget)}
           className="sr-only top-0 left-0 text-base"
@@ -1008,18 +1122,15 @@ interface AgentCursorPlacement {
 
 function placeAgentCursor(
   pointer: PreviewStreamPointer,
-  canvas: HTMLCanvasElement | null,
-  viewport: PreviewStreamViewport | null,
+  canvas: HTMLCanvasElement,
+  viewport: PreviewStreamViewport,
 ): AgentCursorPlacement | null {
-  if (!canvas || !viewport || canvas.width < 1 || canvas.height < 1) return null;
-  const box = { width: canvas.clientWidth, height: canvas.clientHeight };
-  const fit = Math.min(box.width / canvas.width, box.height / canvas.height);
-  const width = canvas.width * fit;
-  const height = canvas.height * fit;
+  const bounds = frameBounds(canvas, { width: canvas.clientWidth, height: canvas.clientHeight });
+  if (!bounds) return null;
   return {
     phase: pointer.phase,
     sequence: pointer.sequence,
-    left: (box.width - width) / 2 + (pointer.x * width) / viewport.width,
-    top: (box.height - height) / 2 + (pointer.y * height) / viewport.height,
+    left: bounds.left + (pointer.x * bounds.width) / viewport.width,
+    top: bounds.top + (pointer.y * bounds.height) / viewport.height,
   };
 }

@@ -193,7 +193,8 @@ describe("AgentDevice startup", () => {
   it.effect("uses the SDK a later shell environment selects", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-sdk-" });
+      // 相对目录避开 Windows 盘符中的冒号，保留 macOS 的 PATH 分隔规则。
+      const home = yield* fs.makeTempDirectoryScoped({ directory: ".", prefix: "t3-device-sdk-" });
       const standard = `${home}/Library/Android/sdk`;
       const profile = `${home}/profile-sdk`;
       for (const root of [standard, profile]) {
@@ -215,6 +216,7 @@ describe("AgentDevice startup", () => {
         undefined,
         environment,
       );
+      expect(hub.spawnedEnvironments.at(-1)?.ANDROID_HOME).toBe(standard);
       // The desktop shell snapshot updates the server's environment after the host exists.
       environment.ANDROID_HOME = profile;
       hub.running = false;
@@ -235,9 +237,12 @@ describe("AgentDevice startup", () => {
       ]);
       for (const run of sdkRuns) {
         expect(run.env?.ANDROID_HOME).toBe(profile);
-        expect(run.env?.PATH?.split(":")[0]).toBe(`${profile}/platform-tools`);
+        expect(run.env?.PATH?.split(":").slice(0, 2)).toEqual([
+          `${profile}/platform-tools`,
+          `${profile}/emulator`,
+        ]);
       }
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, NodePath.layerPosix))),
   );
 
   it.effect(
@@ -592,7 +597,7 @@ describe("Android SDK availability", () => {
       expect(reason).toContain("older, unsupported version");
       expect(reason).toContain(root);
       expect(reason).toContain(
-        "Install Android SDK Command-line Tools (latest) in Android Studio's SDK Manager under SDK Tools.",
+        "Install Android SDK Command-line Tools (latest) in Android Studio's SDK Manager under SDK Tools, or run one-click setup in Prismux.",
       );
     }),
   );
@@ -753,7 +758,7 @@ it.effect.each([
             );
           },
         }),
-        Effect.provide(NodeServices.layer),
+        Effect.provide(Layer.merge(NodeServices.layer, NodePath.layerPosix)),
       );
     expect(result.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS).toBe(expected);
   }),
@@ -762,7 +767,10 @@ it.effect.each([
 it.effect("keeps local Android and iOS available without ffmpeg", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-ffmpeg-" });
+    const baseDir = yield* fs.makeTempDirectoryScoped({
+      directory: ".",
+      prefix: "t3-device-ffmpeg-",
+    });
     yield* fs.makeDirectory(`${baseDir}/bin`);
     yield* fs.writeFileString(`${baseDir}/bin/xcrun`, "#!/bin/sh\nexit 0\n");
     yield* fs.chmod(`${baseDir}/bin/xcrun`, 0o755);
@@ -782,6 +790,7 @@ it.effect("keeps local Android and iOS available without ffmpeg", () =>
           ANDROID_HOME: `${baseDir}/sdk`,
         }),
         Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provide(NodePath.layerPosix),
       );
     const host = yield* LocalDeviceHost.make().pipe(
       Effect.provide(Layer.mergeAll(ServerConfig.layerTest(baseDir, baseDir), NetService.layer)),

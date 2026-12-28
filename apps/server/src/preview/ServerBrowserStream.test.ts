@@ -125,7 +125,7 @@ it.effect.each([
     );
     const server = Context.get(services, HttpServer.HttpServer);
     const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
-    const resource = `/api/preview-stream/ws?threadId=thread&tabId=tab&wsTicket=one-use-ticket${interactive ? "" : "&interactive=false"}`;
+    const resource = `/api/preview-stream/ws?threadId=thread&tabId=tab&fillWidth=540&fillHeight=1100&wsTicket=one-use-ticket${interactive ? "" : "&interactive=false"}`;
     const received = Promise.withResolvers<void>();
     const socket = yield* Effect.acquireRelease(
       Effect.sync(() => new WebSocket(`${origin}${resource}`)),
@@ -158,6 +158,7 @@ it.effect.each([
         tabId: "tab",
         maxWidth: 1280,
         maxHeight: 800,
+        ...(canOperate ? { fillSize: { width: 540, height: 1100 } } : {}),
         quality: 70,
         canOperate,
       },
@@ -166,15 +167,19 @@ it.effect.each([
   }),
 );
 
-it.effect("sends replies ahead of stale frames and only the newest frame after an ack", () =>
+it.effect("慢客户端的回执不阻塞控制消息，空闲和等待回执时都只发送已入队的最新帧", () =>
   Effect.gen(function* () {
     const output = yield* Queue.make<ServerBrowser.ServerBrowserViewerOutput>();
     const released: number[] = [];
+    const idle = Promise.withResolvers<void>();
     const invalidated = yield* Deferred.make<void>();
-    const frame = (id: number): ServerBrowser.ServerBrowserViewerOutput => ({
+    const frame = (
+      id: number,
+      afterRelease = Effect.void,
+    ): ServerBrowser.ServerBrowserViewerOutput => ({
       _tag: "frame",
       data: new Uint8Array([id]),
-      ack: Effect.sync(() => void released.push(id)),
+      ack: Effect.sync(() => void released.push(id)).pipe(Effect.andThen(afterRelease)),
     });
     const browser = ServerBrowser.ServerBrowser.of({
       clearProfile: () => Effect.void,
@@ -200,8 +205,7 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
     );
     const server = Context.get(services, HttpServer.HttpServer);
     const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
-    const received: Array<number | string> = [];
-    let next = Promise.withResolvers<void>();
+    const received = yield* Queue.make<number | string>();
     const socket = yield* Effect.acquireRelease(
       Effect.sync(
         () =>
@@ -213,32 +217,44 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
     );
     socket.binaryType = "arraybuffer";
     socket.addEventListener("message", (event) => {
-      received.push(
+      Queue.offerUnsafe(
+        received,
         typeof event.data === "string"
           ? JSON.parse(event.data).type
           : new Uint8Array(event.data as ArrayBuffer)[0]!,
       );
-      next.resolve();
     });
 
     yield* Queue.offer(output, frame(1));
-    yield* Effect.promise(() => next.promise);
-    next = Promise.withResolvers();
+    expect(yield* Queue.take(received)).toBe(1);
     yield* Queue.offerAll(output, [
       frame(2),
       frame(3),
-      frame(4),
+      frame(
+        4,
+        Effect.sync(() => idle.resolve()),
+      ),
       { _tag: "probe", x: 0, y: 0, editable: false },
     ]);
-    yield* Effect.promise(() => next.promise);
-    expect(received).toEqual([1, "probe"]);
+    expect(yield* Queue.take(received)).toBe("probe");
     expect(released).toEqual([2, 3]);
 
-    next = Promise.withResolvers();
     socket.send(JSON.stringify({ type: "ack" }));
-    yield* Effect.promise(() => next.promise);
-    expect(received).toEqual([1, "probe", 4]);
+    expect(yield* Queue.take(received)).toBe(4);
     expect(released).toEqual([2, 3, 1]);
+
+    // 空闲后首批画面只发最新帧，过时帧的回执即使挂起也不能挡住画面和控制消息。
+    socket.send(JSON.stringify({ type: "ack" }));
+    yield* Effect.promise(() => idle.promise);
+    yield* Queue.offerAll(output, [
+      frame(5, Effect.never),
+      { _tag: "viewport", width: 960, height: 640 },
+      frame(6),
+      frame(7),
+      { _tag: "probe", x: 0, y: 0, editable: true },
+    ]);
+    expect(yield* Queue.takeN(received, 3)).toEqual(["viewport", 7, "probe"]);
+    expect(released).toEqual([2, 3, 1, 4, 5, 6]);
 
     const closed = new Promise<void>((resolve) =>
       socket.addEventListener("close", () => resolve(), { once: true }),

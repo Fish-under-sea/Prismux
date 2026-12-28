@@ -97,10 +97,15 @@ it.layer(layer)("PreviewManager", (it) => {
       const manager = yield* PreviewManager.PreviewManager;
       const collector = yield* collectEvents;
       const opened = yield* manager.open({ threadId, runtime: "server", reveal: false });
-      yield* manager.requestReveal({ threadId, tabId: opened.tabId, force: true });
+      const requestId = yield* manager.requestReveal({
+        threadId,
+        tabId: opened.tabId,
+        force: true,
+      });
       const first = (yield* manager.list({ threadId })).sessions[0];
       expect(first?.reveal).toBe(true);
       expect(first?.revealRequest?.force).toBe(true);
+      expect(requestId).toBe(first?.revealRequest?.id);
       yield* manager.reportStatus({
         threadId,
         tabId: opened.tabId,

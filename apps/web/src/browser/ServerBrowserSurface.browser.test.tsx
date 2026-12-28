@@ -4,6 +4,7 @@ import type {
   PreviewStreamEvents,
   PreviewStreamInput,
 } from "@prismux/client-runtime/preview/server-browser-stream";
+import { createRef, Profiler } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -16,21 +17,25 @@ const mocks = vi.hoisted(() => ({
   painted: null as (() => void) | null,
 }));
 
-vi.mock(import("@prismux/client-runtime/preview/server-browser-stream"), async (original) => ({
-  ...(await original()),
-  createPreviewStreamClient: mocks.createClient as never,
-  createPreviewFramePainter: (_canvas, onPainted) => {
-    mocks.painted = onPainted ?? null;
-    return { paint: () => undefined, stop: () => undefined };
-  },
-}));
+vi.mock(import("@prismux/client-runtime/preview/server-browser-stream"), async (original) => {
+  const runtime = await original();
+  return {
+    ...runtime,
+    createPreviewStreamClient: mocks.createClient as never,
+    createPreviewFramePainter: (canvas, onPainted) => {
+      mocks.painted = onPainted ?? null;
+      return runtime.createPreviewFramePainter(canvas, onPainted);
+    },
+  };
+});
 
 vi.mock(import("~/state/previewStream"), async (original) => ({
   ...(await original()),
   usePreviewStreamAccess: () => mocks.access as never,
 }));
 
-import { ServerBrowserSurface } from "./ServerBrowserSurface";
+import { ServerBrowserSurface, type ServerBrowserHandle } from "./ServerBrowserSurface";
+import "~/index.css";
 
 function setup() {
   mocks.sent.length = 0;
@@ -41,36 +46,475 @@ function setup() {
   }));
 }
 
-async function renderSurface(controller: PreviewStreamControl["controller"]) {
+async function waitForResize(element: Element) {
+  const measured = Promise.withResolvers<void>();
+  const observer = new ResizeObserver(() => {
+    observer.disconnect();
+    measured.resolve();
+  });
+  observer.observe(element);
+  await act(() => measured.promise);
+}
+
+async function renderSurface(controller: PreviewStreamControl["controller"], followSize = false) {
   const container = document.createElement("div");
   container.style.cssText = "width: 400px; height: 300px; display: flex;";
+  const ref = createRef<ServerBrowserHandle>();
+  const onRender = vi.fn();
   await using stack = new AsyncDisposableStack();
   const screen = stack.use(
     await render(
-      <ServerBrowserSurface
-        environmentId={EnvironmentId.make("environment-copy")}
-        threadId="thread-copy"
-        tabId="tab-copy"
-        visible
-        followSize={false}
-        className="flex-1"
-      />,
+      <Profiler id="surface" onRender={onRender}>
+        <ServerBrowserSurface
+          ref={ref}
+          environmentId={EnvironmentId.make("environment-copy")}
+          threadId="thread-copy"
+          tabId="tab-copy"
+          controlAgentName="Codex"
+          controlAction="点击元素"
+          visible
+          followSize={followSize}
+          fillContainer={{ current: container }}
+          className="flex-1"
+        />
+      </Profiler>,
       { container },
     ),
   );
   await vi.waitFor(() => expect(mocks.createClient).toHaveBeenCalled());
   const handlers = mocks.createClient.mock.calls.at(-1)![1];
-  await act(() =>
-    handlers.onControl?.({ canOperate: true, controller, generation: 1, dialog: null }),
-  );
-  mocks.sent.length = 0;
   const input = container.querySelector("textarea")!;
   const canvas = container.querySelector("canvas")!;
+  const paint = (width: number, height: number) => {
+    canvas.width = width;
+    canvas.height = height;
+    mocks.painted!();
+  };
+  await act(() => {
+    handlers.onConnectedChange(true);
+    handlers.onControl?.({ canOperate: true, controller, generation: 1, dialog: null });
+    handlers.onViewport({ width: 400, height: 300 });
+    paint(400, 300);
+  });
+  mocks.sent.length = 0;
   stack.move();
-  return { screen, input, canvas };
+  return { screen, input, canvas, handlers, paint, ref, onRender };
 }
 
 const keys = () => mocks.sent.filter((input) => input.type === "key");
+
+describe("流式浏览器面板填充尺寸", () => {
+  it("首连与重获 AI 控制时上报包含设备栏的区域", async () => {
+    setup();
+    using _timers = fakeTimers();
+    const container = document.createElement("div");
+    container.style.cssText = "width: 540px; height: 1100px; display: flex;";
+    await using _screen = await render(
+      <ServerBrowserSurface
+        environmentId={EnvironmentId.make("environment-resize")}
+        threadId="thread-resize"
+        tabId="tab-resize"
+        visible
+        fillContainer={{ current: container }}
+        className="flex-1 h-[1062px]"
+      />,
+      { container },
+    );
+    // 首次可测量时直接握手，拖动节流不应推迟首帧。
+    await waitForResize(container);
+    expect(mocks.createClient).toHaveBeenCalledTimes(1);
+    const [target, handlers] = mocks.createClient.mock.calls.at(-1)!;
+    const panel = { width: 540, height: 1100 };
+    expect(target).toMatchObject({ fillSize: panel });
+    const agent = { canOperate: true, controller: "agent", generation: 1, dialog: null } as const;
+    await act(() => handlers.onControl?.(agent));
+    await act(() => handlers.onControl?.({ ...agent, controller: "another-viewer" }));
+    await act(() => handlers.onControl?.({ ...agent, generation: 3 }));
+    expect(mocks.sent.at(-1)).toEqual({ type: "resize", ...panel });
+  });
+
+  it("面板放大只在原连接上更新尺寸，人工接管保持有效", async () => {
+    setup();
+    const { screen, handlers, input } = await renderSurface("you", true);
+    await using _screen = screen;
+    using _timers = fakeTimers();
+    expect(mocks.createClient.mock.calls[0]![0]).toMatchObject({
+      fillSize: { width: 400, height: 300 },
+      maxWidth: Math.round(400 * window.devicePixelRatio),
+      maxHeight: Math.round(300 * window.devicePixelRatio),
+    });
+    screen.container.style.width = "600px";
+    screen.container.style.height = "480px";
+    await waitForResize(screen.container);
+    await act(() => vi.advanceTimersByTime(500));
+    expect(mocks.createClient).toHaveBeenCalledTimes(1);
+    expect(mocks.sent).toEqual([{ type: "resize", width: 600, height: 480 }]);
+    expect(input.disabled).toBe(false);
+    const agent = { canOperate: true, controller: "agent", generation: 2, dialog: null } as const;
+    await act(() => handlers.onControl?.(agent));
+    mocks.sent.length = 0;
+    await act(() => handlers.onControl?.({ ...agent, generation: 3 }));
+    expect(mocks.sent).toEqual([{ type: "resize", width: 600, height: 480 }]);
+  });
+
+  it("其他观看者持有控制权时只记录面板尺寸，接管时再上报", async () => {
+    setup();
+    const { screen, handlers } = await renderSurface("another-viewer", true);
+    await using _screen = screen;
+    using _timers = fakeTimers();
+    screen.container.style.width = "360px";
+    await waitForResize(screen.container);
+    await act(() => vi.advanceTimersByTime(500));
+    expect(mocks.sent).toEqual([]);
+    await act(() =>
+      handlers.onControl?.({ canOperate: true, controller: "you", generation: 2, dialog: null }),
+    );
+    expect(mocks.sent).toEqual([{ type: "resize", width: 360, height: 300 }]);
+
+    // 节流期间交还控制权后，旧定时器不能再次覆盖其他观看者的尺寸。
+    mocks.sent.length = 0;
+    screen.container.style.width = "480px";
+    await waitForResize(screen.container);
+    await act(() =>
+      handlers.onControl?.({ canOperate: true, controller: "agent", generation: 3, dialog: null }),
+    );
+    await act(() => vi.advanceTimersByTime(500));
+    expect(mocks.sent).toEqual([{ type: "resize", width: 480, height: 300 }]);
+  });
+});
+
+describe("流式浏览器的 AI 控制反馈", () => {
+  it("按实际画布映射落点，接管、断线和过期事件不重播点击", async () => {
+    setup();
+    const { screen, canvas, handlers, paint } = await renderSurface("agent");
+    await using _screen = screen;
+    const host = canvas.parentElement!;
+    await act(() => {
+      handlers.onViewport({ width: 800, height: 400 });
+      paint(800, 400);
+    });
+    const point = { phase: "click" as const, sequence: 2, x: 600, y: 100 };
+    await act(() => handlers.onPointer?.(point));
+    const cursor = () => host.querySelector<HTMLElement>("[data-agent-browser-cursor]");
+    const pulse = () => host.querySelector<HTMLElement>("[data-agent-cursor-impact]");
+    expect(cursor()).not.toBeNull();
+    expect(pulse()).not.toBeNull();
+    expect(cursor()?.closest("[data-agent-control-overlay]")).not.toBeNull();
+    expect(cursor()?.style.transform).toBe("translate3d(300px, 100px, 0px)");
+    expect(getComputedStyle(cursor()!).pointerEvents).toBe("none");
+    const halo = host.querySelector<HTMLElement>("[data-agent-control-halo]")!;
+    expect(getComputedStyle(halo).boxShadow).not.toBe("none");
+    expect(getComputedStyle(halo).pointerEvents).toBe("none");
+    expect(getComputedStyle(halo, "::before").animationName).not.toBe("none");
+    host.dataset.pmxGpu = "0";
+    expect(getComputedStyle(halo, "::before").animationName).toBe("none");
+    expect(getComputedStyle(host.querySelector(".pmx-ego-control-pill")!).backdropFilter).toBe(
+      "none",
+    );
+    expect(
+      getComputedStyle(host.querySelector("[data-device-ego-control-aura]")!, "::before")
+        .animationName,
+    ).toBe("none");
+    delete host.dataset.pmxGpu;
+    const firstPulse = pulse();
+    await act(() => handlers.onPointer?.({ ...point, x: 2, sequence: 1 }));
+    expect(pulse()).toBe(firstPulse);
+    await act(() => handlers.onPointer?.({ ...point, sequence: 3 }));
+    expect(pulse()).not.toBe(firstPulse);
+    const control = { canOperate: true, generation: 2, dialog: null };
+    await act(() => handlers.onControl?.({ ...control, controller: "you" }));
+    expect(cursor()).toBeNull();
+    expect(host.querySelector("[data-agent-control-lock-shield]")).toBeNull();
+    await act(() => handlers.onControl?.({ ...control, generation: 3, controller: "agent" }));
+    expect(cursor()).toBeNull();
+    await act(() => handlers.onPointer?.({ ...point, sequence: 2 }));
+    expect(cursor()).toBeNull();
+    await act(() => handlers.onPointer?.({ ...point, sequence: 4 }));
+    expect(cursor()).not.toBeNull();
+    await act(() => handlers.onConnectedChange?.(false));
+    expect(cursor()).toBeNull();
+    await act(() => {
+      handlers.onConnectedChange(true);
+      handlers.onControl?.({ ...control, generation: 4, controller: "agent" });
+      handlers.onViewport({ width: 800, height: 400 });
+      paint(800, 400);
+      handlers.onPointer?.({ ...point, sequence: 4 });
+    });
+    expect(cursor()).toBeNull();
+  });
+
+  it("视口先于画面到达时等匹配帧，再随实际解码尺寸更新落点", async () => {
+    setup();
+    const { screen, handlers, paint, onRender } = await renderSurface("agent");
+    await using _screen = screen;
+    const cursor = () => screen.container.querySelector<HTMLElement>("[data-agent-browser-cursor]");
+    await act(() => {
+      handlers.onViewport({ width: 400, height: 800 });
+      handlers.onPointer?.({ phase: "click", sequence: 1, x: 100, y: 200 });
+    });
+    expect(cursor()).toBeNull();
+    await act(() => paint(800, 400));
+    expect(cursor()).toBeNull();
+    await act(() => paint(200, 400));
+    expect(cursor()?.style.transform).toBe("translate3d(162.5px, 75px, 0px)");
+    const pulse = screen.container.querySelector("[data-agent-cursor-impact]");
+    // Chromium 将缩放尺寸取整后，留白由实际画面决定。
+    await act(() => paint(151, 300));
+    expect(cursor()?.style.transform).toBe("translate3d(162.25px, 75px, 0px)");
+    expect(screen.container.querySelector("[data-agent-cursor-impact]")).toBe(pulse);
+    onRender.mockClear();
+    for (let i = 0; i < 5; i++) await act(() => mocks.painted!());
+    expect(onRender).not.toHaveBeenCalled();
+  });
+
+  it("固定视口随画布缩放重算留白，既不重播点击也不改变服务端尺寸", async () => {
+    setup();
+    const { screen, canvas, handlers, paint } = await renderSurface("agent");
+    await using _screen = screen;
+    using _timers = fakeTimers();
+    await act(() => {
+      handlers.onViewport({ width: 800, height: 400 });
+      paint(800, 400);
+      handlers.onPointer?.({ phase: "click", sequence: 5, x: 600, y: 100 });
+    });
+    const cursor = () => screen.container.querySelector<HTMLElement>("[data-agent-browser-cursor]");
+    expect(cursor()?.style.transform).toBe("translate3d(300px, 100px, 0px)");
+    const pulse = screen.container.querySelector("[data-agent-cursor-impact]");
+    screen.container.style.width = "300px";
+    await waitForResize(canvas);
+    expect(cursor()?.style.transform).toBe("translate3d(225px, 112.5px, 0px)");
+    expect(screen.container.querySelector("[data-agent-cursor-impact]")).toBe(pulse);
+    await act(() => vi.advanceTimersByTime(1_000));
+    // 外层测量区域不变，设备栏仍可单独压缩画布。
+    canvas.parentElement!.style.height = "240px";
+    canvas.parentElement!.style.flex = "none";
+    await waitForResize(canvas);
+    expect(cursor()?.style.transform).toBe("translate3d(225px, 82.5px, 0px)");
+    expect(screen.container.querySelector("[data-agent-cursor-impact]")).toBeNull();
+    expect(mocks.sent).toEqual([]);
+    expect(mocks.createClient).toHaveBeenCalledTimes(1);
+  });
+
+  it("同一控制代次换向后沿用指针的页面坐标，不重新启动点击动画", async () => {
+    setup();
+    const { screen, handlers, paint } = await renderSurface("agent");
+    await using _screen = screen;
+    using _timers = fakeTimers();
+    const cursor = () => screen.container.querySelector<HTMLElement>("[data-agent-browser-cursor]");
+    const pulse = () => screen.container.querySelector("[data-agent-cursor-impact]");
+    await act(() => handlers.onPointer?.({ phase: "click", sequence: 1, x: 100, y: 80 }));
+    const impact = pulse();
+    expect(impact).not.toBeNull();
+    await act(() => handlers.onViewport({ width: 400, height: 800 }));
+    expect(cursor() && getComputedStyle(cursor()!).visibility).not.toBe("visible");
+    await act(() => paint(200, 400));
+    expect(cursor()?.style.transform).toBe("translate3d(162.5px, 30px, 0px)");
+    expect(getComputedStyle(cursor()!).visibility).toBe("visible");
+    expect(pulse()).toBe(impact);
+    await act(() => vi.advanceTimersByTime(1_000));
+    await act(() => {
+      handlers.onViewport({ width: 800, height: 400 });
+      paint(800, 400);
+    });
+    expect(cursor()?.style.transform).toBe("translate3d(50px, 90px, 0px)");
+    expect(pulse()).toBeNull();
+    await act(() => {
+      handlers.onPointer?.({ phase: "move", sequence: 2, x: 600, y: 100 });
+      handlers.onViewport({ width: 400, height: 800 });
+      paint(200, 400);
+    });
+    // 旧坐标超出新视口，不能落进画面右侧的留白。
+    expect(cursor()).toBeNull();
+  });
+
+  it("未交给 Agent 期间收到的指针不会在交还后重播", async () => {
+    setup();
+    const { screen, handlers, paint } = await renderSurface("unclaimed");
+    await using _screen = screen;
+    const point = { phase: "click" as const, sequence: 7, x: 100, y: 80 };
+    await act(() => handlers.onPointer?.(point));
+    await act(() => {
+      handlers.onControl?.({ canOperate: true, controller: "agent", generation: 2, dialog: null });
+      paint(400, 300);
+      handlers.onPointer?.(point);
+    });
+    expect(screen.container.querySelector("[data-agent-browser-cursor]")).toBeNull();
+    await act(() => handlers.onPointer?.({ ...point, sequence: 8 }));
+    expect(screen.container.querySelector("[data-agent-cursor-impact]")).not.toBeNull();
+  });
+});
+
+describe("流式指针的边缘和动效偏好", () => {
+  it("底边操作时标签与落点避开接管条，移开后仍可原位接管", async () => {
+    setup();
+    const { screen, canvas, handlers } = await renderSurface("agent");
+    await using _screen = screen;
+    const host = canvas.parentElement!;
+    host.dataset.pmxReducedMotion = "1";
+    const pill = host.querySelector<HTMLElement>(".pmx-ego-control-pill")!;
+    const expectToggleHit = () => {
+      const button = screen.container.querySelector("button")!;
+      const box = button.getBoundingClientRect();
+      expect
+        .soft(
+          button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)),
+        )
+        .toBe(true);
+    };
+    const originalTop = pill.getBoundingClientRect().top;
+    expectToggleHit();
+    const bounds = canvas.getBoundingClientRect();
+    let sequence = 0;
+    for (const y of [298, 272, 248, 230, 204, 87]) {
+      await act(() => handlers.onPointer?.({ phase: "click", x: 200, y, sequence: ++sequence }));
+      const frame = pill.getBoundingClientRect();
+      const label = host.querySelector("[data-agent-cursor-label]")!.getBoundingClientRect();
+      expect.soft(label.bottom < frame.top || frame.bottom < label.top).toBe(true);
+      expect.soft(y + bounds.top < frame.top || y + bounds.top > frame.bottom).toBe(true);
+      expect.soft(frame.top).toBeGreaterThanOrEqual(bounds.top);
+      expect.soft(frame.bottom).toBeLessThanOrEqual(bounds.bottom);
+    }
+    expect(pill.getBoundingClientRect().top).toBeCloseTo(originalTop);
+    // 用户已经指向按钮时，Agent 的下一个动作不能把入口移走。
+    const button = pill.querySelector("button")!;
+    await userEvent.hover(button);
+    await act(() => handlers.onPointer?.({ phase: "move", x: 200, y: 280, sequence: ++sequence }));
+    expect.soft(pill.getBoundingClientRect().top).toBeCloseTo(originalTop);
+    expectToggleHit();
+    await userEvent.unhover(button);
+    expect.soft(pill.getBoundingClientRect().bottom).toBeLessThan(bounds.top + 280);
+    await act(() =>
+      handlers.onControl?.({ canOperate: true, controller: "you", generation: 2, dialog: null }),
+    );
+    expectToggleHit();
+  });
+
+  it("窄屏靠近接管条时，优先使用下方空隙，名牌不跳到刚离开的上一行", async () => {
+    setup();
+    const { screen, canvas, handlers } = await renderSurface("agent");
+    await using _screen = screen;
+    const host = canvas.parentElement!;
+    host.dataset.pmxReducedMotion = "1";
+    const pill = host.querySelector(".pmx-ego-control-pill")!;
+    const bounds = canvas.getBoundingClientRect();
+    let sequence = 0;
+    for (const y of [188, 199, 205, 213, 222]) {
+      await act(() => handlers.onPointer?.({ phase: "move", x: 250, y, sequence: ++sequence }));
+      const label = host.querySelector("[data-agent-cursor-label]")!.getBoundingClientRect();
+      expect.soft(label.top).toBeGreaterThanOrEqual(bounds.top + y - 15);
+      expect.soft(label.bottom).toBeLessThan(pill.getBoundingClientRect().top);
+      expect
+        .soft(label.right < bounds.left + 250 - 6 || label.left > bounds.left + 250 + 6)
+        .toBe(true);
+    }
+  });
+
+  it("纯黑强调色仍保留无色偏的外晕，指针本体保持纯黑", async () => {
+    setup();
+    const { screen, canvas, handlers } = await renderSurface("agent");
+    await using _screen = screen;
+    const host = canvas.parentElement!;
+    host.style.setProperty("--pmx-accent", "#000");
+    await act(() => handlers.onPointer?.({ phase: "move", x: 200, y: 80, sequence: 1 }));
+    const arrow = host.querySelector(".pmx-ego-pointer-arrow")!;
+    expect(getComputedStyle(arrow).fill).toBe("rgb(0, 0, 0)");
+    const probe = host.querySelector<HTMLElement>("[data-agent-control-halo]")!;
+    probe.style.color = "var(--pmx-ego-glow)";
+    const context = document.createElement("canvas").getContext("2d")!;
+    context.fillStyle = getComputedStyle(probe).color;
+    context.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
+    expect.soft(a).toBeGreaterThan(0);
+    expect.soft(r).toBeGreaterThan(48);
+    expect.soft(Math.max(r!, g!, b!) - Math.min(r!, g!, b!)).toBeLessThan(3);
+  });
+
+  it("标签避让边缘时不提前翻转箭头，主题热切换不重启动画或改变点击落点", async () => {
+    setup();
+    const { screen, canvas, handlers } = await renderSurface("agent");
+    await using _screen = screen;
+    const host = canvas.parentElement!;
+    host.style.setProperty("--pmx-accent", "rgb(236, 77, 121)");
+    await act(() => handlers.onPointer?.({ phase: "click", x: 307, y: 92, sequence: 1 }));
+    const cursor = host.querySelector<HTMLElement>("[data-agent-browser-cursor]")!;
+    const label = cursor.querySelector<HTMLElement>("[data-agent-cursor-label]")!;
+    const arrow = cursor.querySelector("svg")!;
+    const impact = host.querySelector<HTMLElement>("[data-agent-cursor-impact]")!;
+    const point = cursor.getBoundingClientRect();
+    expect.soft(arrow.getBoundingClientRect().right).toBeGreaterThan(point.x + 8);
+    expect.soft(label.getBoundingClientRect().right).toBeLessThan(point.x);
+    expect.soft(getComputedStyle(label).backgroundColor).toBe("rgb(236, 77, 121)");
+    expect.soft(arrow.getAnimations().length).toBeGreaterThan(0);
+    const trail = getComputedStyle(cursor.parentElement!, "::before");
+    expect.soft(trail.translate).not.toBe("none");
+    expect.soft(trail.pointerEvents).toBe("none");
+    expect.soft(trail.transitionProperty).toContain("translate");
+    const cold = getComputedStyle(
+      host.querySelector("[data-agent-control-halo]")!,
+      "::before",
+    ).color;
+    host.style.setProperty("--pmx-accent", "rgb(131, 131, 131)");
+    expect.soft(getComputedStyle(label).backgroundColor).toBe("rgb(131, 131, 131)");
+    const tone = getComputedStyle(
+      host.querySelector("[data-agent-control-halo]")!,
+      "::before",
+    ).color;
+    expect(tone).not.toBe(cold);
+    const pixel = document.createElement("canvas").getContext("2d")!;
+    pixel.fillStyle = tone;
+    pixel.fillRect(0, 0, 1, 1);
+    const [r, g, b] = pixel.getImageData(0, 0, 1, 1).data;
+    expect.soft(Math.max(r!, g!, b!) - Math.min(r!, g!, b!)).toBeLessThan(3);
+    expect(host.querySelector("[data-agent-cursor-impact]")).toBe(impact);
+    const rect = impact.getBoundingClientRect();
+    expect(rect.x + rect.width / 2).toBeCloseTo(point.x, 0);
+    expect(rect.y + rect.height / 2).toBeCloseTo(point.y, 0);
+  });
+
+  it("靠近右下角时翻转箭头与身份标签，标签既不覆盖热点也不越界", async () => {
+    setup();
+    const { screen, canvas } = await renderSurface("agent");
+    await using _screen = screen;
+    const handlers = mocks.createClient.mock.calls.at(-1)![1];
+    const host = canvas.parentElement!;
+    host.dataset.pmxReducedMotion = "1";
+    canvas.width = 400;
+    canvas.height = 300;
+    await act(() => {
+      mocks.painted?.();
+      handlers.onViewport({ width: 400, height: 300 });
+    });
+    const bounds = canvas.getBoundingClientRect();
+    for (const [x, y, sequence] of [
+      [398, 298, 1],
+      [352, 272, 2],
+      [2, 2, 3],
+    ] as const) {
+      await act(() => handlers.onPointer?.({ phase: "click", x, y, sequence }));
+      const label = host.querySelector<HTMLElement>("[data-agent-cursor-label]")!;
+      const cursor = host.querySelector<HTMLElement>("[data-agent-browser-cursor]")!;
+      const frame = label.getBoundingClientRect();
+      expect(label.textContent).toBe("Codex");
+      expect(frame.left).toBeGreaterThanOrEqual(bounds.left);
+      expect(frame.right).toBeLessThanOrEqual(bounds.right);
+      expect(frame.top).toBeGreaterThanOrEqual(bounds.top);
+      expect(frame.bottom).toBeLessThanOrEqual(bounds.bottom);
+      if (y > 250) {
+        expect(frame.bottom).toBeLessThan(bounds.top + y - 5);
+        expect(frame.right).toBeLessThan(bounds.left + x - 5);
+      }
+      const arrow = cursor.querySelector("svg")!.getBoundingClientRect();
+      expect(arrow.right).toBeLessThanOrEqual(bounds.right + 4);
+      expect(arrow.bottom).toBeLessThanOrEqual(bounds.bottom + 4);
+      expect(getComputedStyle(cursor).transitionDuration).toBe("0s");
+      expect(getComputedStyle(cursor.parentElement!, "::after").display).toBe("none");
+      expect(
+        getComputedStyle(host.querySelector("[data-agent-control-halo]")!, "::before")
+          .animationName,
+      ).toBe("none");
+    }
+  });
+});
 
 describe("ServerBrowserSurface clipboard commands", () => {
   it("sends a native Copy or Cut menu command to the page once", async () => {
@@ -196,14 +640,15 @@ describe("ServerBrowserSurface history", () => {
       mocks.painted?.();
       handlers.onViewport({ width: 400, height: 300 });
     });
-    const { left, top } = canvas.getBoundingClientRect();
+    // 工具栏会改变画布比例，取真实内容中央，避开 object-contain 两侧的留白。
+    const { left, top, width, height } = canvas.getBoundingClientRect();
     const press = (type: "pointerdown" | "pointerup", button: number) =>
       canvas.dispatchEvent(
         new PointerEvent(type, {
           button,
           buttons: type === "pointerdown" ? 1 << button : 0,
-          clientX: left + 10,
-          clientY: top + 10,
+          clientX: left + width / 2,
+          clientY: top + height / 2,
           pointerType: "mouse",
           bubbles: true,
         }),
@@ -217,11 +662,94 @@ describe("ServerBrowserSurface history", () => {
     expect(mouseInputs()).toEqual([]);
 
     press("pointerdown", 0);
-    expect(mouseInputs()).not.toEqual([]);
+    expect(mouseInputs()).toMatchObject([{ action: "down", button: "left" }]);
   });
 });
 
 describe("ServerBrowserSurface frames", () => {
+  it("换向后唯一一张 JPEG 先于视口消息抵达，异步解码后也能定位", async () => {
+    setup();
+    const { screen, canvas, handlers } = await renderSurface("agent");
+    await using _screen = screen;
+    const image = new OffscreenCanvas(200, 400);
+    image.getContext("2d")!.fillRect(0, 0, 200, 400);
+    const jpeg = await (await image.convertToBlob({ type: "image/jpeg" })).arrayBuffer();
+    await act(() => {
+      handlers.onFrame(jpeg);
+      handlers.onViewport({ width: 400, height: 800 });
+      handlers.onPointer?.({ phase: "move", sequence: 1, x: 100, y: 200 });
+    });
+    await vi.waitFor(() => {
+      expect([canvas.width, canvas.height]).toEqual([200, 400]);
+      const cursor = screen.container.querySelector<HTMLElement>("[data-agent-browser-cursor]");
+      expect(cursor?.style.transform).toBe("translate3d(162.5px, 75px, 0px)");
+    });
+  });
+
+  it("断线或切换视口后旧图只作占位，匹配帧绘制后才发送输入", async () => {
+    setup();
+    const { screen, canvas, input, handlers, paint, ref } = await renderSurface("you");
+    await using _screen = screen;
+    canvas.setPointerCapture = () => undefined;
+    const click = () => {
+      const rect = canvas.getBoundingClientRect();
+      for (const type of ["pointerdown", "pointerup"]) {
+        canvas.dispatchEvent(
+          new PointerEvent(type, {
+            bubbles: true,
+            pointerType: "mouse",
+            button: 0,
+            buttons: type === "pointerdown" ? 1 : 0,
+            clientX: rect.left + rect.width / 2,
+            clientY: rect.top + rect.height / 2,
+          }),
+        );
+      }
+    };
+    const latePaint = mocks.painted!;
+    expect(ref.current?.canvas()).toBe(canvas);
+    await act(() => handlers.onConnectedChange(false));
+    click();
+    expect(mocks.sent).toEqual([]);
+    await act(() => {
+      handlers.onConnectedChange(true);
+      handlers.onControl?.({ canOperate: true, controller: "you", generation: 2, dialog: null });
+      handlers.onViewport({ width: 400, height: 800 });
+    });
+    click();
+    expect(mocks.sent).toEqual([]);
+    expect(ref.current?.canvas()).toBeNull();
+    expect(input.disabled).toBe(true);
+    await act(() => paint(800, 400));
+    click();
+    expect(mocks.sent).toEqual([]);
+    await act(() => paint(200, 400));
+    expect(input.disabled).toBe(false);
+    click();
+    expect(mocks.sent).toMatchObject([
+      { type: "mouse", action: "down", x: 200, y: 400 },
+      { type: "mouse", action: "up", x: 200, y: 400 },
+    ]);
+
+    mocks.sent.length = 0;
+    // 同比例变化也要等本轮解码完成，过期的异步回调不能解锁输入。
+    const previousViewportPaint = mocks.painted!;
+    await act(() => {
+      handlers.onViewport({ width: 300, height: 600 });
+      latePaint();
+      previousViewportPaint();
+    });
+    click();
+    input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "旧输入" }));
+    expect(mocks.sent).toEqual([]);
+    await act(() => paint(200, 400));
+    click();
+    expect(mocks.sent).toMatchObject([
+      { type: "mouse", action: "down", x: 150, y: 300 },
+      { type: "mouse", action: "up", x: 150, y: 300 },
+    ]);
+  });
+
   it("reports a connected stream that never delivers a frame until one arrives", async () => {
     setup();
     const onNoFrames = vi.fn();
@@ -252,6 +780,20 @@ describe("ServerBrowserSurface frames", () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("not drawing it");
 
     await act(() => mocks.painted?.());
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+
+    // 重连时画布还保留旧图，等待首帧的超时必须重新生效。
+    await act(() => {
+      handlers.onConnectedChange(false);
+      handlers.onConnectedChange(true);
+      handlers.onViewport({ width: 300, height: 600 });
+    });
+    await act(() => vi.advanceTimersByTime(10_000));
+    expect(onNoFrames).toHaveBeenCalledTimes(2);
+    await act(() => {
+      mocks.painted?.();
+      handlers.onViewport({ width: 600, height: 300 });
+    });
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 });

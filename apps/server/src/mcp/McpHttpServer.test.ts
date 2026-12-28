@@ -11,6 +11,7 @@ import {
   EnvironmentId,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
+  type PreviewAutomationRequest,
   PreviewTabId,
   ProjectId,
   ProviderInstanceId,
@@ -26,6 +27,7 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 import { HttpBody, HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/http";
@@ -442,7 +444,9 @@ it.effect.each([
           threadId,
         });
         expect(event.request.input).toEqual(
-          images && requests !== 7 ? {} : { pixelsRequired: false },
+          images && requests !== 7
+            ? { viewportOnly: true }
+            : { pixelsRequired: false, viewportOnly: true },
         );
         return broker.respond({
           clientId: "mcp-image-option-client",
@@ -474,7 +478,7 @@ it.effect.each([
         expect(snapshot.isError).toBe(false);
         expect(snapshot.structuredContent).toEqual({
           ...boundedMetadata,
-          omitted: ["accessibilityTree (use preview_evaluate)"],
+          omitted: ["accessibilityTree (use preview_inspect with action=evaluate)"],
         });
         const [identity, text, ...rest] = snapshot.content;
         expect(identity?.type === "text" ? decodeJsonText(identity.text) : null).toEqual({
@@ -484,7 +488,7 @@ it.effect.each([
         expect(rest).toEqual([
           {
             type: "text",
-            text: "Snapshot text was bounded. Omitted: accessibilityTree (use preview_evaluate).",
+            text: "Snapshot text was bounded. Omitted: accessibilityTree (use preview_inspect with action=evaluate).",
           },
           ...(images
             ? [
@@ -528,7 +532,7 @@ it.effect("saves the uncapped screenshot while the agent sees the capped one", (
       const events = yield* broker.connect({ clientId: "mcp-save-client", environmentId });
       yield* Stream.runForEach(events, (event) => {
         if (event.type === "connected") return Deferred.succeed(connected, undefined);
-        expect(event.request.input).toEqual({ fullScreenshot: true });
+        expect(event.request.input).toEqual({ fullScreenshot: true, viewportOnly: true });
         return broker.respond({
           clientId: "mcp-save-client",
           connectionId: event.connectionId,
@@ -638,6 +642,403 @@ it.effect("checks each preview_act action against that action's own input", () =
 
       yield* callTool("preview_act", { action: "type", selector: "#name", text: "Ada" });
       expect(inputs.at(-2)).toEqual({ selector: "#name", text: "Ada" });
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+const servePreviewActions = (
+  options: { interruptAt?: number; staleRef?: boolean; stepMs?: number; legacy?: boolean } = {},
+) =>
+  Effect.gen(function* () {
+    const clientId = "mcp-act-batch-client";
+    const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+    const connected = yield* Deferred.make<void>();
+    const requests: PreviewAutomationRequest[] = [];
+    const events = yield* broker.connect({
+      clientId,
+      environmentId,
+      supportedOperations: options.legacy
+        ? undefined
+        : ["click", "type", "press", "scroll", "hover", "select", "waitFor", "snapshot", "status"],
+    });
+    yield* Stream.runForEach(events, (event) => {
+      if (event.type === "connected") return Deferred.succeed(connected, undefined);
+      requests.push(event.request);
+      const { operation, requestId } = event.request;
+      const response = { clientId, connectionId: event.connectionId, requestId };
+      if (requests.length === options.interruptAt) {
+        return broker.respond({
+          ...response,
+          ok: false,
+          error: options.staleRef
+            ? {
+                _tag: "PreviewAutomationInvalidSelectorError",
+                message: "private-page-data",
+                detail: { staleRef: true },
+              }
+            : {
+                _tag: "PreviewAutomationControlInterruptedError",
+                message: "private-page-data",
+                detail: "humanControl",
+              },
+        });
+      }
+      return Effect.andThen(
+        options.stepMs ? TestClock.adjust(options.stepMs) : Effect.void,
+        broker.respond({
+          ...response,
+          ok: true,
+          result:
+            operation === "snapshot"
+              ? {
+                  ...snapshotResult,
+                  visibleText: "文本".repeat(20_000),
+                  accessibilityTree: "- button [ref=prismux-b-1-e1] [box=1,1,2,2]",
+                  fullScreenshot: { data: "private-screenshot", width: 10, height: 5 },
+                }
+              : operation === "select"
+                ? { selected: ["A"] }
+                : {},
+        }),
+      );
+    }).pipe(Effect.forkScoped);
+    yield* Deferred.await(connected);
+    return requests;
+  });
+
+it.effect("旧宿主缺少后续操作时，在首步生效前拒绝批量请求", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const requests = yield* servePreviewActions({ legacy: true });
+      const result = yield* callTool("preview_act", {
+        action: "batch",
+        tabId: alternateTabId,
+        steps: [
+          { action: "click", locator: "button" },
+          { action: "select", locator: "select", values: ["A"] },
+        ],
+      });
+      expect(result.isError).toBe(true);
+      expect(requests).toHaveLength(0);
+      expect(JSON.stringify(result.content)).toContain("已完成 0 步");
+      const supported = yield* callTool("preview_act", {
+        action: "batch",
+        tabId: alternateTabId,
+        steps: [
+          { action: "click", locator: "button" },
+          { action: "wait_for", text: "成功" },
+        ],
+      });
+      expect(supported.isError).toBe(false);
+      expect(requests.map((request) => request.operation)).toEqual(["click", "waitFor"]);
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("preview_act 按序固定同一标签，只回读一次紧凑视口，省去每步 status", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const requests = yield* servePreviewActions();
+      const steps = [
+        { action: "type", locator: "aria-ref=prismux-query", text: "查询" },
+        { action: "press", key: "Enter" },
+        { action: "wait_for", text: "完成", timeoutMs: 250 },
+      ];
+      for (const step of steps) {
+        yield* callTool(step.action === "wait_for" ? "preview_inspect" : "preview_act", {
+          tabId: alternateTabId,
+          ...step,
+        });
+      }
+      yield* callSnapshot({ tabId: alternateTabId, compact: true });
+      expect(requests.map((request) => request.operation)).toEqual([
+        "type",
+        "status",
+        "press",
+        "status",
+        "waitFor",
+        "status",
+        "snapshot",
+      ]);
+      requests.length = 0;
+      const result = yield* callTool("preview_act", {
+        action: "batch",
+        tabId: alternateTabId,
+        steps,
+        timeoutMs: 1_000,
+        snapshot: true,
+      });
+      expect(result.isError).toBe(false);
+      expect(requests.map((request) => request.operation)).toEqual([
+        "type",
+        "press",
+        "waitFor",
+        "snapshot",
+      ]);
+      expect(
+        requests.every((request) => request.tabId === alternateTabId && request.tabIdExplicit),
+      ).toBe(true);
+      expect(requests.map((request) => request.timeoutMs)).toEqual([1_000, 1_000, 250, 1_000]);
+      expect(requests.map((request) => request.input)).toEqual([
+        { locator: "aria-ref=prismux-query", text: "查询", timeoutMs: 1_000 },
+        { key: "Enter", timeoutMs: 1_000 },
+        { text: "完成", timeoutMs: 250 },
+        { pixelsRequired: false, viewportOnly: true },
+      ]);
+      expect(result.structuredContent).toMatchObject({
+        completed: 3,
+        snapshot: { accessibilityTree: "- button [ref=prismux-b-1-e1]" },
+      });
+      const serialized = JSON.stringify(result);
+      expect(serialized).not.toContain(snapshotResult.screenshot.data);
+      expect(serialized).not.toContain("private-screenshot");
+      expect(Buffer.byteLength(serialized)).toBeLessThan(10_000);
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("preview_act 在执行首步之前拒绝错误参数、跨标签、嵌套和越界的批量操作", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const inputs = yield* serveSnapshots("mcp-act-invalid-client", {});
+      const first = { action: "click", x: 10, y: 20 };
+      const batch = { action: "batch", tabId: alternateTabId };
+      for (const args of [
+        { action: "batch", steps: [first, first] },
+        { ...batch, steps: [first] },
+        { ...batch, steps: Array.from({ length: 9 }, () => first) },
+        { ...batch, steps: [first, first], timeoutMs: 0 },
+        { ...batch, steps: [first, first], timeoutMs: 60_001 },
+        { ...batch, steps: [first, first], key: "Enter" },
+        { ...first, steps: [first, first] },
+        ...[
+          { action: "press" },
+          { action: "type", text: "内容", x: 1 },
+          { action: "wait_for" },
+          { ...first, tabId: "other-tab" },
+          { ...first, extra: true },
+          { action: "batch", steps: [first, first] },
+          { action: "upload", paths: ["a"], selector: "input" },
+          { action: "dialog", accept: true },
+          { action: "evaluate", expression: "1" },
+          { action: "open", url: "about:blank" },
+        ].map((last) => ({ ...batch, steps: [first, last] })),
+      ]) {
+        const rejected = yield* callTool("preview_act", args).pipe(
+          Effect.match({
+            onFailure: Schema.is(McpSchema.InvalidParams),
+            onSuccess: (result) => result.isError,
+          }),
+        );
+        expect(rejected, JSON.stringify(args)).toBe(true);
+        expect(inputs).toEqual([]);
+      }
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each([
+  { reason: "humanControl", staleRef: false },
+  { reason: "引用已失效", staleRef: true },
+])("preview_act 遇到 $reason 立即停止，反馈进度且不重放或读取后续页面", ({ reason, staleRef }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const requests = yield* servePreviewActions({ interruptAt: 2, staleRef });
+      const result = yield* callTool("preview_act", {
+        action: "batch",
+        tabId: alternateTabId,
+        steps: [
+          { action: "hover", locator: "aria-ref=prismux-item" },
+          { action: "click", locator: "aria-ref=prismux-item" },
+          { action: "scroll", deltaY: 100 },
+        ],
+        snapshot: true,
+      });
+      expect(result.isError).toBe(true);
+      const message = JSON.stringify(result.content);
+      expect(message).toContain("第 2 步");
+      expect(message).toContain("已完成 1 步");
+      expect(message).toContain(reason);
+      expect(message).not.toContain("private-page-data");
+      expect(requests.map((request) => request.operation)).toEqual(["hover", "click"]);
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("preview_act 单步执行成功但回读失败时保留选择结果，明确禁止重放", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const requests = yield* servePreviewActions({ interruptAt: 2 });
+      const result = yield* callTool("preview_act", {
+        action: "select",
+        tabId: alternateTabId,
+        selector: "#choice",
+        values: ["A"],
+        snapshot: true,
+      });
+      expect(result.isError).toBe(false);
+      expect(result.structuredContent).toMatchObject({
+        completed: 1,
+        selected: ["A"],
+        snapshotError: expect.stringContaining("不要重复执行"),
+      });
+      expect(JSON.stringify(result)).not.toContain("private-page-data");
+      expect(requests.map((request) => request.operation)).toEqual(["select", "snapshot"]);
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("preview_act 批量动作共用截止时间，到期后不再派发新步骤", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const requests = yield* servePreviewActions({ stepMs: 60 });
+      const result = yield* callTool("preview_act", {
+        action: "batch",
+        tabId: alternateTabId,
+        steps: [
+          { action: "scroll", deltaY: 10 },
+          { action: "click", selector: "#apply", timeoutMs: 500 },
+          { action: "press", key: "Enter" },
+        ],
+        timeoutMs: 100,
+        snapshot: true,
+      });
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toContain("已完成 2 步");
+      expect(JSON.stringify(result.content)).toContain("超时");
+      expect(requests.map((request) => request.timeoutMs)).toEqual([100, 40]);
+      expect(requests[1]?.input).toEqual({ selector: "#apply", timeoutMs: 40 });
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("preview_act 单步仅回读已绑定的原标签，不猜测未绑定的当前标签", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const requests = yield* servePreviewActions();
+      const act = { action: "press", key: "Tab", snapshot: true };
+      const unbound = yield* callTool("preview_act", act);
+      expect(unbound.structuredContent).toMatchObject({
+        completed: 1,
+        snapshotError: expect.any(String),
+      });
+      expect(requests.map((request) => request.operation)).toEqual(["press"]);
+      yield* callTool("preview_act", { ...act, tabId: alternateTabId });
+      const bound = yield* callTool("preview_act", act);
+      expect(bound.structuredContent).toMatchObject({
+        completed: 1,
+        snapshot: { title: "Example" },
+      });
+      expect(requests.at(-1)).toMatchObject({
+        operation: "snapshot",
+        tabId: alternateTabId,
+        tabIdExplicit: true,
+      });
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each([
+  { action: "press", key: "Enter" },
+  { action: "scroll", deltaY: 80, locator: "#later" },
+])("preview_act 单步 $action 与批量步骤严格采用调用方的时限", (step) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const requests = yield* servePreviewActions();
+      const invalid = yield* callTool("preview_act", { ...step, timeoutMs: 0 });
+      expect(invalid.isError).toBe(true);
+      expect(requests).toHaveLength(0);
+      const single = yield* callTool("preview_act", { ...step, timeoutMs: 50 });
+      expect(single.isError).toBe(false);
+      const batch = yield* callTool("preview_act", {
+        action: "batch",
+        tabId: alternateTabId,
+        steps: [
+          { ...step, timeoutMs: 70 },
+          { action: "select", locator: "#tea", values: ["A"] },
+        ],
+      });
+      expect(
+        requests
+          .filter(({ operation }) => operation === step.action)
+          .map((r) => [r.timeoutMs, r.input]),
+      ).toMatchObject([
+        [50, { timeoutMs: 50 }],
+        [70, { timeoutMs: 70 }],
+      ]);
+      expect(batch.structuredContent).toMatchObject({ completed: 2, selected: ["A"] });
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("preview_act 调用线程失去运行权后，不再执行下一步", () => {
+  let checks = 0;
+  const layer = McpHttpServer.layerPreviewToolkit.pipe(
+    Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+    Layer.provide(
+      Layer.mock(ThreadManagementService.ThreadManagementService)({
+        getThreadShell: (id) =>
+          Effect.sync(() =>
+            McpToolAccessTestkit.liveThreadShell(id, ++checks === 1 ? {} : { activeRunId: null }),
+          ),
+      }),
+    ),
+    Layer.provideMerge(PreviewAutomationBroker.layer),
+    Layer.provide(Layer.mock(PreviewManager.PreviewManager)({})),
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "prismux-act-expired-" })),
+    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const requests = yield* servePreviewActions();
+      const result = yield* callTool("preview_act", {
+        action: "batch",
+        tabId: alternateTabId,
+        steps: [
+          { action: "wait_for", text: "完成" },
+          { action: "click", selector: "#apply" },
+        ],
+      });
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toContain("parent_not_active");
+      expect(requests.map((request) => request.operation)).toEqual(["waitFor"]);
+      checks = 0;
+      const readback = yield* callTool("preview_act", {
+        action: "press",
+        key: "Enter",
+        tabId: alternateTabId,
+        snapshot: true,
+      });
+      expect(readback.isError).toBe(false);
+      expect(readback.structuredContent).toMatchObject({
+        completed: 1,
+        snapshotError: expect.stringContaining("parent_not_active"),
+      });
+      expect(requests.map((request) => request.operation)).toEqual(["waitFor", "press"]);
+    }),
+  ).pipe(Effect.provide(layer));
+});
+
+it.effect("preview_act 回读格式异常时不泄露原始图片或误报动作失败", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const inputs = yield* serveSnapshots("mcp-act-malformed-client", {
+        screenshot: snapshotResult.screenshot,
+      });
+      const result = yield* callTool("preview_act", {
+        action: "click",
+        x: 10,
+        y: 20,
+        tabId: alternateTabId,
+        snapshot: true,
+      });
+      expect(result.isError).toBe(false);
+      expect(result.structuredContent).toMatchObject({
+        completed: 1,
+        snapshotError: expect.stringContaining("快照格式无效"),
+      });
+      expect(JSON.stringify(result)).not.toContain(snapshotResult.screenshot.data);
+      expect(inputs).toHaveLength(2);
     }),
   ).pipe(Effect.provide(layerTest)),
 );
@@ -852,6 +1253,234 @@ it.effect(
     }).pipe(Effect.provide(layerPullRequestsTest)),
 );
 
+it.effect("默认纯文本快照读取当前视口，指定 page 可检查整个文档", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const requests = yield* serveSnapshots("mcp-snapshot-scope", snapshotResult);
+      expect((yield* callSnapshot({})).isError).toBe(false);
+      expect((yield* callSnapshot({ scope: "page" })).isError).toBe(false);
+      expect((yield* callSnapshot({ scope: "viewport", includeImage: true })).isError).toBe(false);
+      expect((yield* callSnapshot({ scope: "invalid" })).isError).toBe(true);
+      expect(requests).toEqual([
+        { pixelsRequired: false, viewportOnly: true },
+        { pixelsRequired: false },
+        { viewportOnly: true },
+      ]);
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+const busySnapshot = {
+  ...snapshotResult,
+  visibleText: "页面搜索🔍\n".repeat(2_000),
+  accessibilityTree: [
+    `- paragraph: ${"文档介绍".repeat(1_500)}`,
+    '- searchbox "搜索" [ref=prismux-aa-1-e21] [box=10,20,220,40]',
+    ...Array.from(
+      { length: 800 },
+      (_, i) =>
+        `- link "文档 ${i}" [ref=prismux-aa-1-e${i + 22}] [cursor=pointer] [box=0,0,100,20]`,
+    ),
+  ].join("\n"),
+  networkEntries: Array.from({ length: 69 }, (_, i) => ({
+    url: `https://example.test/docs/${i}`,
+    method: "GET",
+    status: 200,
+    failed: false,
+    timestamp: String(i),
+  })),
+  actionTimeline: ["navigate", "click", "type", "press", "scroll"].map((action, i) => ({
+    id: String(i),
+    action,
+    status: "succeeded",
+    startedAt: String(i),
+  })),
+  consoleEntries: [{ level: "warn", timestamp: "1", text: "最近的警告" }],
+};
+
+it.effect.each([{}, { compact: true }, { compact: false }])(
+  "复杂页面保留导航后的最新诊断与完整引用 %#",
+  (options) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const inputs = yield* serveSnapshots("mcp-busy-page", busySnapshot);
+        const result = yield* callSnapshot(options);
+        expect(result.isError).toBe(false);
+        expect(inputs).toEqual([{ pixelsRequired: false, viewportOnly: true }]);
+        const metadata = result.structuredContent as typeof busySnapshot;
+        expect(metadata.actionTimeline.at(-1)).toEqual(busySnapshot.actionTimeline.at(-1));
+        expect(metadata.networkEntries.at(-1)).toEqual(busySnapshot.networkEntries.at(-1));
+        expect(metadata.consoleEntries).toEqual(busySnapshot.consoleEntries);
+        expect(metadata.accessibilityTree).toContain("[ref=prismux-aa-1-e21]");
+        expect(metadata.accessibilityTree).not.toMatch(/\[ref=[^\]]*$/);
+        const body = result.content[1];
+        expect(body?.type === "text" ? decodeJsonText(body.text) : null).toMatchObject({
+          actionTimeline: metadata.actionTimeline,
+          networkEntries: metadata.networkEntries,
+          accessibilityTree: metadata.accessibilityTree,
+        });
+        if (!("compact" in options) || options.compact) {
+          expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(10_000);
+          expect(metadata.accessibilityTree).not.toContain("[box=");
+        }
+      }),
+    ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("短树也按完整响应自动精简，优先保留最新失败和最新活动", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const latest = busySnapshot.networkEntries.at(-1)!;
+      const error = { ...latest, timestamp: "1", status: 503, url: "https://example.test/broken" };
+      const warning = { timestamp: "2", level: "error", text: "请求失败" };
+      const quiet = { timestamp: "3", level: "log", text: "普通日志" };
+      yield* serveSnapshots("mcp-busy-network", {
+        ...busySnapshot,
+        accessibilityTree: '- button "重试" [ref=prismux-b-1-e4] [box=0,0,10,20]',
+        visibleText: "重试",
+        networkEntries: [error, ...busySnapshot.networkEntries.slice(2)],
+        consoleEntries: [warning, ...Array.from({ length: 30 }, () => quiet)],
+      });
+      const result = yield* callSnapshot({});
+      expect(result.isError).toBe(false);
+      expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(10_000);
+      const metadata = result.structuredContent as typeof busySnapshot;
+      expect(metadata.networkEntries).toContainEqual(error);
+      expect(metadata.networkEntries.at(-1)).toEqual(latest);
+      expect(metadata.consoleEntries).toContainEqual(warning);
+      expect(metadata.consoleEntries.at(-1)).toEqual(quiet);
+      expect(metadata.accessibilityTree).toContain("[ref=prismux-b-1-e4]");
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("紧凑回读保留可编辑区、可聚焦节点、展开摘要与无引用的已选项", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* serveSnapshots("mcp-compact-editable", {
+        ...snapshotResult,
+        accessibilityTree: [
+          "- generic [ref=prismux-b-1-e1] [box=0,0,80,20]: 编辑内容",
+          '- summary "展开" [ref=prismux-b-1-e2] [box=0,20,80,20]',
+          '- gridcell "货物" [ref=prismux-b-1-e3] [box=0,40,80,20]',
+          '- combobox "饮品" [ref=prismux-b-1-e4] [box=0,60,80,20]:',
+          '  - option "果汁"',
+          '  - option "绿茶" [selected]',
+          '- button "发送" [ref=prismux-b-1-e5] [box=0,80,80,20]',
+        ].join("\n"),
+      });
+      const result = yield* callSnapshot({ compact: true });
+      const tree = (result.structuredContent as typeof busySnapshot).accessibilityTree;
+      for (const ref of ["e1", "e2", "e3", "e4", "e5"])
+        expect(tree).toContain("[ref=prismux-b-1-" + ref + "]");
+      expect(tree).toContain('option "绿茶" [selected]');
+      expect(tree).not.toContain("果汁");
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("长控件名称和普通容器不能挤掉紧凑模式下的操作引用", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const group = "- generic [ref=prismux-b-1-e1] [box=0,0,100,20]";
+      const label = '段落😀"'.repeat(3000);
+      yield* serveSnapshots("mcp-long-name", {
+        ...snapshotResult,
+        accessibilityTree: [
+          ...Array.from({ length: 100 }, () => group),
+          `- button ${JSON.stringify(label)} [disabled] [ref=prismux-b-1-e2] [box=1,2,3,4]`,
+          '- textbox "关键词" [ref=prismux-b-1-e3] [box=1,2,3,4]',
+        ].join("\n"),
+      });
+      const result = yield* callSnapshot({ compact: true });
+      const tree = (result.structuredContent as typeof busySnapshot).accessibilityTree;
+      expect(tree).toContain("[disabled] [ref=prismux-b-1-e2]");
+      expect(tree).toContain('textbox "关键词" [ref=prismux-b-1-e3]');
+      expect(tree.isWellFormed()).toBe(true);
+      expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(10_000);
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("默认附图与当前屏幕使用同一组引用，同时返回 CSS 坐标尺寸", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const viewport = { width: 720, height: 480 };
+      const requests = yield* serveSnapshots("mcp-current-image", {
+        ...snapshotResult,
+        viewport,
+        screenshot: { ...snapshotResult.screenshot, width: 1_280, height: 853 },
+      });
+      const result = yield* callSnapshot({ includeImage: true });
+      expect(requests).toEqual([{ viewportOnly: true }]);
+      expect(result.structuredContent).toMatchObject({
+        viewport,
+        screenshot: { width: 1_280, height: 853 },
+      });
+      expect(result.content.at(-1)?.type).toBe("image");
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each([{}, { compact: true }, { compact: false }])(
+  "密集控件同时保留列表首尾、底部表单与已脱敏的当前值 %#",
+  (options) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const buttons = Array.from(
+          { length: 192 },
+          (_, i) =>
+            `- button "仓库 A 区货位 ${i + 1}" [ref=prismux-b-1-e${i + 10}] [box=0,0,90,28]`,
+        );
+        yield* serveSnapshots("mcp-dense-controls", {
+          ...busySnapshot,
+          visibleText: "仓库 A 区货位\n".repeat(192),
+          accessibilityTree: [
+            ...buttons,
+            '- textbox "检索编号" [active] [ref=prismux-b-1-e331] [box=0,80,100,22]: 客户 188',
+            '- textbox "密码" [ref=prismux-b-1-e332] [box=0,105,100,22]: •••••',
+            '- button "应用分配" [ref=prismux-b-1-e333] [box=0,135,100,22]',
+          ].join("\n"),
+        });
+        const result = yield* callSnapshot(options);
+        const tree = (result.structuredContent as typeof busySnapshot).accessibilityTree;
+        expect(tree).toContain('货位 1"');
+        expect(tree).toContain('货位 192"');
+        expect(tree).toContain("客户 188");
+        expect(tree).toContain("•••••");
+        expect(tree).toContain("[ref=prismux-b-1-e333]");
+        if (!("compact" in options) || options.compact) {
+          expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(10_000);
+        }
+      }),
+    ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("紧凑快照将双份 JSON、转义、异常详情和截断提示一起计入字节预算", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const hostile = '😀"\n\u0000'.repeat(8_000);
+      yield* serveSnapshots("mcp-large-escaped-page", {
+        ...busySnapshot,
+        title: hostile,
+        url: `https://example.test/${hostile}`,
+        loadError: { url: hostile, code: -2, description: hostile },
+        consoleEntries: [{ level: "info", timestamp: "1", text: hostile }],
+        visibleText: hostile,
+      });
+      const result = yield* callSnapshot({ compact: true });
+      expect(result.isError).toBe(false);
+      expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(10_000);
+      const metadata = result.structuredContent as typeof busySnapshot;
+      expect(metadata.title.isWellFormed()).toBe(true);
+      expect(metadata.visibleText.isWellFormed()).toBe(true);
+      expect(metadata.accessibilityTree).toContain("[ref=prismux-aa-1-e21]");
+      expect(metadata.actionTimeline.at(-1)?.action).toBe("scroll");
+      expect(metadata.networkEntries.at(-1)?.timestamp).toBe("68");
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("bounds large ARIA trees without dropping every server locator", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -900,7 +1529,10 @@ it.effect("keeps the snapshot text under the agent's output ceiling", () =>
       };
       yield* serveSnapshots("mcp-bounded-client", oversized);
 
-      const snapshot = yield* callSnapshot({ includeImage: false });
+      const automatic = yield* callSnapshot({ includeImage: false });
+      expect(automatic.isError).toBe(false);
+      expect(Buffer.byteLength(JSON.stringify(automatic))).toBeLessThanOrEqual(10_000);
+      const snapshot = yield* callSnapshot({ includeImage: false, compact: false });
 
       expect(snapshot.isError).toBe(false);
       const [identity, text, notice] = snapshot.content;
@@ -942,7 +1574,10 @@ it.effect("bounds the snapshot text even when nothing but logs and the title are
       };
       yield* serveSnapshots("mcp-bounded-logs-client", oversized);
 
-      const snapshot = yield* callSnapshot({ includeImage: false });
+      const automatic = yield* callSnapshot({ includeImage: false });
+      expect(automatic.isError).toBe(false);
+      expect(Buffer.byteLength(JSON.stringify(automatic))).toBeLessThanOrEqual(10_000);
+      const snapshot = yield* callSnapshot({ includeImage: false, compact: false });
 
       const [, text] = snapshot.content;
       const body = text?.type === "text" ? text.text : "";
@@ -979,7 +1614,10 @@ it.effect("bounds page text made of wide characters before dropping locators", (
         accessibilityTree,
       });
 
-      const snapshot = yield* callSnapshot({ includeImage: false });
+      const automatic = yield* callSnapshot({ includeImage: false });
+      expect(automatic.isError).toBe(false);
+      expect(Buffer.byteLength(JSON.stringify(automatic))).toBeLessThanOrEqual(10_000);
+      const snapshot = yield* callSnapshot({ includeImage: false, compact: false });
 
       const [, text, notice] = snapshot.content;
       const body = text?.type === "text" ? text.text : "";
