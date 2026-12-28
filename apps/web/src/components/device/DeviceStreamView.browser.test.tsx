@@ -402,6 +402,8 @@ it("手机滑动时名牌随触点平滑靠边，跨过屏幕中线不跳到另�
   await act(() => input.configure());
   await showFrame(screen.container);
   using _timers = fakeTimers();
+  const at = "2026-12-20T04:00:00.000Z";
+  vi.setSystemTime(Date.parse(at));
   await screen.rerender(
     input.view("agent", {
       x: 116,
@@ -410,7 +412,7 @@ it("手机滑动时名牌随触点平滑靠边，跨过屏幕中线不跳到另�
       endY: 174,
       gesture: "swipe",
       durationMs: 1050,
-      at: new Date().toISOString(),
+      at,
     }),
   );
   const target = screen.container.querySelector<HTMLElement>("[data-device-ai-touch-ripple]")!;
