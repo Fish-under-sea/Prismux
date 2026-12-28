@@ -14,7 +14,7 @@ import { AsyncResult } from "effect/reactivity";
 
 import { getClientSettings } from "../../hooks/useSettings";
 import {
-  browserMiniPlayerSource,
+  previewMiniPlayerSourceKey,
   type PreviewMiniPlayerSource,
   usePreviewMiniPlayerStore,
 } from "../../previewMiniPlayerStore";
@@ -23,37 +23,64 @@ import {
   previewThreadRefsAtom,
   type ThreadPreviewState,
 } from "../../previewStateStore";
-import { useRightPanelStore } from "../../rightPanelStore";
-import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../../rightPanelLayout";
+import { browserSurface } from "../../rightPanel/surfaceMutations";
+import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { deviceEnvironment } from "../../state/device";
 import { readEnvironmentSupportsServerBrowser } from "../../state/entities";
 import { environmentSummaries } from "../../state/presentation";
+import { resolveFocusedSplitRightPanelContext } from "../workspace/splitPaneIsolation.logic";
+import {
+  getLiveComposerDraftStateLookup,
+  useWorkspaceTabsStore,
+} from "../workspace/workspaceTabsStore";
 
-/**
- * Shows browsers an agent or another client revealed for a thread: floating
- * over chat, or focusing an existing panel tab when the reveal is forced.
- */
+/** 后台线程只更新自己的页签，避免替当前分屏展开共用侧栏。 */
+function showSplitDock(threadRef: ScopedThreadRef): void {
+  const workspace = useWorkspaceTabsStore.getState();
+  if (workspace.layout.type === "split") {
+    const focused = resolveFocusedSplitRightPanelContext({
+      ...workspace,
+      draftLookup: getLiveComposerDraftStateLookup(),
+    });
+    if (focused.threadKey !== scopedThreadKey(threadRef)) return;
+  }
+  const panel = useRightPanelStore.getState();
+  panel.setSplitGlobalWallpaperOpen(false);
+  panel.setSplitDockOpen(true);
+}
+
+/** 只自动展示新页签。已有页签可能刚被用户收起，只有强制请求才能再次展开。 */
 export function revealServerTabs(
   threadRef: ScopedThreadRef,
   sessions: ReadonlyArray<PreviewSessionSnapshot>,
   options: { readonly autoShowFloatingPreview: boolean },
 ): void {
   if (!readEnvironmentSupportsServerBrowser(threadRef.environmentId)) return;
+  const panel = useRightPanelStore.getState();
+  const { surfaces } = selectThreadRightPanelState(panel.byThreadKey, threadRef);
+  const tabIds = new Set(
+    surfaces.flatMap((surface) =>
+      surface.kind === "preview" && surface.resourceId ? [surface.resourceId] : [],
+    ),
+  );
+  const existingCount = tabIds.size;
+  let target: string | undefined;
   for (const session of sessions) {
+    if (session.runtime !== "server" || session.reveal !== true) continue;
     const force = session.revealRequest?.force === true;
-    if (!options.autoShowFloatingPreview && !force) continue;
-    const surface = useRightPanelStore
-      .getState()
-      .byThreadKey[scopedThreadKey(threadRef)]?.surfaces.find(
-        (surface) => surface.kind === "preview" && surface.resourceId === session.tabId,
-      );
-    if (surface && force) {
-      useRightPanelStore.getState().revealSurface(threadRef, surface.id);
-    } else if (!surface) {
-      usePreviewMiniPlayerStore.getState().open(threadRef, browserMiniPlayerSource(session.tabId));
-    }
+    if (!force && (!options.autoShowFloatingPreview || tabIds.has(session.tabId))) continue;
+    tabIds.add(session.tabId);
+    target = session.tabId;
   }
+  if (!target) return;
+  const miniPlayer = usePreviewMiniPlayerStore.getState();
+  const source = miniPlayer.byThreadKey[scopedThreadKey(threadRef)]?.source;
+  if (source?.kind === "browser" && source.tabId === target) miniPlayer.close(threadRef);
+  // 仅补齐本批新增的页签，完整列表同步时再清理失效会话。
+  if (tabIds.size !== existingCount) panel.reconcileBrowserSurfaces(threadRef, [...tabIds]);
+  panel.revealSurface(threadRef, browserSurface(target).id);
+  showSplitDock(threadRef);
 }
 
 /**
@@ -104,7 +131,7 @@ function followThread(threadKey: string, threadRef: ScopedThreadRef): () => void
   return appAtomRegistry.subscribe(atom, (next) => {
     const before = previous;
     previous = next;
-    // Reveals run first so a revealed tab floats before it gains a panel tab.
+    // 先根据原有页签判断是否展示，避免把刚同步的新会话当成用户已收起的旧页签。
     const revealed = freshlyRevealedServerTabs(before, next);
     if (revealed.length > 0) {
       revealServerTabs(threadRef, revealed, {
@@ -146,16 +173,11 @@ function hasLiveSession(
   );
 }
 
-/**
- * A device the agent opens floats over its thread's chat, or becomes a panel tab
- * when floating previews are off; sheet layouts get neither. A session without a
- * device summary yet stays out of the baseline so a later snapshot opens it.
- * Floating devices whose session ended close here.
- */
+/** 手机与浏览器共用侧栏，窄屏由布局层切换为抽屉。缺少设备摘要的会话等待下次同步。 */
 export function applyDeviceSnapshot(
   environmentId: EnvironmentId,
   state: DeviceServiceState,
-  options: { readonly sheetLayout: boolean; readonly autoShowFloatingPreview: boolean },
+  options: { readonly sheetLayout?: boolean; readonly autoShowFloatingPreview: boolean },
 ): void {
   const deviceFor = (session: DeviceServiceState["sessions"][number]) =>
     state.devices.find((entry) => entry.hostId === session.hostId && entry.id === session.deviceId);
@@ -171,13 +193,19 @@ export function applyDeviceSnapshot(
   const previousBooting = deviceBootingBaselines.get(environmentId);
   const currentBooting = state.bootingDevices ?? [];
   deviceBootingBaselines.set(environmentId, new Set(currentBooting.map(bootingKey)));
-  if (previousBooting) {
+  if (previousBooting && options.autoShowFloatingPreview) {
     for (const booting of currentBooting) {
       if (previousBooting.has(bootingKey(booting))) continue;
-      if (options.sheetLayout) continue;
       const threadRef = scopeThreadRef(environmentId, booting.threadId);
       const rightPanel = useRightPanelStore.getState();
       const threadPanel = rightPanel.byThreadKey[scopedThreadKey(threadRef)];
+      // 加载页没有具体设备目标，打开前先按同一设备标识检查用户关闭记录。
+      const surfaceId = previewMiniPlayerSourceKey({
+        kind: "device",
+        ...booting,
+        deviceId: booting.id,
+      });
+      if (threadPanel?.dismissedDeviceSurfaceIds?.includes(surfaceId)) continue;
       const alreadyShowingDevice = threadPanel?.surfaces.some(
         (surface) =>
           surface.kind === "device" &&
@@ -187,6 +215,7 @@ export function applyDeviceSnapshot(
       );
       if (!alreadyShowingDevice) {
         rightPanel.openDevicePicker(threadRef, true);
+        showSplitDock(threadRef);
       }
     }
   }
@@ -202,7 +231,7 @@ export function applyDeviceSnapshot(
     const device = deviceFor(session);
     if (!device) continue;
     const forceReveal = session.revealRequest?.force === true;
-    if (options.sheetLayout && !forceReveal) continue;
+    if (!forceReveal && !options.autoShowFloatingPreview) continue;
     const threadRef = scopeThreadRef(environmentId, session.threadId);
     const target = {
       hostId: session.hostId,
@@ -210,35 +239,38 @@ export function applyDeviceSnapshot(
       platform: device.platform,
       name: device.name,
     };
-    if (forceReveal) {
-      // Explicit AI `device_open(reveal: true)` forces the right-sidebar Device panel open,
-      // bypassing mini-player diversion, sheet-layout suppression, and prior dismiss suppression.
-      const currentMini =
-        usePreviewMiniPlayerStore.getState().byThreadKey[scopedThreadKey(threadRef)];
-      if (
-        currentMini?.source.kind === "device" &&
-        currentMini.source.hostId === session.hostId &&
-        currentMini.source.deviceId === session.deviceId
-      ) {
-        usePreviewMiniPlayerStore.getState().close(threadRef);
-      }
-      useRightPanelStore.getState().openDevice(threadRef, target, false);
-      continue;
+    const threadKey = scopedThreadKey(threadRef);
+    const source = usePreviewMiniPlayerStore.getState().byThreadKey[threadKey]?.source;
+    if (
+      source?.kind === "device" &&
+      source.hostId === session.hostId &&
+      source.deviceId === session.deviceId
+    ) {
+      if (!forceReveal) continue;
+      miniPlayer.close(threadRef);
     }
-    if (options.autoShowFloatingPreview) {
-      usePreviewMiniPlayerStore.getState().open(threadRef, { kind: "device", ...target });
-      continue;
-    }
-    const existing = useRightPanelStore
-      .getState()
-      .byThreadKey[scopedThreadKey(threadRef)]?.surfaces.some(
+    const rightPanel = useRightPanelStore.getState();
+    const current = rightPanel.byThreadKey[threadKey];
+    if (!forceReveal && current) {
+      const existing = current.surfaces.some(
         (surface) =>
           surface.kind === "device" &&
-          surface.target?.hostId === session.hostId &&
-          surface.target.deviceId === session.deviceId,
+          (surface.target
+            ? surface.target.hostId === session.hostId &&
+              surface.target.deviceId === session.deviceId
+            : !current.isOpen || current.activeSurfaceId !== surface.id),
       );
-    if (existing) continue;
-    useRightPanelStore.getState().openDevice(threadRef, target, true);
+      if (existing) continue;
+    }
+    // 先走自动展示，避免把后台会话误记为当前分屏的手动操作。
+    rightPanel.openDevice(threadRef, target, true);
+    const next = useRightPanelStore.getState().byThreadKey[threadKey];
+    if (next !== current && next?.isOpen) {
+      showSplitDock(threadRef);
+    } else if (forceReveal) {
+      // 仅当用户曾关闭此设备、自动展示被拦截时，强制请求才需要清除关闭记录。
+      rightPanel.openDevice(threadRef, target, false);
+    }
   }
 }
 
@@ -268,7 +300,6 @@ function watchEnvironmentDevices(environmentId: EnvironmentId): () => void {
       const state = AsyncResult.getOrElse(result, () => null);
       if (state === null) return;
       applyDeviceSnapshot(environmentId, state, {
-        sheetLayout: window.matchMedia(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY).matches,
         autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
       });
     },
