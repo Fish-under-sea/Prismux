@@ -362,8 +362,12 @@ export function BranchToolbarBranchSelector({
   );
   const listedActiveBranch =
     resolvedActiveBranch === null ? null : (branchByName.get(resolvedActiveBranch) ?? null);
+  // Skip redundant per-branch `listRefs` RPC whenever the paginated ref page already contains it.
   const activeBranchRefQuery = useEnvironmentQuery(
-    branchCwd !== null && resolvedActiveBranch !== null
+    branchCwd !== null &&
+      resolvedActiveBranch !== null &&
+      listedActiveBranch === null &&
+      !isInitialBranchesLoadPending
       ? vcsEnvironment.listRefs({
           environmentId,
           input: {

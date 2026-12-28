@@ -68,6 +68,9 @@ const OUTPUT_TRUNCATED_MARKER = "\n\n[truncated]";
 const VCS_PROCESS_CONCURRENCY = 8;
 // Forge CLIs can take seconds per call; cap them together so git, checkpoints included, keeps slots.
 const NON_GIT_PROCESS_CONCURRENCY = VCS_PROCESS_CONCURRENCY / 2;
+// Cap concurrent turn-end checkpoint captures so large multi-session bursts never starve
+// foreground branch listing, worktree creation, or branch switching.
+const CHECKPOINT_CAPTURE_CONCURRENCY = 3;
 
 /** Background non-git calls, such as the pull request sync sweep's, leave one slot for the rest. */
 export const Background = Context.Reference<boolean>("prismux/vcs/VcsProcess/Background", {
@@ -216,6 +219,7 @@ export const make = Effect.gen(function* () {
   const vcsProcesses = yield* Semaphore.make(VCS_PROCESS_CONCURRENCY);
   const nonGitProcesses = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY);
   const backgroundProcesses = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY - 1);
+  const checkpointCaptureProcesses = yield* Semaphore.make(CHECKPOINT_CAPTURE_CONCURRENCY);
   const keyedProcesses = new Map<string, Semaphore.Semaphore>();
   const keyedPermit = (concurrency: NonNullable<VcsProcessInput["concurrency"]>) => {
     let semaphore = keyedProcesses.get(concurrency.key);
@@ -391,19 +395,21 @@ export const make = Effect.gen(function* () {
       input.operation === CHECKPOINT_CAPTURE_OPERATION &&
       input.onStdoutChunk === undefined
     ) {
-      return yield* bounded.pipe(
-        Effect.tapError((error) =>
-          Effect.logDebug("checkpoint Git command failed", {
-            operation: input.operation,
-            errorTag: error._tag,
+      return yield* checkpointCaptureProcesses
+        .withPermits(1)(bounded)
+        .pipe(
+          Effect.tapError((error) =>
+            Effect.logDebug("checkpoint Git command failed", {
+              operation: input.operation,
+              errorTag: error._tag,
+            }),
+          ),
+          Effect.retry({
+            times: 2,
+            while: (error) => error._tag === "VcsProcessExitError" && error.retryable === true,
+            schedule: Schedule.spaced(Duration.millis(75)),
           }),
-        ),
-        Effect.retry({
-          times: 2,
-          while: (error) => error._tag === "VcsProcessExitError" && error.retryable === true,
-          schedule: Schedule.spaced(Duration.millis(75)),
-        }),
-      );
+        );
     }
     const shared = input.command === "git" ? bounded : nonGitProcesses.withPermits(1)(bounded);
     const keyed = input.concurrency === undefined ? shared : keyedPermit(input.concurrency)(shared);

@@ -367,3 +367,177 @@ export function collectDelegatedChildThreadRefs(
 
   return collected;
 }
+
+export const SIDEBAR_RGB_BORDER_PERIOD_SEC = 3.2;
+export const SIDEBAR_LOGO_BREATHE_PERIOD_SEC = 2.2;
+export const DELEGATED_TREE_FLOW_PERIOD_SEC = 2.2;
+export const DELEGATED_CHILD_PHASE_STAGGER_SEC = 0.16;
+export const DELEGATED_TREE_ROW_HEIGHT_PX = 28;
+export const DELEGATED_TREE_RAIL_WIDTH_PX = 20;
+
+/**
+ * Computes a negative CSS `animation-delay` (in seconds) that aligns an element's animation
+ * to the global wall/monotonic clock epoch `t = 0`, optionally trailing by `staggerOffsetSec`.
+ *
+ * When latched once per activation cycle, elements mounted or activated at arbitrary times
+ * stay phase-locked with one another without ever resetting on subsequent React re-renders.
+ */
+export function computeSyncedAnimationDelaySec(
+  nowMs: number,
+  periodSec: number,
+  staggerOffsetSec = 0,
+): string {
+  if (!Number.isFinite(nowMs) || !Number.isFinite(periodSec) || periodSec <= 0) {
+    return "0s";
+  }
+  const safeOffset = Number.isFinite(staggerOffsetSec) ? staggerOffsetSec : 0;
+  const elapsedSec = nowMs / 1000 - safeOffset;
+  const phase = ((elapsedSec % periodSec) + periodSec) % periodSec;
+  const rounded = Math.round(phase * 1000) / 1000;
+  return rounded === 0 ? "0s" : `-${rounded}s`;
+}
+
+export interface DelegatedTreeConnectorRowMeta {
+  readonly index: number;
+  readonly kind: "middle" | "last";
+  readonly isChildActive: boolean;
+  readonly conductTrunkBelow: boolean;
+}
+
+export interface DelegatedTreeConnectorGeometry {
+  readonly totalHeight: number;
+  readonly lastActiveIndex: number;
+  readonly staticTrunkPath: string | null;
+  readonly staticBranchPaths: readonly string[];
+  readonly activeCombinedPath: string | null;
+  readonly rows: readonly DelegatedTreeConnectorRowMeta[];
+}
+
+/**
+ * Builds unified continuous SVG path geometry for an entire delegated subthread tree so that
+ * active RGB conduction flows along a single seamless trunk + non-overlapping rounded L-bends
+ * (eliminating per-row gradient seams and double-drawn overlap hotspots).
+ */
+export function buildDelegatedTreeConnectorGeometry(
+  activeFlags: readonly boolean[],
+  rowHeight = DELEGATED_TREE_ROW_HEIGHT_PX,
+): DelegatedTreeConnectorGeometry {
+  const count = activeFlags.length;
+  const totalHeight = count * rowHeight;
+  const halfRow = rowHeight / 2;
+  const bendRadius = 6;
+  const trunkX = 8;
+  const endX = DELEGATED_TREE_RAIL_WIDTH_PX;
+
+  let lastActiveIndex = -1;
+  for (let index = count - 1; index >= 0; index -= 1) {
+    if (activeFlags[index]) {
+      lastActiveIndex = index;
+      break;
+    }
+  }
+
+  const rows: DelegatedTreeConnectorRowMeta[] = [];
+  const staticBranchPaths: string[] = [];
+  const activeSegments: string[] = [];
+
+  // Static continuous vertical trunk from parent row edge to the final child's bend entry.
+  const staticTrunkPath =
+    count > 1
+      ? `M ${trunkX} 0 L ${trunkX} ${(count - 1) * rowHeight + halfRow - bendRadius}`
+      : null;
+
+  // Active continuous vertical trunk from parent edge down to the last active child's bend entry.
+  if (lastActiveIndex > 0) {
+    activeSegments.push(
+      `M ${trunkX} 0 L ${trunkX} ${lastActiveIndex * rowHeight + halfRow - bendRadius}`,
+    );
+  }
+
+  for (let index = 0; index < count; index += 1) {
+    const isLast = index === count - 1;
+    const isChildActive = activeFlags[index] ?? false;
+    const conductTrunkBelow = !isLast && index < lastActiveIndex;
+    rows.push({
+      index,
+      kind: isLast ? "last" : "middle",
+      isChildActive,
+      conductTrunkBelow,
+    });
+
+    const yMid = index * rowHeight + halfRow;
+    const bendStartY = yMid - bendRadius;
+    // When no trunk spans above the first row, draw straight down from y=0 into the bend.
+    const staticBranchPath =
+      index === 0 && count === 1
+        ? `M ${trunkX} 0 L ${trunkX} ${bendStartY} Q ${trunkX} ${yMid} ${trunkX + bendRadius} ${yMid} L ${endX} ${yMid}`
+        : `M ${trunkX} ${bendStartY} Q ${trunkX} ${yMid} ${trunkX + bendRadius} ${yMid} L ${endX} ${yMid}`;
+    staticBranchPaths.push(staticBranchPath);
+
+    if (isChildActive) {
+      if (index === 0 && lastActiveIndex === 0) {
+        activeSegments.push(
+          `M ${trunkX} 0 L ${trunkX} ${bendStartY} Q ${trunkX} ${yMid} ${trunkX + bendRadius} ${yMid} L ${endX} ${yMid}`,
+        );
+      } else {
+        activeSegments.push(
+          `M ${trunkX} ${bendStartY} Q ${trunkX} ${yMid} ${trunkX + bendRadius} ${yMid} L ${endX} ${yMid}`,
+        );
+      }
+    }
+  }
+
+  return {
+    totalHeight,
+    lastActiveIndex,
+    staticTrunkPath,
+    staticBranchPaths,
+    activeCombinedPath: activeSegments.length > 0 ? activeSegments.join(" ") : null,
+    rows,
+  };
+}
+
+/**
+ * Encodes the unified active trunk+branch paths as an inline SVG data-URI mask with both a soft
+ * halo track and crisp core conductor path so CSS mask-image clips a single GPU-composited ribbon.
+ */
+export function buildDelegatedTreeMaskDataUri(
+  activeCombinedPath: string,
+  totalHeight: number,
+  width = DELEGATED_TREE_RAIL_WIDTH_PX,
+): string {
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${totalHeight}" viewBox="0 0 ${width} ${totalHeight}" fill="none">` +
+    `<path d="${activeCombinedPath}" stroke="rgba(255,255,255,0.28)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>` +
+    `<path d="${activeCombinedPath}" stroke="#ffffff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>` +
+    `</svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+}
+
+/**
+ * Preserves per-parent child array references across renders whenever every child element in a
+ * parent bucket is referentially identical, preventing unnecessary `SidebarThreadRow` and
+ * `DelegatedSubthreadTree` memo invalidations while unrelated threads stream.
+ */
+export function stabilizeDelegatedChildrenByParent<T>(
+  previous: ReadonlyMap<string, readonly T[]>,
+  next: ReadonlyMap<string, readonly T[]>,
+): ReadonlyMap<string, readonly T[]> {
+  if (previous.size === 0 && next.size === 0) return previous;
+  let allSame = previous.size === next.size;
+  const stabilized = new Map<string, readonly T[]>();
+  for (const [parentKey, nextChildren] of next) {
+    const prevChildren = previous.get(parentKey);
+    if (
+      prevChildren !== undefined &&
+      prevChildren.length === nextChildren.length &&
+      prevChildren.every((item, idx) => item === nextChildren[idx])
+    ) {
+      stabilized.set(parentKey, prevChildren);
+    } else {
+      stabilized.set(parentKey, nextChildren);
+      allSame = false;
+    }
+  }
+  return allSame ? previous : stabilized;
+}

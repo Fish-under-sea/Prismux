@@ -421,15 +421,30 @@ export const make = Effect.gen(function* () {
                 resolvedTitle = deriveWorktreeTitle(explicitPath, resolvedBranch);
               }
             } else {
-              const repoRoot = yield* git.repositoryRoot(project.workspaceRoot).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new WorkspaceOperationError({
-                      operation: "provision-worktree",
-                      workspaceId: targetWorkspaceId,
-                      cause,
-                    }),
-                ),
+              // Run read-only preflight queries in a single parallel round-trip, and skip
+              // `currentBranch` altogether when the caller already provided an explicit baseRef.
+              const [repoRoot, currentBranch, localBranches] = yield* Effect.all(
+                [
+                  git.repositoryRoot(project.workspaceRoot).pipe(
+                    Effect.mapError(
+                      (cause) =>
+                        new WorkspaceOperationError({
+                          operation: "provision-worktree",
+                          workspaceId: targetWorkspaceId,
+                          cause,
+                        }),
+                    ),
+                  ),
+                  resolvedBaseRef !== null
+                    ? Effect.succeed<string | null>(null)
+                    : git
+                        .currentBranch(project.workspaceRoot)
+                        .pipe(Effect.orElseSucceed(() => null)),
+                  git
+                    .listLocalBranchNames(project.workspaceRoot)
+                    .pipe(Effect.orElseSucceed(() => [] as string[])),
+                ],
+                { concurrency: "unbounded" },
               );
               if (repoRoot === null) {
                 return yield* new WorkspaceInvalidError({
@@ -437,14 +452,8 @@ export const make = Effect.gen(function* () {
                   detail: `Project '${project.title}' is not a Git repository; choose a logical workspace instead.`,
                 });
               }
-              const currentBranch = yield* git
-                .currentBranch(project.workspaceRoot)
-                .pipe(Effect.orElseSucceed(() => null));
               const startRef = resolvedBaseRef ?? currentBranch ?? "HEAD";
               resolvedBaseRef = startRef;
-              const localBranches = yield* git
-                .listLocalBranchNames(project.workspaceRoot)
-                .pipe(Effect.orElseSucceed(() => [] as string[]));
               const targetBranch = deriveWorktreeBranchName(
                 trimmedTitle.length > 0 ? trimmedTitle : undefined,
                 resolvedBranch ?? undefined,
@@ -452,13 +461,16 @@ export const make = Effect.gen(function* () {
                 targetWorkspaceId,
               );
               const created = yield* git
-                .createWorktree({
-                  cwd: project.workspaceRoot,
-                  refName: startRef,
-                  newRefName: targetBranch,
-                  baseRefName: startRef,
-                  path: null,
-                })
+                .createWorktree(
+                  {
+                    cwd: project.workspaceRoot,
+                    refName: startRef,
+                    newRefName: targetBranch,
+                    baseRefName: startRef,
+                    path: null,
+                  },
+                  { deferIndexRefresh: true },
+                )
                 .pipe(
                   Effect.mapError(
                     (cause) =>
