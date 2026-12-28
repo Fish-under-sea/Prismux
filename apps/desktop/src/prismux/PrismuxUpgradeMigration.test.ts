@@ -53,7 +53,6 @@ describe("PrismuxUpgradeMigration", () => {
   it("cleans obsolete caches, retired pet/ssh/fishdock-hook plugins, and deprecated settings keys while strictly preserving user data", () => {
     const sandbox = makeTempSandbox();
 
-    // --- Seed protected user data (MUST remain 100% untouched) ---
     const memoryDb = NodePath.join(sandbox.baseDir, "data", "memory.db");
     const memoryWal = NodePath.join(sandbox.baseDir, "data", "memory.db-wal");
     const qqCred = NodePath.join(sandbox.baseDir, "credentials", "qq.enc");
@@ -96,7 +95,6 @@ describe("PrismuxUpgradeMigration", () => {
     writeFile(localStorageFile, "LEVELDB_USER_PREFS");
     writeFile(portableDataFile, "PORTABLE_DATA_PROTECTED");
 
-    // --- Seed obsolete caches, retired plugins, and T3 Connect leftovers (SHOULD be removed) ---
     const appDataCache = NodePath.join(sandbox.appDataDir, "Prismux", "Cache", "Cache_Data", "f_0");
     const appDataCodeCache = NodePath.join(sandbox.appDataDir, "Prismux", "Code Cache", "js", "a");
     const appDataGpuCache = NodePath.join(sandbox.appDataDir, "Prismux", "GPUCache", "index");
@@ -159,7 +157,6 @@ describe("PrismuxUpgradeMigration", () => {
     writeFile(relayClients, '{"pid":1234}');
     writeFile(t3ConnectState, '{"account":"old"}');
 
-    // --- Seed client-settings.json & desktop-settings.json with deprecated + valid keys ---
     const clientSettingsPath = NodePath.join(sandbox.stateDir, "client-settings.json");
     writeFile(
       clientSettingsPath,
@@ -191,7 +188,6 @@ describe("PrismuxUpgradeMigration", () => {
       ),
     );
 
-    // --- Execute migration ---
     const fixedIso = "2026-11-25T04:15:00.000Z";
     const result = runPrismuxUpgradeMigrations({
       platform: "win32",
@@ -412,6 +408,13 @@ describe("PrismuxUpgradeMigration", () => {
       isProtectedUserDataPath(NodePath.join(sandbox.baseDir, "wallpapers", "bg.png"), resolved),
       true,
     );
+    for (const id of ["composer-mascots", "atoll"]) {
+      for (const prefix of ["", "plugin-", "prismux-plugin-"]) {
+        assert.isTrue(
+          isProtectedUserDataPath(NodePath.join(sandbox.baseDir, "plugins", prefix + id), resolved),
+        );
+      }
+    }
     assert.equal(
       isProtectedUserDataPath(NodePath.join(sandbox.baseDir, "plugins", "qq"), resolved),
       true,
@@ -496,4 +499,23 @@ describe("PrismuxUpgradeMigration", () => {
     });
     assert.equal(subsequent.skipped, true);
   });
+});
+
+it("开发态启动迁移只处理开发设置，保留生产插件和缓存", () => {
+  const { homeDir, baseDir, appDataDir, localAppDataDir } = makeTempSandbox();
+  const plugin = NodePath.join(baseDir, "plugins", "pet", "index.js");
+  const cache = NodePath.join(appDataDir, "Prismux", "Cache", "data");
+  writeFile(plugin, "prod");
+  writeFile(cache, "prod");
+  runPrismuxStartupUpgradeMigration({
+    homeDir,
+    appDataDir,
+    localAppDataDir,
+    env: { VITE_DEV_SERVER_URL: "http://localhost:5173" },
+  });
+  assert.isTrue(NodeFS.existsSync(plugin));
+  assert.isTrue(NodeFS.existsSync(cache));
+  assert.isTrue(
+    NodeFS.existsSync(NodePath.join(baseDir, "dev", UPGRADE_MIGRATIONS_STATE_FILENAME)),
+  );
 });
