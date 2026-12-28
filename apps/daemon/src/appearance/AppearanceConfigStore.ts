@@ -1,3 +1,4 @@
+import { readJsonProtected } from "../storage/VersionedJsonStore.js";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -1395,12 +1396,8 @@ export class AppearanceConfigStore {
       return { config: defaults, recoveredFromCorruption: false };
     }
 
-    try {
-      const rawText = NodeFS.readFileSync(this.filePath, "utf8");
-      const parsed: unknown = JSON.parse(rawText);
-      if (!isPlainRecord(parsed)) {
-        throw new Error("Appearance config JSON must be an object.");
-      }
+    const parsed = readJsonProtected(this.filePath, isPlainRecord);
+    if (isPlainRecord(parsed)) {
       const normalized = mergeAppearanceConfig(createDefaultAppearanceConfig(), parsed);
 
       // Smooth upgrade migration: if legacy config has NO explicit `advancedEngineEnabled` field
@@ -1429,13 +1426,7 @@ export class AppearanceConfigStore {
       this.cached = normalized;
       this.recoveredAtLoad = false;
       return { config: normalized, recoveredFromCorruption: false };
-    } catch {
-      // Preserve corrupt file for diagnostics before recovering cleanly
-      try {
-        NodeFS.copyFileSync(this.filePath, `${this.filePath}.corrupt-${Date.now()}`);
-      } catch {
-        // ignore backup error
-      }
+    } else {
       const defaults = createDefaultAppearanceConfig();
       writeJsonAtomic(this.filePath, defaults);
       this.cached = defaults;

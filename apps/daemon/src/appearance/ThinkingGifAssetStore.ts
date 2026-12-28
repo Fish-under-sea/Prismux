@@ -1,3 +1,5 @@
+import { readJsonProtected } from "../storage/VersionedJsonStore.js";
+import { writeFileAtomicSync as writeFileAtomic } from "../utils/atomicWrite.js";
 import * as NodeBuffer from "node:buffer";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -84,30 +86,6 @@ function decodeBase64Payload(raw: string, fieldName: string): Buffer {
     throw new ThinkingGifAssetError(400, "INVALID_BASE64", `${fieldName} is not valid base64.`);
   }
   return Buffer.from(b64, "base64");
-}
-
-function writeFileAtomic(filePath: string, data: Buffer | string): void {
-  const dir = NodePath.dirname(filePath);
-  NodeFS.mkdirSync(dir, { recursive: true });
-  const tmpPath = NodePath.join(
-    dir,
-    `.tmp-${NodePath.basename(filePath)}-${process.pid}-${NodeCrypto.randomUUID()}`,
-  );
-  try {
-    if (typeof data === "string") {
-      NodeFS.writeFileSync(tmpPath, data, "utf8");
-    } else {
-      NodeFS.writeFileSync(tmpPath, data);
-    }
-    NodeFS.renameSync(tmpPath, filePath);
-  } catch (err) {
-    try {
-      NodeFS.rmSync(tmpPath, { force: true });
-    } catch {
-      // Ignore temporary cleanup failure
-    }
-    throw err;
-  }
 }
 
 function writeJsonResponse(res: ServerResponse, statusCode: number, payload: unknown): void {
@@ -250,7 +228,7 @@ export class ThinkingGifAssetStore {
       return null;
     }
     try {
-      const parsed: unknown = JSON.parse(NodeFS.readFileSync(this.metaPath, "utf8"));
+      const parsed: unknown = readJsonProtected(this.metaPath);
       if (!isPlainRecord(parsed) || typeof parsed["revision"] !== "string") {
         return null;
       }

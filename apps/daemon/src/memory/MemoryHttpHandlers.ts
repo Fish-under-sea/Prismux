@@ -1,3 +1,5 @@
+import { writeJsonAtomicSync } from "../utils/atomicWrite.js";
+import { readJsonProtected } from "../storage/VersionedJsonStore.js";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import type * as NodeHttp from "node:http";
@@ -141,8 +143,7 @@ export class MemoryHttpService {
       return { ...DEFAULT_MEMORY_RUNTIME_CONFIG };
     }
     try {
-      const raw = NodeFS.readFileSync(this.configPath, "utf8");
-      return normalizeMemoryRuntimeConfig(JSON.parse(raw));
+      return normalizeMemoryRuntimeConfig(readJsonProtected(this.configPath));
     } catch {
       return { ...DEFAULT_MEMORY_RUNTIME_CONFIG };
     }
@@ -153,9 +154,7 @@ export class MemoryHttpService {
       return;
     }
     NodeFS.mkdirSync(NodePath.dirname(this.configPath), { recursive: true });
-    const tempPath = `${this.configPath}.tmp-${process.pid}-${Date.now()}`;
-    NodeFS.writeFileSync(tempPath, `${JSON.stringify(next, null, 2)}\n`, "utf8");
-    NodeFS.renameSync(tempPath, this.configPath);
+    writeJsonAtomicSync(this.configPath, next);
   }
 
   getConfig(): MemoryRuntimeConfig {

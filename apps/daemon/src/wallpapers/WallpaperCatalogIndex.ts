@@ -1,3 +1,4 @@
+import { writeFileAtomic } from "../utils/atomicWrite.js";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
@@ -586,19 +587,11 @@ export class WallpaperCatalogIndex {
       steam: Object.fromEntries(this.steamCache.entries()),
       custom: Object.fromEntries(this.customCache.entries()),
     };
-    const cacheDir = dirname(this.cacheFilePath);
-    const tmpPath = join(cacheDir, `.tmp-wallpaper-index-${process.pid}-${randomUUID()}.json`);
     try {
-      await NodeFSP.mkdir(cacheDir, { recursive: true });
-      await NodeFSP.writeFile(tmpPath, JSON.stringify(payload), "utf8");
-      await NodeFSP.rename(tmpPath, this.cacheFilePath);
+      await writeFileAtomic(this.cacheFilePath, JSON.stringify(payload));
       this.dirty = false;
     } catch {
-      try {
-        await NodeFSP.rm(tmpPath, { force: true });
-      } catch {
-        // ignore tmp cleanup failure
-      }
+      this.dirty = true;
     }
   }
 

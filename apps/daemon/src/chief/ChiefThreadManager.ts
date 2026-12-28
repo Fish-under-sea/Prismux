@@ -1,15 +1,8 @@
+import { writeFileAtomicSync as writeTextAtomic } from "../utils/atomicWrite.js";
+import { readJsonProtected } from "../storage/VersionedJsonStore.js";
 import { randomUUID } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
-import process from "node:process";
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { writeJsonAtomic } from "../utils/atomicWrite.js";
 import {
   BRAND,
@@ -203,23 +196,6 @@ export function syncChiefIdentityHeader(
   return trimmed.length > 0 ? `${nextHeader}\n\n${trimmed}` : `${nextHeader}\n`;
 }
 
-function writeTextAtomic(filePath: string, content: string): void {
-  const parentDir = dirname(filePath);
-  mkdirSync(parentDir, { recursive: true });
-  const tempPath = join(parentDir, `.${basename(filePath)}.${process.pid}.${randomUUID()}.tmp`);
-  try {
-    writeFileSync(tempPath, content, "utf8");
-    renameSync(tempPath, filePath);
-  } catch (error: unknown) {
-    try {
-      rmSync(tempPath, { force: true });
-    } catch {
-      // Ignore cleanup failure for temp file.
-    }
-    throw error;
-  }
-}
-
 function normalizeMcpServers(existing?: unknown): string[] {
   const result: string[] = [...DEFAULT_CHIEF_MCP_SERVERS];
   if (Array.isArray(existing)) {
@@ -312,7 +288,7 @@ function writeFileIfAbsent(filePath: string, content: string): void {
     return;
   }
   try {
-    writeFileSync(filePath, content, { encoding: "utf8", flag: "wx" });
+    writeTextAtomic(filePath, content, { exclusive: true });
   } catch (error: unknown) {
     if (isRecord(error) && typeof error.code === "string" && error.code === "EEXIST") {
       return;
@@ -449,8 +425,9 @@ export class ChiefThreadManager {
   async init(): Promise<ChiefThreadSlotState> {
     this.ensureWorkspace();
 
-    if (existsSync(this.slotFilePath)) {
-      const { slot: loaded, dialMode } = this.readSlotFromDisk();
+    const parsed = readJsonProtected(this.slotFilePath, isRecord);
+    if (isRecord(parsed)) {
+      const { slot: loaded, dialMode } = this.parseSlot(parsed);
       this.slot = loaded;
       this.dialMode = dialMode;
       this.ensureChiefAgentsMd(loaded.secretaryName);
@@ -941,13 +918,10 @@ export class ChiefThreadManager {
     });
   }
 
-  private readSlotFromDisk(): { slot: ChiefThreadSlotState; dialMode: DialMode } {
-    const rawText = readFileSync(this.slotFilePath, "utf8");
-    const parsed: unknown = JSON.parse(rawText);
-    if (!isRecord(parsed)) {
-      throw new Error(`Corrupted Chief slot state at ${this.slotFilePath}: expected JSON object.`);
-    }
-
+  private parseSlot(parsed: Record<string, unknown>): {
+    slot: ChiefThreadSlotState;
+    dialMode: DialMode;
+  } {
     const threadId =
       typeof parsed.threadId === "string" && parsed.threadId.length > 0
         ? parsed.threadId

@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { join } from "node:path";
 import type { QqGroupAnnouncementEntry, QqGroupPolicyConfig } from "@prismux/protocol";
-import { writeJsonAtomic } from "../utils/atomicWrite.js";
+import { daemonCollection } from "../storage/DaemonStateDb.js";
 
 const QQ_GROUP_POLICIES_FILENAME = "qq-group-policies.json";
 const MAX_ANNOUNCEMENTS_PER_GROUP = 30;
@@ -191,9 +190,8 @@ export class QqGroupPolicyStore {
   }
 
   private loadFromDisk(): void {
-    if (!existsSync(this.filePath)) return;
     try {
-      const raw = JSON.parse(readFileSync(this.filePath, "utf8")) as unknown;
+      const raw = daemonCollection("qq_group_policies", this.filePath) as unknown;
       if (!isRecord(raw) || !isRecord(raw["groups"])) return;
       for (const [gid, value] of Object.entries(raw["groups"])) {
         if (!/^\d{5,15}$/.test(gid) || !isRecord(value)) continue;
@@ -243,6 +241,6 @@ export class QqGroupPolicyStore {
       schemaVersion: 1,
       groups: Object.fromEntries(this.groups.entries()),
     };
-    writeJsonAtomic(this.filePath, payload);
+    daemonCollection("qq_group_policies", this.filePath, payload);
   }
 }

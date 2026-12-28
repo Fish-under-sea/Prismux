@@ -1,9 +1,6 @@
-import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
-import process from "node:process";
+import { join } from "node:path";
 import { isAntigravityProvider } from "@prismux/protocol";
-import { writeJsonAtomic } from "../utils/atomicWrite.js";
+import { daemonCollection } from "../storage/DaemonStateDb.js";
 
 const CIRCUIT_BREAKER_FILENAME = "overnight-circuit-breaker.json" as const;
 
@@ -332,11 +329,11 @@ export class OvernightCircuitBreaker {
   private loadStateFromDisk(): OvernightCircuitBreakerState {
     const nowMs = this.now();
     const fallback = createFreshState(nowMs);
-    if (!this.filePath || !existsSync(this.filePath)) {
+    if (!this.filePath) {
       return fallback;
     }
     try {
-      const parsed = JSON.parse(readFileSync(this.filePath, "utf8")) as unknown;
+      const parsed = daemonCollection("overnight_circuit_breaker", this.filePath) as unknown;
       if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
         return fallback;
       }
@@ -387,7 +384,7 @@ export class OvernightCircuitBreaker {
   private persistState(): void {
     if (!this.filePath) return;
     try {
-      writeJsonAtomic(this.filePath, this.state);
+      daemonCollection("overnight_circuit_breaker", this.filePath, this.state);
     } catch {
       // Non-fatal persistence failure
     }

@@ -5137,6 +5137,16 @@ export class DaemonRpcServer {
       machineId,
     };
 
+    if (input.id?.trim()) {
+      const existing = await this.memoryStore.getById(input.id.trim(), "owner_chief");
+      // 当前接口隐藏已删除记录，群聊的新建记录由存储层分配 ID，避免复活其他空间的墓碑。
+      if (
+        (existing && !isScopeAllowedForNamespace(trustedCallerScope, existing.namespace)) ||
+        (!existing && parseQqGroupScope(trustedCallerScope) !== null)
+      ) {
+        throw new RpcDispatchError("forbidden", "调用方无权覆写此记忆", 403);
+      }
+    }
     return this.memoryStore.upsert(input, embedding);
   }
 
