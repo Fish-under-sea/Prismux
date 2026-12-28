@@ -53,25 +53,20 @@ const session = {
   openedAt: "2026-01-01T00:00:00.000Z",
 } as const;
 
-const deviceState = (input: {
-  readonly sessions?: ReadonlyArray<
-    Omit<typeof session, "openedAt"> & { readonly openedAt: string }
-  >;
-  readonly devices?: ReadonlyArray<typeof device>;
-  readonly bootingDevices?: DeviceServiceState["bootingDevices"];
-}) =>
-  ({
-    hosts: [],
-    hostStatus: "ready",
-    hostStatuses: {},
-    devices: input.devices ?? [device],
-    sessions: input.sessions ?? [],
-    ...(input.bootingDevices ? { bootingDevices: input.bootingDevices } : {}),
-    onboardingCompleted: true,
-    agentAccessEnabled: true,
-    hubBasePath: "/api/device-hub",
-    revision: 0,
-  }) as unknown as DeviceServiceState;
+const deviceState = (
+  input: Partial<Pick<DeviceServiceState, "sessions" | "devices" | "bootingDevices">>,
+): DeviceServiceState => ({
+  hosts: [],
+  hostStatus: "ready",
+  hostStatuses: {},
+  devices: [device],
+  sessions: [],
+  onboardingCompleted: true,
+  agentAccessEnabled: true,
+  hubBasePath: "/api/device-hub",
+  revision: 0,
+  ...input,
+});
 
 const autoShow = { sheetLayout: false, autoShowFloatingPreview: true };
 const autoShowOff = { ...autoShow, autoShowFloatingPreview: false };
@@ -129,6 +124,42 @@ describe("applyDeviceSnapshot", () => {
     applyDeviceSnapshot(ref.environmentId, deviceState({ sessions: [session] }), autoShowOff);
     applyDeviceSnapshot(ref.environmentId, deviceState({ sessions: [session] }), autoShow);
     expect(panel()).toBeUndefined();
+    expect(miniPlayerSource()).toBeUndefined();
+  });
+
+  it("显式隐藏的手机启动和就绪时都不打开侧栏，之后的普通打开仍服从设置", () => {
+    setup();
+    applyDeviceSnapshot(ref.environmentId, deviceState({}), autoShow);
+    const hidden = { ...session, reveal: false };
+    const starting = { ...booting, id: "Pixel_API_35", reveal: false };
+    applyDeviceSnapshot(ref.environmentId, deviceState({ bootingDevices: [starting] }), autoShow);
+    expect(panel()).toBeUndefined();
+    applyDeviceSnapshot(ref.environmentId, deviceState({ sessions: [hidden] }), autoShow);
+    expect(panel()).toBeUndefined();
+    expect(useRightPanelStore.getState().splitDockOpen).toBe(false);
+    expect(miniPlayerSource()).toBeUndefined();
+    applyDeviceSnapshot(ref.environmentId, deviceState({ sessions: [session] }), autoShow);
+    expect(panel()?.activeSurfaceId).toBe("device:local:pixel");
+  });
+
+  it.each([false, true])("强制展示跨过启动换号，同一请求尊重中途收起（收起 %s）", (collapse) => {
+    setup();
+    const request = { reveal: true, revealRequest: { id: "boot-1", force: true } };
+    const starting = deviceState({
+      bootingDevices: [{ ...booting, id: "Pixel_API_35", ...request }],
+    });
+    const ready = deviceState({ sessions: [{ ...session, ...request }] });
+    applyDeviceSnapshot(ref.environmentId, deviceState({}), autoShowOff);
+    applyDeviceSnapshot(ref.environmentId, starting, autoShowOff);
+    expect(panel()).toMatchObject({ isOpen: true, activeSurfaceId: "device" });
+    if (collapse) useRightPanelStore.getState().close(ref);
+    applyDeviceSnapshot(ref.environmentId, starting, autoShowOff);
+    expect(panel()?.isOpen).toBe(!collapse);
+    // 服务端在刷新列表前先移除启动记录，随后才发布带序列号的会话。
+    applyDeviceSnapshot(ref.environmentId, deviceState({}), autoShowOff);
+    applyDeviceSnapshot(ref.environmentId, ready, autoShowOff);
+    expect(panel()?.isOpen).toBe(!collapse);
+    if (!collapse) expect(panel()?.surfaces).toMatchObject([{ id: "device:local:pixel" }]);
     expect(miniPlayerSource()).toBeUndefined();
   });
 
@@ -305,6 +336,69 @@ describe("floatDeviceSurface", () => {
     applyDeviceSnapshot(ref.environmentId, deviceState({ sessions: [forced] }), autoShowOff);
     expect(panel()).toMatchObject({ isOpen: true, activeSurfaceId: "device:local:pixel" });
     expect(miniPlayerSource()).toBeUndefined();
+  });
+
+  it("重复打开、后台打开和重复推送都不抢回已最小化的手机", () => {
+    setup();
+    const live = deviceState({ sessions: [session] });
+    applyDeviceSnapshot(ref.environmentId, live, autoShow);
+    floatDeviceSurface(ref, source, live);
+    applyDeviceSnapshot(
+      ref.environmentId,
+      deviceState({ sessions: [session], bootingDevices: [{ ...booting, id: "Pixel_API_35" }] }),
+      autoShow,
+    );
+    expect(panel()).toBeUndefined();
+    const reopened = { ...session, openedAt: "2026-01-01T00:01:00.000Z" };
+    applyDeviceSnapshot(ref.environmentId, deviceState({ sessions: [reopened] }), autoShow);
+    applyDeviceSnapshot(
+      ref.environmentId,
+      deviceState({ sessions: [{ ...reopened, reveal: false }] }),
+      autoShow,
+    );
+    expect(miniPlayerSource()).toEqual(source);
+    expect(panel()).toBeUndefined();
+    const forced = { ...reopened, revealRequest: { id: "force-1", force: true } };
+    const shown = deviceState({ sessions: [forced] });
+    applyDeviceSnapshot(ref.environmentId, shown, autoShowOff);
+    expect(miniPlayerSource()).toBeUndefined();
+    expect(panel()?.isOpen).toBe(true);
+    floatDeviceSurface(ref, source, shown);
+    useRightPanelStore.getState().close(ref);
+    applyDeviceSnapshot(
+      ref.environmentId,
+      deviceState({ sessions: [forced], devices: [] }),
+      autoShowOff,
+    );
+    applyDeviceSnapshot(ref.environmentId, shown, autoShowOff);
+    expect(miniPlayerSource()).toEqual(source);
+    expect(panel()?.isOpen).toBe(false);
+  });
+
+  it("强制展示另一台主机上的同名手机时保留原小窗，同一次启动只响应新的请求", () => {
+    setup();
+    const live = deviceState({ sessions: [session] });
+    applyDeviceSnapshot(ref.environmentId, live, autoShowOff);
+    floatDeviceSurface(ref, source, live);
+    const start = (id: string) =>
+      applyDeviceSnapshot(
+        ref.environmentId,
+        deviceState({
+          sessions: [session],
+          bootingDevices: [
+            { ...booting, hostId: "remote", reveal: true, revealRequest: { id, force: true } },
+          ],
+        }),
+        autoShowOff,
+      );
+    start("first");
+    expect(panel()?.isOpen).toBe(true);
+    useRightPanelStore.getState().close(ref);
+    start("first");
+    expect(panel()?.isOpen).toBe(false);
+    start("second");
+    expect(panel()?.isOpen).toBe(true);
+    expect(miniPlayerSource()).toEqual(source);
   });
 });
 

@@ -259,13 +259,19 @@ export const DeviceRevealRequest = Schema.Struct({
 });
 export type DeviceRevealRequest = typeof DeviceRevealRequest.Type;
 
+// 旧会话没有展示标记，仍按客户端偏好处理。启动与就绪共用同一个请求 ID。
+const deviceRevealFields = {
+  reveal: Schema.optional(Schema.Boolean),
+  revealRequest: Schema.optional(DeviceRevealRequest),
+};
+
 export const DeviceSession = Schema.Struct({
   threadId: ThreadId,
   hostId: DeviceHostId,
   deviceId: DeviceId,
   platform: DevicePlatform,
   openedAt: Schema.String,
-  revealRequest: Schema.optional(DeviceRevealRequest),
+  ...deviceRevealFields,
 });
 export type DeviceSession = typeof DeviceSession.Type;
 
@@ -448,7 +454,9 @@ const deviceServiceStateFields = {
   devices: Schema.Array(DeviceSummary),
   sessions: Schema.Array(DeviceSession),
   bootingDevices: Schema.optional(
-    Schema.Array(Schema.Struct({ ...DeviceSummary.fields, threadId: ThreadId })),
+    Schema.Array(
+      Schema.Struct({ ...DeviceSummary.fields, threadId: ThreadId, ...deviceRevealFields }),
+    ),
   ),
   onboardingCompleted: Schema.Boolean,
   agentAccessEnabled: Schema.Boolean,
@@ -523,8 +531,8 @@ export const DeviceOpenInput = Schema.Struct({
   platform: Schema.optional(DevicePlatform),
   /** Boot the simulator or emulator when it is not running. Defaults to true. */
   boot: Schema.optional(Schema.Boolean),
-  /** Force the user's Device panel sidebar to reveal this device when opened by an agent. */
-  reveal: Schema.optional(Schema.Boolean),
+  /** 省略时遵循客户端自动展示设置，true 强制展示，false 后台打开。 */
+  reveal: deviceRevealFields.reveal,
   /** Preferred BCP-47 UI locale (e.g. "zh-CN", "en-US") to sync into the emulator on boot/open. */
   preferredLocale: Schema.optional(TrimmedNonEmptyString),
 });
@@ -967,7 +975,7 @@ export const DeviceToolOpenInput = Schema.Struct({
   reveal: Schema.optional(
     Schema.Boolean.annotate({
       description:
-        "Reveal the device immediately in the user's right sidebar panel. Defaults to true.",
+        "省略时遵循用户的自动展示设置（默认开启）。true 强制在右侧栏展示手机，false 在后台打开。",
     }),
   ),
   autoCreateAvd: Schema.optional(

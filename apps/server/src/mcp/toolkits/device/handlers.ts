@@ -890,7 +890,7 @@ const handlers = {
           hostId: target.hostId,
           deviceId: target.id,
           platform: target.platform,
-          reveal: input.reveal ?? true,
+          ...(input.reveal === undefined ? {} : { reveal: input.reveal }),
         },
         { workspaceRoot: callerWorkspaceRoot },
       );

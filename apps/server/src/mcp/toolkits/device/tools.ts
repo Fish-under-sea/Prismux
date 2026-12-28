@@ -67,7 +67,7 @@ const DeviceListTool = Tool.make("device_list", {
 
 const DeviceOpenTool = Tool.make("device_open", {
   description:
-    "Open a simulator or emulator for this thread. Prefer omitting `deviceId` unless the user explicitly requested a specific emulator: Prismux automatically reuses an already-running emulator (in this workspace or currently free) instead of booting redundant instances, and only boots a stopped AVD if none is reusable (or when `preferredVariant: 'root' | 'playstore'` requires a specific edition). Reveals the device in the right-sidebar Device panel (`reveal` defaults to true) and reports exact root/Play Store capabilities in `device` and `quickStart`.",
+    "为当前线程打开模拟器。除非用户指定设备，否则省略 deviceId，优先复用本工作区或空闲的运行中设备。无可复用设备或 preferredVariant 指定 root、playstore 版本时才启动其他 AVD。省略 reveal 遵循用户的自动展示设置（默认打开右侧栏），true 强制展示，false 后台打开。device 和 quickStart 返回实际 root 及 Play 商店能力。",
   parameters: DeviceToolOpenInput,
   success: DeviceToolOpenResult,
   failure: DeviceToolFailure,

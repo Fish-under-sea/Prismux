@@ -987,6 +987,28 @@ describe("device targeting across hosts", () => {
     );
   });
 
+  it.effect("device_open 省略展示参数时保留用户偏好，并透传显式的 true 和 false", () => {
+    const reveals: Array<boolean | undefined> = [];
+    return run(
+      [],
+      ({ call }) =>
+        Effect.gen(function* () {
+          for (const args of [{}, { reveal: true }, { reveal: false }]) {
+            const result = yield* call("device_open", { deviceId: macIphone.id, ...args });
+            expect(result.isError).toBe(false);
+          }
+          expect(reveals).toEqual([undefined, true, false]);
+        }),
+      {
+        open: (input) =>
+          Effect.sync(() => {
+            reveals.push(input.reveal);
+            return session(macHost.id, macIphone.id, "ios");
+          }),
+      },
+    );
+  });
+
   it.effect("opens a device id that exists only on another host", () =>
     run([], ({ opened, call }) =>
       Effect.gen(function* () {

@@ -1094,8 +1094,21 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               threadId: input.threadId,
             }).pipe(Effect.orElseSucceed(() => undefined))
           : undefined;
+      // 启动后设备可能换号，同一次打开只分配一个展示请求，openedAt 仍取就绪时间。
+      const visibility =
+        input.reveal === undefined
+          ? {}
+          : input.reveal
+            ? {
+                reveal: true,
+                revealRequest: {
+                  id: `reveal-${DateTime.formatIso(yield* DateTime.now)}-${++revealCounter}`,
+                  force: true,
+                },
+              }
+            : { reveal: false };
       if (!device.booted && input.boot !== false) {
-        const booting = { ...device, threadId: input.threadId };
+        const booting = { ...device, threadId: input.threadId, ...visibility };
         yield* publish((current) => ({
           ...current,
           bootingDevices: [
@@ -1139,14 +1152,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         deviceId: device.id,
         platform: device.platform,
         openedAt,
-        ...(input.reveal === true
-          ? {
-              revealRequest: {
-                id: `reveal-${openedAt}-${++revealCounter}`,
-                force: true,
-              },
-            }
-          : {}),
+        ...visibility,
       };
       yield* lifecycleLock.withPermit(
         Effect.gen(function* () {

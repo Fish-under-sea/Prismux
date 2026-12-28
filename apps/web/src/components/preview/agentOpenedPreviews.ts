@@ -24,7 +24,11 @@ import {
   type ThreadPreviewState,
 } from "../../previewStateStore";
 import { browserSurface } from "../../rightPanel/surfaceMutations";
-import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
+import {
+  type DeviceTabTarget,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "../../rightPanelStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { deviceEnvironment } from "../../state/device";
 import { readEnvironmentSupportsServerBrowser } from "../../state/entities";
@@ -144,9 +148,9 @@ function followThread(threadKey: string, threadRef: ScopedThreadRef): () => void
   });
 }
 
-// `openedAt` + `revealRequest?.id` distinguishes reopened sessions and explicit AI re-reveals.
+// 同一请求只展示一次，旧会话按打开时间区分。显式隐藏不能吞掉同一时刻的普通打开。
 const sessionKey = (session: DeviceServiceState["sessions"][number]) =>
-  `${session.threadId}:${session.hostId}:${session.deviceId}:${session.openedAt}:${session.revealRequest?.id ?? ""}`;
+  `${session.threadId}:${session.hostId}:${session.deviceId}:${session.revealRequest?.id ?? session.openedAt}:${session.reveal === false}`;
 
 /**
  * Per environment: the device sessions seen in the last snapshot. The first
@@ -156,9 +160,11 @@ const sessionKey = (session: DeviceServiceState["sessions"][number]) =>
  */
 const deviceSessionBaselines = new Map<EnvironmentId, ReadonlySet<string>>();
 const deviceBootingBaselines = new Map<EnvironmentId, ReadonlySet<string>>();
+// 服务端先移除启动记录再发布就绪会话，跨过中间快照保留每个线程最后一次强制展示。
+const pendingBootReveals = new Map<string, { id: string; userActionRevision: number }>();
 
 const bootingKey = (device: NonNullable<DeviceServiceState["bootingDevices"]>[number]) =>
-  `${device.threadId}:${device.hostId}:${device.id}`;
+  `${device.threadId}:${device.hostId}:${device.id}:${device.revealRequest?.id ?? ""}:${device.reveal === false}`;
 
 function hasLiveSession(
   state: DeviceServiceState,
@@ -193,41 +199,64 @@ export function applyDeviceSnapshot(
   const previousBooting = deviceBootingBaselines.get(environmentId);
   const currentBooting = state.bootingDevices ?? [];
   deviceBootingBaselines.set(environmentId, new Set(currentBooting.map(bootingKey)));
-  if (previousBooting && options.autoShowFloatingPreview) {
+  if (previousBooting) {
     for (const booting of currentBooting) {
-      if (previousBooting.has(bootingKey(booting))) continue;
+      if (booting.reveal === false || previousBooting.has(bootingKey(booting))) continue;
+      const forcedRequest = booting.revealRequest?.force ? booting.revealRequest : undefined;
+      if (!forcedRequest && !options.autoShowFloatingPreview) continue;
       const threadRef = scopeThreadRef(environmentId, booting.threadId);
+      const threadKey = scopedThreadKey(threadRef);
       const rightPanel = useRightPanelStore.getState();
-      const threadPanel = rightPanel.byThreadKey[scopedThreadKey(threadRef)];
+      const threadPanel = rightPanel.byThreadKey[threadKey];
       // 加载页没有具体设备目标，打开前先按同一设备标识检查用户关闭记录。
       const surfaceId = previewMiniPlayerSourceKey({
         kind: "device",
         ...booting,
         deviceId: booting.id,
       });
-      if (threadPanel?.dismissedDeviceSurfaceIds?.includes(surfaceId)) continue;
-      const alreadyShowingDevice = threadPanel?.surfaces.some(
+      const source = usePreviewMiniPlayerStore.getState().byThreadKey[threadKey]?.source;
+      const matchesBooting = (target: DeviceTabTarget) =>
+        target.hostId === booting.hostId &&
+        (target.deviceId === booting.id || target.name === booting.name);
+      const existing = threadPanel?.surfaces.find(
         (surface) =>
           surface.kind === "device" &&
-          (surface.target === undefined ||
-            (surface.target.hostId === booting.hostId &&
-              (surface.target.deviceId === booting.id || surface.target.name === booting.name))),
+          (surface.target === undefined || matchesBooting(surface.target)),
       );
-      if (!alreadyShowingDevice) {
-        rightPanel.openDevicePicker(threadRef, true);
-        showSplitDock(threadRef);
+      if (forcedRequest) {
+        if (pendingBootReveals.get(threadKey)?.id === forcedRequest.id) continue;
+        pendingBootReveals.set(threadKey, {
+          id: forcedRequest.id,
+          userActionRevision: rightPanel.getUserActionRevision(threadRef),
+        });
+        // 名称只用于避免抢回小窗，移除小窗要等主机和设备 ID 都匹配。
+        if (source?.kind === "device" && previewMiniPlayerSourceKey(source) === surfaceId)
+          miniPlayer.close(threadRef);
+      } else if (
+        existing ||
+        (source?.kind === "device" && matchesBooting(source)) ||
+        threadPanel?.dismissedDeviceSurfaceIds?.includes(surfaceId)
+      ) {
+        continue;
       }
+      if (existing) rightPanel.revealSurface(threadRef, existing.id);
+      else rightPanel.openDevicePicker(threadRef, true);
+      showSplitDock(threadRef);
     }
   }
 
   const previous = deviceSessionBaselines.get(environmentId);
   deviceSessionBaselines.set(
     environmentId,
-    new Set(state.sessions.filter((session) => deviceFor(session) !== undefined).map(sessionKey)),
+    new Set(
+      state.sessions
+        .filter((session) => previous?.has(sessionKey(session)) || deviceFor(session) !== undefined)
+        .map(sessionKey),
+    ),
   );
   if (!previous) return;
   for (const session of state.sessions) {
-    if (previous.has(sessionKey(session))) continue;
+    if (session.reveal === false || previous.has(sessionKey(session))) continue;
     const device = deviceFor(session);
     if (!device) continue;
     const forceReveal = session.revealRequest?.force === true;
@@ -240,6 +269,12 @@ export function applyDeviceSnapshot(
       name: device.name,
     };
     const threadKey = scopedThreadKey(threadRef);
+    const rightPanel = useRightPanelStore.getState();
+    const pending = pendingBootReveals.get(threadKey);
+    if (pending && pending.id === session.revealRequest?.id) {
+      pendingBootReveals.delete(threadKey);
+      if (pending.userActionRevision !== rightPanel.getUserActionRevision(threadRef)) continue;
+    }
     const source = usePreviewMiniPlayerStore.getState().byThreadKey[threadKey]?.source;
     if (
       source?.kind === "device" &&
@@ -249,7 +284,6 @@ export function applyDeviceSnapshot(
       if (!forceReveal) continue;
       miniPlayer.close(threadRef);
     }
-    const rightPanel = useRightPanelStore.getState();
     const current = rightPanel.byThreadKey[threadKey];
     if (!forceReveal && current) {
       const existing = current.surfaces.some(
@@ -291,6 +325,7 @@ export function floatDeviceSurface(
 export function resetDeviceSessionBaselinesForTests(): void {
   deviceSessionBaselines.clear();
   deviceBootingBaselines.clear();
+  pendingBootReveals.clear();
 }
 
 function watchEnvironmentDevices(environmentId: EnvironmentId): () => void {
