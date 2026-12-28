@@ -5,7 +5,10 @@ import {
   DesktopPreviewPickElementInputSchema,
   DesktopPreviewArtifactInputSchema,
   DesktopPreviewConfigInputSchema,
+  DesktopPreviewConfirmViewerInputSchema,
   DesktopPreviewFindInPageInputSchema,
+  DesktopPreviewMirrorInputSchema,
+  DesktopPreviewMirrorSessionSchema,
   DesktopPreviewNavigateInputSchema,
   DesktopPreviewRecordingArtifactSchema,
   DesktopPreviewRecordingSaveInputSchema,
@@ -298,6 +301,44 @@ const closePictureInPicture = tabMethod(
   (manager, tabId) => manager.closePictureInPicture(tabId),
 );
 
+export const confirmViewer = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_PICTURE_IN_PICTURE_CONFIRM_VIEWER_CHANNEL,
+  payload: DesktopPreviewConfirmViewerInputSchema,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.preview.confirmViewer")(function* ({ tabId, challenge }, event) {
+    const manager = yield* PreviewManager.PreviewManager;
+    yield* manager.confirmViewer(tabId, challenge, event?.senderFrame);
+  }),
+});
+
+export const startMirror = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_MIRROR_START_CHANNEL,
+  payload: DesktopPreviewMirrorSessionSchema,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.preview.startMirror")(function* ({ tabId, id }, event) {
+    const manager = yield* PreviewManager.PreviewManager;
+    yield* manager.startMirror(tabId, id, event?.senderFrame);
+  }),
+});
+export const stopMirror = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_MIRROR_STOP_CHANNEL,
+  payload: DesktopPreviewMirrorSessionSchema,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.preview.stopMirror")(function* ({ tabId, id }) {
+    const manager = yield* PreviewManager.PreviewManager;
+    yield* manager.stopMirror(tabId, id);
+  }),
+});
+export const sendMirror = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_MIRROR_SEND_CHANNEL,
+  payload: DesktopPreviewMirrorInputSchema,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.preview.sendMirror")(function* ({ tabId, id, input }) {
+    const manager = yield* PreviewManager.PreviewManager;
+    yield* manager.sendMirror(tabId, id, input);
+  }),
+});
+
 const clearCookies = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PREVIEW_CLEAR_COOKIES_CHANNEL,
   payload: DesktopPreviewClearDataInputSchema,
@@ -550,6 +591,10 @@ export const methods = [
   copyArtifactToClipboard,
   openPictureInPicture,
   closePictureInPicture,
+  confirmViewer,
+  startMirror,
+  stopMirror,
+  sendMirror,
   startRecording,
   stopRecording,
   saveRecording,

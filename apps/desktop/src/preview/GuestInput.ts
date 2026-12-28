@@ -98,14 +98,11 @@ const HOST_FOCUS = "globalThis.__prismuxPreviewFocus";
 /** A CDP pointer press focuses the guest's native view even with focus emulation enabled. */
 const sendPointerPress = async (
   webContents: Electron.WebContents,
-  debuggee: Electron.Debugger,
-  method: string,
-  params: Record<string, unknown>,
-  sessionId: string | undefined,
+  dispatch: () => Promise<unknown>,
 ) => {
   const host = webContents.hostWebContents;
   if (!host || host.isDestroyed() || webContents.focusedFrame) {
-    return debuggee.sendCommand(method, params, sessionId);
+    return dispatch();
   }
   // Focus in a webview with a press in flight came from that press, so keep the earlier save.
   await host.executeJavaScript(`(() => {
@@ -121,7 +118,7 @@ const sendPointerPress = async (
     state.presses.push(${webContents.id});
   })()`);
   try {
-    return await debuggee.sendCommand(method, params, sessionId);
+    return await dispatch();
   } finally {
     if (!host.isDestroyed()) {
       // Membership check: a host reload starts a new state without this press.
@@ -146,19 +143,30 @@ const pointerCommands = new WeakMap<Electron.WebContents, Promise<unknown>>();
 /** Focus capture crosses processes; later pointer events must not overtake the press. */
 const sendPointerCommand = async (
   webContents: Electron.WebContents,
-  debuggee: Electron.Debugger,
-  method: string,
   params: Record<string, unknown>,
-  sessionId: string | undefined,
+  dispatch: () => Promise<unknown>,
+  signal?: AbortSignal,
 ) => {
   const previous = pointerCommands.get(webContents) ?? Promise.resolve();
   const current = previous
     .catch(() => {})
-    .then(() =>
-      params["type"] === "mousePressed" || params["type"] === "touchStart"
-        ? sendPointerPress(webContents, debuggee, method, params, sessionId)
-        : debuggee.sendCommand(method, params, sessionId),
-    );
+    .then(async () => {
+      const run = () =>
+        params["type"] === "mousePressed" || params["type"] === "touchStart"
+          ? sendPointerPress(webContents, dispatch)
+          : dispatch();
+      if (!signal) return run();
+      // 已提交的按下可能被网页对话框卡住。镜像失效后解除排队，让清理事件能及时释放鼠标。
+      signal.throwIfAborted();
+      const cancelled = Promise.withResolvers<never>();
+      const abort = () => cancelled.reject(signal.reason);
+      signal.addEventListener("abort", abort, { once: true });
+      try {
+        return await Promise.race([run(), cancelled.promise]);
+      } finally {
+        signal.removeEventListener("abort", abort);
+      }
+    });
   pointerCommands.set(webContents, current);
   try {
     return await current;
@@ -174,11 +182,24 @@ export const sendPageCommand = async (
   method: string,
   params: Record<string, unknown>,
   sessionId?: string,
+  // 指针排队、保存宿主焦点和读取焦点文档都可能跨进程，实际分发前再核对镜像归属。
+  guard?: { readonly beforeDispatch: () => void; readonly signal?: AbortSignal },
 ): Promise<unknown> => {
   if (method === "Input.dispatchMouseEvent" || method === "Input.dispatchTouchEvent") {
-    return sendPointerCommand(webContents, debuggee, method, params, sessionId);
+    return sendPointerCommand(
+      webContents,
+      params,
+      () => {
+        guard?.beforeDispatch();
+        return debuggee.sendCommand(method, params, sessionId);
+      },
+      guard?.signal,
+    );
   }
-  if (sessionId !== undefined) return debuggee.sendCommand(method, params, sessionId);
+  if (sessionId !== undefined) {
+    guard?.beforeDispatch();
+    return debuggee.sendCommand(method, params, sessionId);
+  }
   // Electron's debugger routes Page.reload on a webview to its embedder window.
   if (method === "Page.reload") {
     if (params["ignoreCache"] === true) webContents.reloadIgnoringCache();
@@ -190,11 +211,13 @@ export const sendPageCommand = async (
     return {};
   }
   if (!FOCUS_ROUTED_INPUT.has(method) || webContents.focusedFrame) {
+    guard?.beforeDispatch();
     return debuggee.sendCommand(method, params);
   }
   if ((await evaluate(debuggee, `${FOCUSED_DOCUMENT} !== null`)) !== true) {
     throw new Error(CROSS_SITE_FOCUS_MESSAGE);
   }
+  guard?.beforeDispatch();
   switch (method) {
     case "Input.insertText":
       await webContents.insertText(typeof params["text"] === "string" ? params["text"] : "");

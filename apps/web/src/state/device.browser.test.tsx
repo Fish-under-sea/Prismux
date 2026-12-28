@@ -12,12 +12,15 @@ import { page } from "vite-plus/test/browser";
 import { useEffect } from "react";
 
 import { act, render } from "../../test/render";
+import { useRightPanelActions } from "../components/chat/useRightPanelActions";
 import { DevicePanel } from "../components/device/DevicePanel";
 import {
   startAgentOpenedPreviews,
   resetDeviceSessionBaselinesForTests,
 } from "../components/preview/agentOpenedPreviews";
 import { usePreviewMiniPlayerStore } from "../previewMiniPlayerStore";
+import { useThreadPreviewState } from "../previewStateStore";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { deviceEnvironment, useDeviceState } from "./device";
 
@@ -42,9 +45,9 @@ vi.mock(import("../components/device/DeviceHostUpdates"), () => ({
   DeviceHostUpdates: () => null,
 }));
 
-it("baselines the first device snapshot without reopening dismissed devices", async () => {
+it.each([1280, 640])("首次快照不重开设备，后续设备进入侧栏或抽屉（宽度 %i）", async (width) => {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
-  await page.viewport(1280, 800);
+  await page.viewport(width, 800);
   await using _viewport = {
     [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
   };
@@ -88,7 +91,10 @@ it("baselines the first device snapshot without reopening dismissed devices", as
   const stateAtom = Atom.make<AsyncResult.AsyncResult<DeviceServiceState>>(AsyncResult.initial());
   using _subscription = vi.spyOn(deviceEnvironment, "state").mockReturnValue(stateAtom);
   using _store = {
-    [Symbol.dispose]: () => usePreviewMiniPlayerStore.getState().removeThread(threadRef),
+    [Symbol.dispose]: () => {
+      usePreviewMiniPlayerStore.getState().removeThread(threadRef);
+      useRightPanelStore.getState().removeThread(threadRef);
+    },
   };
   using _following = { [Symbol.dispose]: startAgentOpenedPreviews() };
   let loaded = false;
@@ -107,6 +113,7 @@ it("baselines the first device snapshot without reopening dismissed devices", as
   const initiallyLoaded = loaded;
   await act(() => registry.set(stateAtom, AsyncResult.success(snapshot)));
   expect(usePreviewMiniPlayerStore.getState().byThreadKey[threadKey]).toBeUndefined();
+  expect(useRightPanelStore.getState().byThreadKey[threadKey]).toBeUndefined();
   expect(initiallyLoaded).toBe(false);
   expect(loaded).toBe(true);
 
@@ -125,14 +132,85 @@ it("baselines the first device snapshot without reopening dismissed devices", as
       }),
     ),
   );
-  expect(usePreviewMiniPlayerStore.getState().byThreadKey[threadKey]?.source).toEqual({
-    kind: "device",
-    hostId: "local",
-    deviceId: "tablet",
-    platform: "ios",
-    name: "Tablet",
+  expect(usePreviewMiniPlayerStore.getState().byThreadKey[threadKey]).toBeUndefined();
+  expect(useRightPanelStore.getState().byThreadKey[threadKey]).toMatchObject({
+    isOpen: true,
+    activeSurfaceId: "device:local:tablet",
+    surfaces: [
+      {
+        kind: "device",
+        target: { hostId: "local", deviceId: "tablet", platform: "ios", name: "Tablet" },
+      },
+    ],
   });
 });
+
+it.each([false, true])(
+  "收起浏览器侧栏时保留页签，不新建或覆盖小窗（手机已最小化 %s）",
+  async (minimized) => {
+    const threadRef = {
+      environmentId: EnvironmentId.make("device-minimized"),
+      threadId: ThreadId.make("thread"),
+    };
+    const threadKey = scopedThreadKey(threadRef);
+    const phone = {
+      kind: "device",
+      hostId: "local",
+      deviceId: "phone",
+      platform: "ios",
+      name: "Phone",
+    } as const;
+    using _stores = {
+      [Symbol.dispose]: () => {
+        usePreviewMiniPlayerStore.getState().removeThread(threadRef);
+        useRightPanelStore.getState().removeThread(threadRef);
+      },
+    };
+    if (minimized) usePreviewMiniPlayerStore.getState().open(threadRef, phone);
+    useRightPanelStore.getState().openBrowser(threadRef, "tab");
+    useRightPanelStore.getState().setMaximized(threadRef, true);
+    function Probe() {
+      const { closePreviewPanelStable } = useRightPanelActions({
+        activeThreadRef: threadRef,
+        activeProject: null,
+        activeRightPanelSurface: selectActiveRightPanelSurface(
+          useRightPanelStore.getState().byThreadKey,
+          threadRef,
+        ),
+        activePreviewState: useThreadPreviewState(threadRef),
+        deviceState: useDeviceState(null).state,
+        deviceStateLoaded: false,
+        pullRequestPanelTarget: null,
+        threadPanelPresentation: "inline",
+        isServerThread: true,
+        embedded: true,
+        diffAvailable: false,
+        browserAvailable: true,
+        canOperatePreview: true,
+        diffOpen: false,
+        previewPanelOpen: true,
+        rightPanelOpen: true,
+        canMaximizeRightPanel: true,
+        rightPanelMaximized: true,
+        supportsPullRequests: false,
+        pullRequestsSurfaceAvailable: false,
+        gitCwd: null,
+        activeProjectCwd: null,
+        onDiffPanelOpen: undefined,
+        closeRightPanelSurface: () => {},
+      });
+      return <button onClick={closePreviewPanelStable}>收起</button>;
+    }
+    await using screen = await render(<Probe />);
+    await screen.getByRole("button", { name: "收起" }).click();
+    const panel = useRightPanelStore.getState().byThreadKey[threadKey];
+    expect(panel).toMatchObject({ isOpen: false, activeSurfaceId: "browser:tab" });
+    expect(panel?.maximized).toBeFalsy();
+    expect(usePreviewMiniPlayerStore.getState().byThreadKey[threadKey]?.source).toEqual(
+      minimized ? phone : undefined,
+    );
+  },
+);
 
 it("reports a failed first device load and retries it", async () => {
   let attempts = 0;

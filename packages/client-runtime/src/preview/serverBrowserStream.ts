@@ -2,9 +2,12 @@
 import { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts";
 import {
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
+  DesktopBrowserViewerChallenge,
   type PreviewStreamHostSetup,
+  type PreviewStreamPageInput,
   type PreviewViewportSetting,
 } from "@prismux/core-contracts";
+import * as Schema from "effect/Schema";
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
@@ -15,7 +18,7 @@ export interface PreviewStreamViewport {
   readonly height: number;
 }
 
-export type PreviewStreamMouseButton = "none" | "left" | "middle" | "right";
+export type { PreviewStreamMouseButton } from "@prismux/core-contracts";
 
 export interface PreviewStreamControl {
   readonly canOperate: boolean;
@@ -60,39 +63,10 @@ const isPreviewStreamDialog = (value: unknown): value is PreviewStreamControl["d
 export type PreviewStreamInput =
   | { readonly type: "takeControl" }
   | { readonly type: "releaseControl" }
+  | { readonly type: "resetInput"; readonly generation: number }
   | { readonly type: "dialog"; readonly accept: boolean; readonly promptText?: string }
   | { readonly type: "viewport"; readonly setting: PreviewViewportSetting }
-  | {
-      readonly type: "mouse";
-      readonly action: "move" | "down" | "up";
-      readonly x: number;
-      readonly y: number;
-      readonly button: PreviewStreamMouseButton;
-      /** Pressed buttons: left 1, right 2, middle 4. */
-      readonly buttons: number;
-      readonly clickCount: number;
-      readonly modifiers: number;
-    }
-  | {
-      readonly type: "wheel";
-      readonly x: number;
-      readonly y: number;
-      readonly deltaX: number;
-      readonly deltaY: number;
-      readonly modifiers: number;
-    }
-  | {
-      readonly type: "key";
-      readonly action: "down" | "up";
-      readonly key: string;
-      readonly code: string;
-      /** Windows virtual key code (DOM `keyCode`); Enter, Backspace, and arrows need it. */
-      readonly keyCode?: number;
-      /** Only for printable keys without Ctrl or Meta. */
-      readonly text?: string;
-      readonly modifiers: number;
-    }
-  | { readonly type: "text"; readonly text: string }
+  | PreviewStreamPageInput
   | { readonly type: "resize"; readonly width: number; readonly height: number }
   | { readonly type: "navigate"; readonly url: string }
   | { readonly type: "history"; readonly delta: -1 | 1 }
@@ -198,6 +172,7 @@ export interface PreviewStreamEvents {
   readonly onProbe?: (probe: PreviewStreamProbe) => void;
   readonly onPointer?: (pointer: PreviewStreamPointer) => void;
   readonly onControl?: (control: PreviewStreamControl) => void;
+  readonly onConfirmViewer?: (challenge: string) => void;
   readonly onClipboard?: (text: string) => void;
   readonly onDownload?: (download: PreviewStreamDownload) => void;
   readonly onPopup?: (tabId: string) => void;
@@ -214,6 +189,7 @@ export interface PreviewStreamClient {
   readonly stop: () => void;
 }
 
+const isViewerChallenge = Schema.is(DesktopBrowserViewerChallenge);
 const ACK_MESSAGE = JSON.stringify({ type: "ack" });
 export function createPreviewStreamClient(
   target: PreviewStreamTarget,
@@ -225,6 +201,8 @@ export function createPreviewStreamClient(
     maxWidth: String(Math.max(1, Math.round(target.maxWidth))),
     maxHeight: String(Math.max(1, Math.round(target.maxHeight))),
   });
+  const desktopWindow = target.interactive !== false && events.onConfirmViewer !== undefined;
+  if (desktopWindow) query.set("desktopWindow", "true");
   if (target.interactive === false) query.set("interactive", "false");
   else if (target.fillSize) {
     query.set("fillWidth", String(Math.round(target.fillSize.width)));
@@ -236,6 +214,7 @@ export function createPreviewStreamClient(
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let failures = 0;
   let control: PreviewStreamControl | null = null;
+  let releasedGeneration: number | null = null;
   let fileChooser: string | null = null;
 
   // The server re-offers a picker still open, under a new id, when this viewer reattaches.
@@ -250,6 +229,7 @@ export function createPreviewStreamClient(
     const ws = new WebSocket(url);
     ws.binaryType = "arraybuffer";
     socket = ws;
+    let awaitingConfirmation = desktopWindow;
     let opened = false;
     ws.addEventListener("open", () => {
       if (socket !== ws) return;
@@ -292,13 +272,20 @@ export function createPreviewStreamClient(
         phase,
         sequence,
         tabId,
+        challenge,
       } = message as Record<string, unknown>;
+      if (type === "confirmViewer" && awaitingConfirmation && isViewerChallenge(challenge)) {
+        awaitingConfirmation = false;
+        events.onConfirmViewer?.(challenge);
+        return;
+      }
       if (
         type === "fileChooser" &&
         typeof id === "string" &&
         typeof multiple === "boolean" &&
         typeof accept === "string"
       ) {
+        if (releasedGeneration !== null) return;
         fileChooser = id;
         events.onFileChooser?.({
           multiple,
@@ -353,6 +340,9 @@ export function createPreviewStreamClient(
         typeof generation === "number" &&
         isPreviewStreamDialog(dialog)
       ) {
+        // 交还前发出的同代次状态可能仍在传输中，不能据此重新开放输入。
+        if (controller === "you" && generation === releasedGeneration) return;
+        releasedGeneration = null;
         const nextControl: PreviewStreamControl = {
           canOperate,
           controller,
@@ -367,6 +357,7 @@ export function createPreviewStreamClient(
       if (socket !== ws) return;
       socket = null;
       control = null;
+      releasedGeneration = null;
       withdrawFileChooser();
       if (opened) events.onConnectedChange(false);
       if (stopped) return;
@@ -400,6 +391,12 @@ export function createPreviewStreamClient(
       const layout = input.type === "resize" && control.controller === "agent";
       if (!layout && input.type !== "takeControl" && control.controller !== "you") return false;
       socket.send(JSON.stringify(input));
+      if (input.type === "releaseControl") {
+        releasedGeneration = control.generation;
+        control = { ...control, canOperate: false, dialog: null };
+        withdrawFileChooser();
+        events.onControl?.(control);
+      }
       return true;
     },
     stop: () => {

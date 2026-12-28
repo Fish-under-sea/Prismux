@@ -11,6 +11,7 @@ import {
 } from "@prismux/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
+  AuthPreviewOperateScope,
   DEFAULT_BROWSER_PROFILE_ID,
   INCOGNITO_BROWSER_PROFILE_ID,
   FILL_PREVIEW_VIEWPORT,
@@ -60,12 +61,22 @@ import { previewEnvironment } from "~/state/preview";
 import { usePreviewStreamAccess } from "~/state/previewStream";
 import { useAtomCommand } from "~/state/use-atom-command";
 import {
-  browserMiniPlayerSource,
-  selectThreadPreviewMiniPlayerTabId,
-  usePreviewMiniPlayerStore,
-} from "~/previewMiniPlayerStore";
+  closeServerPictureInPicture,
+  openBrowserPopout,
+  openServerPictureInPicture,
+  serverPictureInPictureKey,
+  supportsBrowserPopout,
+  supportsServerPictureInPicture,
+  useBrowserPopout,
+  useServerPictureInPictureKey,
+} from "~/browser/serverPictureInPicture";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { transferPreviewWindowStream } from "~/browser/previewWindowStream";
+import {
+  selectActiveRightPanelSurface,
+  selectSelectedRightPanelSurface,
+  useRightPanelStore,
+} from "~/rightPanelStore";
 
 import { effectiveShortcutsForCommand, shortcutLabelForCommand } from "~/keybindings";
 import { randomUUID } from "~/lib/utils";
@@ -90,6 +101,8 @@ import { PreviewFileNotShown, PreviewUnreachable } from "./PreviewUnreachable";
 import type { MessageResolver } from "~/i18n/messages";
 import { revealInFileExplorerLabel } from "./fileExplorerLabel";
 import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import { PanelRightOpen } from "lucide-react";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
 import {
   alternatePreviewRuntime,
@@ -119,6 +132,7 @@ interface Props {
   tabId?: string | null;
   configuredUrls?: ReadonlyArray<string> | undefined;
   visible: boolean;
+  inPopout?: boolean;
   onSendAnnotation?: (
     annotation: PreviewAnnotationPayload,
     image: ComposerImageAttachment | null,
@@ -178,6 +192,7 @@ export function PreviewView({
   tabId: requestedTabId,
   configuredUrls,
   visible,
+  inPopout = false,
   onSendAnnotation,
 }: Props) {
   const gt = useGT();
@@ -198,9 +213,8 @@ export function PreviewView({
     threadRef,
     BROWSER_HISTORY_MAX_ENTRIES_PER_PROJECT,
   );
-  const miniPlayerTabId = usePreviewMiniPlayerStore((state) =>
-    selectThreadPreviewMiniPlayerTabId(state.byThreadKey, threadRef),
-  );
+  const floatingKey = useServerPictureInPictureKey();
+  const floatingWindow = useBrowserPopout();
   const addPreviewAnnotation = useComposerDraftStore((store) => store.addPreviewAnnotation);
   const addImage = useComposerDraftStore((store) => store.addImage);
   const environmentHttpBaseUrl = useEnvironmentHttpBaseUrl(threadRef.environmentId);
@@ -218,6 +232,8 @@ export function PreviewView({
   const runtimeTabId = tabId
     ? previewRuntimeTabId(threadRef, previewState.serverEpoch, tabId)
     : null;
+  // 同一网页只保留一个交互面。重新展开侧栏时等待原窗口回迁，不创建会释放人工锁的第二条流。
+  const displayedInWindow = !inPopout && floatingWindow?.runtimeTabId === runtimeTabId;
   if (find !== null && find.tabId !== runtimeTabId) setFind(null);
   const recordingRuntimeTabId =
     tabId && runtimeTabId
@@ -226,9 +242,22 @@ export function PreviewView({
         : findActiveBrowserRecordingRuntimeTabId(threadRef, tabId)
       : null;
   const snapshot = tabId ? (previewState.sessions[tabId] ?? null) : null;
-  const nativeServerTab = useRendersServerTabNatively(threadRef.environmentId, snapshot);
+  const native = useRendersServerTabNatively(threadRef.environmentId, snapshot);
+  const nativeServerTab = native && !inPopout;
   const isServerTab = snapshot?.runtime === "server" && !nativeServerTab;
   const serverOwnsRendering = snapshot?.runtime === "server";
+  const canOperatePreview = useEnvironmentScope(threadRef.environmentId, AuthPreviewOperateScope);
+  const mirrorOwner = snapshot?.controlOwner ?? "unclaimed";
+  const desktopMirror =
+    inPopout && !serverOwnsRendering && runtimeTabId && previewBridge?.pictureInPicture.mirror
+      ? {
+          runtimeTabId,
+          owner: mirrorOwner,
+          canOperate: canOperatePreview,
+          mirror: previewBridge.pictureInPicture.mirror,
+          onPointerEvent: previewBridge.onPointerEvent,
+        }
+      : undefined;
   const serverSurfaceRef = useRef<ServerBrowserHandle | null>(null);
   const serverSurfaceBoxRef = useRef<HTMLDivElement | null>(null);
   const [serverAspectRatioLocked, setServerAspectRatioLocked] = useState(false);
@@ -246,7 +275,9 @@ export function PreviewView({
   }, [serverToolbarShown]);
   const [serverControlledTabId, setServerControlledTabId] = useState<string | null>(null);
   const [serverAgentControlledTabId, setServerAgentControlledTabId] = useState<string | null>(null);
-  const serverInputDisabled = isServerTab && serverControlledTabId !== runtimeTabId;
+  const serverInputDisabled =
+    displayedInWindow ||
+    ((isServerTab || desktopMirror !== undefined) && serverControlledTabId !== runtimeTabId);
   const isBrowserAgentControlled =
     snapshot?.controlOwner === "agent" ||
     (isServerTab && serverAgentControlledTabId === runtimeTabId);
@@ -269,7 +300,11 @@ export function PreviewView({
   const isUnreachable = navStatus._tag === "LoadFailed";
   const showEmptyState = navStatus._tag === "Idle";
   const serverStreamPending =
-    isServerTab && !showEmptyState && !isUnreachable && serverStreamSettledTabId !== runtimeTabId;
+    isServerTab &&
+    !displayedInWindow &&
+    !showEmptyState &&
+    !isUnreachable &&
+    serverStreamSettledTabId !== runtimeTabId;
 
   const viewport = snapshot?.viewport ?? FILL_PREVIEW_VIEWPORT;
   const browserDefaults = useBrowserDefaults();
@@ -291,7 +326,7 @@ export function PreviewView({
     if (runtimeTabId && previewBridge) {
       await previewBridge.navigate(runtimeTabId, resolvedUrl);
       rememberPreviewUrl(threadRef, resolvedUrl);
-      focusPreviewPage(runtimeTabId);
+      if (!inPopout) focusPreviewPage(runtimeTabId);
       return activeProfileId;
     }
     const result = await openPreviewSession({ openPreview: open, threadRef, url: resolvedUrl });
@@ -362,7 +397,7 @@ export function PreviewView({
   };
 
   const adjustServerTab = async (change: Omit<PreviewAdjustInput, "threadId" | "tabId">) => {
-    if (!tabId) return;
+    if (!tabId) return false;
     const result = await adjust({
       environmentId: threadRef.environmentId,
       input: { threadId: threadRef.threadId, tabId, ...change },
@@ -374,9 +409,10 @@ export function PreviewView({
         title: gt("Unable to change the browser tab"),
         description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
       });
-      return;
+      return false;
     }
     updatePreviewServerSnapshot(threadRef, result.value);
+    return change.controlOwner === undefined || result.value.controlOwner === change.controlOwner;
   };
 
   const serverZoomFactor = snapshot?.zoomFactor ?? DEFAULT_PREVIEW_ZOOM_FACTOR;
@@ -512,15 +548,84 @@ export function PreviewView({
     await closePreviewSession({ closePreview, snapshot, tabId, threadRef });
   };
 
-  const handlePictureInPicture = () => {
-    if (!tabId) return;
-    if (miniPlayerTabId === tabId) {
-      usePreviewMiniPlayerStore.getState().close(threadRef);
-      return;
+  const poppedOut = Boolean(
+    tabId &&
+    (desktopOverlay?.pictureInPicture ||
+      floatingKey ===
+        serverPictureInPictureKey(threadRef.environmentId, threadRef.threadId, tabId)),
+  );
+  const interactivePopout =
+    supportsBrowserPopout() &&
+    (serverOwnsRendering || Boolean(previewBridge?.pictureInPicture.mirror));
+  const canFloat =
+    interactivePopout || (isServerTab ? supportsServerPictureInPicture() : Boolean(previewBridge));
+
+  const togglePictureInPicture = async () => {
+    if (!tabId || !runtimeTabId) return;
+    const panel = useRightPanelStore.getState();
+    const revision = panel.getUserActionRevision(threadRef);
+    let closedRevision: number | undefined;
+    const onDismiss = () => {
+      const current = useRightPanelStore.getState();
+      const active = selectActiveRightPanelSurface(current.byThreadKey, threadRef);
+      if (active?.kind === "preview" && active.resourceId === tabId) {
+        transferPreviewWindowStream(runtimeTabId, false);
+        return;
+      }
+      if (
+        closedRevision === undefined ||
+        current.getUserActionRevision(threadRef) !== closedRevision ||
+        current.splitDockOpen ||
+        current.splitGlobalWallpaperOpen
+      )
+        return;
+      const selected = selectSelectedRightPanelSurface(current.byThreadKey, threadRef);
+      if (selected?.kind !== "preview" || selected.resourceId !== tabId) return;
+      transferPreviewWindowStream(runtimeTabId, false);
+      current.openBrowser(threadRef, tabId);
+    };
+    try {
+      if (desktopOverlay?.pictureInPicture) {
+        await previewBridge?.pictureInPicture.close(runtimeTabId);
+        return;
+      }
+      if (poppedOut) {
+        if (inPopout || displayedInWindow) transferPreviewWindowStream(runtimeTabId, false);
+        closeServerPictureInPicture();
+        if (inPopout) panel.openBrowser(threadRef, tabId);
+        return;
+      }
+      if (interactivePopout) {
+        if (!(await openBrowserPopout({ ...threadRef, tabId, runtimeTabId, onDismiss }))) return;
+      } else if (isServerTab) {
+        await openServerPictureInPicture({
+          ...threadRef,
+          tabId,
+          seed: serverSurfaceRef.current?.canvas() ?? null,
+        });
+      } else if (previewBridge) {
+        await previewBridge.pictureInPicture.open(runtimeTabId);
+      } else return;
+      // 只有成功打开窗口后才能收起原侧栏，不能误关等待期间切到的文件或设备。
+      const current = useRightPanelStore.getState();
+      const surface = selectActiveRightPanelSurface(current.byThreadKey, threadRef);
+      if (
+        current.getUserActionRevision(threadRef) === revision &&
+        surface?.kind === "preview" &&
+        surface.resourceId === tabId
+      ) {
+        current.close(threadRef);
+        closedRevision = useRightPanelStore.getState().getUserActionRevision(threadRef);
+      }
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: gt("Unable to update popped-out preview"),
+        description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+      });
     }
-    usePreviewMiniPlayerStore.getState().open(threadRef, browserMiniPlayerSource(tabId));
-    useRightPanelStore.getState().close(threadRef);
   };
+  const handlePictureInPicture = () => void togglePictureInPicture();
 
   const desktopCall = (op: ((tabId: string) => Promise<void>) | undefined) => () => {
     if (op && runtimeTabId) void op(runtimeTabId).catch(() => undefined);
@@ -537,7 +642,7 @@ export function PreviewView({
         ...(nativeServerTab && previewBridge
           ? {
               openDevTools: desktopCall(previewBridge.openDevTools),
-              toggleNativePictureInPicture: () => handleNativePictureInPicture(),
+              toggleNativePictureInPicture: handlePictureInPicture,
               ...(canFindInPage ? { find: handleFind } : {}),
             }
           : {}),
@@ -561,24 +666,10 @@ export function PreviewView({
               ?.clearCache(threadRef.environmentId, activeProfileId)
               .catch(() => undefined),
           openDevTools: desktopCall(previewBridge.openDevTools),
-          toggleNativePictureInPicture: () => handleNativePictureInPicture(),
+          toggleNativePictureInPicture: handlePictureInPicture,
           ...(canFindInPage ? { find: handleFind } : {}),
         }
       : null;
-
-  const handleNativePictureInPicture = () => {
-    if (!previewBridge || !runtimeTabId) return;
-    const operation = desktopOverlay?.pictureInPicture
-      ? previewBridge.pictureInPicture.close
-      : previewBridge.pictureInPicture.open;
-    void operation(runtimeTabId).catch((error) => {
-      toastManager.add({
-        type: "error",
-        title: gt("Unable to update popped-out preview"),
-        description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
-      });
-    });
-  };
 
   const handleCapture = (record: boolean) => {
     if (!previewBridge || !runtimeTabId || !tabId) return;
@@ -977,7 +1068,7 @@ export function PreviewView({
   );
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- subscribes to preview and desktop menu actions while the view is visible
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || inPopout || displayedInWindow) return;
     const unsubscribeAction = subscribePreviewAction((action) => onPreviewAction(action));
     // A focused page swallows its own keydowns, so the desktop forwards these
     // shortcuts from the guest as menu actions instead.
@@ -992,7 +1083,7 @@ export function PreviewView({
       unsubscribeAction();
       unsubscribeMenu?.();
     };
-  }, [visible]);
+  }, [visible, inPopout, displayedInWindow]);
 
   return (
     <div
@@ -1011,7 +1102,7 @@ export function PreviewView({
       ) : null}
       <PreviewChromeRow
         url={url}
-        loading={loading || serverStreamPending}
+        loading={!displayedInWindow && (loading || serverStreamPending)}
         canGoBack={canGoBack && !serverInputDisabled && !isBrowserAgentControlled}
         canGoForward={canGoForward && !serverInputDisabled && !isBrowserAgentControlled}
         refreshDisabled={refreshDisabled || serverInputDisabled || isBrowserAgentControlled}
@@ -1024,19 +1115,28 @@ export function PreviewView({
         onSubmit={(next) => void handleSubmitUrl(next)}
         onOpenInBrowser={tabId ? handleOpenInBrowser : undefined}
         openInBrowserDisabled={isBrowserAgentControlled}
-        onCapture={previewBridge && tabId && !isServerTab ? handleCapture : undefined}
+        onCapture={
+          previewBridge && tabId && !isServerTab && !inPopout && !displayedInWindow
+            ? handleCapture
+            : undefined
+        }
         captureDisabled={!desktopOverlay || isUnreachable || isBrowserAgentControlled}
         recording={recordingRuntimeTabId !== null}
-        onPictureInPicture={
-          tabId && (isServerTab || previewBridge) ? handlePictureInPicture : undefined
-        }
-        pictureInPicture={miniPlayerTabId === tabId}
+        onPictureInPicture={tabId && (canFloat || poppedOut) ? handlePictureInPicture : undefined}
+        pictureInPicture={poppedOut}
         pictureInPictureDisabled={
-          isBrowserAgentControlled ||
-          isUnreachable ||
-          (!isServerTab && !desktopOverlay?.hasWebContents)
+          !poppedOut &&
+          (isUnreachable ||
+            (!isServerTab && !desktopOverlay?.hasWebContents) ||
+            (isServerTab &&
+              !interactivePopout &&
+              previewPdfAssetUrl(url, environmentHttpBaseUrl) !== null))
         }
-        onPickElement={previewBridge && tabId && !isServerTab ? handlePickElement : undefined}
+        onPickElement={
+          previewBridge && tabId && !isServerTab && !inPopout && !displayedInWindow
+            ? handlePickElement
+            : undefined
+        }
         pickActive={pickActive}
         pickDisabled={!tabId || isUnreachable || isBrowserAgentControlled}
         pickDisabledReason={
@@ -1055,7 +1155,7 @@ export function PreviewView({
           ) : null
         }
         trailingActions={
-          moreMenuActions ? (
+          moreMenuActions && !inPopout && !displayedInWindow ? (
             <PreviewMoreMenu
               enabled={
                 !isBrowserAgentControlled &&
@@ -1080,16 +1180,27 @@ export function PreviewView({
               }
               deviceToolbarVisible={viewport._tag !== "fill"}
               onToggleDeviceToolbar={handleToggleDeviceToolbar}
-              nativePictureInPicture={desktopOverlay?.pictureInPicture ?? false}
+              nativePictureInPicture={poppedOut}
             />
           ) : null
         }
       />
 
-      <div ref={serverBodyRef} className="relative min-h-0 flex-1 overflow-hidden">
-        {runtimeTabId && snapshot && isServerTab ? (
+      {/* 桌面 webview 脱离侧栏独立合成，须在测量槽位之前留出分隔条的命中区域。 */}
+      <div
+        ref={serverBodyRef}
+        className="relative min-h-0 flex-1 overflow-hidden in-[[data-preview-panel-mode=inline][data-preview-panel-maximized=false]]:mx-2 in-[[data-preview-panel-mode=inline][data-preview-panel-maximized=false]]:mb-2"
+      >
+        {displayedInWindow ? (
+          <div className="flex h-full items-center justify-center">
+            <Button variant="outline" onClick={handlePictureInPicture}>
+              <PanelRightOpen aria-hidden />
+              {gt("Open in side panel")}
+            </Button>
+          </div>
+        ) : runtimeTabId && snapshot && (isServerTab || desktopMirror) ? (
           <>
-            {viewport._tag !== "fill" && !showEmptyState && !isUnreachable ? (
+            {isServerTab && viewport._tag !== "fill" && !showEmptyState && !isUnreachable ? (
               <div
                 className={cn(
                   "absolute inset-x-0 top-0 z-10",
@@ -1116,17 +1227,39 @@ export function PreviewView({
                 "absolute inset-x-0 bottom-0",
                 (showEmptyState || isUnreachable) && "invisible",
               )}
-              style={{ top: viewport._tag !== "fill" ? BROWSER_DEVICE_TOOLBAR_HEIGHT : 0 }}
+              style={{
+                top: isServerTab && viewport._tag !== "fill" ? BROWSER_DEVICE_TOOLBAR_HEIGHT : 0,
+              }}
             >
               <ServerBrowserSurface
                 key={runtimeTabId}
                 ref={serverSurfaceRef}
+                desktopMirror={desktopMirror}
+                streamKey={isServerTab && !native ? runtimeTabId : undefined}
+                inPopout={inPopout}
+                onConfirmViewer={
+                  inPopout && native && previewBridge?.pictureInPicture.confirmViewer
+                    ? (challenge) => {
+                        void previewBridge?.pictureInPicture
+                          .confirmViewer?.(runtimeTabId, challenge)
+                          .catch((error) => {
+                            toastManager.add({
+                              type: "error",
+                              title: gt("Unable to update popped-out preview"),
+                              description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+                            });
+                          });
+                      }
+                    : undefined
+                }
+                followSize={!desktopMirror}
+                onMirrorControl={(controlOwner) => adjustServerTab({ controlOwner })}
                 fillContainer={serverBodyRef}
                 environmentId={threadRef.environmentId}
                 threadId={threadRef.threadId}
                 tabId={snapshot.tabId}
                 pdfUrl={
-                  navStatus._tag === "Success"
+                  !inPopout && navStatus._tag === "Success"
                     ? previewPdfAssetUrl(url, environmentHttpBaseUrl)
                     : null
                 }
@@ -1136,7 +1269,9 @@ export function PreviewView({
                 controlAgentName={snapshot.controlAgentName}
                 controlAction={snapshot.controlAction}
                 onControl={(control) => {
-                  setServerControlledTabId(control?.controller === "you" ? runtimeTabId : null);
+                  setServerControlledTabId(
+                    control?.controller === "you" && control.canOperate ? runtimeTabId : null,
+                  );
                   setServerAgentControlledTabId(
                     control?.controller === "agent" ? runtimeTabId : null,
                   );
@@ -1163,7 +1298,7 @@ export function PreviewView({
             </div>
           )
         ) : null}
-        {showEmptyState ? (
+        {!displayedInWindow && showEmptyState ? (
           <PreviewEmptyState
             threadRef={threadRef}
             environmentId={threadRef.environmentId}
@@ -1173,11 +1308,11 @@ export function PreviewView({
             onOpenUrl={(next) => void handleOpenServerUrl(next)}
           />
         ) : null}
-        {snapshot && desktopOverlay ? (
+        {!displayedInWindow && snapshot && desktopOverlay ? (
           <ZoomIndicator zoomFactor={desktopOverlay.zoomFactor} />
         ) : null}
 
-        {find && canFindInPage && find.tabId === runtimeTabId ? (
+        {!displayedInWindow && find && canFindInPage && find.tabId === runtimeTabId ? (
           <PreviewFindBar
             key={find.tabId}
             tabId={find.tabId}
@@ -1185,7 +1320,7 @@ export function PreviewView({
             onClose={closeFind}
           />
         ) : null}
-        {navStatus._tag === "LoadFailed" && navStatus.download ? (
+        {!displayedInWindow && navStatus._tag === "LoadFailed" && navStatus.download ? (
           <div className="absolute inset-0 z-10 bg-background">
             <ServerTabFileNotShown
               threadRef={threadRef}
@@ -1194,7 +1329,7 @@ export function PreviewView({
               download={navStatus.download}
             />
           </div>
-        ) : navStatus._tag === "LoadFailed" ? (
+        ) : !displayedInWindow && navStatus._tag === "LoadFailed" ? (
           <div className="absolute inset-0 z-10 bg-background">
             <PreviewUnreachable
               url={navStatus.url}

@@ -57,6 +57,7 @@ function createResizeDrag<T extends HTMLElement>() {
         active.target.releasePointerCapture(active.pointerId);
       }
     } catch {}
+    document.body.removeAttribute("data-workspace-resizing");
     document.body.style.removeProperty("cursor");
     document.body.style.removeProperty("user-select");
     active.session.cleanup?.(commit);
@@ -105,6 +106,8 @@ function createResizeDrag<T extends HTMLElement>() {
         frame: null,
         onBlur,
       };
+      // 桌面浏览器是工作区外的固定宿主，拖动保护需要覆盖整个文档。
+      document.body.setAttribute("data-workspace-resizing", "1");
       document.body.style.cursor = "col-resize";
       document.body.style.userSelect = "none";
     },

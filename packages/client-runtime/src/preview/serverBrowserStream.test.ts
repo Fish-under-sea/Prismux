@@ -63,6 +63,29 @@ describe("preview stream control", () => {
     dialog: null,
   };
 
+  it.each([true, false])("限定宿主确认的流与处理次数，允许交互 %s", (interactive) => {
+    const onConfirmViewer = vi.fn();
+    const client = createPreviewStreamClient(
+      { ...target, interactive },
+      {
+        onFrame: vi.fn(),
+        onViewport: vi.fn(),
+        onConnectedChange: vi.fn(),
+        onUnauthorized: vi.fn(),
+        onConfirmViewer,
+      },
+    );
+    const socket = FakeSocket.current;
+    const challenge = "4535c9df-1e19-4183-8705-144f26e14ac9";
+    expect(new URL(socket.url).searchParams.get("desktopWindow")).toBe(interactive ? "true" : null);
+    for (const value of ["", null, "wrong", challenge, challenge]) {
+      socket.message(JSON.stringify({ type: "confirmViewer", challenge: value }));
+    }
+    expect(onConfirmViewer.mock.calls).toEqual(interactive ? [[challenge]] : []);
+    expect(socket.sent).toEqual([]);
+    client.stop();
+  });
+
   it("首连区分填充区域与设备像素，AI 控制时只接受面板测量", () => {
     const client = createPreviewStreamClient(
       { ...target, fillSize: { width: 400, height: 300 } },
@@ -126,9 +149,18 @@ describe("preview stream control", () => {
     expect(onControl).toHaveBeenLastCalledWith(owned);
     expect(client.send({ type: "dialog", accept: true, promptText: "answer" })).toBe(true);
     expect(client.send({ type: "releaseControl" })).toBe(true);
+    expect(client.send({ type: "text", text: "交还等待中" })).toBe(false);
+    expect(client.send({ type: "releaseControl" })).toBe(false);
+    expect(onControl).toHaveBeenLastCalledWith({ ...owned, canOperate: false, dialog: null });
+    socket.control(owned);
+    expect(client.send({ type: "text", text: "旧回执" })).toBe(false);
+    expect(onControl).toHaveBeenCalledTimes(2);
     socket.control({ ...agent, generation: 2 });
     expect(client.send({ type: "text", text: "late input" })).toBe(false);
     expect(client.send({ type: "dialog", accept: false })).toBe(false);
+    expect(client.send({ type: "takeControl" })).toBe(true);
+    socket.control({ ...owned, generation: 3, dialog: null });
+    expect(client.send({ type: "text", text: "重新接管" })).toBe(true);
     client.stop();
   });
 

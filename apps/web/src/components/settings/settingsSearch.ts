@@ -1345,7 +1345,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "browser-auto-show-floating-preview",
-    title: msg("Auto-show floating preview"),
+    title: msg("Show previews in the sidebar automatically"),
     to: "/settings/browser",
     searchTerms: [msg("agent opens browser device simulator pop into view hide")],
   },

@@ -186,14 +186,23 @@ export class SessionControl {
     return this.human(viewerId, async () => {});
   }
 
-  async release(viewerId: string, afterDrain: () => Promise<void> = async () => {}) {
+  release(viewerId: string, afterDrain?: () => Promise<void>) {
+    return this.transfer(viewerId, null, afterDrain);
+  }
+
+  // 在同一轮同步切换持有人，让旧输入失效，等已派发的按键释放后再处理新输入。
+  async transfer(
+    viewerId: string,
+    next: string | null,
+    afterDrain: () => Promise<void> = async () => {},
+  ) {
     this.assertOpen();
     if (this.owner !== viewerId) {
       throw new BrowserControlInterrupted({
         message: "Only the controlling viewer can release this browser tab.",
       });
     }
-    this.changeOwner(null);
+    this.changeOwner(next);
     await this.enqueue(async () => {
       await Promise.all(this.handoff);
       await afterDrain();

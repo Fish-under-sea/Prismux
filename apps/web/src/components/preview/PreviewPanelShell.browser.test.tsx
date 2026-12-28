@@ -1,10 +1,11 @@
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render, type Screen } from "../../../test/render";
 import { PreviewPanelShell } from "./PreviewPanelShell";
+import "~/index.css";
 
 function Workspace(props: { open: boolean; present?: boolean; children?: ReactNode }) {
   return (
@@ -12,7 +13,9 @@ function Workspace(props: { open: boolean; present?: boolean; children?: ReactNo
       <div data-workspace-area="composer">
         <input aria-label="Message New thread" />
       </div>
-      <button type="button" aria-label="Toggle right panel" data-right-panel-toggle />
+      <button type="button" aria-label="Toggle right panel" data-right-panel-toggle>
+        切换
+      </button>
       {(props.present ?? true) ? (
         <PreviewPanelShell mode="inline" open={props.open}>
           {props.children ?? <div role="region" aria-label="Open a surface" tabIndex={-1} />}
@@ -28,6 +31,81 @@ async function openPanelFromComposer(screen: Screen) {
   await screen.rerender(<Workspace open />);
   await act(() => screen.getByRole("region", { name: "Open a surface" }).element().focus());
 }
+
+describe("右侧栏边缘", () => {
+  it("拖动时保护脱离面板的页面，失焦或卸载即恢复命中", async () => {
+    const panel = (present: boolean) => (
+      <>
+        <Workspace open present={present} />
+        {createPortal(<canvas data-testid="guest" />, document.body)}
+      </>
+    );
+    await using screen = await render(panel(true));
+    const handle = screen.getByRole("separator").element() as HTMLElement;
+    using _capture = vi.spyOn(handle, "setPointerCapture").mockImplementation(() => {});
+    const start = () =>
+      handle.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, pointerId: 1, clientX: 24 }),
+      );
+    const guest = document.querySelector('[data-testid="guest"]')!;
+    expect(getComputedStyle(guest).pointerEvents).toBe("auto");
+    start();
+    expect(getComputedStyle(guest).pointerEvents).toBe("none");
+    window.dispatchEvent(new Event("blur"));
+    expect(getComputedStyle(guest).pointerEvents).toBe("auto");
+    start();
+    await screen.rerender(panel(false));
+    expect(getComputedStyle(guest).pointerEvents).toBe("auto");
+  });
+
+  it("全高命中隐形分隔条，双击只复位当前面板，最大化后不再占用边缘", async () => {
+    const key = "test:preview-sidebar-reset";
+    const layout = (maximized: boolean) => (
+      <div style={{ display: "flex", width: 1040, height: 360 }}>
+        {/* 独立玻璃分区使侧栏成为独立层叠上下文，主会话画布位于第 1 层。 */}
+        <style>{`[data-preview-panel-mode="inline"] { backdrop-filter: blur(6px); }`}</style>
+        <div style={{ width: 24, zIndex: 1, position: "relative" }} />
+        <PreviewPanelShell
+          mode="inline"
+          open
+          widthStorageKey={key}
+          defaultWidth={360}
+          maximized={maximized}
+        >
+          <div style={{ height: "100%", position: "relative", backdropFilter: "blur(6px)" }}>
+            <canvas />
+          </div>
+        </PreviewPanelShell>
+      </div>
+    );
+    const previous = localStorage.getItem(key);
+    try {
+      localStorage.setItem(key, "410");
+      await using screen = await render(layout(false));
+      const handle = screen.getByRole("separator");
+      const el = handle.element() as HTMLElement;
+      const rect = el.parentElement!.getBoundingClientRect();
+      for (const y of [rect.top + 2, rect.top + 150, rect.bottom - 2]) {
+        for (const x of [rect.left - 3, rect.left, rect.left + 5]) {
+          expect(document.elementFromPoint(x, y)?.closest('[role="separator"]')).toBe(el);
+        }
+      }
+      expect(getComputedStyle(el).getPropertyValue("-webkit-app-region")).toBe("no-drag");
+      await userEvent.hover(handle);
+      for (const line of el.children) {
+        expect(getComputedStyle(line).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+      }
+      await handle.dblClick();
+      expect(localStorage.getItem(key)).toBeNull();
+      expect(el.parentElement!.getBoundingClientRect().width).toBe(360);
+      await screen.rerender(layout(true));
+      expect(screen.container.querySelector('[role="separator"]')).toBeNull();
+    } finally {
+      if (previous === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, previous);
+    }
+  });
+});
 
 describe("PreviewPanelShell focus", () => {
   it("returns focus to the composer when a panel opened from it collapses", async () => {

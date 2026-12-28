@@ -17,6 +17,7 @@ import { renewDeviceHubAccess, useDeviceHubAccess } from "~/state/device";
 import type { PhoneScreenRect } from "@prismux/client-runtime/device/phone-viewer";
 import { resolveDeviceShape } from "@prismux/client-runtime/device/shape-profile";
 import { AgentControlOverlay } from "~/components/AgentControlOverlay";
+import { AgentPointerGlyph } from "~/components/preview/AgentBrowserCursor";
 import { deviceKeyboard, deviceModel } from "./deviceModels";
 import { fitDeviceFrame } from "./deviceFrameLayout";
 import { DeviceDuoViewport } from "./DeviceDuoViewport";
@@ -54,6 +55,7 @@ function displaySize(screen: DeviceScreenSize) {
 
 function DeviceTouchFeedback(props: {
   readonly touch: DeviceSessionTouchIndicator;
+  readonly label: string;
   readonly width: number;
   readonly height: number;
 }) {
@@ -99,6 +101,7 @@ function DeviceTouchFeedback(props: {
         } as React.CSSProperties
       }
     >
+      <span className="pmx-ego-pointer-grid" />
       {swipe ? (
         <svg className="absolute inset-0 size-full text-primary" fill="none">
           <defs>
@@ -143,8 +146,6 @@ function DeviceTouchFeedback(props: {
             left: `${endX}%`,
             top: `${endY}%`,
             "--pmx-touch-angle": `${Math.atan2((endY - y) * height, (endX - x) * width)}rad`,
-            "--pmx-touch-from-x": `${x - endX}%`,
-            "--pmx-touch-from-y": `${y - endY}%`,
           } as React.CSSProperties
         }
       >
@@ -184,7 +185,8 @@ function DeviceTouchFeedback(props: {
           </svg>
         ) : null}
         <span className="pmx-ego-touch-ring absolute left-0 top-0 size-9 rounded-full border border-primary/70 bg-primary/15" />
-        <span className="pmx-ego-touch-core absolute left-0 top-0 size-3 rounded-full bg-primary shadow-md" />
+        <span className="pmx-ego-touch-core absolute left-0 top-0 size-3 rounded-full bg-primary" />
+        <AgentPointerGlyph label={props.label} press={swipe ? undefined : touch.at} />
       </div>
     </div>
   );
@@ -332,9 +334,39 @@ export function DeviceStreamView(props: {
       ? 9 / 19.5
       : 9 / 20;
   const touch = props.controlState ? props.controlState.lastTouch : props.aiTouchIndicator;
+  // 已有控制权记录时，只允许对该记录明确绑定的线程发出中断。
+  const controllerThreadId = props.controlState
+    ? props.controlState.controllerThreadId
+    : props.sessionActivity?.threadId;
+  const overlay = {
+    threadRef: controllerThreadId
+      ? { environmentId: props.environmentId, threadId: controllerThreadId }
+      : undefined,
+    owner: props.controlOwner ?? "unclaimed",
+    controlState: props.controlState,
+    sessionActivity: props.sessionActivity,
+    canToggle: Boolean(props.onRequestTakeOver || props.onReturnToAgent),
+    pending: props.controlPending === true,
+    compact: props.compactControlOverlay === true,
+    onTakeOver: () => props.onRequestTakeOver?.(),
+    onReturnToAgent: () => props.onReturnToAgent?.(),
+  } as const;
   const touchFeedback =
     isAgentControlled && touch && display ? (
-      <DeviceTouchFeedback key={touch.at} touch={touch} {...display} />
+      <DeviceTouchFeedback
+        key={touch.at}
+        touch={touch}
+        label={
+          props.controlState?.lastAction ||
+          props.sessionActivity?.lastAction ||
+          (touch.gesture === "swipe"
+            ? gt("Swipe")
+            : touch.gesture === "long_press"
+              ? gt("Long press")
+              : gt("Tap"))
+        }
+        {...display}
+      />
     ) : null;
 
   const retainingFrame =
@@ -710,17 +742,7 @@ export function DeviceStreamView(props: {
             </div>
           ) : null}
           {!showPhone && status === "streaming" ? (
-            <AgentControlOverlay
-              owner={props.controlOwner ?? "unclaimed"}
-              controlState={props.controlState}
-              sessionActivity={props.sessionActivity}
-              canToggle={Boolean(props.onRequestTakeOver || props.onReturnToAgent)}
-              pending={props.controlPending === true}
-              compact={props.compactControlOverlay === true}
-              onTakeOver={() => props.onRequestTakeOver?.()}
-              onReturnToAgent={() => props.onReturnToAgent?.()}
-              className="inset-0 z-20 rounded-xl"
-            >
+            <AgentControlOverlay {...overlay} className="inset-0 z-20 rounded-xl">
               {touchFeedback}
             </AgentControlOverlay>
           ) : null}
@@ -760,14 +782,7 @@ export function DeviceStreamView(props: {
         ) : null}
         {showPhone && status === "streaming" ? (
           <AgentControlOverlay
-            owner={props.controlOwner ?? "unclaimed"}
-            controlState={props.controlState}
-            sessionActivity={props.sessionActivity}
-            canToggle={Boolean(props.onRequestTakeOver || props.onReturnToAgent)}
-            pending={props.controlPending === true}
-            compact={props.compactControlOverlay === true}
-            onTakeOver={() => props.onRequestTakeOver?.()}
-            onReturnToAgent={() => props.onReturnToAgent?.()}
+            {...overlay}
             className="z-20"
             style={
               phoneScreenRect

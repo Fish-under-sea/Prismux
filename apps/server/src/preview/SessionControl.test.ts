@@ -3,6 +3,31 @@ import { describe, expect, it } from "vite-plus/test";
 import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
 
 describe("SessionControl", () => {
+  it("接管在两个授权的人工界面之间原子迁移，先排空旧输入且没有空窗", async () => {
+    const control = new SessionControl("agent");
+    await control.take("desktop");
+    const epoch = control.generation;
+    const order: string[] = [];
+    const drain = Promise.withResolvers<void>();
+    control.trackUntilHandoff(drain.promise);
+    const old = control.human("desktop", async () => order.push("stale"));
+    const moved = control.transfer("desktop", "popup", async () => {
+      order.push("release");
+    });
+    expect(control.controller).toBe("popup");
+    expect(control.generation).toBe(epoch + 1);
+    const next = control.human("popup", async () => order.push("input"));
+    await expect(old).rejects.toThrow(BrowserControlInterrupted);
+    await expect(control.transfer("desktop", "third")).rejects.toThrow(BrowserControlInterrupted);
+    await expect(control.agent("agent", async () => {})).rejects.toThrow(BrowserControlInterrupted);
+    await expect(control.take("third")).rejects.toThrow(BrowserControlInterrupted);
+    expect(order).toEqual([]);
+    drain.resolve();
+    await Promise.all([moved, next]);
+    expect(order).toEqual(["release", "input"]);
+    await control.disconnect("desktop");
+    expect(control.controller).toBe("popup");
+  });
   it("replaces waiting hover work without changing the running action or delaying the following click", async () => {
     const control = new SessionControl("agent");
     await control.take("viewer");

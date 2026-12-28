@@ -1,63 +1,65 @@
+import { observeIntersection } from "./observeIntersection";
+
+type AnimationElement = HTMLElement | SVGElement;
+
 interface ObservedAnimation {
-  element: HTMLElement | SVGElement;
   intersecting: boolean;
+  stop?: () => void;
 }
 
-const animations = new Map<Element, ObservedAnimation>();
-let observer: IntersectionObserver | null = null;
-let reducedMotion: MediaQueryList | null = null;
+const documents = new WeakMap<Document, ReturnType<typeof watchDocument>>();
 
-function updateAnimation(animation: ObservedAnimation) {
-  const running =
-    animation.intersecting && document.visibilityState === "visible" && !reducedMotion?.matches;
-  animation.element.style.setProperty("--visible-animation-state", running ? "running" : "paused");
-  animation.element.style.setProperty(
-    "--visible-animation-will-change",
-    running ? "transform" : "auto",
-  );
-}
-
-function updateAnimations() {
-  for (const animation of animations.values()) updateAnimation(animation);
-}
-
-export function observeVisibleAnimation(element: HTMLElement | SVGElement | null) {
-  if (element === null) return;
-  element.style.setProperty("--visible-animation-state", "paused");
-  element.style.setProperty("--visible-animation-will-change", "auto");
-  if (typeof IntersectionObserver === "undefined") return;
-
-  if (observer === null) {
-    reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    reducedMotion.addEventListener("change", updateAnimations);
-    document.addEventListener("visibilitychange", updateAnimations);
-    observer = new IntersectionObserver((entries, source) => {
-      if (source !== observer) return;
-      for (const entry of entries) {
-        const animation = animations.get(entry.target);
-        if (!animation) continue;
-        animation.intersecting = entry.isIntersecting;
-        updateAnimation(animation);
-      }
-    });
-  }
-
-  const animation = { element, intersecting: false };
-  animations.set(element, animation);
-  observer.observe(element);
-
-  return () => {
-    if (animations.get(element) !== animation) return;
-    animations.delete(element);
-    observer?.unobserve(element);
-    element.style.setProperty("--visible-animation-state", "paused");
-    element.style.setProperty("--visible-animation-will-change", "auto");
-    if (animations.size === 0) {
-      observer?.disconnect();
-      observer = null;
-      reducedMotion?.removeEventListener("change", updateAnimations);
-      reducedMotion = null;
-      document.removeEventListener("visibilitychange", updateAnimations);
-    }
+function watchDocument(doc: Document, view: Window & typeof globalThis) {
+  const animations = new Map<AnimationElement, ObservedAnimation>();
+  const reducedMotion = view.matchMedia("(prefers-reduced-motion: reduce)");
+  const update = (element: AnimationElement, intersecting: boolean) => {
+    const running = intersecting && doc.visibilityState === "visible" && !reducedMotion.matches;
+    element.style.setProperty("--visible-animation-state", running ? "running" : "paused");
+    element.style.setProperty("--visible-animation-will-change", running ? "transform" : "auto");
   };
+  const updateAll = () => {
+    for (const [element, animation] of animations) update(element, animation.intersecting);
+  };
+  reducedMotion.addEventListener("change", updateAll);
+  doc.addEventListener("visibilitychange", updateAll);
+
+  return (element: AnimationElement) => {
+    // 重复注册沿用上一帧的可见状态。过期回收函数不能暂停新订阅。
+    const previous = animations.get(element);
+    const animation: ObservedAnimation = {
+      intersecting: previous?.intersecting ?? !view.IntersectionObserver,
+    };
+    animations.set(element, animation);
+    update(element, animation.intersecting);
+    animation.stop = observeIntersection(element, (entry) => {
+      animation.intersecting = entry.isIntersecting;
+      update(element, entry.isIntersecting);
+    });
+    previous?.stop?.();
+
+    return () => {
+      if (animations.get(element) !== animation) return;
+      animations.delete(element);
+      animation.stop?.();
+      update(element, false);
+      if (animations.size === 0) {
+        reducedMotion.removeEventListener("change", updateAll);
+        doc.removeEventListener("visibilitychange", updateAll);
+        documents.delete(doc);
+      }
+    };
+  };
+}
+
+export function observeVisibleAnimation(element: AnimationElement | null) {
+  if (!element) return;
+  const doc = element.ownerDocument;
+  const view = doc.defaultView;
+  if (!view) return;
+  let subscribe = documents.get(doc);
+  if (!subscribe) {
+    subscribe = watchDocument(doc, view);
+    documents.set(doc, subscribe);
+  }
+  return subscribe(element);
 }

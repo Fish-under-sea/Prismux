@@ -110,7 +110,13 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
 
 import { render } from "../../../test/render";
 import { SessionOverviewPanel, type SessionOverviewPanelProps } from "./SessionOverviewPanel";
-import { sideQuestionStorageKey } from "./sessionOverview.logic";
+import { SideQuestionsOverviewSection } from "./SessionOverviewSections";
+import { SideQuestionComposer, SideQuestionDetailDialog } from "./SideQuestionWidget";
+import {
+  createSideQuestionRecord,
+  extractOverviewSideQuestions,
+  sideQuestionStorageKey,
+} from "./sessionOverview.logic";
 
 function createRichProjection(): OrchestrationV2ThreadProjection {
   const imageAttachment: ChatAttachment = {
@@ -405,6 +411,93 @@ describe("SessionOverviewPanel", () => {
     const rawSaved = window.localStorage.getItem(sideQuestionStorageKey("env-1", "thread-1"));
     expect(rawSaved).toContain("液态玻璃如何保证可读性？");
     expect(rawSaved).toContain("使用单层 rightSidebar 液态玻璃即可保持高对比度。");
+  });
+
+  it("旁路提问的提交、列表、徽标、等待回复和重试图标遵守遮挡与减少动效设置", async () => {
+    mockState.projection = null;
+    const threadId = ThreadId.make("thread-1");
+    const item = extractOverviewSideQuestions({
+      currentThreadId: threadId,
+      persisted: [
+        createSideQuestionRecord({
+          question: "如何查看运行状态？",
+          contextSummary: "",
+          linkedSideThreadId: "side-thread",
+        }),
+      ],
+    })[0]!;
+    const checkSpinners = async (container: Element, count: number) => {
+      const spins = () =>
+        container
+          .getAnimations({ subtree: true })
+          .filter((a) => a instanceof CSSAnimation && a.animationName === "spin");
+      const running = () => spins().filter((a) => a.playState === "running").length;
+      await expect.poll(running).toBe(count);
+      const animations = spins();
+      for (const animation of animations) {
+        const icon = (animation.effect as KeyframeEffect).target!;
+        expect(icon.getAttribute("aria-hidden")).toBe("true");
+      }
+      const root = document.documentElement;
+      try {
+        root.setAttribute("data-pmx-occluded", "1");
+        await expect.poll(() => animations.every((a) => a.playState === "paused")).toBe(true);
+        root.removeAttribute("data-pmx-occluded");
+        await expect.poll(() => animations.every((a) => a.playState === "running")).toBe(true);
+        root.setAttribute("data-pmx-reduced-motion", "1");
+        await expect.poll(() => spins().length).toBe(0);
+      } finally {
+        root.removeAttribute("data-pmx-occluded");
+        root.removeAttribute("data-pmx-reduced-motion");
+      }
+      await expect.poll(running).toBe(count);
+    };
+    await using screen = await render(
+      <SideQuestionsOverviewSection
+        items={[item]}
+        composerOpen
+        composerSlot={
+          <SideQuestionComposer
+            open
+            submitting
+            online
+            contextMessageCount={0}
+            onSubmit={vi.fn()}
+            onClose={vi.fn()}
+          />
+        }
+        onToggleComposer={vi.fn()}
+        onSelectItem={vi.fn()}
+      />,
+    );
+    await checkSpinners(screen.container, 2);
+    const submit = screen.getByRole("button", { name: "提问" });
+    await expect.element(submit).toBeDisabled();
+    await expect.element(submit).toHaveAttribute("aria-busy", "true");
+    const dialogProps = {
+      environmentId: EnvironmentId.make("env-1"),
+      threadId,
+      onRetry: vi.fn(),
+      onClose: vi.fn(),
+      onRemove: vi.fn(),
+      onSyncAnswer: vi.fn(),
+    };
+    await screen.rerender(
+      <SideQuestionDetailDialog {...dialogProps} item={item} submitting={false} />,
+    );
+    const dialog = document.querySelector('[data-side-question-dialog="1"]')!;
+    await checkSpinners(dialog, 2);
+    await screen.rerender(
+      <SideQuestionDetailDialog
+        {...dialogProps}
+        item={{ ...item, status: "error", linkedSideThreadId: null }}
+        submitting
+      />,
+    );
+    await checkSpinners(dialog, 1);
+    const retry = page.getByRole("button", { name: "重试发送" });
+    await expect.element(retry).toBeDisabled();
+    await expect.element(retry).toHaveAttribute("aria-busy", "true");
   });
 
   it("opens glass preview dialogs for artifacts, uploaded images, and the ⋮ workspace more menu", async () => {

@@ -12,7 +12,6 @@ import {
   FilmIcon,
   GlobeIcon,
   ImageIcon,
-  Loader2Icon,
   MessageSquarePlusIcon,
   PlugIcon,
   PlusIcon,
@@ -33,6 +32,7 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
+import { Spinner } from "../ui/spinner";
 import {
   DEFAULT_OVERVIEW_SECTION_LIMIT,
   sliceOverviewItems,
@@ -295,10 +295,9 @@ export function SideQuestionsOverviewSection(props: {
                 title={item.question}
               >
                 {item.status === "pending" ? (
-                  <Loader2Icon
-                    className="size-3.5 shrink-0 animate-spin text-primary motion-reduce:animate-none"
-                    aria-hidden
-                  />
+                  <span className="shrink-0 text-primary">
+                    <Spinner size="sm" aria-hidden />
+                  </span>
                 ) : item.status === "offline" ? (
                   <WifiOffIcon className="size-3.5 shrink-0 text-amber-500" aria-hidden />
                 ) : item.status === "answered" ? (
@@ -417,12 +416,7 @@ export function GoalsOverviewSection(props: {
       return <CheckCircle2Icon className="size-3.5 shrink-0 text-emerald-500" aria-hidden />;
     }
     if (status === "running") {
-      return (
-        <Loader2Icon
-          className="size-3.5 shrink-0 animate-spin text-primary motion-reduce:animate-none"
-          aria-hidden
-        />
-      );
+      return <Spinner size="sm" aria-hidden />;
     }
     return <CircleIcon className="size-3.5 shrink-0 text-muted-foreground/60" aria-hidden />;
   };
@@ -449,7 +443,7 @@ export function GoalsOverviewSection(props: {
             key={goal.id}
             className="flex min-w-0 items-start gap-2 rounded-lg px-2 py-1 text-[12px] leading-snug text-foreground/85"
           >
-            <span className="mt-0.5 shrink-0">{renderGoalIcon(goal.status)}</span>
+            <span className="mt-0.5 shrink-0 text-primary">{renderGoalIcon(goal.status)}</span>
             <span
               className={cn(
                 "min-w-0 flex-1 break-words",

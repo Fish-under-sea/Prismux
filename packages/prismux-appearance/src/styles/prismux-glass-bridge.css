@@ -6579,20 +6579,40 @@ html[data-pmx-theme="light"] .pmx-appearance.pmx-decl-root .pmx-decl-switch-thum
     0 0 0 1px rgba(0, 0, 0, 0.08);
 }
 
-/* Background / occluded / unfocused low-power GPU gate:
- * Suspends decorative infinite CSS animations and releases permanent will-change layers
- * whenever the main window is hidden, minimized, occluded, or unfocused, resuming at 0ms on focus. */
+/* 遮挡时同步暂停侧栏标题的扫光和反向位移，解除后沿原时间线续播。
+ * 仅失焦时标题仍可能可见，保持播放，边框和图标等装饰照常暂停。 */
+html[data-pmx-occluded="1"]
+  [data-sidebar-row]
+  :is(.live-activity-focus, .live-activity-focus-counter),
 html:is([data-pmx-occluded="1"], [data-pmx-window-blurred="1"])
   :is(
     [data-pmx-topbar-toggle-kind="wallpaper"] [data-pmx-wallpaper-icon="1"],
-    [data-sidebar-card="1"][data-sidebar-agent-active="1"]::before,
-    [data-sidebar-row][data-sidebar-agent-active="1"]::before,
     [data-agent-logo-breathing="1"],
-    [data-pmx-composer-layout="agy"][data-pmx-composer-active="1"]::before,
     [data-pmx-tree-rgb-beam="1"]
-  ) {
+  ),
+html:is([data-pmx-occluded="1"], [data-pmx-window-blurred="1"])
+  :is(
+    [data-sidebar-card="1"][data-sidebar-agent-active="1"],
+    [data-sidebar-row][data-sidebar-agent-active="1"],
+    [data-pmx-composer-layout="agy"][data-pmx-composer-active="1"]
+  )::before {
   animation-play-state: paused !important;
   will-change: auto !important;
+}
+
+/* 应用可独立于系统偏好开启减动效。隐藏静止的扫光副本，保留原始标题。 */
+html[data-pmx-reduced-motion="1"]
+  :is([data-sidebar-card="1"], [data-sidebar-row])[data-sidebar-agent-active="1"]::before,
+html[data-pmx-reduced-motion="1"] [data-agent-logo-breathing="1"],
+html[data-pmx-reduced-motion="1"]
+  [data-sidebar-row]
+  :is(.live-activity-focus, .live-activity-focus-counter) {
+  animation: none !important;
+  will-change: auto !important;
+}
+
+html[data-pmx-reduced-motion="1"] [data-sidebar-row] .live-activity-focus {
+  opacity: 0;
 }
 
 html:is([data-pmx-occluded="1"], [data-pmx-window-blurred="1"])

@@ -20,7 +20,6 @@ import {
   Play,
   Plus,
   Power,
-  RefreshCw,
   ShieldCheck,
   Smartphone,
   Store,
@@ -44,6 +43,7 @@ import { Input } from "~/components/ui/input";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "~/components/ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { Spinner } from "~/components/ui/spinner";
 import { cn } from "~/lib/utils";
 import { focusPanelTerminalAfterClose } from "~/lib/terminalFocus";
@@ -641,9 +641,7 @@ export function DevicePanel(props: {
                               />
                             }
                           >
-                            <RefreshCw
-                              className={cn("size-3.5", refreshingList && "animate-spin")}
-                            />
+                            <RefreshIcon size="sm" refreshing={refreshingList} />
                           </TooltipTrigger>
                           <TooltipPopup>{gt("Refresh devices")}</TooltipPopup>
                         </Tooltip>

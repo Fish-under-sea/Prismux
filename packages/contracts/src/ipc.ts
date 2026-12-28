@@ -1,9 +1,11 @@
 import * as Schema from "effect/Schema";
 import type { PreviewCaptureFailureEncoded } from "./previewCapture.ts";
+import type { PreviewRenderedViewportSize } from "./preview.ts";
 
 import { SnapShotSource } from "./chatAttachment.ts";
 import { EnvironmentId, PortSchema, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { BrowserProfileId } from "./browserProfile.ts";
+import { DesktopBrowserViewerChallenge } from "./desktopBrowser.ts";
 import { AuthAccessTokenResult, AuthSessionState } from "./auth.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import { type ClientSettings, type QuitConfirmationMode, SnapShotShortcut } from "./settings.ts";
@@ -625,6 +627,64 @@ export const DesktopPreviewTabIdSchema = Schema.String.check(Schema.isTrimmed())
   Schema.isNonEmpty(),
 );
 
+const PreviewStreamMouseButtonSchema = Schema.Literals(["none", "left", "middle", "right"]);
+export type PreviewStreamMouseButton = typeof PreviewStreamMouseButtonSchema.Type;
+const PreviewStreamModifiersSchema = Schema.Int.check(
+  Schema.isBetween({ minimum: 0, maximum: 15 }),
+);
+const PreviewStreamPoint = {
+  x: Schema.Finite,
+  y: Schema.Finite,
+  modifiers: PreviewStreamModifiersSchema,
+};
+
+/** 串流和本地镜像共用的页面输入。坐标为页面 CSS 像素，不包含导航或控制权指令。 */
+const PreviewStreamPageInputSchema = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("mouse"),
+    action: Schema.Literals(["move", "down", "up"]),
+    ...PreviewStreamPoint,
+    button: PreviewStreamMouseButtonSchema,
+    /** 按下的鼠标键位掩码，左键 1、右键 2、中键 4。 */
+    buttons: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 7 })),
+    clickCount: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 255 })),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("wheel"),
+    ...PreviewStreamPoint,
+    deltaX: Schema.Finite,
+    deltaY: Schema.Finite,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("key"),
+    action: Schema.Literals(["down", "up"]),
+    key: Schema.NonEmptyString.check(Schema.isMaxLength(128)),
+    code: Schema.String.check(Schema.isMaxLength(128)),
+    /** Enter、退格和方向键等需要 DOM keyCode 对应的 Windows 虚拟键码。 */
+    keyCode: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 65535 }))),
+    /** 仅供不含 Ctrl 或 Meta 的可打印按键使用。 */
+    text: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(128))),
+    modifiers: PreviewStreamModifiersSchema,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("text"),
+    text: Schema.NonEmptyString.check(Schema.isMaxLength(10_000)),
+  }),
+]);
+export type PreviewStreamPageInput = typeof PreviewStreamPageInputSchema.Type;
+
+export const DesktopPreviewMirrorSessionSchema = Schema.Struct({
+  tabId: DesktopPreviewTabIdSchema,
+  id: Schema.NonEmptyString.check(Schema.isTrimmed(), Schema.isMaxLength(128)),
+});
+export const DesktopPreviewMirrorInputSchema = Schema.Struct({
+  ...DesktopPreviewMirrorSessionSchema.fields,
+  input: PreviewStreamPageInputSchema,
+});
+/** 页面视口的 CSS 尺寸独立于 JPEG 的设备像素尺寸。 */
+export type DesktopPreviewMirrorFrame = typeof DesktopPreviewMirrorSessionSchema.Type &
+  PreviewRenderedViewportSize & { readonly jpeg: Uint8Array };
+
 export interface DesktopPreviewPointerEvent {
   tabId: string;
   phase: "move" | "click";
@@ -954,6 +1014,11 @@ export const PreviewAnnotationSubmissionResultSchema: Schema.Codec<PreviewAnnota
 
 export const DesktopPreviewTabInputSchema = Schema.Struct({
   tabId: DesktopPreviewTabIdSchema,
+});
+
+export const DesktopPreviewConfirmViewerInputSchema = Schema.Struct({
+  ...DesktopPreviewTabInputSchema.fields,
+  challenge: DesktopBrowserViewerChallenge,
 });
 
 /** Apply zoom and color scheme at creation to avoid flashing browser defaults. */
@@ -1624,6 +1689,15 @@ export interface DesktopPreviewBridge {
   revealArtifact: (path: string) => Promise<void>;
   copyArtifactToClipboard: (path: string) => Promise<void>;
   pictureInPicture: {
+    /** 由原主窗口按运行时标签确认新观看连接，控制权仍由服务器裁定。 */
+    confirmViewer?: (tabId: string, challenge: string) => Promise<void>;
+    /** 仅供主窗口转发已注册的本地页面，服务端标签始终通过原串流操作。 */
+    mirror?: {
+      start: (tabId: string, id: string) => Promise<void>;
+      stop: (tabId: string, id: string) => Promise<void>;
+      onFrame: (listener: (frame: DesktopPreviewMirrorFrame) => void) => () => void;
+      send: (tabId: string, id: string, input: PreviewStreamPageInput) => Promise<void>;
+    };
     open: (tabId: string) => Promise<void>;
     close: (tabId: string) => Promise<void>;
     onRestore: (listener: (tabId: string) => void) => () => void;

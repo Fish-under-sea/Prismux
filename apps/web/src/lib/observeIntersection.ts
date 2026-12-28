@@ -23,9 +23,9 @@ interface SharedObserver {
   readonly targets: Map<Element, Target>;
 }
 
-// One observer per root and distinct option set.
-const viewportObservers = new Map<string, SharedObserver>();
-const elementRootObservers = new WeakMap<Element, Map<string, SharedObserver>>();
+// 空根表示本窗口视口。置顶窗口与主窗使用各自的构造器和观察队列。
+type ObserverRoot = Element | typeof IntersectionObserver;
+const rootObservers = new WeakMap<ObserverRoot, Map<string, SharedObserver>>();
 
 function deliver(shared: SharedObserver, entries: readonly IntersectionObserverEntry[]) {
   for (const entry of entries) {
@@ -51,11 +51,11 @@ function deliver(shared: SharedObserver, entries: readonly IntersectionObserverE
   }
 }
 
-function observersFor(root: Element): Map<string, SharedObserver> {
-  let observers = elementRootObservers.get(root);
+function observersFor(root: ObserverRoot): Map<string, SharedObserver> {
+  let observers = rootObservers.get(root);
   if (!observers) {
     observers = new Map();
-    elementRootObservers.set(root, observers);
+    rootObservers.set(root, observers);
   }
   return observers;
 }
@@ -70,16 +70,18 @@ export function observeIntersection(
   callback: IntersectionCallback,
   options: ObserveIntersectionOptions = {},
 ): () => void {
-  if (typeof IntersectionObserver === "undefined") return () => {};
   const root = options.root ?? null;
+  const Observer = ((root ?? element).ownerDocument?.defaultView ?? globalThis)
+    .IntersectionObserver;
+  if (!Observer) return () => {};
   const key = `${options.rootMargin ?? ""}|${options.threshold ?? 0}`;
-  const observersForRoot = root === null ? viewportObservers : observersFor(root);
+  const observersForRoot = observersFor(root ?? Observer);
   let shared = observersForRoot.get(key);
   if (!shared) {
     const targets = new Map<Element, Target>();
     const created: SharedObserver = {
       targets,
-      observer: new IntersectionObserver((entries) => deliver(created, entries), {
+      observer: new Observer((entries) => deliver(created, entries), {
         ...(root === null ? {} : { root }),
         ...(options.rootMargin === undefined ? {} : { rootMargin: options.rootMargin }),
         ...(options.threshold === undefined ? {} : { threshold: options.threshold }),
@@ -120,6 +122,6 @@ export function observeIntersection(
     }
     owner.observer.disconnect();
     observersForRoot.delete(key);
-    if (root !== null && observersForRoot.size === 0) elementRootObservers.delete(root);
+    if (observersForRoot.size === 0) rootObservers.delete(root ?? Observer);
   };
 }

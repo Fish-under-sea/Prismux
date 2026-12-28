@@ -41,14 +41,18 @@ const retryingPreviewStreamAccessAtom = Atom.family((environmentId: EnvironmentI
   }),
 );
 
+const offlineAccess = Atom.make(AsyncResult.initial<DeviceHubAccess, never>());
+
 export function usePreviewStreamAccess(
-  environmentId: EnvironmentId,
+  environmentId: EnvironmentId | null,
   options?: { readonly retry: boolean },
 ): DeviceHubAccess | null {
   const result = useAtomValue(
-    options?.retry
-      ? retryingPreviewStreamAccessAtom(environmentId)
-      : previewStreamAccessAtom(environmentId),
+    environmentId === null
+      ? offlineAccess
+      : options?.retry
+        ? retryingPreviewStreamAccessAtom(environmentId)
+        : previewStreamAccessAtom(environmentId),
   );
   return AsyncResult.isSuccess(result) ? result.value : null;
 }

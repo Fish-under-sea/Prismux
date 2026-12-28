@@ -292,7 +292,9 @@ export function PreviewChromeRow({
                   size="icon-xs"
                   onClick={onPictureInPicture}
                   aria-label={
-                    pictureInPicture ? gt("Close floating preview") : gt("Float preview over chat")
+                    pictureInPicture
+                      ? gt("Close separate preview window")
+                      : gt("Open always-on-top browser window")
                   }
                   aria-pressed={pictureInPicture ? "true" : "false"}
                   type="button"
@@ -303,7 +305,9 @@ export function PreviewChromeRow({
               <PictureInPicture2 className={cn(pictureInPicture && "text-primary")} />
             </TooltipTrigger>
             <TooltipPopup>
-              {pictureInPicture ? gt("Close floating preview") : gt("Float preview over chat")}
+              {pictureInPicture
+                ? gt("Close separate preview window")
+                : gt("Open always-on-top browser window")}
             </TooltipPopup>
           </Tooltip>
         ) : null}

@@ -255,7 +255,8 @@ describe("ElectronBrowserHost", () => {
     host.style.setProperty("--pmx-accent", "rgb(20, 120, 220)");
     host.dataset.pmxReducedMotion = "1";
     const pulse = host.querySelector<HTMLElement>("[data-agent-cursor-impact]")!;
-    expect(getComputedStyle(pulse).borderTopColor).toBe("rgb(20, 120, 220)");
+    expect(getComputedStyle(pulse).color).toBe("rgb(20, 120, 220)");
+    expect(getComputedStyle(pulse).borderStyle).toBe("none");
     expect(getComputedStyle(pulse).animationName).toBe("none");
     expect(getComputedStyle(cursor()!).pointerEvents).toBe("none");
     await act(() => tab.point(3, { x: 4 }));

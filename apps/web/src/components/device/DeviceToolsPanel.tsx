@@ -23,6 +23,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "~/components/ui/select";
+import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
@@ -159,7 +160,7 @@ export function DeviceToolsPanel(props: {
                 />
               }
             >
-              <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
+              <RefreshIcon size="sm" refreshing={refreshing} />
             </TooltipTrigger>
             <TooltipPopup side="bottom">{gt("Refresh device settings")}</TooltipPopup>
           </Tooltip>

@@ -1,10 +1,38 @@
 import { MousePointer2 } from "lucide-react";
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 
 import { useBrowserPointerStore } from "~/browser/browserPointerStore";
-import { agentBrowserCursorOpacity, type BrowserController } from "./agentBrowserCursorLogic";
+import type { BrowserController } from "./agentBrowserCursorLogic";
 
 const CURSOR_ACTIVE_MS = 900;
+
+/** 网页和设备使用同一个图形和标签。外层始终保留实际命中坐标，浮动只作用于图形。 */
+export function AgentPointerGlyph(props: {
+  readonly label?: string | undefined;
+  readonly press?: number | string | undefined;
+}) {
+  return (
+    <span data-agent-pointer-glyph="" className="pmx-ego-pointer-glyph">
+      <MousePointer2
+        key={props.press ?? "move"}
+        data-pressed={props.press !== undefined ? "1" : undefined}
+        className="pmx-ego-pointer-arrow"
+        viewBox="2 2 21 21"
+        strokeWidth={1.8}
+      />
+      {props.label ? (
+        <span
+          key={`label-${props.press ?? "move"}`}
+          className="pmx-ego-pointer-label"
+          data-agent-cursor-label=""
+          dir="auto"
+        >
+          {props.label}
+        </span>
+      ) : null}
+    </span>
+  );
+}
 
 export function AgentBrowserCursor(props: {
   readonly tabId: string;
@@ -40,13 +68,32 @@ export function AgentCursorMark(props: {
   const { phase, sequence, left, top, controller, label } = props;
   const [inactiveSequence, setInactiveSequence] = useState<number | null>(null);
   const active = inactiveSequence !== sequence;
+  const arrow = useRef<HTMLDivElement>(null);
+  const press = phase === "click" ? sequence : undefined;
+
+  // 单独到达的点击也会触发移动。用当前过渡的剩余时间对齐下压峰值，不延迟真实输入。
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 在第一次绘制前为本次点击设置实际需要的过渡延迟
+  useLayoutEffect(() => {
+    const mark = arrow.current;
+    if (!mark || press === undefined) return;
+    const movement = mark
+      .getAnimations()
+      .find(
+        (animation) =>
+          "transitionProperty" in animation && animation.transitionProperty === "transform",
+      );
+    const end = movement?.effect?.getComputedTiming().endTime ?? 0;
+    const remaining = Number(end) - Number(movement?.currentTime ?? 0);
+    mark.parentElement?.style.setProperty("--pmx-press-delay", Math.max(0, remaining - 40) + "ms");
+  }, [press]);
   const transform = `translate3d(${left}px, ${top}px, 0)`;
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 每个事件只启动一次淡出计时，逐帧插值由合成器负责
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 定时收起点击反馈，指针和动作名牌在交还前持续可见
   useEffect(() => {
+    if (phase !== "click") return;
     const timeout = window.setTimeout(() => setInactiveSequence(sequence), CURSOR_ACTIVE_MS);
     return () => window.clearTimeout(timeout);
-  }, [sequence]);
+  }, [phase, sequence]);
 
   if (controller !== "agent" || !Number.isFinite(left) || !Number.isFinite(top)) return null;
   return (
@@ -62,6 +109,7 @@ export function AgentCursorMark(props: {
         } as CSSProperties
       }
     >
+      <span className="pmx-ego-pointer-grid" />
       {/* 落点不跟随箭头补间，连续单击同一位置也会重新触发。 */}
       {phase === "click" && active ? (
         <div key={sequence} className="absolute left-0 top-0" style={{ transform }}>
@@ -69,21 +117,12 @@ export function AgentCursorMark(props: {
         </div>
       ) : null}
       <div
+        ref={arrow}
         className="pmx-ego-pointer absolute left-0 top-0"
-        style={{ opacity: agentBrowserCursorOpacity(active, controller), transform }}
+        style={{ transform }}
         data-agent-browser-cursor=""
       >
-        {/* 只让新的点击重启按压反馈。移动和重新投影沿用当前箭头及位置过渡。 */}
-        <MousePointer2
-          key={phase === "click" ? sequence : "move"}
-          className="pmx-ego-pointer-arrow"
-          strokeWidth={1.7}
-        />
-        {label ? (
-          <span className="pmx-ego-pointer-label" data-agent-cursor-label="" dir="auto">
-            {label}
-          </span>
-        ) : null}
+        <AgentPointerGlyph label={label} press={press} />
       </div>
     </div>
   );

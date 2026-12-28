@@ -3,6 +3,7 @@ import "@prismux/wallpaper/styles.css";
 
 import { RouterProvider } from "@tanstack/react-router";
 
+import { BrowserPopoutHost } from "./browser/BrowserPopoutHost";
 import { ElectronBrowserHost } from "./browser/ElectronBrowserHost";
 import { QuitHoldOverlay } from "./components/QuitHoldOverlay";
 import { I18nProvider } from "./i18n/I18nProvider";
@@ -18,6 +19,7 @@ export function AppRoot({ router }: { readonly router: AppRouter }) {
         <PrismuxRuntimeProvider router={router}>
           <RouterProvider router={router} />
           <ElectronBrowserHost />
+          <BrowserPopoutHost />
           <QuitHoldOverlay />
         </PrismuxRuntimeProvider>
       </AppAtomRegistryProvider>

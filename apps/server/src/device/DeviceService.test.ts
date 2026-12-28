@@ -5,6 +5,7 @@ import {
   DeviceError,
   DeviceId,
   DeviceOperationError,
+  DeviceServiceState,
   LOCAL_DEVICE_HOST_ID,
   ThreadId,
   type DeviceSummary,
@@ -869,6 +870,48 @@ it.effect.each([
       ).pipe(Layer.provideMerge(NodeServices.layer)),
     ),
   ),
+);
+
+it.effect.each([undefined, false, true])(
+  "手机从启动到就绪的状态推送保留展示意图（reveal = %s）",
+  (reveal) =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<void>();
+      const { service } = yield* fixture(
+        Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(finish))),
+      );
+      yield* service.configure({ enabled: true });
+      const input = {
+        threadId: ThreadId.make("thread-1"),
+        deviceId: "Pixel_API_35",
+        platform: "android" as const,
+        ...(reveal === undefined ? {} : { reveal }),
+      };
+      const codec = Schema.fromJsonString(DeviceServiceState);
+      const snapshot = service.state.pipe(
+        Effect.flatMap(Schema.encodeEffect(codec)),
+        Effect.flatMap(Schema.decodeEffect(codec)),
+      );
+      const opening = yield* service.open(input).pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+      const booting = (yield* snapshot).bootingDevices?.[0];
+      yield* Deferred.succeed(finish, undefined);
+      const session = yield* Fiber.join(opening);
+      expect(booting?.id).toBe(input.deviceId);
+      expect(booting?.reveal).toBe(reveal);
+      expect(session.deviceId).toBe("emulator-5554");
+      expect(session.reveal).toBe(reveal);
+      expect((yield* snapshot).sessions).toEqual([session]);
+      expect(booting?.revealRequest).toEqual(session.revealRequest);
+      if (reveal) {
+        expect(session.revealRequest).toEqual({ id: expect.any(String), force: true });
+        const reopened = yield* service.open({ ...input, deviceId: session.deviceId });
+        expect(reopened.revealRequest?.id).not.toBe(session.revealRequest?.id);
+      } else {
+        expect(session.revealRequest).toBeUndefined();
+      }
+    }),
 );
 
 it.effect("publishes boot progress and does not restore sessions after support is disabled", () =>

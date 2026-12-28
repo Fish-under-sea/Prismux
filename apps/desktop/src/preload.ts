@@ -2,6 +2,7 @@ import type {
   DesktopBridge,
   DesktopPreviewAnnotationVoiceEvent,
   DesktopPreviewFindResultEvent,
+  DesktopPreviewMirrorFrame,
   DesktopPreviewOpenLinkEvent,
   DesktopPreviewPointerEvent,
   DesktopPreviewRecordingInputEvent,
@@ -691,6 +692,40 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     copyArtifactToClipboard: (path) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_COPY_ARTIFACT_CHANNEL, { path }),
     pictureInPicture: {
+      confirmViewer: (tabId, challenge) =>
+        ipcRenderer.invoke(IpcChannels.PREVIEW_PICTURE_IN_PICTURE_CONFIRM_VIEWER_CHANNEL, {
+          tabId,
+          challenge,
+        }),
+      mirror: {
+        start: (tabId, id) =>
+          ipcRenderer.invoke(IpcChannels.PREVIEW_MIRROR_START_CHANNEL, { tabId, id }),
+        stop: (tabId, id) =>
+          ipcRenderer.invoke(IpcChannels.PREVIEW_MIRROR_STOP_CHANNEL, { tabId, id }),
+        send: (tabId, id, input) =>
+          ipcRenderer.invoke(IpcChannels.PREVIEW_MIRROR_SEND_CHANNEL, { tabId, id, input }),
+        onFrame: (listener) => {
+          const onFrame = (_event: Electron.IpcRendererEvent, frame: DesktopPreviewMirrorFrame) => {
+            if (
+              typeof frame?.tabId !== "string" ||
+              typeof frame.id !== "string" ||
+              !(frame.jpeg instanceof Uint8Array) ||
+              !frame.jpeg.byteLength ||
+              !Number.isSafeInteger(frame.width) ||
+              !Number.isSafeInteger(frame.height) ||
+              frame.width <= 0 ||
+              frame.height <= 0
+            )
+              return;
+            const { tabId, id, jpeg, width, height } = frame;
+            listener({ tabId, id, jpeg, width, height });
+          };
+          ipcRenderer.on(IpcChannels.PREVIEW_MIRROR_FRAME_CHANNEL, onFrame);
+          return () => {
+            ipcRenderer.off(IpcChannels.PREVIEW_MIRROR_FRAME_CHANNEL, onFrame);
+          };
+        },
+      },
       open: (tabId) =>
         ipcRenderer.invoke(IpcChannels.PREVIEW_PICTURE_IN_PICTURE_OPEN_CHANNEL, { tabId }),
       close: (tabId) =>

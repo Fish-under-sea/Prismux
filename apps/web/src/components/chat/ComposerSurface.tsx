@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ComponentProps } from "react";
+import { useLayoutEffect, useRef, useSyncExternalStore, type ComponentProps } from "react";
 
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { observeResize } from "~/lib/observeResize";
@@ -229,25 +229,77 @@ function readBorderRadiusPx(element: HTMLElement): number {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : COMPOSER_SHIMMER_DEFAULT_RADIUS_PX;
 }
 
+function readShimmerMotion() {
+  const root = document.documentElement;
+  if (root.dataset.pmxReducedMotion === "1") return "static";
+  return document.hidden ||
+    root.dataset.pmxOccluded === "1" ||
+    root.dataset.pmxWindowBlurred === "1" ||
+    (typeof document.hasFocus === "function" && !document.hasFocus())
+    ? "paused"
+    : "running";
+}
+
+function subscribeShimmerMotion(sync: () => void) {
+  // 宿主的遮挡通知与焦点、文档可见性事件相互独立，解除遮挡时可能只有根属性变化。
+  const observer = typeof MutationObserver === "function" ? new MutationObserver(sync) : null;
+  observer?.observe(document.documentElement, {
+    attributeFilter: ["data-pmx-occluded", "data-pmx-window-blurred", "data-pmx-reduced-motion"],
+  });
+  document.addEventListener("visibilitychange", sync);
+  window.addEventListener("blur", sync);
+  window.addEventListener("focus", sync);
+  return () => {
+    observer?.disconnect();
+    document.removeEventListener("visibilitychange", sync);
+    window.removeEventListener("blur", sync);
+    window.removeEventListener("focus", sync);
+  };
+}
+
+function syncShimmerPlayback(
+  animations: readonly Animation[],
+  motion: ReturnType<typeof readShimmerMotion>,
+) {
+  for (const animation of animations) {
+    if (motion === "running") {
+      if (animation.playState === "paused") animation.play();
+    } else if (animation.playState === "running") {
+      animation.pause();
+    }
+  }
+}
+
 /**
  * Dedicated GPU-compositor-accelerated active composer border shimmer.
  * Mounted strictly while `data-pmx-composer-active="1"` (zero idle overhead).
  */
 function ComposerShimmerBorder() {
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const motion = useSyncExternalStore(
+    subscribeShimmerMotion,
+    readShimmerMotion,
+    () => "static" as const,
+  );
   const ringRef = useRef<HTMLDivElement | null>(null);
   const segmentRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const animationsRef = useRef<Animation[]>([]);
   const hasWebAnimations =
     typeof Element !== "undefined" && typeof Element.prototype.animate === "function";
-  const renderStatic = prefersReducedMotion || !hasWebAnimations;
+  const renderStatic = prefersReducedMotion || motion === "static" || !hasWebAnimations;
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- manages imperative GPU WAAPI animations and resize subscription synced to DOM ring geometry
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 将宿主遮挡状态同步到已有的 WAAPI 动画，保留每段的时间线和相位
+  useLayoutEffect(() => {
+    syncShimmerPlayback(animationsRef.current, motion);
+  }, [motion]);
+
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 根据边框尺寸创建 WAAPI 动画，退出动态模式时释放动画和尺寸监听
   useLayoutEffect(() => {
     if (renderStatic) return;
     const ring = ringRef.current;
     if (!ring) return;
 
-    let activeAnimations: Animation[] = [];
+    const activeAnimations = animationsRef.current;
     let leadAnimation: Animation | null = null;
     let lastWidth = 0;
     let lastHeight = 0;
@@ -258,29 +310,8 @@ function ComposerShimmerBorder() {
       for (const anim of activeAnimations) {
         anim.cancel();
       }
-      activeAnimations = [];
+      activeAnimations.length = 0;
       leadAnimation = null;
-    };
-
-    const isBackgroundSuspended = () =>
-      typeof document !== "undefined" &&
-      (document.hidden ||
-        document.documentElement?.getAttribute("data-pmx-occluded") === "1" ||
-        (typeof document.hasFocus === "function" && !document.hasFocus()));
-
-    const syncPlayState = () => {
-      const suspended = isBackgroundSuspended();
-      for (const anim of activeAnimations) {
-        try {
-          if (suspended) {
-            if (typeof anim.pause === "function") anim.pause();
-          } else if (typeof anim.play === "function") {
-            anim.play();
-          }
-        } catch {
-          // Ignore test/jsdom WAAPI stubs lacking pause/play.
-        }
-      }
     };
 
     const syncGeometry = () => {
@@ -343,31 +374,13 @@ function ComposerShimmerBorder() {
           leadAnimation = anim;
         }
       }
-      syncPlayState();
+      syncShimmerPlayback(activeAnimations, readShimmerMotion());
     };
 
     syncGeometry();
 
-    const unobserve = observeResize(ring, () => {
-      syncGeometry();
-    });
-
-    if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", syncPlayState);
-    }
-    if (typeof window !== "undefined") {
-      window.addEventListener("blur", syncPlayState);
-      window.addEventListener("focus", syncPlayState);
-    }
-
+    const unobserve = observeResize(ring, syncGeometry);
     return () => {
-      if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", syncPlayState);
-      }
-      if (typeof window !== "undefined") {
-        window.removeEventListener("blur", syncPlayState);
-        window.removeEventListener("focus", syncPlayState);
-      }
       unobserve();
       cancelAll();
     };

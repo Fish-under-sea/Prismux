@@ -9,6 +9,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "re
 
 import { AgentControlOverlay } from "~/components/AgentControlOverlay";
 import { AgentBrowserCursor } from "~/components/preview/AgentBrowserCursor";
+import { agentBrowserCursorLabel } from "~/components/preview/agentBrowserCursorLogic";
 import { useBrowserPointerStore } from "./browserPointerStore";
 import { previewBridge } from "~/components/preview/previewBridge";
 import {
@@ -578,6 +579,7 @@ export function HostedBrowserWebview(props: {
           />
           {active && controlOwner !== "unclaimed" ? (
             <AgentControlOverlay
+              threadRef={threadRef}
               owner={controlOwner}
               agentName={props.controlAgentName}
               lastAction={props.controlAction}
@@ -586,13 +588,17 @@ export function HostedBrowserWebview(props: {
               onTakeOver={() => props.onTakeOver?.()}
               onReturnToAgent={() => props.onReturnToAgent?.()}
               className="inset-0 z-30"
-              style={{ borderRadius: layout.fillsPanel ? presentation.cornerRadius : 0 }}
+              style={
+                layout.fillsPanel && presentation.cornerRadius
+                  ? { borderRadius: presentation.cornerRadius }
+                  : undefined
+              }
             >
               {pointerMode === "visible" ? (
                 <AgentBrowserCursor
                   tabId={runtimeTabId}
                   scale={layoutZoomFactor * layout.viewportScale}
-                  label={props.controlAgentName ?? props.controlAction}
+                  label={agentBrowserCursorLabel(props.controlAction, props.controlAgentName)}
                 />
               ) : null}
             </AgentControlOverlay>

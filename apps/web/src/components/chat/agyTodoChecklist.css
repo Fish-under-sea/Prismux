@@ -8,12 +8,6 @@
  * - Full Light / Dark / Liquid Glass & `prefers-reduced-motion` + `[data-pmx-reduced-motion="1"]` support.
  */
 
-@keyframes pmx-todo-rgb-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 @keyframes pmx-todo-check-pop {
   0% {
     transform: scale(0.76);
@@ -67,7 +61,7 @@
   height: 15px;
   display: block;
   transform-origin: center;
-  animation: pmx-todo-rgb-spin 1.35s linear infinite;
+  animation-duration: 1.35s;
 }
 
 /* ── Completed: RGB Rounded-Square Badge + Crisp Checkmark (One-Shot Motion) ── */
@@ -153,6 +147,7 @@
 .pmx-todo-disclosure[data-disclosure-panel="closed"] .pmx-todo-rgb-ring-svg,
 .pmx-todo-disclosure[data-disclosure-panel="closed"] .pmx-todo-autocollapse-fill {
   animation-play-state: paused;
+  will-change: auto;
 }
 
 .pmx-todo-disclosure-inner {

@@ -4,6 +4,7 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -18,6 +19,91 @@ vi.mock("node:net", () => ({
     destroy() {}
   },
 }));
+
+const viewerConfig = ServerConfig.layerTest(process.cwd(), {
+  prefix: "desktop-browser-channel-",
+}).pipe(Layer.provide(NodeServices.layer));
+const viewerChannel = DesktopBrowserChannel.layer.pipe(
+  Layer.updateService(ServerConfig.ServerConfig, (config) => ({
+    ...config,
+    desktopBrowserFd: 41,
+    desktopBrowserControlFd: 42,
+  })),
+  Layer.provide(viewerConfig),
+);
+
+it.effect("观看者确认仅转发当前附加标签的 UUID v4，忽略未附加、错位和已脱离事件", () =>
+  Effect.gen(function* () {
+    const input = yield* Queue.unbounded<Uint8Array>();
+    vi.mocked(NodeStream.fromReadable).mockReturnValue(Stream.fromQueue(input));
+    yield* Effect.gen(function* () {
+      const channel = yield* DesktopBrowserChannel.DesktopBrowserChannel;
+      expect(channel.confirmedViewers).toBeDefined();
+      const reports = yield* channel.confirmedViewers!.pipe(
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      const key = { threadId: "thread-1", tabId: "tab-1" };
+      const first = {
+        type: "confirmViewer",
+        ...key,
+        challenge: "e966330d-08fa-4039-b8bd-72ecfbb295a1",
+      };
+      const second = { ...first, challenge: "8949dcc1-fc9b-463d-8e83-dc98fb3f6804" };
+      const send = (event: object) =>
+        Queue.offer(input, new TextEncoder().encode(`${JSON.stringify(event)}\n`));
+      yield* send(second);
+      yield* send({ type: "attached", ...key });
+      yield* send({ ...first, threadId: "thread-2" });
+      yield* send({ ...first, tabId: "tab-2" });
+      // 两个不同的标签能拼成同一个分隔字符串，确认时仍须逐项匹配。
+      yield* send({ type: "attached", threadId: "t\u0000a", tabId: "b" });
+      yield* send({ ...first, threadId: "t", tabId: "a\u0000b" });
+      yield* send({ ...first, challenge: "e966330d-08fa-5039-b8bd-72ecfbb295a1" });
+      yield* send({ ...first, challenge: "invalid" });
+      yield* send(first);
+      yield* send({ type: "detached", ...key });
+      yield* send(first);
+      yield* send({ type: "attached", ...key });
+      yield* send(second);
+      expect(yield* Fiber.join(reports)).toEqual([first, second]);
+    }).pipe(Effect.provide(viewerChannel));
+  }),
+);
+
+it.effect("未连接原生宿主时观看者确认流为空", () =>
+  Effect.gen(function* () {
+    const channel = yield* DesktopBrowserChannel.DesktopBrowserChannel;
+    expect(channel.confirmedViewers).toBeDefined();
+    expect(yield* Stream.runCollect(channel.confirmedViewers!)).toEqual([]);
+  }).pipe(Effect.provide(DesktopBrowserChannel.layer.pipe(Layer.provide(viewerConfig)))),
+);
+
+it.effect("观看者确认行损坏时日志只保留错误类别，不携带含确认码的解析异常", () => {
+  const malformed =
+    '{"type":"confirmViewer","threadId":"t","tabId":"s","challenge":facd734a-cc75-4ae1-9b9d-b6670c36cf18}\n';
+  vi.mocked(NodeStream.fromReadable).mockReturnValue(
+    Stream.make(new TextEncoder().encode(malformed)),
+  );
+  const warnings: unknown[] = [];
+  const logger = Logger.make(({ message }) => {
+    if (Array.isArray(message) && message[0] === "desktop browser channel stopped") {
+      warnings.push(message[1]);
+    }
+  });
+  return Effect.gen(function* () {
+    yield* DesktopBrowserChannel.DesktopBrowserChannel;
+    yield* TestClock.adjust(0);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).not.toHaveProperty("cause");
+    expect(warnings[0]).toEqual({ reason: "InvalidJson" });
+  }).pipe(
+    Effect.provide(
+      viewerChannel.pipe(Layer.provide(Logger.layer([logger], { mergeWithExisting: false }))),
+    ),
+  );
+});
 
 it.effect("protects unknown desktop visibility until an explicit hidden report arrives", () =>
   Effect.gen(function* () {

@@ -4,7 +4,7 @@ import {
   normalizeAppearanceConfig,
 } from "@prismux/appearance";
 import { useState, type CSSProperties } from "react";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page } from "vite-plus/test/browser";
 
 import "@prismux/appearance/styles.css";
@@ -233,6 +233,94 @@ describe("Composer active shimmer GPU smoothness, constant perimeter speed & the
     await page.getByTestId("toggle-active").click();
     await expect.poll(() => mainEl.querySelector('[data-pmx-composer-shimmer="1"]')).toBeNull();
     expect(mainEl.getAnimations({ subtree: true }).length).toBe(0);
+  });
+
+  it("遮挡时挂载的输入框无需额外焦点事件即可续播，反复遮挡不重建动画", async () => {
+    using observe = vi.spyOn(MutationObserver.prototype, "observe");
+    using disconnect = vi.spyOn(MutationObserver.prototype, "disconnect");
+    const root = document.documentElement;
+    root.setAttribute("data-pmx-occluded", "1");
+    try {
+      await using screen = await render(<ShimmerHarness initialActive />, { router: false });
+      const ring = screen.container.querySelector("[data-pmx-composer-shimmer]")!;
+      const animations = ring.getAnimations({ subtree: true });
+      expect(animations).toHaveLength(COMPOSER_SHIMMER_SEGMENT_COUNT);
+      const allPaused = () => animations.every((animation) => animation.playState === "paused");
+      expect(allPaused()).toBe(true);
+      for (let i = 0; i < 2; i++) {
+        const pausedAt = Number(animations[0]!.currentTime);
+        root.removeAttribute("data-pmx-occluded");
+        await expect.poll(() => Number(animations[0]!.currentTime)).toBeGreaterThan(pausedAt);
+        expect(animations.every((animation) => animation.playState === "running")).toBe(true);
+        root.setAttribute("data-pmx-occluded", "1");
+        await expect.poll(allPaused).toBe(true);
+        expect(ring.getAnimations({ subtree: true })).toHaveLength(animations.length);
+      }
+      const subscriptions = observe.mock.calls.flatMap(([target, options], index) =>
+        target === root && options?.attributeFilter?.includes("data-pmx-occluded")
+          ? [observe.mock.contexts[index]]
+          : [],
+      );
+      expect(subscriptions).toHaveLength(1);
+      await screen.unmount();
+      expect(disconnect.mock.contexts).toContain(subscriptions[0]);
+      expect(animations.every((animation) => animation.playState === "idle")).toBe(true);
+    } finally {
+      root.removeAttribute("data-pmx-occluded");
+    }
+  });
+
+  it("应用减少动效时使用静态边框，退出静态模式时仍遵守遮挡状态", async () => {
+    const root = document.documentElement;
+    await using screen = await render(<ShimmerHarness initialActive />, { router: false });
+    const ring = screen.container.querySelector("[data-pmx-composer-shimmer]")!;
+    const animations = () => ring.getAnimations({ subtree: true });
+    try {
+      root.setAttribute("data-pmx-reduced-motion", "1");
+      await expect.poll(() => animations().length).toBe(0);
+      expect(ring.getAttribute("data-pmx-composer-shimmer-static")).toBe("1");
+      expect(getComputedStyle(ring).backgroundImage).toContain("linear-gradient");
+      root.setAttribute("data-pmx-occluded", "1");
+      root.removeAttribute("data-pmx-reduced-motion");
+      await expect.poll(() => animations().length).toBe(COMPOSER_SHIMMER_SEGMENT_COUNT);
+      expect(animations().every((animation) => animation.playState === "paused")).toBe(true);
+      root.removeAttribute("data-pmx-occluded");
+      await expect.poll(() => Number(animations()[0]?.currentTime)).toBeGreaterThan(0);
+    } finally {
+      root.removeAttribute("data-pmx-reduced-motion");
+      root.removeAttribute("data-pmx-occluded");
+    }
+  });
+
+  it("遮挡或失焦时暂停侧栏卡片、会话行与纯 CSS 输入框的伪元素边框", async () => {
+    await using screen = await render(
+      <>
+        <div data-sidebar-card="1" data-sidebar-agent-active="1" />
+        <div data-sidebar-row="1" data-sidebar-agent-active="1" />
+        <div data-pmx-composer-layout="agy" data-pmx-composer-active="1" />
+      </>,
+      { router: false },
+    );
+    const borders = Array.from(screen.container.children, (el) => getComputedStyle(el, "::before"));
+    expect(borders).toHaveLength(3);
+    for (const border of borders) {
+      expect(border.animationName).toBe("pmx-rgb-border-hue-flow");
+    }
+    for (const attribute of ["data-pmx-occluded", "data-pmx-window-blurred"]) {
+      try {
+        document.documentElement.setAttribute(attribute, "1");
+        for (const border of borders) {
+          expect(border.animationPlayState).toBe("paused");
+          expect(border.willChange).toBe("auto");
+        }
+      } finally {
+        document.documentElement.removeAttribute(attribute);
+      }
+      for (const border of borders) {
+        expect(border.animationPlayState).toBe("running");
+        expect(border.willChange).toBe("filter");
+      }
+    }
   });
 
   it("adapts smoothly to narrow, wide-tall, and collapsed resizes without resetting phase or bleeding across short heights", async () => {

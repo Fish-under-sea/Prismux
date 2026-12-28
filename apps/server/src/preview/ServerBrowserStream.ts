@@ -91,6 +91,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
           threadId,
           tabId,
           canOperate,
+          ...(canOperate && params.get("desktopWindow") === "true" ? { desktopWindow: true } : {}),
           ...(canOperate && fillWidth && fillHeight
             ? { fillSize: { width: fillWidth, height: fillHeight } }
             : {}),
@@ -175,6 +176,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
               break;
             }
             case "viewport":
+            case "confirmViewer":
             case "control":
             case "clipboard":
             case "download":

@@ -3,7 +3,7 @@ import {
   createPreviewStreamClient,
   type PreviewStreamClient,
 } from "@prismux/client-runtime/preview/server-browser-stream";
-import type { EnvironmentId, ThreadId } from "@prismux/core-contracts";
+import type { EnvironmentId, ThreadId, ScopedThreadRef } from "@prismux/core-contracts";
 import { scopedThreadKey } from "@prismux/client-runtime/environment";
 import { previewPdfAssetUrl } from "@prismux/core-shared/preview";
 import { useSyncExternalStore } from "react";
@@ -13,13 +13,27 @@ import { readPreparedConnection } from "~/state/session";
 import { previewStateAtom, type ThreadPreviewState } from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 
+import { transferPreviewWindowStream } from "./previewWindowStream";
+import { prepareBrowserWindow, requestBrowserWindow } from "./browserPopoutWindow";
+export { supportsBrowserPopout } from "./browserPopoutWindow";
+
 interface WebKitVideo {
   webkitSetPresentationMode?: (mode: string) => void;
   webkitPresentationMode?: string;
 }
 
+interface PopoutSource extends ScopedThreadRef {
+  readonly tabId: string;
+  readonly runtimeTabId: string;
+}
+
+interface BrowserPopout extends PopoutSource {
+  readonly root: HTMLElement;
+}
+
 interface ActivePictureInPicture {
   readonly key: string;
+  readonly popout?: BrowserPopout;
   readonly stop: () => void;
 }
 
@@ -36,8 +50,74 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener);
 };
 
-export const serverPictureInPictureKey = (threadId: string, tabId: string) =>
-  JSON.stringify([threadId, tabId]);
+export const serverPictureInPictureKey = (environmentId: string, threadId: string, tabId: string) =>
+  JSON.stringify([environmentId, threadId, tabId]);
+
+export function useBrowserPopout(): BrowserPopout | null {
+  return useSyncExternalStore(
+    subscribe,
+    () => active?.popout ?? null,
+    () => null,
+  );
+}
+
+/** 只在空壳就绪后切换，关闭和重试都不能让旧的异步打开请求复活。 */
+export async function openBrowserPopout(
+  input: PopoutSource & { readonly onDismiss?: () => void },
+): Promise<boolean> {
+  if (active?.popout?.runtimeTabId === input.runtimeTabId) {
+    active.popout.root.ownerDocument.defaultView?.focus();
+    return true;
+  }
+  closeServerPictureInPicture();
+  const pending = new AbortController();
+  const key = serverPictureInPictureKey(input.environmentId, input.threadId, input.tabId);
+  const claim: ActivePictureInPicture = { key, stop: () => pending.abort() };
+  active = claim;
+  emit();
+  try {
+    const child = await requestBrowserWindow(pending.signal);
+    if (!child || active !== claim) {
+      child?.close();
+      if (active === claim) closeServerPictureInPicture();
+      return false;
+    }
+    try {
+      const { root, dispose } = prepareBrowserWindow(child);
+      const leave = (event: PageTransitionEvent) => {
+        if (active !== current) return;
+        try {
+          if (event.currentTarget === child) input.onDismiss?.();
+        } finally {
+          if (active === current) closeServerPictureInPicture();
+        }
+      };
+      const current: ActivePictureInPicture = {
+        key,
+        popout: { ...input, root },
+        stop: () => {
+          window.removeEventListener("pagehide", leave);
+          child.removeEventListener("pagehide", leave);
+          dispose();
+          if (!child.closed) child.close();
+        },
+      };
+      child.addEventListener("pagehide", leave, { once: true });
+      window.addEventListener("pagehide", leave, { once: true });
+      transferPreviewWindowStream(input.runtimeTabId, true);
+      active = current;
+      emit();
+      return true;
+    } catch (error) {
+      child.close();
+      throw error;
+    }
+  } catch (error) {
+    if (active !== claim) return false;
+    closeServerPictureInPicture();
+    throw error;
+  }
+}
 
 export function supportsServerPictureInPicture(): boolean {
   if (typeof document === "undefined") return false;
@@ -57,8 +137,9 @@ export function useServerPictureInPictureKey(): string | null {
   );
 }
 
-export function closeServerPictureInPicture(): void {
+export function closeServerPictureInPicture(expectedRoot?: HTMLElement): void {
   const current = active;
+  if (expectedRoot && current?.popout?.root !== expectedRoot) return;
   active = null;
   current?.stop();
   emit();
@@ -139,7 +220,7 @@ export async function openServerPictureInPicture(input: {
     if (video.webkitPresentationMode !== "picture-in-picture") onLeave();
   };
   const current: ActivePictureInPicture = {
-    key: serverPictureInPictureKey(input.threadId, input.tabId),
+    key: serverPictureInPictureKey(input.environmentId, input.threadId, input.tabId),
     stop: () => {
       stopped = true;
       stopWatchingPreview();
