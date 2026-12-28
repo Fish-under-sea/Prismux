@@ -139,7 +139,7 @@ export const PRISMUX_BROWSER_TOOL_INSTRUCTIONS = `
 
 ## Prismux browser
 
-When browser work was asked, \`preview_*\` is the browser you share with the user: \`preview_session(action:"status")\` first, then \`preview_session(action:"open")\` if no tab can be automated. Prefer \`preview_inspect(action:"snapshot")\` locators over coordinates. Switch browsers only if the tools are absent or opening says unsupported, the user asks, or two preview calls fail on one step. Then quote the error and switch.
+When browser work was asked, \`preview_*\` is the browser you share with the user: \`preview_session(action:"status")\` first, then \`preview_session(action:"open")\` if no tab can be automated. Prefer \`preview_inspect(action:"snapshot")\` locators over coordinates. 已知的同页步骤可用 \`preview_act(action:"batch",tabId,steps,snapshot:true)\` 一次执行并回读，出错后不要重放。 Switch browsers only if the tools are absent or opening says unsupported, the user asks, or two preview calls fail on one step. Then quote the error and switch.
 `;
 
 const PRISMUX_DEVICE_TOOLS = [
@@ -165,7 +165,7 @@ When a task needs an iOS Simulator or Android Emulator, on this machine or on an
 2. Prefer the native Prismux device MCP tools over raw \`adb\` / \`simctl\` / \`ssh\`:
    - \`device_status\`: check control ownership (\`agent\` / \`human\` / \`unclaimed\`), root/Play Store capability, and live settings.
    - \`device_inspect\`: \`snapshot\` (\`@eN\` refs + generation), \`logs\`, \`apps\`, \`window_stack\`, \`processes\`, \`network\`.
-   - \`device_act\`: \`launch_app\`, \`open_url\`, \`tap\`, \`type\`, \`swipe\`, \`press_key\`, \`alert\`, \`appearance\`.
+   - \`device_act\`: \`launch_app\`, \`terminate_app\`, \`open_url\`, \`tap\`, \`long_press\`, \`type\`, \`swipe\`, \`press_key\`, \`alert\`, \`appearance\`.
    - \`device_shell\`: root-capable (\`uid=0\` on local default emulator) shell commands and background jobs.
    - \`device_app\`: \`install\` (local path or URL), \`uninstall\`, \`clear_data\`, \`start\`, \`stop\`, \`list\`, \`info\`, \`permissions\`, \`list_data\` (\`/data/data/<pkg>\`).
    - \`device_file\`: \`push\`, \`pull\`, \`ls\`, \`read\`, \`rm\` (including root \`/data/data/*\`).

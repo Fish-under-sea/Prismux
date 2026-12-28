@@ -8,8 +8,10 @@ import {
   type DeviceImageVariant,
   DeviceOperationError,
   type DevicePlatform,
+  type DeviceSessionTouchIndicator,
   type DeviceServiceState,
   type DeviceSummary,
+  type DeviceToolActInput,
   DeviceToolUnavailableError,
   LOCAL_DEVICE_HOST_ID,
 } from "@prismux/core-contracts";
@@ -24,6 +26,7 @@ import {
   persistDeviceScreenshotPng,
 } from "../../../device/DeviceBootstrapService.ts";
 import {
+  assertPrivilegedControlAllowed,
   executeDeviceApp,
   executeDeviceFile,
   executeDeviceShell,
@@ -39,7 +42,7 @@ import {
 import { resolveThreadManagedArtifactLocation } from "../../threadArtifactLocation.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { DeviceScreenshotToolkit, DeviceStandardToolkit, DeviceToolkit } from "./tools.ts";
+import { DeviceImageToolkit, DeviceStandardToolkit, DeviceToolkit } from "./tools.ts";
 
 const activeDeviceRecordingPaths = new Map<string, string>();
 
@@ -124,7 +127,7 @@ export function agentDeviceQuickStart(
     "Prefer the structured Prismux MCP tools first (they run server-side without shell or localhost sandbox issues and stream live status to the user):",
     "  - device_status()  # check control owner (agent/human), generation, root & Play Store capabilities, and live settings",
     "  - device_inspect(mode: 'snapshot' | 'logs' | 'apps' | 'window_stack' | 'processes' | 'network')  # inspect @eN refs, filtered logs (level/hideSystemNoise), apps, stacks, processes, network/proxy",
-    "  - device_act(action: 'launch_app' | 'open_url' | 'tap' | 'type' | 'swipe' | 'press_key' | 'alert' | 'appearance', ...)  # fast by default (settle: false); pass settle: true only when waiting for a transition",
+    "  - device_act(action: 'launch_app' | 'terminate_app' | 'open_url' | 'tap' | 'long_press' | 'type' | 'swipe' | 'press_key' | 'alert' | 'appearance', ...)  # 长按和滑动可传 durationMs；需要差异回执时对点击、长按或按引用输入传 settle: true",
     device.platform === "android" && !cap.supportsRoot
       ? "  - device_shell(command)  # non-root shell on this Google Play image (call device_open(preferredVariant: 'root') for root shell)"
       : "  - device_shell(command, root?)  # root-capable shell on Root Dev local emulators (supports background jobs)",
@@ -445,15 +448,16 @@ const enforceAgentControl = Effect.fn("handlers.enforceAgentControl")(function* 
   readonly hostId: DeviceHostId;
   readonly deviceId: DeviceId;
   readonly requiresFreshSnapshot?: boolean | undefined;
-}): Effect.fn.Return<void, DeviceControlInterruptedError> {
+  readonly expectedGeneration?: number | undefined;
+}): Effect.fn.Return<number | undefined, DeviceControlInterruptedError> {
   if (typeof input.devices.assertAgentControl === "function") {
-    yield* input.devices.assertAgentControl({
+    return yield* input.devices.assertAgentControl({
       hostId: input.hostId,
       deviceId: input.deviceId,
       threadId: input.threadId,
       requiresFreshSnapshot: input.requiresFreshSnapshot,
+      expectedGeneration: input.expectedGeneration,
     });
-    return;
   }
   if (typeof input.devices.getSessionControlMode === "function") {
     const mode = yield* input.devices.getSessionControlMode({
@@ -469,6 +473,23 @@ const enforceAgentControl = Effect.fn("handlers.enforceAgentControl")(function* 
       });
     }
   }
+});
+
+const claimDeviceActivity = Effect.fn("handlers.claimDeviceActivity")(function* (
+  devices: DeviceService.DeviceService["Service"],
+  input: Parameters<DeviceService.DeviceService["Service"]["reportAgentActivity"]>[0],
+) {
+  if (typeof devices.reportAgentActivity !== "function") return input.expectedGeneration;
+  const activity = yield* devices.reportAgentActivity(input);
+  if (!activity.aiActive) {
+    return yield* new DeviceControlInterruptedError({
+      hostId: input.hostId,
+      deviceId: input.deviceId,
+      reason: activity.owner === "human" ? "humanControl" : "interrupted",
+      generation: activity.generation,
+    });
+  }
+  return activity.generation ?? input.expectedGeneration;
 });
 
 const resolveDeviceSummary = (
@@ -555,12 +576,199 @@ const ACTION_LABELS: Record<string, string> = {
   terminate_app: "关闭应用",
   open_url: "打开深链",
   tap: "点击元素",
+  long_press: "长按元素",
   type: "输入文本",
   swipe: "滑动屏幕",
   press_key: "按下按键",
   alert: "处理弹窗",
   appearance: "切换外观主题",
 };
+
+// agent-device 的系统键分属不同命令，菜单键只能走 Android 的 input_key。
+const DEVICE_KEY_ARGS = {
+  home: ["home"],
+  back: ["back"],
+  enter: ["keyboard", "enter"],
+  volume_up: ["hardware-button", "volume-up"],
+  volume_down: ["hardware-button", "volume-down"],
+} satisfies Record<Exclude<NonNullable<DeviceToolActInput["key"]>, "menu">, string[]>;
+
+// 动作共用一份可选字段契约，认领控制权前先收窄每个动作需要的字段。
+const prepareDeviceAction = Effect.fn("handlers.prepareDeviceAction")(function* (
+  input: DeviceToolActInput,
+  device: DeviceSummary,
+  devices: DeviceService.DeviceService["Service"],
+) {
+  const { action, appId, url, text, key } = input;
+  // 这些定位参数位于 -- 之前，不能让它们成为帮助、配置或会话选项。
+  if ([input.ref, appId, url].some((value) => value?.startsWith("-") || value?.includes("\0"))) {
+    return yield* new DeviceToolUnavailableError({
+      reason: "ref、appId 和 url 不能以短横线开头或包含空字符 NUL。",
+    });
+  }
+  if (input.durationMs !== undefined && action !== "swipe" && action !== "long_press") {
+    return yield* new DeviceToolUnavailableError({ reason: "仅长按和滑动支持 durationMs。" });
+  }
+  switch (action) {
+    case "open_url":
+      if (!url) return yield* new DeviceToolUnavailableError({ reason: "open_url 需要 url。" });
+      return { ...input, action, url } as const;
+    case "launch_app":
+    case "terminate_app":
+      if (!appId)
+        return yield* new DeviceToolUnavailableError({ reason: `${action} 需要 appId。` });
+      return { ...input, action, appId } as const;
+    case "type":
+      if (text === undefined || (!input.ref && text === "")) {
+        return yield* new DeviceToolUnavailableError({
+          reason: "type 需要 text。清空输入框时请同时传入 ref 和空字符串。",
+        });
+      }
+      if (text.includes("\0")) {
+        return yield* new DeviceToolUnavailableError({ reason: "输入文本不能包含空字符 NUL。" });
+      }
+      return { ...input, action, text } as const;
+    case "press_key": {
+      if (!key) return yield* new DeviceToolUnavailableError({ reason: "press_key 需要 key。" });
+      if (
+        device.platform === "ios" &&
+        (key === "menu" || (!device.physical && (key === "volume_up" || key === "volume_down")))
+      ) {
+        return yield* new DeviceToolUnavailableError({
+          reason: `iOS${device.physical ? " 设备" : " 模拟器"}不支持按键 ${key}。`,
+        });
+      }
+      if (key === "menu") {
+        const { allowRemoteDevicePrivilegedControl } = yield* readPrivilegedConfig(devices);
+        yield* assertPrivilegedControlAllowed({
+          hostId: device.hostId,
+          allowRemotePrivileged: allowRemoteDevicePrivilegedControl,
+          operation: "device_system:input_key",
+        });
+        return {
+          ...input,
+          action,
+          key,
+          allowRemotePrivileged: allowRemoteDevicePrivilegedControl,
+        } as const;
+      }
+      return { ...input, action, key } as const;
+    }
+    case "long_press":
+      return { ...input, action, durationMs: input.durationMs ?? 600 } as const;
+    default:
+      return { ...input, action } as const;
+  }
+});
+
+// 坐标只取整一次，实际下发参数与动画使用同一组像素。引用操作在命令回执中读取真实落点。
+function boundDeviceSnapshot(snapshot: string): string {
+  const limit = 24_000;
+  if (snapshot.length <= limit) return snapshot;
+  // CLI 每行一条引用。即使首行就超限，也不能发布半个可操作引用。
+  const notice = "…（快照已截断，请滚动后重新读取）";
+  const end = snapshot.lastIndexOf("\n", limit - notice.length - 1);
+  return end > 0 ? snapshot.slice(0, end).trimEnd() + "\n" + notice : notice;
+}
+
+function deviceGesture(input: DeviceToolActInput):
+  | {
+      args: string[];
+      touch?: Omit<DeviceSessionTouchIndicator, "at">;
+    }
+  | undefined {
+  if (input.action === "tap" || input.action === "long_press") {
+    const longPress = input.action === "long_press";
+    const command = longPress ? "longpress" : "press";
+    const durationMs = longPress ? input.durationMs : undefined;
+    const duration = durationMs === undefined ? [] : [String(durationMs)];
+    const settle = input.settle ? ["--settle"] : [];
+    if (input.ref) return { args: [command, input.ref, ...duration, ...settle] };
+    if (input.x === undefined || input.y === undefined) return undefined;
+    const x = Math.round(input.x);
+    const y = Math.round(input.y);
+    return {
+      args: [command, String(x), String(y), ...duration, ...settle],
+      touch: {
+        gesture: input.action,
+        x,
+        y,
+        ...(durationMs !== undefined ? { durationMs } : {}),
+      },
+    };
+  }
+  if (
+    input.action !== "swipe" ||
+    input.x === undefined ||
+    input.y === undefined ||
+    input.endX === undefined ||
+    input.endY === undefined
+  )
+    return undefined;
+  const x = Math.round(input.x);
+  const y = Math.round(input.y);
+  const endX = Math.round(input.endX);
+  const endY = Math.round(input.endY);
+  // agent-device 的 swipe 是 100 毫秒的快速手势，定时滑动使用相对位移的单指 pan。
+  const args =
+    input.durationMs === undefined
+      ? ["swipe", x, y, endX, endY]
+      : ["gesture", "pan", x, y, endX - x, endY - y, input.durationMs];
+  return {
+    args: args.map(String),
+    touch: { gesture: input.action, x, y, endX, endY, durationMs: input.durationMs ?? 100 },
+  };
+}
+
+function resolvedTouch(
+  input: DeviceToolActInput,
+  stdout: string,
+  at: string,
+): DeviceSessionTouchIndicator | undefined {
+  if (!input.ref || (input.action !== "tap" && input.action !== "long_press")) return undefined;
+  const receipt =
+    /^(Tapped|Long pressed) (@e\d+(?:~s\d+)?) \((\d+(?:\.\d+)?), (\d+(?:\.\d+)?)\)(?:\r?\n|$)/u.exec(
+      stdout,
+    );
+  if (!receipt || receipt[1] !== (input.action === "tap" ? "Tapped" : "Long pressed"))
+    return undefined;
+  // CLI 可省略已核验的代次，若回执明确带有代次则必须完整匹配。
+  if (receipt[2] !== input.ref && receipt[2] !== input.ref.split("~")[0]) return undefined;
+  const x = Number(receipt[3]);
+  const y = Number(receipt[4]);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return undefined;
+  return {
+    gesture: input.action,
+    x,
+    y,
+    at,
+    ...(input.durationMs !== undefined ? { durationMs: input.durationMs } : {}),
+  };
+}
+
+function deviceSettleReceipt(stdout: string) {
+  // 只读取 CLI 的固定摘要，不从应用标签、警告或退出码推断页面状态。
+  const header =
+    /^(?:[^\r\n]*\r?\n)?(not )?settled after \d+ms(?:: \+(\d+) -(\d+) \(~\d+ unchanged\))?(?:\r?\n|$)/u.exec(
+      stdout,
+    );
+  if (!header) return undefined;
+  const changed =
+    header[2] === undefined ? undefined : Number(header[2]) > 0 || Number(header[3]) > 0;
+  const settled = header[1] === undefined;
+  const hasRefs = /^[+=] @e\d+~s\d+\b/mu.test(stdout);
+  return {
+    settled,
+    ...(changed !== undefined ? { changed } : {}),
+    ...(hasRefs
+      ? {
+          refHint: settled
+            ? "仅使用 + 或 = 行的当前引用，保留 ~s 后缀。重新获取快照后改用新引用。"
+            : "页面尚未稳定，请先用 device_inspect 获取新快照，再按新引用操作。",
+        }
+      : {}),
+  };
+}
 
 const handlers = {
   device_list: McpToolAccess.readsAsCaller((input) =>
@@ -941,17 +1149,26 @@ const handlers = {
         };
       }
 
-      // Default: snapshot (interactive accessibility tree + foreground app + optional screenshot)
-      const detail = yield* devices
-        .detail({ hostId: target.hostId, deviceId: target.deviceId })
-        .pipe(Effect.orElseSucceed(() => undefined));
-      const snapRes = yield* devices.runAgentDeviceCommand({
-        threadId: scope.thread.threadId,
-        hostId: target.hostId,
-        deviceId: target.deviceId,
-        platform: target.platform,
-        args: ["snapshot", "-i"],
-      });
+      const expectedGeneration =
+        currentState.controlStates?.find(
+          (entry) => entry.hostId === target.hostId && entry.deviceId === target.deviceId,
+        )?.generation ?? 0;
+      const [snapRes, detail, shot] = yield* Effect.all(
+        [
+          devices.runAgentDeviceCommand({
+            threadId: scope.thread.threadId,
+            hostId: target.hostId,
+            deviceId: target.deviceId,
+            platform: target.platform,
+            args: ["snapshot", "-i"],
+          }),
+          devices
+            .detail({ hostId: target.hostId, deviceId: target.deviceId }, "foregroundApp")
+            .pipe(Effect.orElseSucceed(() => undefined)),
+          input.includeScreenshot ? devices.screenshot(target) : Effect.undefined,
+        ],
+        { concurrency: 3 },
+      );
       const snapshotText = [snapRes.stdout, snapRes.stderr].filter(Boolean).join("\n").trim();
       if (snapRes.code !== 0) {
         return yield* new DeviceOperationError({
@@ -968,9 +1185,18 @@ const handlers = {
                 hostId: target.hostId,
                 deviceId: target.deviceId,
                 threadId: scope.thread.threadId,
+                expectedGeneration,
               })
               .pipe(Effect.catchCause(() => Effect.undefined))
           : undefined;
+      if (generation !== undefined && generation !== expectedGeneration) {
+        return yield* new DeviceControlInterruptedError({
+          hostId: target.hostId,
+          deviceId: target.deviceId,
+          reason: "interrupted",
+          generation,
+        });
+      }
       let screenshot:
         | {
             readonly mimeType: "image/png";
@@ -980,8 +1206,7 @@ const handlers = {
             readonly filePath?: string | undefined;
           }
         | undefined;
-      if (input.includeScreenshot) {
-        const shot = yield* devices.screenshot(target);
+      if (shot) {
         const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
         const baseDir = Option.isSome(serverConfigOpt) ? serverConfigOpt.value.baseDir : undefined;
         const { location } = yield* resolveThreadManagedArtifactLocation(scope.thread.threadId);
@@ -1000,57 +1225,62 @@ const handlers = {
         mode,
         ...(detail ? { foregroundApp: detail.foregroundApp } : {}),
         ...(generation !== undefined ? { generation } : {}),
-        snapshot: snapshotText.slice(0, 24_000),
+        snapshot: boundDeviceSnapshot(snapshotText),
         ...(screenshot ? { screenshot } : {}),
       };
     }).pipe(Effect.mapError(toolError)),
   ),
-  device_act: McpToolAccess.actsAsCaller((input) =>
+  device_act: McpToolAccess.actsAsCaller((request) =>
     Effect.gen(function* () {
       const scope = yield* requireDeviceAccess;
       const devices = yield* DeviceService.DeviceService;
       const target = yield* resolveOpenSession({
         threadId: scope.thread.threadId,
-        hostId: input.hostId,
-        deviceId: input.deviceId,
+        hostId: request.hostId,
+        deviceId: request.deviceId,
       });
-      yield* enforceAgentControl({
+      const checkedGeneration = yield* enforceAgentControl({
         devices,
         threadId: scope.thread.threadId,
         hostId: target.hostId,
         deviceId: target.deviceId,
-        requiresFreshSnapshot: Boolean(input.ref),
+        requiresFreshSnapshot: Boolean(request.ref),
       });
 
       const currentState = yield* devices.state;
       const deviceSummary = resolveDeviceSummary(currentState, target);
+      const input = yield* prepareDeviceAction(request, deviceSummary, devices);
       const agentName = String(scope.thread.providerInstanceId);
 
       const actionLabel = ACTION_LABELS[input.action] ?? input.action;
-      const nowIso = DateTime.formatIso(yield* DateTime.now);
-      const touchIndicator =
-        input.action === "tap" && input.x !== undefined && input.y !== undefined
-          ? {
-              x: input.x,
-              y: input.y,
-              at: nowIso,
-            }
-          : undefined;
-      if (typeof devices.reportAgentActivity === "function") {
-        yield* devices
-          .reportAgentActivity({
-            threadId: scope.thread.threadId,
-            hostId: target.hostId,
-            deviceId: target.deviceId,
-            aiActive: true,
-            agentName,
-            lastAction: `AI 正在${actionLabel}${input.ref ? ` (${input.ref})` : ""}`,
-            ...(touchIndicator ? { lastTouch: touchIndicator } : {}),
-          })
-          .pipe(Effect.ignore);
+      const gesture = deviceGesture(input);
+      if (
+        !gesture &&
+        (input.action === "tap" || input.action === "long_press" || input.action === "swipe")
+      ) {
+        return yield* new DeviceToolUnavailableError({
+          reason:
+            input.action === "swipe"
+              ? "滑动需要 x、y、endX 和 endY 四个坐标。"
+              : "点击或长按需要提供 ref（如 @e3）或 x 和 y 坐标。",
+        });
       }
+      const actionGeneration = yield* claimDeviceActivity(devices, {
+        threadId: scope.thread.threadId,
+        hostId: target.hostId,
+        deviceId: target.deviceId,
+        aiActive: true,
+        agentName,
+        expectedGeneration: checkedGeneration,
+        // 先宣告正在执行，回执确认后再绘制触点，失败命令不能留下点击动画。
+        lastAction: `AI 正在${actionLabel}${input.ref ? ` (${input.ref})` : ""}`,
+      });
 
-      const finishActivity = (summaryLabel: string, ok = true) =>
+      const finishActivity = (
+        summaryLabel: string,
+        ok = true,
+        lastTouch?: DeviceSessionTouchIndicator,
+      ) =>
         Effect.all([
           typeof devices.reportAgentActivity === "function"
             ? devices
@@ -1060,6 +1290,8 @@ const handlers = {
                   deviceId: target.deviceId,
                   aiActive: true,
                   agentName,
+                  expectedGeneration: actionGeneration,
+                  lastTouch,
                   lastAction: summaryLabel,
                 })
                 .pipe(Effect.ignore)
@@ -1075,19 +1307,42 @@ const handlers = {
           }),
         ]).pipe(Effect.asVoid);
 
-      // Direct hub-supported actions
-      if (input.action === "open_url") {
-        if (!input.url) {
-          return yield* new DeviceToolUnavailableError({
-            reason: "action='open_url' requires the `url` parameter.",
+      const guard = { threadId: scope.thread.threadId, expectedGeneration: actionGeneration };
+      if (input.action === "press_key" && input.key === "menu") {
+        const ready = yield* devices.readiness(target.hostId);
+        const result = yield* executeDeviceSystem({
+          ready,
+          device: deviceSummary,
+          checkControl: enforceAgentControl({
+            devices,
+            ...guard,
+            hostId: target.hostId,
+            deviceId: target.deviceId,
+          }),
+          params: { action: "input_key", keycode: "KEYCODE_MENU" },
+          allowRemotePrivileged: input.allowRemotePrivileged,
+        });
+        const summary = result.ok ? "已发送菜单键" : "发送菜单键失败";
+        yield* finishActivity(summary, result.ok);
+        if (!result.ok) {
+          return yield* new DeviceOperationError({
+            operation: "device_act(press_key)",
+            reason: "command_failed",
+            cause: summary,
           });
         }
-        yield* devices.action({
-          hostId: target.hostId,
-          deviceId: target.deviceId,
-          type: "openUrl",
-          url: input.url,
-        });
+        return { device: deviceSummary, action: input.action, ok: true, summary };
+      }
+      if (input.action === "open_url") {
+        yield* devices.dispatchAction(
+          {
+            hostId: target.hostId,
+            deviceId: target.deviceId,
+            type: "openUrl",
+            url: input.url,
+          },
+          guard,
+        );
         yield* finishActivity(`已打开链接 ${input.url}`);
         return {
           device: deviceSummary,
@@ -1098,12 +1353,15 @@ const handlers = {
       }
       if (input.action === "appearance") {
         const appearance = input.appearance ?? "dark";
-        yield* devices.action({
-          hostId: target.hostId,
-          deviceId: target.deviceId,
-          type: "setAppearance",
-          value: appearance,
-        });
+        yield* devices.dispatchAction(
+          {
+            hostId: target.hostId,
+            deviceId: target.deviceId,
+            type: "setAppearance",
+            value: appearance,
+          },
+          guard,
+        );
         yield* finishActivity(`已切换${appearance === "dark" ? "深色" : "浅色"}外观`);
         return {
           device: deviceSummary,
@@ -1113,26 +1371,24 @@ const handlers = {
         };
       }
       if (input.action === "launch_app") {
-        if (!input.appId) {
-          return yield* new DeviceToolUnavailableError({
-            reason: "action='launch_app' requires `appId` (bundleId or packageName).",
-          });
-        }
         const cliArgs = ["open", input.appId, ...(input.url ? [input.url] : [])];
         const res = yield* devices.runAgentDeviceCommand({
-          threadId: scope.thread.threadId,
+          ...guard,
           hostId: target.hostId,
           deviceId: target.deviceId,
           platform: target.platform,
           args: cliArgs,
         });
         if (res.code !== 0) {
-          yield* devices.action({
-            hostId: target.hostId,
-            deviceId: target.deviceId,
-            type: "launchApp",
-            appId: input.appId,
-          });
+          yield* devices.dispatchAction(
+            {
+              hostId: target.hostId,
+              deviceId: target.deviceId,
+              type: "launchApp",
+              appId: input.appId,
+            },
+            guard,
+          );
           yield* finishActivity(`已启动 ${input.appId}`);
           return {
             device: deviceSummary,
@@ -1152,17 +1408,15 @@ const handlers = {
         };
       }
       if (input.action === "terminate_app") {
-        if (!input.appId) {
-          return yield* new DeviceToolUnavailableError({
-            reason: "action='terminate_app' requires `appId`.",
-          });
-        }
-        yield* devices.action({
-          hostId: target.hostId,
-          deviceId: target.deviceId,
-          type: "terminateApp",
-          appId: input.appId,
-        });
+        yield* devices.dispatchAction(
+          {
+            hostId: target.hostId,
+            deviceId: target.deviceId,
+            type: "terminateApp",
+            appId: input.appId,
+          },
+          guard,
+        );
         yield* finishActivity(`已关闭 ${input.appId}`);
         return {
           device: deviceSummary,
@@ -1172,17 +1426,15 @@ const handlers = {
         };
       }
       if (input.action === "type" && !input.ref && target.platform === "android") {
-        if (input.text === undefined) {
-          return yield* new DeviceToolUnavailableError({
-            reason: "action='type' requires `text`.",
-          });
-        }
-        yield* devices.action({
-          hostId: target.hostId,
-          deviceId: target.deviceId,
-          type: "inputText",
-          text: input.text,
-        });
+        yield* devices.dispatchAction(
+          {
+            hostId: target.hostId,
+            deviceId: target.deviceId,
+            type: "inputText",
+            text: input.text,
+          },
+          guard,
+        );
         yield* finishActivity("已完成输入文本");
         return {
           device: deviceSummary,
@@ -1192,80 +1444,48 @@ const handlers = {
         };
       }
 
-      // Structured agent-device server-side UI actions
-      const wantsSettle = input.settle === true;
-      const settleFlag = wantsSettle ? ["--settle"] : [];
+      const wantsSettle =
+        input.settle === true &&
+        (input.action === "tap" ||
+          input.action === "long_press" ||
+          (input.action === "type" && !!input.ref));
       let cliArgs: Array<string> = [];
-      if (input.action === "tap") {
-        if (input.ref) {
-          cliArgs = ["press", input.ref, ...settleFlag];
-        } else if (input.x !== undefined && input.y !== undefined) {
-          cliArgs = [
-            "press",
-            String(Math.round(input.x)),
-            String(Math.round(input.y)),
-            ...settleFlag,
-          ];
-        } else {
-          return yield* new DeviceToolUnavailableError({
-            reason: "action='tap' requires either `ref` (e.g. '@e3') or `x` & `y` coordinates.",
-          });
-        }
+      if (gesture) {
+        cliArgs = gesture.args;
       } else if (input.action === "type") {
-        if (input.text === undefined) {
-          return yield* new DeviceToolUnavailableError({
-            reason: "action='type' requires `text`.",
-          });
-        }
-        cliArgs = input.ref ? ["fill", input.ref, input.text, ...settleFlag] : ["type", input.text];
-      } else if (input.action === "swipe") {
-        if (
-          input.x !== undefined &&
-          input.y !== undefined &&
-          input.endX !== undefined &&
-          input.endY !== undefined
-        ) {
-          cliArgs = [
-            "swipe",
-            String(Math.round(input.x)),
-            String(Math.round(input.y)),
-            String(Math.round(input.endX)),
-            String(Math.round(input.endY)),
-          ];
-        } else {
-          return yield* new DeviceToolUnavailableError({
-            reason: "action='swipe' requires `x`, `y`, `endX`, and `endY` coordinates.",
-          });
-        }
+        // 设备、会话及等待选项都在首个 -- 之前。原文可为空或恰好为一个选项。
+        cliArgs = input.ref
+          ? ["fill", input.ref, ...(wantsSettle ? ["--settle"] : []), "--", input.text]
+          : ["type", "--", input.text];
       } else if (input.action === "press_key") {
-        if (!input.key) {
-          return yield* new DeviceToolUnavailableError({
-            reason:
-              "action='press_key' requires `key` (home/back/enter/menu/volume_up/volume_down).",
-          });
-        }
-        if (input.key === "home" || input.key === "back") {
-          cliArgs = [input.key];
-        } else {
-          cliArgs = ["key", input.key];
-        }
+        cliArgs = DEVICE_KEY_ARGS[input.key];
       } else if (input.action === "alert") {
         cliArgs = ["alert", input.alertAction ?? "accept"];
       }
 
       const res = yield* devices.runAgentDeviceCommand({
-        threadId: scope.thread.threadId,
+        ...guard,
         hostId: target.hostId,
         deviceId: target.deviceId,
         platform: target.platform,
         args: cliArgs,
       });
-      const output = [res.stdout, res.stderr].filter(Boolean).join("\n").trim();
       const ok = res.code === 0;
+      const receipt = wantsSettle && ok ? deviceSettleReceipt(res.stdout.trim()) : undefined;
+      // 输入回执、控件标签和错误详情都可能含原文。仅保留可继续操作的引用和控件类型。
+      const output =
+        input.action === "type"
+          ? receipt?.refHint
+            ? (res.stdout.match(/^[+=] @e\d+~s\d+\b(?: \[[\w-]+\])?/gmu) ?? []).join("\n")
+            : ""
+          : [res.stdout, res.stderr].filter(Boolean).join("\n").trim();
+      // 兼容旧版的独立超时诊断。应用标签和其他错误中也可能出现相同字样。
       const settleTimedOut =
         !ok &&
         wantsSettle &&
-        /not settled after|settle budget|timed out waiting.*settle/iu.test(output);
+        /^(?:Command failed: )?(?:(?:page )?not settled after \d+ms|settle budget (?:exceeded|exhausted)|timed out waiting for (?:the )?(?:page|screen|UI) to settle)[.!]?$/iu.test(
+          res.stderr.trim() || res.stdout.trim(),
+        );
       if (settleTimedOut) {
         const summary = `${actionLabel}已下发（页面持续动画未静止；高频动画页建议传 settle: false）`;
         yield* finishActivity(summary, true);
@@ -1279,7 +1499,30 @@ const handlers = {
         };
       }
       const summary = ok ? `已完成${actionLabel}` : `${actionLabel}执行失败（exit ${res.code}）`;
-      yield* finishActivity(summary, ok);
+      let touch: DeviceSessionTouchIndicator | undefined;
+      if (ok && gesture) {
+        const at = DateTime.formatIso(yield* DateTime.now);
+        touch = gesture.touch
+          ? { ...gesture.touch, at }
+          : resolvedTouch(input, res.stdout.trim(), at);
+      }
+      yield* finishActivity(summary, ok, touch);
+      // 稳定回执中的新引用由 CLI 本次快照生成，只登记代次，不再额外读取一次设备。
+      if (receipt?.settled && receipt.refHint && actionGeneration !== undefined) {
+        const generation = yield* devices.recordAgentSnapshot({
+          ...guard,
+          hostId: target.hostId,
+          deviceId: target.deviceId,
+        });
+        if (generation !== actionGeneration) {
+          return yield* new DeviceControlInterruptedError({
+            hostId: target.hostId,
+            deviceId: target.deviceId,
+            reason: "interrupted",
+            generation,
+          });
+        }
+      }
       if (!ok) {
         return yield* new DeviceOperationError({
           operation: `device_act(${input.action})`,
@@ -1292,11 +1535,22 @@ const handlers = {
         device: deviceSummary,
         action: input.action,
         ok: true,
-        ...(wantsSettle ? { settled: true } : {}),
+        ...receipt,
         summary,
         ...(output ? { output } : {}),
       };
-    }).pipe(Effect.mapError(toolError)),
+    }).pipe(
+      Effect.mapError((error) => {
+        if (request.action !== "type" || error._tag !== "DeviceOperationError")
+          return toolError(error);
+        return new DeviceOperationError({
+          operation: "device_act(type)",
+          reason: error.reason,
+          ...(error.exitCode !== undefined ? { exitCode: error.exitCode } : {}),
+          cause: "输入文本失败，请检查当前焦点或重新获取快照。",
+        });
+      }),
+    ),
   ),
   device_shell: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
@@ -1505,36 +1759,40 @@ const handlers = {
         input.action === "ime_list" ||
         input.action === "clipboard_get" ||
         input.action === "network_diagnostics";
-      if (!isReadonly) {
-        yield* enforceAgentControl({
-          devices,
-          threadId: scope.thread.threadId,
-          hostId: target.hostId,
-          deviceId: target.deviceId,
-        });
-      }
+      const identity = {
+        threadId: scope.thread.threadId,
+        hostId: target.hostId,
+        deviceId: target.deviceId,
+      };
+      const checkedGeneration = isReadonly
+        ? undefined
+        : yield* enforceAgentControl({ devices, ...identity });
       const currentState = yield* devices.state;
       const deviceSummary = resolveDeviceSummary(currentState, target);
       const ready = yield* devices.readiness(target.hostId);
       const priv = yield* readPrivilegedConfig(devices);
-      const agentName = String(scope.thread.providerInstanceId);
-      if (!isReadonly && typeof devices.reportAgentActivity === "function") {
-        yield* devices
-          .reportAgentActivity({
-            threadId: scope.thread.threadId,
-            hostId: target.hostId,
-            deviceId: target.deviceId,
-            aiActive: true,
-            agentName,
-            lastAction: `系统控制 ${input.action}`,
-          })
-          .pipe(Effect.ignore);
-      }
+      const allowRemotePrivileged = priv.allowRemoteDevicePrivilegedControl;
+      // 权限或参数校验失败时不能占用设备。首次真正下发前认领一次，
+      // 后续每条宿主命令仍重新验证本线程和同一代次，不能缓存校验结果。
+      const claim = yield* Effect.cached(
+        claimDeviceActivity(devices, {
+          ...identity,
+          expectedGeneration: checkedGeneration,
+          aiActive: true,
+          agentName: String(scope.thread.providerInstanceId),
+          lastAction: `系统控制 ${input.action}`,
+        }),
+      );
       const result = yield* executeDeviceSystem({
         ready,
         device: deviceSummary,
         params: input,
-        allowRemotePrivileged: priv.allowRemoteDevicePrivilegedControl,
+        allowRemotePrivileged,
+        checkControl: isReadonly
+          ? undefined
+          : Effect.flatMap(claim, (expectedGeneration) =>
+              enforceAgentControl({ devices, ...identity, expectedGeneration }),
+            ),
       });
       yield* recordAudit(devices, {
         threadId: scope.thread.threadId,
@@ -1765,10 +2023,11 @@ export function pngDimensions(png: Uint8Array): { width: number; height: number 
     : { width: 0, height: 0 };
 }
 
-const { device_screenshot, ...standardHandlers } = handlers;
+const { device_screenshot, device_inspect, ...standardHandlers } = handlers;
 
 export const layerStandard = McpToolAccess.toLayer(DeviceStandardToolkit, standardHandlers);
 
-export const layerScreenshot = McpToolAccess.toLayer(DeviceScreenshotToolkit, {
+export const layerImages = McpToolAccess.toLayer(DeviceImageToolkit, {
   device_screenshot,
+  device_inspect,
 });
