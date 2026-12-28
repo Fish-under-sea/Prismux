@@ -38,6 +38,7 @@ import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { shareQueuedRefresh } from "../utils/shareQueuedRefresh.ts";
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 
@@ -501,8 +502,9 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  const getOrLoadLocalStatus = (cwd: string) =>
-    localRefreshLocks.withLock(cwd, getOrLoadLocalStatusUnlocked(cwd));
+  const getOrLoadLocalStatus = shareQueuedRefresh(broadcasterScope, (cwd) =>
+    localRefreshLocks.withLock(cwd, getOrLoadLocalStatusUnlocked(cwd)),
+  );
 
   const getStatusParts = Effect.fn("VcsStatusBroadcaster.getStatusParts")(function* (cwd: string) {
     const cached = yield* getCachedStatus(cwd);
@@ -563,36 +565,42 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  const refreshLocalStatus: VcsStatusBroadcaster["Service"]["refreshLocalStatus"] = Effect.fn(
-    "VcsStatusBroadcaster.refreshLocalStatus",
-  )(function* (rawCwd) {
-    const cwd = yield* withFileSystem(normalizeCwd(rawCwd));
-    upstreamReads.delete(cwd);
-    const local = yield* refreshLocalStatusCore(cwd);
-    const cached = yield* getCachedStatus(cwd);
-    // Divergence is local Git data; a slow forge lookup must not delay turn-end updates.
-    if (cached?.remote?.value?.hasUpstream) {
-      const divergence = yield* workflow.upstreamDivergence(cwd);
-      const latest = yield* getCachedStatus(cwd);
-      if (divergence && latest?.remote?.value && latest.remote.branch === divergence.refName) {
-        const value = {
-          ...latest.remote.value,
-          aheadCount: divergence.aheadCount,
-          behindCount: divergence.behindCount,
-        };
-        yield* updateCachedRemoteStatus(
-          cwd,
-          {
-            branch: divergence.refName,
-            value,
-            fingerprint: fingerprintStatusPart(value),
-          },
-          { publish: true },
-        );
-        upstreamReads.set(cwd, divergence.details);
+  const refreshLocalAndDivergence = shareQueuedRefresh(
+    broadcasterScope,
+    Effect.fn("VcsStatusBroadcaster.refreshLocalStatus")(function* (cwd: string) {
+      upstreamReads.delete(cwd);
+      const local = yield* refreshLocalStatusCore(cwd);
+      const cached = yield* getCachedStatus(cwd);
+      // Divergence is local Git data; a slow forge lookup must not delay turn-end updates.
+      if (cached?.remote?.value?.hasUpstream) {
+        const divergence = yield* workflow.upstreamDivergence(cwd);
+        const latest = yield* getCachedStatus(cwd);
+        if (divergence && latest?.remote?.value && latest.remote.branch === divergence.refName) {
+          const value = {
+            ...latest.remote.value,
+            aheadCount: divergence.aheadCount,
+            behindCount: divergence.behindCount,
+          };
+          yield* updateCachedRemoteStatus(
+            cwd,
+            {
+              branch: divergence.refName,
+              value,
+              fingerprint: fingerprintStatusPart(value),
+            },
+            { publish: true },
+          );
+          upstreamReads.set(cwd, divergence.details);
+        }
       }
-    }
-    return local;
+      return local;
+    }),
+  );
+
+  const refreshLocalStatus = Effect.fn("VcsStatusBroadcaster.refreshLocalStatusByPath")(function* (
+    rawCwd: string,
+  ) {
+    return yield* refreshLocalAndDivergence(yield* withFileSystem(normalizeCwd(rawCwd)));
   });
 
   const readRemoteStatus = Effect.fn("VcsStatusBroadcaster.readRemoteStatus")(function* (
@@ -1010,56 +1018,15 @@ export const make = Effect.gen(function* () {
     }
   });
 
-  // A request made during a refresh needs a read that starts after it, so overlapping requests
-  // share one follow-up. Keyed by raw cwd because auto-pull policy depends on it.
-  // Missing means idle; null means running with no follow-up queued.
-  type SharedRefresh = Deferred.Deferred<VcsRefreshStatusResult, GitManagerServiceError>;
-  const queuedRefreshesRef = yield* Ref.make(new Map<string, SharedRefresh | null>());
-
-  const runQueuedRefreshes = Effect.fn("VcsStatusBroadcaster.runQueuedRefreshes")(function* (
-    rawCwd: string,
-    first: SharedRefresh,
-  ) {
-    let next: SharedRefresh | null = first;
-    while (next !== null) {
-      yield* Deferred.into(refreshStatus(rawCwd), next);
-      next = yield* Ref.modify(queuedRefreshesRef, (queued) => {
-        const followUp = queued.get(rawCwd) ?? null;
-        const nextQueued = new Map(queued);
-        if (followUp === null) {
-          nextQueued.delete(rawCwd);
-        } else {
-          nextQueued.set(rawCwd, null);
-        }
-        return [followUp, nextQueued] as const;
-      });
-    }
-  });
-
-  const shareQueuedRefreshStatus: VcsStatusBroadcaster["Service"]["refreshStatus"] = Effect.fn(
-    "VcsStatusBroadcaster.shareQueuedRefreshStatus",
-  )(function* (rawCwd, options) {
-    if (options?.localOnly) return yield* refreshStatus(rawCwd, options);
-    const requested = yield* Deferred.make<VcsRefreshStatusResult, GitManagerServiceError>();
-    // Registering and forking together keeps an interrupt from leaving an entry with no worker.
-    const shared = yield* Effect.uninterruptible(
-      Effect.gen(function* () {
-        const followUp = yield* Ref.modify(
-          queuedRefreshesRef,
-          (queued): readonly [SharedRefresh | undefined, Map<string, SharedRefresh | null>] => {
-            if (!queued.has(rawCwd)) return [undefined, new Map(queued).set(rawCwd, null)];
-            const followUp = queued.get(rawCwd) ?? requested;
-            return [followUp, new Map(queued).set(rawCwd, followUp)];
-          },
-        );
-        if (followUp !== undefined) return followUp;
-        // The broadcaster scope owns the work, so one caller's interrupt does not cancel it for the rest.
-        yield* runQueuedRefreshes(rawCwd, requested).pipe(Effect.forkIn(broadcasterScope));
-        return requested;
-      }),
-    );
-    return yield* Deferred.await(shared);
-  });
+  // 自动拉取策略按原始路径判断，完整刷新和仅本地刷新不能互相替代。
+  const refreshFull = shareQueuedRefresh(broadcasterScope, refreshStatus);
+  const refreshLocalOnly = shareQueuedRefresh(broadcasterScope, (cwd) =>
+    refreshStatus(cwd, { localOnly: true }),
+  );
+  const shareQueuedRefreshStatus: VcsStatusBroadcaster["Service"]["refreshStatus"] = (
+    cwd,
+    options,
+  ) => (options?.localOnly ? refreshLocalOnly(cwd) : refreshFull(cwd));
 
   const readHeadBranch = Effect.fn("VcsStatusBroadcaster.readHeadBranch")(function* (cwd: string) {
     const observation = ++branchObservation;
