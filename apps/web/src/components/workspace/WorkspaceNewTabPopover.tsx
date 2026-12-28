@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import {
   ChevronRightIcon,
   Columns2Icon,
@@ -48,11 +50,17 @@ import {
 } from "./workspaceQuickLaunch.logic";
 import type { WorkspaceTab } from "./workspaceTabsStore";
 
+interface QuickLaunchData {
+  readonly historyThreads: ReadonlyArray<QuickLaunchHistoryThread>;
+  readonly agents: ReadonlyArray<QuickLaunchAgentOption>;
+}
+
+const closedQuickLaunchAtom = Atom.make<QuickLaunchData>({ historyThreads: [], agents: [] });
+
 export interface WorkspaceNewTabPopoverProps {
   readonly paneId: string;
   readonly openTabs: ReadonlyArray<QuickLaunchOpenTabMatch>;
-  readonly historyThreads: ReadonlyArray<QuickLaunchHistoryThread>;
-  readonly agents: ReadonlyArray<QuickLaunchAgentOption>;
+  readonly quickLaunchAtom: Atom.Atom<QuickLaunchData>;
   readonly chiefThreadIds?: ReadonlySet<string> | undefined;
   readonly canSplit?: boolean;
   readonly onActivateOpenTab: (paneId: string, tabId: string) => void;
@@ -207,8 +215,7 @@ export const WorkspaceNewTabPopover = memo(function WorkspaceNewTabPopover(
   const {
     paneId,
     openTabs,
-    historyThreads,
-    agents,
+    quickLaunchAtom,
     chiefThreadIds,
     onActivateOpenTab,
     onOpenHistoryThread,
@@ -221,7 +228,12 @@ export const WorkspaceNewTabPopover = memo(function WorkspaceNewTabPopover(
     triggerClassName,
   } = props;
 
-  const [open, setOpen] = useState(false);
+  const [phase, setPhase] = useState<"closed" | "open" | "closing">("closed");
+  const open = phase === "open";
+  // 等关闭动效完成再解除订阅，避免退出时列表突然清空。
+  const { historyThreads, agents } = useAtomValue(
+    phase === "closed" ? closedQuickLaunchAtom : quickLaunchAtom,
+  );
   const [query, setQuery] = useState("");
   const [activeSubmenuAgentId, setActiveSubmenuAgentId] = useState<string | null>(null);
   const [submenuCoords, setSubmenuCoords] = useState<{
@@ -282,7 +294,7 @@ export const WorkspaceNewTabPopover = memo(function WorkspaceNewTabPopover(
   }, [activeSubmenuAgentId, aimCone]);
 
   const closePopover = () => {
-    setOpen(false);
+    setPhase("closing");
     setActiveSubmenuAgentId(null);
     aimCone.controller.reset();
   };
@@ -306,7 +318,7 @@ export const WorkspaceNewTabPopover = memo(function WorkspaceNewTabPopover(
       eventDetails?.cancel();
       return;
     }
-    setOpen(nextOpen);
+    setPhase(nextOpen ? "open" : "closing");
   };
 
   const openAgentSubmenu = (agentId: string, rowEl: HTMLElement | null) => {
@@ -406,7 +418,13 @@ export const WorkspaceNewTabPopover = memo(function WorkspaceNewTabPopover(
     searchResult.historyThreads.length > 0;
 
   return (
-    <Popover open={open} onOpenChange={handlePopoverOpenChange}>
+    <Popover
+      open={open}
+      onOpenChange={handlePopoverOpenChange}
+      onOpenChangeComplete={(nextOpen) => {
+        if (!nextOpen) setPhase((current) => (current === "closing" ? "closed" : current));
+      }}
+    >
       <Tooltip>
         <TooltipTrigger
           render={

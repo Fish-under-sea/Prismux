@@ -32,7 +32,6 @@ import {
   readThreadShell,
   readThreadShells,
   useProjects,
-  useThreadShells,
   waitForProjectRemoval,
 } from "../state/entities";
 import { readUnloadedThreadCount } from "../state/olderSettledShelf";
@@ -114,7 +113,6 @@ export function closeWorkspaceTabsForRemovedProject(input: {
  */
 export function useProjectRemoval() {
   const projects = useProjects();
-  const threads = useThreadShells();
   const router = useRouter();
   const handleNewThread = useNewThreadHandler();
   const deleteProject = useOrchestrationCommand(projectEnvironment.delete, {
@@ -199,6 +197,8 @@ export function useProjectRemoval() {
       return { removed: false, isWholeGroup: false, removedMemberKeys: new Set() };
     }
 
+    // 确认时才读取含隐藏线程的最新列表，避免侧边栏随每条流式增量重绘。
+    const threads = readThreadShells();
     const unloadedThreadCount = readUnloadedThreadCount(members, threads);
     const {
       projectThreads,

@@ -1,5 +1,6 @@
 import "../../index.css";
 
+import { Atom } from "effect/reactivity";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -28,8 +29,7 @@ function makeNewTabPopover() {
   const noop = () => {};
   return {
     openTabs: [],
-    historyThreads: [],
-    agents: [],
+    quickLaunchAtom: Atom.make({ historyThreads: [], agents: [] }),
     onActivateOpenTab: noop,
     onOpenHistoryThread: noop,
     onLaunchAgent: noop,
