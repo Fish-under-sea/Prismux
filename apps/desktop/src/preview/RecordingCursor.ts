@@ -41,9 +41,10 @@ export function installRecordingCursor(
   agentCursor.popover = "manual";
   agentCursor.style.cssText =
     POPOVER_RESET +
-    "position:fixed;left:0;top:0;width:20px;height:20px;pointer-events:none;z-index:2147483647;display:none;filter:drop-shadow(0 1px 2px #0003);transition:transform 150ms ease-out,opacity 150ms ease-out;";
+    "position:fixed;left:0;top:0;width:26px;height:26px;pointer-events:none;z-index:2147483647;display:none;filter:drop-shadow(0 1px 2px #0005);transition:transform 150ms ease-out,opacity 150ms ease-out;";
   agentCursor.innerHTML =
-    '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="var(--recording-cursor-background,white)" stroke="var(--recording-cursor-primary,#2563eb)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="transform:translate(-2px,-2px)"><path d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"/></svg>';
+    '<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24" fill="var(--recording-cursor-primary,#2563eb)" stroke="var(--recording-cursor-ink,white)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="position:absolute;left:-4px;top:-4px;transform-origin:4px 4px"><path d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"/></svg>';
+  const arrow = agentCursor.querySelector("svg")!;
   document.documentElement.append(style, cursor, agentCursor);
   const cursors = [cursor, agentCursor];
   const raise = () => {
@@ -82,10 +83,10 @@ export function installRecordingCursor(
     if (!agentActive) agentCursor.style.opacity = next === "human" ? "0.18" : "0.35";
   };
   const setTheme = (
-    theme: Pick<DesktopPreviewAnnotationTheme, "primary" | "background"> | null,
+    theme: Pick<DesktopPreviewAnnotationTheme, "primary" | "primaryForeground"> | null,
   ) => {
     agentCursor.style.setProperty("--recording-cursor-primary", theme?.primary ?? "#2563eb");
-    agentCursor.style.setProperty("--recording-cursor-background", theme?.background ?? "white");
+    agentCursor.style.setProperty("--recording-cursor-ink", theme?.primaryForeground ?? "white");
   };
   let lastKeyLabel: string | null = null;
   let pointerHeld = false;
@@ -135,6 +136,7 @@ export function installRecordingCursor(
     phase: "move" | "click" = "move",
   ) => {
     agentCursor.style.transform = `translate(${point.x}px, ${point.y}px)`;
+    arrow.style.scale = `${point.x + 23 > window.innerWidth ? -1 : 1} ${point.y + 23 > window.innerHeight ? -1 : 1}`;
     agentCursor.style.display = "block";
     agentCursor.style.opacity = "1";
     agentActive = true;

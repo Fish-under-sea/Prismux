@@ -1501,6 +1501,26 @@ it.effect.each([
     ).pipe(Effect.provide(layer)),
 );
 
+it.effect("录屏从客户端配置读取实时指针的强调色与对比描边", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      const report = yield* browser.profileReporter;
+      const encoder = makeEncoderPage();
+      encoderPageOverride = encoder as unknown as Page;
+      yield* report({
+        profiles: [],
+        defaultProfileId: "default",
+        recordingCursorTheme: { primary: "#cf295a", primaryForeground: "#fafafa" },
+      });
+      yield* broker.invoke({ scope, tabId, operation: "recordingStart", input: {} });
+      const script = encoder.evaluate.mock.calls.find(([code]) => typeof code === "string")?.[0];
+      expect(String(script)).toContain("#cf295a");
+      expect(String(script)).toContain("#fafafa");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 // Chrome stops sending screencast frames while too many are unacked.
 it.effect("recordings ack screencast frames without waiting for the encoder to decode them", () =>
   Effect.scoped(
@@ -4485,6 +4505,12 @@ it.effect("profiles reported by one client survive another client's report", () 
       );
       yield* reportFromA({ profiles: [work, shared], defaultProfileId: work.id });
       yield* reportFromB({ profiles: [shared], defaultProfileId: shared.id });
+      // 先前的客户端只切换主题时，不能夺回默认配置或录屏帧率。
+      yield* reportFromA({
+        profiles: [{ ...work }, { ...shared }],
+        defaultProfileId: work.id,
+        recordingCursorTheme: { primary: "#ffa000", primaryForeground: "#000000" },
+      });
       expect(yield* openWork()).toMatchObject({
         defaultProfileId: shared.id,
         profiles: [

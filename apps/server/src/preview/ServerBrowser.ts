@@ -12,7 +12,7 @@ import {
   INCOGNITO_BROWSER_PROFILE_ID,
   isBuiltInBrowserProfileId,
   resolveBrowserProfiles,
-  type PreviewReportProfilesInput,
+  PreviewReportProfilesInput,
   type PreviewReportStatusInput,
   PREVIEW_AUTOMATION_SERVER_OPERATIONS,
   PreviewViewportSetting as PreviewViewportSettingSchema,
@@ -103,6 +103,7 @@ const SERVER_HOST_CLIENT_ID = SERVER_BROWSER_AUTOMATION_CLIENT_ID;
 const SavedProfilesJson = Schema.fromJsonString(
   Schema.Struct({ profiles: Schema.Array(BrowserProfile), defaultProfileId: BrowserProfileId }),
 );
+const sameProfileList = Schema.toEquivalence(PreviewReportProfilesInput.fields.profiles);
 const decodeSavedProfiles = Schema.decodeUnknownEffect(SavedProfilesJson);
 const encodeSavedProfiles = Schema.encodeSync(SavedProfilesJson);
 const RENDER_SCALE = 2;
@@ -2059,6 +2060,7 @@ const make = Effect.gen(function* () {
   // Agent recordings encode here, so they need the client's Browser recording frame rate. The
   // last report outlives the client, which lets agents record while no client is connected.
   let recordingFrameRate = DEFAULT_BROWSER_RECORDING_FRAME_RATE;
+  let recordingCursorTheme: PreviewReportProfilesInput["recordingCursorTheme"];
 
   // Each client reports only the profiles in its own settings, so the catalog is
   // their union while they stay connected. The last catalog stays usable after
@@ -2109,6 +2111,18 @@ const make = Effect.gen(function* () {
       (client): ProfileReporter =>
         (input) =>
           Effect.sync(() => {
+            const previous = reportsByClient.get(client);
+            if (input.recordingCursorTheme) recordingCursorTheme = input.recordingCursorTheme;
+            // 只换配色时保留各客户端原有的配置优先级，避免重排目录和改写帧率。
+            if (
+              previous &&
+              previous.defaultProfileId === input.defaultProfileId &&
+              previous.recordingFrameRate === input.recordingFrameRate &&
+              sameProfileList(previous.profiles, input.profiles)
+            ) {
+              reportsByClient.set(client, input);
+              return;
+            }
             if (input.recordingFrameRate !== undefined)
               recordingFrameRate = input.recordingFrameRate;
             reportsByClient.delete(client);
@@ -2327,7 +2341,9 @@ const make = Effect.gen(function* () {
       const encoder = await contexts.scratchPage();
       let session: CDPSession | null = null;
       try {
-        await encoder.evaluate(ServerBrowserPage.recordingEncoderScript(recordingFrameRate));
+        await encoder.evaluate(
+          ServerBrowserPage.recordingEncoderScript(recordingFrameRate, recordingCursorTheme),
+        );
         // Seed idle pages before returning so an immediate stop has a frame to encode.
         const firstFrame = await ServerBrowserPage.captureViewport(tab.cdp, {
           format: "jpeg",

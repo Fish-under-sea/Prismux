@@ -2,6 +2,7 @@
 
 import {
   type BrowserRecordingFrameRate,
+  type PreviewReportProfilesInput,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type PreviewAutomationClickInput,
   type PreviewAutomationConsoleEntry,
@@ -1973,7 +1974,12 @@ export const parseNetError = (errorText: string) => {
   return { description, code: NET_ERROR_CODES[description] ?? -2 };
 };
 
-export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) => `(() => {
+export const recordingEncoderScript = (
+  frameRate: BrowserRecordingFrameRate,
+  theme?: PreviewReportProfilesInput["recordingCursorTheme"],
+) => `(() => {
+  const accent = ${JSON.stringify(theme?.primary ?? "#2563eb")};
+  const ink = ${JSON.stringify(theme?.primaryForeground ?? "#ffffff")};
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("2d");
   const chunks = [];
@@ -2006,24 +2012,29 @@ export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) => 
     if (ring) {
       const age = (performance.now() - ring.at) / 400;
       if (age < 1) {
+        context.save();
         context.beginPath();
         context.arc(offsetX + ring.x * scale, offsetY + ring.y * scale, (8 + 18 * age) * scale, 0, Math.PI * 2);
-        context.strokeStyle = "rgba(59,130,246," + (0.9 * (1 - age)) + ")";
-        context.lineWidth = 3 * scale;
+        context.globalAlpha = 0.9 * (1 - age);
+        context.strokeStyle = accent;
+        context.lineWidth = 2 * scale;
         context.stroke();
+        context.restore();
       }
     }
     if (cursor) {
       // The agent cursor (lucide MousePointer2, as in the live panel), never the human arrow.
-      const s = 20 / 24 * scale;
+      const s = 26 / 24 * scale;
       context.save();
-      context.translate(offsetX + cursor.x * scale - 2 * scale, offsetY + cursor.y * scale - 2 * scale);
-      context.scale(s, s);
-      context.lineWidth = 2;
+      context.translate(offsetX + cursor.x * scale, offsetY + cursor.y * scale);
+      context.scale((cursor.x + 23) * scale > width ? -s : s, (cursor.y + 23) * scale > height ? -s : s);
+      context.translate(-4 * 24 / 26, -4 * 24 / 26);
+      // 缩小录制时至少给描边两个编码像素，降低色度抽样与抗锯齿造成的对比度损失。
+      context.lineWidth = Math.max(1.7, 2 / s);
       context.lineJoin = "round";
       context.lineCap = "round";
-      context.fillStyle = "#fff";
-      context.strokeStyle = "#2563eb";
+      context.fillStyle = accent;
+      context.strokeStyle = ink;
       context.shadowColor = "rgba(0,0,0,0.25)";
       context.shadowBlur = 2;
       context.fill(AGENT_CURSOR_PATH);
@@ -2084,7 +2095,7 @@ export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) => 
         ringTimer = setInterval(() => {
           paint();
           if (performance.now() - ring.at > 400) { ring = null; clearInterval(ringTimer); paint(); }
-        }, 33);
+        }, ${Math.round(1000 / frameRate)});
       }
       paint();
     },

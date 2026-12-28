@@ -1,6 +1,8 @@
 import { expect, it, vi } from "vite-plus/test";
 
 import { ELEMENT_PICKED_CHANNEL, START_PICK_CHANNEL } from "./GuestProtocol.ts";
+import { installRecordingCursor } from "./RecordingCursor.ts";
+
 import "./PickPreload.ts";
 
 const ipcListeners = vi.hoisted(() => new Map<string, Array<(...args: unknown[]) => void>>());
@@ -20,6 +22,27 @@ vi.mock("electron", () => ({
 }));
 
 vi.mock("react-grab/primitives", () => ({ getElementContext: async () => null }));
+
+it("录制指针以强调色填充，使用配套的前景色并绕真实落点翻转", () => {
+  const cursor = installRecordingCursor(document, window);
+  try {
+    cursor.setTheme({ primary: "#cf295a", primaryForeground: "#fafafa" });
+    cursor.move({ x: window.innerWidth - 2, y: window.innerHeight - 2 }, "click");
+    const node = document.querySelector<HTMLElement>("[data-prismux-recording-agent-cursor]")!;
+    expect(node.style.getPropertyValue("--recording-cursor-primary")).toBe("#cf295a");
+    expect(node.style.getPropertyValue("--recording-cursor-ink")).toBe("#fafafa");
+    const arrow = node.querySelector("svg")!;
+    expect(arrow.getAttribute("fill")).toContain("var(--recording-cursor-primary");
+    expect(arrow.getAttribute("stroke")).toContain("var(--recording-cursor-ink");
+    expect(arrow.getAttribute("width")).toBe("26");
+    expect(arrow.style.transformOrigin).toBe("4px 4px");
+    expect(arrow.style.scale).toBe("-1 -1");
+    cursor.move({ x: 2, y: 3 });
+    expect(arrow.style.scale).toBe("1 1");
+  } finally {
+    cursor.dispose();
+  }
+});
 
 const startAnnotation = (labels?: Record<string, string>): ShadowRoot => {
   vi.stubGlobal(
