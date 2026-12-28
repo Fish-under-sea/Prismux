@@ -214,6 +214,7 @@ export class ServerBrowserLaunchError extends Schema.TaggedError<ServerBrowserLa
 }
 
 export type ServerBrowserViewerOutput =
+  | { readonly _tag: "confirmViewer"; readonly challenge: string }
   | {
       readonly _tag: "frame";
       readonly data: Uint8Array;
@@ -280,6 +281,7 @@ export class ServerBrowser extends Context.Service<
       readonly fillSize?: { readonly width: number; readonly height: number };
       readonly quality: number;
       readonly canOperate: boolean;
+      readonly desktopWindow?: boolean;
     }) => Effect.Effect<
       ServerBrowserViewer,
       ServerBrowserTabNotFoundError | ServerBrowserLaunchError,
@@ -317,6 +319,8 @@ interface ViewerState {
   readonly pause: () => Promise<void>;
   readonly resume: () => Promise<void>;
   scrolledAt: number;
+  desktopWindow?: { generation: number; confirmed: boolean };
+  confirmation?: { readonly challenge: string; readonly accept: () => Promise<void> };
 
   requestedSize: { width: number; height: number; order: number } | null;
 }
@@ -735,6 +739,7 @@ const make = Effect.gen(function* () {
     for (const viewer of tab.viewers)
       viewer.push({
         _tag: "control",
+        // 用户可立即请求接管。真正的输入与归属变化仍等宿主完成本次连接确认。
         canOperate: viewer.canOperate,
         controller:
           tab.control.controller === viewer.id
@@ -3493,6 +3498,48 @@ const make = Effect.gen(function* () {
       scrolledAt: 0,
       requestedSize: null,
     };
+    const confirmDesktop =
+      input.canOperate && input.desktopWindow && tab.desktop && !!desktopChannel.confirmedViewers;
+    let takeWhenConfirmed = false;
+    const takeControl = async () => {
+      const taking = tab.control.take(viewer.id);
+      if (tab.control.controller === viewer.id) {
+        tab.agentControlling = false;
+        broadcastControl(tab);
+        runFork(
+          manager.setControl({
+            threadId: tab.threadId,
+            tabId: tab.tabId,
+            owner: "human",
+            isCurrent: () => !tab.closing && tab.control.controller === viewer.id,
+          }),
+        );
+      }
+      await taking;
+      pushFileChooser(tab);
+    };
+    const moveHuman = async (from: string, to: string, afterDrain?: () => Promise<void>) => {
+      const previous = tab.control.generation;
+      const moving = tab.control.transfer(from, to, afterDrain);
+      const generation = tab.control.generation;
+      // 仅在同一宿主的人工窗口间延续本次交接。未确认的窗口仍须通过自己的单次核验。
+      if (tab.control.controller === to && generation !== previous) {
+        for (const other of tab.viewers) {
+          if (other.desktopWindow?.generation === previous)
+            other.desktopWindow.generation = generation;
+        }
+      }
+      const isCurrent = () =>
+        !tab.closing && tab.control.generation === generation && tab.control.controller === to;
+      await moving;
+      if (!isCurrent()) return;
+      tab.agentControlling = false;
+      broadcastControl(tab);
+      pushFileChooser(tab);
+      await runPromise(
+        manager.setControl({ threadId: tab.threadId, tabId: tab.tabId, owner: "human", isCurrent }),
+      );
+    };
     const releaseControl = async () => {
       if (tab.control.controller !== viewer.id) return;
       const releasing = tab.control.release(viewer.id, () => releaseViewerInput(viewer, session));
@@ -3529,8 +3576,25 @@ const make = Effect.gen(function* () {
       }),
       () =>
         Effect.promise(async () => {
-          if (!tab.closing) await releaseControl().catch(constVoid);
+          delete viewer.confirmation;
+          // 在排空输入前撤下关闭中的窗口，两个窗口同时退出时不能再选回旧持有人。
           tab.viewers.delete(viewer);
+          if (
+            !tab.closing &&
+            viewer.desktopWindow?.confirmed &&
+            tab.desktop &&
+            tab.control.controller === viewer.id
+          ) {
+            // 快速重开时新旧窗口的连接可能重叠。只把这一次交接传给同代次的宿主窗口。
+            const successor = [...tab.viewers].findLast(
+              (other) =>
+                other.desktopWindow?.confirmed &&
+                other.desktopWindow.generation === tab.control.generation,
+            );
+            await moveHuman(viewer.id, successor?.id ?? DESKTOP_HUMAN_VIEWER_ID, () =>
+              releaseViewerInput(viewer, session),
+            ).catch(constVoid);
+          } else if (!tab.closing) await releaseControl().catch(constVoid);
           broadcastControl(tab);
           reportLiveTabs();
           // 退出时恢复剩余面板的最新测量。没有观看者时保留最后一次填充尺寸。
@@ -3546,11 +3610,39 @@ const make = Effect.gen(function* () {
     );
     if (
       input.canOperate &&
+      !confirmDesktop &&
       tab.control.agentId === null &&
       !tab.agentControlling &&
       tab.control.controller === null
     ) {
       yield* Effect.promise(() => tab.control.take(viewer.id));
+    }
+    if (confirmDesktop) {
+      takeWhenConfirmed =
+        tab.control.agentId === null && !tab.agentControlling && tab.control.controller === null;
+      // 只有持有原生标签的宿主可以从独立控制通道确认。普通串流无法自行完成交接。
+      const challenge = NodeCrypto.randomUUID();
+      const binding = { generation: tab.control.generation, confirmed: false };
+      viewer.desktopWindow = binding;
+      const expiresAt = performance.now() + 10_000;
+      viewer.confirmation = {
+        challenge,
+        accept: async () => {
+          if (tab.closing || !tab.viewers.has(viewer)) return;
+          if (performance.now() > expiresAt) {
+            viewer.push({ _tag: "reconnect" });
+            return;
+          }
+          // 宿主身份与接管意图分开校验。期间若有别的接管者，丢弃旧意图。
+          binding.confirmed = true;
+          if (binding.generation !== tab.control.generation) return broadcastControl(tab);
+          const current = tab.control.controller;
+          if (current === DESKTOP_HUMAN_VIEWER_ID) await moveHuman(current, viewer.id);
+          else if (current === null && takeWhenConfirmed) await takeControl();
+          else broadcastControl(tab);
+        },
+      };
+      viewer.push({ _tag: "confirmViewer", challenge });
     }
     broadcastControl(tab);
     pushFileChooser(tab);
@@ -3633,25 +3725,22 @@ const make = Effect.gen(function* () {
           if (!viewer.canOperate) return;
           const message = asRecord(raw);
           if (!message) return;
+          // 在宿主确认前只暂存用户的接管意图，不派发键鼠，也不提前宣告接管成功。
+          if (confirmDesktop && !viewer.desktopWindow?.confirmed) {
+            if (message.type === "takeControl") takeWhenConfirmed = true;
+            if (message.type === "releaseControl") takeWhenConfirmed = false;
+            return;
+          }
           try {
             if (message.type === "takeControl") {
-              const taking = tab.control.take(viewer.id);
-              if (tab.control.controller === viewer.id) {
-                tab.agentControlling = false;
-                broadcastControl(tab);
-                runFork(
-                  manager.setControl({
-                    threadId: tab.threadId,
-                    tabId: tab.tabId,
-                    owner: "human",
-                    isCurrent: () => !tab.closing && tab.control.controller === viewer.id,
-                  }),
-                );
-              }
-              await taking;
-              pushFileChooser(tab);
+              await takeControl();
             } else if (message.type === "releaseControl") {
               await releaseControl();
+            } else if (
+              message.type === "resetInput" &&
+              message.generation === tab.control.generation
+            ) {
+              await tab.control.human(viewer.id, () => releaseViewerInput(viewer, session));
             } else if (
               message.type === "dialog" &&
               tab.control.controller === viewer.id &&
@@ -3734,6 +3823,25 @@ const make = Effect.gen(function* () {
     );
   }
 
+  if (desktopChannel.confirmedViewers) {
+    yield* desktopChannel.confirmedViewers.pipe(
+      Stream.runForEach((key) =>
+        Effect.sync(() => {
+          const tab = tabs.get(tabKey(key.threadId, key.tabId));
+          if (!tab?.desktop || tab.closing) return;
+          const viewer = [...tab.viewers].find(
+            (item) => item.confirmation?.challenge === key.challenge,
+          );
+          if (!viewer?.canOperate || !viewer.confirmation) return;
+          const { accept } = viewer.confirmation;
+          delete viewer.confirmation;
+          // 宿主通道已限制为已附加的标签，单页排空输入时不阻塞其他窗口。
+          void accept().catch(constVoid);
+        }),
+      ),
+      Effect.forkScoped,
+    );
+  }
   yield* desktopChannel.detached.pipe(
     Stream.runForEach((key) =>
       Effect.sync(() => {

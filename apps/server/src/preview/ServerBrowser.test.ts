@@ -9,6 +9,7 @@ import * as HostProcess from "@prismux/core-shared/HostProcess";
 import { it } from "@effect/vitest";
 import {
   type BrowserRecordingFrameRate,
+  type DesktopBrowserEvent,
   EnvironmentId,
   PreviewTabId,
   ProviderInstanceId,
@@ -470,6 +471,18 @@ const dependencies = Layer.mergeAll(
   }),
   Layer.succeed(DesktopChannel.DesktopBrowserChannel, {
     available: true,
+    confirmedViewers: Stream.callback<Extract<DesktopBrowserEvent, { type: "confirmViewer" }>>(
+      (queue) =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            const listener = (event: Extract<DesktopBrowserEvent, { type: "confirmViewer" }>) =>
+              Queue.offerUnsafe(queue, event);
+            desktopDetaches.on("confirmViewer", listener);
+            return listener;
+          }),
+          (listener) => Effect.sync(() => desktopDetaches.off("confirmViewer", listener)),
+        ),
+    ),
     awaitAttached: (key, timeout) =>
       !desktopAttachesLate || desktopRenders(key.tabId)
         ? Effect.sync(() => desktopRenders(key.tabId))
@@ -578,6 +591,15 @@ const stallViewer = (viewer: ServerBrowser.ServerBrowserViewer) => {
   while (Queue.offerUnsafe(output, { _tag: "frame", data: Buffer.alloc(0), ack })) unacked++;
   return Effect.promise(() => acked.promise);
 };
+const nextOperableControl = (viewer: ServerBrowser.ServerBrowserViewer) =>
+  Effect.gen(function* () {
+    while (true) {
+      const message = yield* Queue.take(viewer.output);
+      if (message._tag === "frame") yield* message.ack;
+      if (message._tag === "control" && message.canOperate) return message;
+    }
+  });
+
 const viewportSizes = (items: ReadonlyArray<ServerBrowser.ServerBrowserViewerOutput>) =>
   items.flatMap((item) => (item._tag === "viewport" ? [`${item.width}x${item.height}`] : []));
 const openDesktopViewer = Effect.gen(function* () {
@@ -625,6 +647,226 @@ beforeEach(() => {
   releasedDesktopTabs.length = 0;
   desktopConnections.length = 0;
 });
+
+it.effect.each(["before", "after", "release", "immediate"] as const)(
+  "原生面板与置顶窗口仅凭宿主对本次连接的确认交接，%s",
+  (step) =>
+    Effect.gen(function* () {
+      desktopRendersNext = true;
+      const { browser, broker, tabId } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      const threadId = scope.thread.threadId;
+      if (step === "before") yield* manager.adjust({ threadId, tabId, controlOwner: "human" });
+      const third = yield* browser.attachViewer(viewerInput(tabId, true));
+      const read = yield* browser.attachViewer({
+        ...viewerInput(tabId, false),
+        desktopWindow: true,
+      });
+      const life = yield* Scope.make();
+      yield* Effect.addFinalizer(() => Scope.close(life, Exit.void));
+      const popup = yield* browser
+        .attachViewer({ ...viewerInput(tabId, true), desktopWindow: true })
+        .pipe(Effect.provideService(Scope.Scope, life));
+      const wire = desktopConnections[0]!.context.sessions.at(-1)!;
+      const boundary = yield* Queue.clear(popup.output);
+      const offer = boundary.find((item) => item._tag === "confirmViewer");
+      expect(boundary.findLast((item) => item._tag === "control")).toMatchObject({
+        canOperate: true,
+      });
+      expect(offer).toBeDefined();
+      expect((yield* Queue.clear(read.output)).some((item) => item._tag === "confirmViewer")).toBe(
+        false,
+      );
+      expect((yield* Queue.clear(third.output)).some((item) => item._tag === "confirmViewer")).toBe(
+        false,
+      );
+      const confirmation = { type: "confirmViewer", threadId, tabId, challenge: offer!.challenge };
+      yield* popup.input(confirmation);
+      desktopDetaches.emit("confirmViewer", { ...confirmation, tabId: "other" });
+      desktopDetaches.emit("confirmViewer", { ...confirmation, challenge: "wrong" });
+      yield* Effect.yieldNow;
+      if (step === "immediate") yield* popup.input({ type: "takeControl" });
+      yield* popup.input({ type: "text", text: "过早" });
+      expect(wire.send).not.toHaveBeenCalledWith("Input.insertText", expect.anything());
+      desktopDetaches.emit("confirmViewer", confirmation);
+      let control = yield* nextOperableControl(popup);
+      if (step === "after" || step === "release") {
+        expect(control.controller).toBe("agent");
+        yield* popup.input({ type: "takeControl" });
+        control = yield* nextOperableControl(popup);
+      }
+      expect(control).toMatchObject({ controller: "you", generation: step === "before" ? 2 : 1 });
+      yield* third.input({ type: "takeControl" });
+      yield* popup.input({ type: "text", text: "合法" });
+      expect(wire.send).toHaveBeenCalledWith("Input.insertText", { text: "合法" });
+      yield* popup.input({ type: "key", action: "down", key: "a", code: "KeyA" });
+      yield* popup.input({ type: "mouse", action: "down", button: "left", buttons: 1, x: 5, y: 7 });
+      if (step === "release") yield* popup.input({ type: "releaseControl" });
+      yield* Scope.close(life, Exit.void);
+      desktopDetaches.emit("confirmViewer", confirmation);
+      yield* Effect.yieldNow;
+      expect(wire.send).toHaveBeenCalledWith(
+        "Input.dispatchKeyEvent",
+        expect.objectContaining({ type: "keyUp" }),
+      );
+      expect(wire.send).toHaveBeenCalledWith(
+        "Input.dispatchMouseEvent",
+        expect.objectContaining({ type: "mouseReleased" }),
+      );
+      const run = broker.invoke<string>({
+        scope,
+        tabId,
+        operation: "evaluate",
+        input: { expression: "document.title" },
+      });
+      if (step !== "release") {
+        yield* third.input({ type: "takeControl" });
+        expect(yield* run.pipe(Effect.flip)).toMatchObject({ reason: "humanControl" });
+        yield* manager.adjust({ threadId, tabId, controlOwner: "agent" });
+      }
+      expect(yield* run).toBe("evaluated");
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect.each([
+  { overlap: false, early: true },
+  { overlap: false, early: false },
+  { overlap: true, early: true },
+  { overlap: true, early: false },
+])(
+  "原生窗口快速重开时直接交接给同一宿主的新连接，双待确认 $overlap，先确认 $early",
+  ({ overlap, early }) =>
+    Effect.gen(function* () {
+      desktopRendersNext = true;
+      const { browser, tabId, broker } = yield* ready;
+      const threadId = scope.thread.threadId;
+      const manager = yield* Manager.PreviewManager;
+      yield* manager.adjust({ threadId, tabId, controlOwner: "human" });
+      const connect = Effect.gen(function* () {
+        const life = yield* Scope.make();
+        yield* Effect.addFinalizer(() => Scope.close(life, Exit.void));
+        const viewer = yield* browser
+          .attachViewer({ ...viewerInput(tabId, true), desktopWindow: true })
+          .pipe(Effect.provideService(Scope.Scope, life));
+        const offer = (yield* Queue.clear(viewer.output)).find(
+          (item) => item._tag === "confirmViewer",
+        )!;
+        const confirm = Effect.gen(function* () {
+          // 清除其他窗口附加、切换时的旧广播，直接等待本次核验回执。
+          for (const msg of yield* Queue.clear(viewer.output)) {
+            if (msg._tag === "frame") yield* msg.ack;
+          }
+          desktopDetaches.emit("confirmViewer", {
+            type: "confirmViewer",
+            threadId,
+            tabId,
+            challenge: offer.challenge,
+          });
+        });
+        return { confirm, state: nextOperableControl(viewer), close: Scope.close(life, Exit.void) };
+      });
+      const first = yield* connect;
+      const pending = overlap ? yield* connect : null;
+      yield* first.confirm;
+      expect(yield* first.state).toMatchObject({ controller: "you", generation: 2 });
+      const popup = pending ?? (yield* connect);
+      if (early) {
+        yield* popup.confirm;
+        expect(yield* popup.state).toMatchObject({ controller: "another-viewer", generation: 2 });
+      }
+      yield* first.close;
+      if (!early) yield* popup.confirm;
+      expect(yield* popup.state).toMatchObject({ controller: "you", generation: early ? 3 : 4 });
+      const evaluate = broker.invoke<string>({
+        scope,
+        tabId,
+        operation: "evaluate",
+        input: { expression: "document.title" },
+      });
+      expect(yield* evaluate.pipe(Effect.flip)).toMatchObject({ reason: "humanControl" });
+      yield* popup.close;
+      expect(yield* evaluate.pipe(Effect.flip)).toMatchObject({ reason: "humanControl" });
+      yield* manager.adjust({ threadId, tabId, controlOwner: "agent" });
+      expect(yield* evaluate).toBe("evaluated");
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("宿主尚未确认时关窗或取消，过期接管意图不应重新生效", () =>
+  Effect.gen(function* () {
+    desktopRendersNext = true;
+    const { browser, tabId, broker } = yield* ready;
+    const threadId = scope.thread.threadId;
+    for (const cancelled of [false, true]) {
+      const late = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const viewer = yield* browser.attachViewer({
+            ...viewerInput(tabId, true),
+            desktopWindow: true,
+          });
+          const offer = (yield* Queue.clear(viewer.output)).find(
+            (item) => item._tag === "confirmViewer",
+          )!;
+          const confirmation = {
+            type: "confirmViewer",
+            threadId,
+            tabId,
+            challenge: offer.challenge,
+          };
+          yield* viewer.input({ type: "takeControl" });
+          expect(
+            (yield* Queue.clear(viewer.output)).some(
+              (item) => item._tag === "control" && item.controller === "you",
+            ),
+          ).toBe(false);
+          if (cancelled) yield* viewer.input({ type: "releaseControl" });
+          else return confirmation;
+          desktopDetaches.emit("confirmViewer", confirmation);
+          expect((yield* nextOperableControl(viewer)).controller).toBe("agent");
+        }),
+      );
+      if (late) desktopDetaches.emit("confirmViewer", late);
+      yield* Effect.yieldNow;
+      expect(
+        yield* broker.invoke({
+          scope,
+          tabId,
+          operation: "evaluate",
+          input: { expression: "document.title" },
+        }),
+      ).toBe("evaluated");
+    }
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("新窗口确认不得抢占已有观看者或套用过期代次", () =>
+  Effect.gen(function* () {
+    desktopRendersNext = true;
+    const { browser, tabId } = yield* ready;
+    const manager = yield* Manager.PreviewManager;
+    const threadId = scope.thread.threadId;
+    const third = yield* browser.attachViewer(viewerInput(tabId, true));
+    const popup = yield* browser.attachViewer({ ...viewerInput(tabId, true), desktopWindow: true });
+    const offer = (yield* Queue.clear(popup.output)).find((item) => item._tag === "confirmViewer");
+    expect(offer).toBeDefined();
+    yield* third.input({ type: "takeControl" });
+    expect((yield* nextOperableControl(popup)).controller).toBe("another-viewer");
+    const confirmation = { type: "confirmViewer", threadId, tabId, challenge: offer!.challenge };
+    desktopDetaches.emit("confirmViewer", confirmation);
+    expect((yield* nextOperableControl(popup)).controller).toBe("another-viewer");
+    yield* popup.input({ type: "takeControl" });
+    expect(
+      (yield* Queue.clear(third.output)).findLast((item) => item._tag === "control"),
+    ).toMatchObject({ controller: "you" });
+    yield* third.input({ type: "releaseControl" });
+    yield* manager.adjust({ threadId, tabId, controlOwner: "human" });
+    desktopDetaches.emit("confirmViewer", confirmation);
+    yield* Effect.yieldNow;
+    yield* popup.input({ type: "takeControl" });
+    expect(
+      (yield* Queue.clear(popup.output)).findLast((item) => item._tag === "control"),
+    ).toMatchObject({ controller: "another-viewer" });
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
 
 it.effect("tells the desktop once per thread when its agent turns start and end", () =>
   Effect.gen(function* () {
@@ -2012,6 +2254,52 @@ it.effect("控制回归：其他标签的未完成命令不阻塞桌面接管", 
       expect(result._tag).toBe("Failure");
       const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
       expect(sessions.find((s) => s.tabId === target)?.controlOwner).toBe("human");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("窗口切换仅在原控制代次释放键鼠，不交还浏览器", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId, broker } = yield* ready;
+      const observer = yield* browser.attachViewer(viewerInput(tabId, true));
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      const wire = contexts[0]!.sessions.at(-1)!;
+      yield* viewer.input({ type: "takeControl" });
+      const owner = (yield* Queue.clear(viewer.output)).findLast(
+        (item) => item._tag === "control",
+      )!;
+      yield* viewer.input({ type: "key", action: "down", key: "a", code: "KeyA" });
+      yield* viewer.input({
+        type: "mouse",
+        action: "down",
+        button: "left",
+        buttons: 1,
+        x: 5,
+        y: 7,
+      });
+      const keyUp = ["Input.dispatchKeyEvent", expect.objectContaining({ type: "keyUp" })];
+      yield* observer.input({ type: "resetInput", generation: owner.generation });
+      yield* viewer.input({ type: "resetInput", generation: owner.generation - 1 });
+      expect(wire.send).not.toHaveBeenCalledWith(...keyUp);
+      yield* viewer.input({ type: "resetInput", generation: owner.generation });
+      expect(wire.send).toHaveBeenCalledWith(...keyUp);
+      expect(wire.send).toHaveBeenCalledWith(
+        "Input.dispatchMouseEvent",
+        expect.objectContaining({ type: "mouseReleased" }),
+      );
+      expect(
+        yield* broker
+          .invoke<string>({
+            scope,
+            tabId,
+            operation: "evaluate",
+            input: { expression: "document.title" },
+          })
+          .pipe(Effect.flip),
+      ).toMatchObject({ reason: "humanControl" });
+      yield* viewer.input({ type: "text", text: "切换" });
+      expect(wire.send).toHaveBeenCalledWith("Input.insertText", { text: "切换" });
     }),
   ).pipe(Effect.provide(layer)),
 );

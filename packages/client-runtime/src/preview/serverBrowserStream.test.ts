@@ -63,6 +63,29 @@ describe("preview stream control", () => {
     dialog: null,
   };
 
+  it.each([true, false])("限定宿主确认的流与处理次数，允许交互 %s", (interactive) => {
+    const onConfirmViewer = vi.fn();
+    const client = createPreviewStreamClient(
+      { ...target, interactive },
+      {
+        onFrame: vi.fn(),
+        onViewport: vi.fn(),
+        onConnectedChange: vi.fn(),
+        onUnauthorized: vi.fn(),
+        onConfirmViewer,
+      },
+    );
+    const socket = FakeSocket.current;
+    const challenge = "4535c9df-1e19-4183-8705-144f26e14ac9";
+    expect(new URL(socket.url).searchParams.get("desktopWindow")).toBe(interactive ? "true" : null);
+    for (const value of ["", null, "wrong", challenge, challenge]) {
+      socket.message(JSON.stringify({ type: "confirmViewer", challenge: value }));
+    }
+    expect(onConfirmViewer.mock.calls).toEqual(interactive ? [[challenge]] : []);
+    expect(socket.sent).toEqual([]);
+    client.stop();
+  });
+
   it("首连区分填充区域与设备像素，AI 控制时只接受面板测量", () => {
     const client = createPreviewStreamClient(
       { ...target, fillSize: { width: 400, height: 300 } },
