@@ -1,7 +1,16 @@
 import * as Schema from "effect/Schema";
-import { type PointerEvent as ReactPointerEvent, useLayoutEffect, useState } from "react";
+import {
+  type MouseEventHandler,
+  type PointerEvent as ReactPointerEvent,
+  useLayoutEffect,
+  useState,
+} from "react";
 
-import { getLocalStorageItem, setLocalStorageItem } from "./useLocalStorage";
+import {
+  getLocalStorageItem,
+  removeLocalStorageItem,
+  setLocalStorageItem,
+} from "./useLocalStorage";
 import { useResizeDrag } from "./useResizeDrag";
 import { useStableCallback } from "./useStableCallback";
 
@@ -20,6 +29,7 @@ export interface UseResizableWidthOptions {
 
 export interface ResizableWidthHandlers {
   readonly ref: (node: HTMLElement | null) => (() => void) | undefined;
+  readonly onDoubleClick: MouseEventHandler<HTMLElement>;
   readonly onPointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
   readonly onPointerMove: (event: ReactPointerEvent<HTMLElement>) => void;
   readonly onPointerUp: (event: ReactPointerEvent<HTMLElement>) => void;
@@ -108,6 +118,18 @@ export function useResizableWidth(options: UseResizableWidthOptions): {
     setWidth: (value) => commitWidth(storageKey, clamp(value)),
     handlers: {
       ref: drag.ref,
+      onDoubleClick(event) {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        // 和左侧栏一样清除覆盖值，后续容器变宽时仍可回到完整的默认宽度。
+        setWidthState({ storageKey, width: null });
+        try {
+          removeLocalStorageItem(storageKey);
+        } catch (error) {
+          console.error("无法清除侧栏宽度偏好。", error);
+        }
+      },
       onPointerDown: drag.onPointerDown,
       onPointerMove: drag.onPointerMove,
       onPointerUp: drag.onPointerUp,

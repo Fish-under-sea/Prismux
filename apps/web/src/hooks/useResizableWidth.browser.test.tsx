@@ -21,6 +21,26 @@ function Panel({ defaultWidth }: { defaultWidth: number }) {
   );
 }
 
+it("双击恢复当下的默认宽度，重挂载后仍跟随响应式默认值", async () => {
+  const previous = localStorage.getItem(STORAGE_KEY);
+  try {
+    localStorage.setItem(STORAGE_KEY, "380");
+    await using screen = await render(<Panel defaultWidth={240} />, { router: false });
+    expect(screen.container.textContent).toBe("380");
+    await screen.getByRole("separator").dblClick();
+    expect(screen.container.textContent).toBe("240");
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+    await screen.rerender(<Panel defaultWidth={300} />);
+    expect(screen.container.textContent).toBe("300");
+    await screen.unmount();
+    await using restored = await render(<Panel defaultWidth={620} />, { router: false });
+    expect(restored.container.textContent).toBe("560");
+  } finally {
+    if (previous === null) localStorage.removeItem(STORAGE_KEY);
+    else localStorage.setItem(STORAGE_KEY, previous);
+  }
+});
+
 describe("useResizableWidth", () => {
   it("follows a responsive default until the user saves a width", async () => {
     const previous = localStorage.getItem(STORAGE_KEY);

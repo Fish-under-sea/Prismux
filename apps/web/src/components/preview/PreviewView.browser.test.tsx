@@ -189,6 +189,7 @@ import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
 import { dispatchPreviewAction } from "./previewActionBus";
 import { PreviewView } from "./PreviewView";
+import { PreviewPanelShell } from "./PreviewPanelShell";
 import { ToastProvider } from "~/components/ui/toast";
 
 const TEST_THREAD_REF = {
@@ -251,6 +252,31 @@ function setup() {
 }
 
 describe("PreviewView", () => {
+  it.each([false, true])("接管后保留整条侧栏拖动热区，流式模式 %s", async (streamed) => {
+    setup();
+    mocks.streamedServerTab = streamed;
+    const shell = (maximized: boolean) => (
+      <div style={{ display: "flex", width: 900, height: 450, paddingLeft: 20 }}>
+        <PreviewPanelShell mode="inline" open maximized={maximized}>
+          {view()}
+        </PreviewPanelShell>
+      </div>
+    );
+    await using screen = await render(shell(false));
+    const handle = screen.container.querySelector('[role="separator"]')!;
+    const surface = () =>
+      screen.container.querySelector(
+        streamed ? '[data-testid="server-browser-surface"]' : "[data-browser-surface-slot]",
+      )!;
+    expect(surface().getBoundingClientRect().left).toBeGreaterThanOrEqual(
+      handle.getBoundingClientRect().right,
+    );
+    await screen.rerender(shell(true));
+    expect(surface().getBoundingClientRect().left).toBe(
+      screen.container.querySelector("[data-preview-panel-mode]")!.getBoundingClientRect().left,
+    );
+  });
+
   it.each(["mailto:alice@example.com", "http://"])(
     "reports rejected address %s without navigating or recording it",
     async (address) => {

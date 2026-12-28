@@ -1086,7 +1086,11 @@ export function PreviewView({
         }
       />
 
-      <div ref={serverBodyRef} className="relative min-h-0 flex-1 overflow-hidden">
+      {/* 桌面 webview 脱离侧栏独立合成，须在测量槽位之前留出分隔条的命中区域。 */}
+      <div
+        ref={serverBodyRef}
+        className="relative min-h-0 flex-1 overflow-hidden in-[[data-preview-panel-mode=inline][data-preview-panel-maximized=false]]:mx-2 in-[[data-preview-panel-mode=inline][data-preview-panel-maximized=false]]:mb-2"
+      >
         {runtimeTabId && snapshot && isServerTab ? (
           <>
             {viewport._tag !== "fill" && !showEmptyState && !isUnreachable ? (
