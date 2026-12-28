@@ -2362,6 +2362,49 @@ it.effect("纯文本视口快照不为计算宽高而暂停直播和抓取像素
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("无人观看且未录屏时由 Playwright 一次完成定位、滚动和输入", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const click = vi.fn(async () => {});
+      const hover = vi.fn(async () => {});
+      const dragTo = vi.fn(async () => {});
+      const measure = vi.fn(async () => ({ x: 0, y: 0, width: 20, height: 20 }));
+      const probe = vi.fn(async () => false);
+      const scroll = vi.fn(async () => {});
+      const target = {
+        click,
+        hover,
+        dragTo,
+        evaluate: probe,
+        evaluateAll: probe,
+        boundingBox: measure,
+        scrollIntoViewIfNeeded: scroll,
+      };
+      contexts[0]!.page.locator.mockReturnValue(target);
+      yield* broker.invoke({
+        scope,
+        tabId,
+        operation: "click",
+        input: { locator: "#save", clickCount: 2 },
+      });
+      yield* broker.invoke({ scope, tabId, operation: "hover", input: { locator: "#save" } });
+      yield* broker.invoke({
+        scope,
+        tabId,
+        operation: "drag",
+        input: { source: "#save", target: "#drop" },
+      });
+      expect(click).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ clickCount: 2 }));
+      expect(hover).toHaveBeenCalledTimes(1);
+      expect(dragTo).toHaveBeenCalledExactlyOnceWith(target, expect.objectContaining({ steps: 5 }));
+      expect(probe).not.toHaveBeenCalled();
+      expect(measure).not.toHaveBeenCalled();
+      expect(scroll).not.toHaveBeenCalled();
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("实时点击只发一次带落点的事件，动作无需等待指针动画", () =>
   Effect.scoped(
     Effect.gen(function* () {

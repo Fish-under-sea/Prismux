@@ -171,7 +171,6 @@ export type PointerReporter = (
   point: { readonly x: number; readonly y: number },
   phase: "move" | "click",
 ) => Promise<void>;
-const noPointer: PointerReporter = async () => {};
 
 // Locator.scrollIntoViewIfNeeded resolves its node once and fails when the page replaces it; the
 // input actions after it re-resolve, so the scroll does too, within the same timeout.
@@ -192,62 +191,61 @@ const scrollIntoView = async (locator: Locator, timeout: number) => {
 
 // 只用于判断是否需要为指针预滚动。坐标仍由 Playwright 读取，真正的输入仍做完整可操作性检查。
 const pointerTargetInView = async (locator: Locator, timeout: number) => {
-  // evaluate 的 timeout 仅约束定位阶段，页面脚本本身也要有上限。
+  // 探测只提供是否可跳过预滚动的提示，页面脚本不应占满操作的超时预算。
   const budget = Math.min(100, Math.max(1, Math.floor(timeout / 2)));
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<false>((resolve) => {
     timer = setTimeout(() => resolve(false), budget);
   });
   try {
-    const visible = locator.evaluate(
-      async (element) => {
-        try {
-          const view = element.ownerDocument.defaultView;
-          // 子框架坐标相对自身视口，交给原有的跨框架滚动流程。
-          if (!view || view !== view.top || !element.isConnected) return false;
-          if (element.getClientRects().length !== 1) return false;
-          const { left, top, right, bottom, width, height } = element.getBoundingClientRect();
-          if (
-            width < 2 ||
-            height < 2 ||
-            left < 0 ||
-            top < 0 ||
-            right > view.innerWidth ||
-            bottom > view.innerHeight
-          )
-            return false;
-
-          // 边框可能在主视口内，却被嵌套滚动容器裁切。在元素所属的根上检查，兼容 Shadow DOM。
-          const root = element.getRootNode();
-          const hits = (x: number, y: number) => element.contains(root.elementFromPoint(x, y));
-          const x = left + width / 2;
-          const y = top + height / 2;
-          if (
-            !hits(x, y) ||
-            !hits(left + 0.5, y) ||
-            !hits(right - 0.5, y) ||
-            !hits(x, top + 0.5) ||
-            !hits(x, bottom - 0.5)
-          )
-            return false;
-          // 平滑滚动、脚本或祖先动画都可能移动目标，跨一帧复核后再上报录制指针。
-          await new Promise<void>((resolve) => view.requestAnimationFrame(() => resolve()));
-          const current = element.getBoundingClientRect();
-          return (
-            element.isConnected &&
-            current.left === left &&
-            current.top === top &&
-            current.width === width &&
-            current.height === height
-          );
-        } catch {
-          // 页面可覆写 DOM 方法。异常可能含表单值，只回退到 Playwright。
+    const visible = locator.evaluateAll(async (elements) => {
+      // 一次查询读取当前匹配项，不额外等待目标。未出现或不唯一时回到原生严格定位。
+      if (elements.length !== 1) return false;
+      const element = elements[0]!;
+      try {
+        const view = element.ownerDocument.defaultView;
+        // 子框架坐标相对自身视口，交给原有的跨框架滚动流程。
+        if (!view || view !== view.top || !element.isConnected) return false;
+        if (element.getClientRects().length !== 1) return false;
+        const { left, top, right, bottom, width, height } = element.getBoundingClientRect();
+        if (
+          width < 2 ||
+          height < 2 ||
+          left < 0 ||
+          top < 0 ||
+          right > view.innerWidth ||
+          bottom > view.innerHeight
+        )
           return false;
-        }
-      },
-      undefined,
-      { timeout: budget },
-    );
+
+        // 边框可能在主视口内，却被嵌套滚动容器裁切。在元素所属的根上检查，兼容 Shadow DOM。
+        const root = element.getRootNode();
+        const hits = (x: number, y: number) => element.contains(root.elementFromPoint(x, y));
+        const x = left + width / 2;
+        const y = top + height / 2;
+        if (
+          !hits(x, y) ||
+          !hits(left + 0.5, y) ||
+          !hits(right - 0.5, y) ||
+          !hits(x, top + 0.5) ||
+          !hits(x, bottom - 0.5)
+        )
+          return false;
+        // 平滑滚动、脚本或祖先动画都可能移动目标，跨一帧复核后再上报录制指针。
+        await new Promise<void>((resolve) => view.requestAnimationFrame(() => resolve()));
+        const current = element.getBoundingClientRect();
+        return (
+          element.isConnected &&
+          current.left === left &&
+          current.top === top &&
+          current.width === width &&
+          current.height === height
+        );
+      } catch {
+        // 页面可覆写 DOM 方法。异常可能含表单值，只回退到 Playwright。
+        return false;
+      }
+    });
     return (await Promise.race([visible, expired])) === true;
   } catch (cause) {
     if (isTimeout(cause)) return false;
@@ -264,6 +262,15 @@ const locatorPoint = async (page: Page, locator: Locator, timeout: () => number)
   return { x: (viewport?.width ?? 0) / 2, y: (viewport?.height ?? 0) / 2 };
 };
 
+const checkPointerDeadline = (deadline: number, timeoutMs: number) => {
+  if (Date.now() < deadline) return;
+  throw new ServerBrowserOperationError({
+    tag: "PreviewAutomationTimeoutError",
+    message: "指针就绪前操作已超时，未向页面发送输入。",
+    detail: { timeoutMs },
+  });
+};
+
 const preparePointer = async (
   page: Page,
   locator: Locator | null,
@@ -272,6 +279,8 @@ const preparePointer = async (
   pointer?: PointerReporter,
 ) => {
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  // 没有直播、桌面或录屏需要投影时，原生输入已包含自动滚动和可操作性检查。
+  if (locator !== null && !pointer) return { point: null, timeout: timeoutMs };
   const deadline = Date.now() + timeoutMs;
   // 全部步骤共享同一截止时间。Playwright 将 0 视作永不超时。
   const remaining = () => Math.max(1, deadline - Date.now());
@@ -284,14 +293,9 @@ const preparePointer = async (
       : await locatorPoint(page, locator, remaining);
   if (pointer) {
     // 录制回调须在交接控制权前排空，超时后不能再向页面派发输入。
+    checkPointerDeadline(deadline, timeoutMs);
     await pointer(point, phase);
-    if (Date.now() >= deadline) {
-      throw new ServerBrowserOperationError({
-        tag: "PreviewAutomationTimeoutError",
-        message: "指针就绪前操作已超时，未向页面发送输入。",
-        detail: { timeoutMs },
-      });
-    }
+    checkPointerDeadline(deadline, timeoutMs);
   }
   return { point, timeout: remaining() };
 };
@@ -1442,7 +1446,7 @@ export const click = async (
   page: Page,
   input: PreviewAutomationClickInput,
   pointer?: PointerReporter,
-): Promise<{ readonly x: number; readonly y: number }> => {
+): Promise<{ readonly x: number; readonly y: number } | null> => {
   const locator = targetLocator(page, input);
   try {
     return await clickTarget(page, locator, input, pointer);
@@ -1500,7 +1504,7 @@ const clickTarget = async (
   const options = { button: input.button ?? "left", clickCount: input.clickCount ?? 1 } as const;
   const clicked =
     locator === null
-      ? page.mouse.click(point.x, point.y, options)
+      ? page.mouse.click(point!.x, point!.y, options)
       : locator.click({ ...options, timeout });
   let onDialog = constVoid;
   const dialogOpened = new Promise<"dialog">((resolve) => {
@@ -1703,7 +1707,7 @@ export const hover = async (
   const locator = targetLocator(page, input);
   const { point, timeout } = await preparePointer(page, locator, input, "move", pointer);
   if (locator === null) {
-    await page.mouse.move(point.x, point.y);
+    await page.mouse.move(point!.x, point!.y);
     return;
   }
   await locator.hover({ timeout });
@@ -1757,14 +1761,19 @@ export const select = async (
 export const drag = async (
   page: Page,
   input: PreviewAutomationDragInput,
-  pointer: PointerReporter = noPointer,
+  pointer?: PointerReporter,
 ) => {
-  const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const deadline = Date.now() + timeoutMs;
   const remaining = () => Math.max(1, deadline - Date.now());
   const source = targetLocator(page, { locator: input.source })!;
   const target = targetLocator(page, { locator: input.target })!;
+  if (!pointer) return source.dragTo(target, { timeout: remaining(), steps: 5 });
   await scrollIntoView(source, remaining());
-  await pointer(await locatorPoint(page, source, remaining), "move");
+  const start = await locatorPoint(page, source, remaining);
+  checkPointerDeadline(deadline, timeoutMs);
+  await pointer(start, "move");
+  checkPointerDeadline(deadline, timeoutMs);
   // Observe drag rejection immediately; an unhandled rejection during cursor movement exits the server.
   // Chromium delivers a single move before dragstart; steps give the page mousemoves during the drag.
   const dragFailure = source.dragTo(target, { timeout: remaining(), steps: 5 }).then(
@@ -1772,7 +1781,9 @@ export const drag = async (
     (error: unknown) => ({ error }),
   );
   const end = await target.boundingBox({ timeout: remaining() }).catch(() => null);
-  if (end) await pointer({ x: end.x + end.width / 2, y: end.y + end.height / 2 }, "move");
+  if (end && Date.now() < deadline) {
+    await pointer({ x: end.x + end.width / 2, y: end.y + end.height / 2 }, "move");
+  }
   const failure = await dragFailure;
   if (failure) throw failure.error;
 };

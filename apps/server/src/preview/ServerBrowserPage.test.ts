@@ -1727,7 +1727,11 @@ describe("server browser drag", () => {
     process.on("unhandledRejection", onUnhandled);
     try {
       let finished = false;
-      const settled = ServerBrowserPage.drag(page, { source: "#card", target: "#lane" }).then(
+      const settled = ServerBrowserPage.drag(
+        page,
+        { source: "#card", target: "#lane" },
+        async () => {},
+      ).then(
         () => null,
         (error: unknown) => error,
       );
@@ -1795,7 +1799,7 @@ describe("server browser action timeout", () => {
     };
     const page = {
       locator: () => ({
-        evaluate: async () => true,
+        evaluateAll: async () => true,
         boundingBox: async () => ({ x: 0, y: 0, width: 84, height: 48 }),
         click: send,
         hover: send,
@@ -1815,7 +1819,7 @@ describe("server browser action timeout", () => {
         });
       })
       .then(() => null, ServerBrowserPage.toOperationError);
-    await started.promise;
+    await expect(Promise.race([started.promise, result])).resolves.toBeUndefined();
     const taken = control.take("viewer").then(() => order.push("taken"));
     now = 180;
     reported.resolve();
@@ -1832,13 +1836,17 @@ describe("server browser action timeout", () => {
       const hover = vi.fn(async (_options: { timeout: number }) => {});
       const page = {
         locator: () => ({
-          evaluate: () => probe.promise,
+          evaluateAll: () => probe.promise,
           scrollIntoViewIfNeeded: scroll,
           boundingBox: async () => ({ x: 0, y: 0, width: 20, height: 20 }),
           hover,
         }),
       } as unknown as Page;
-      const action = ServerBrowserPage.hover(page, { selector: "button", timeoutMs: 300 });
+      const action = ServerBrowserPage.hover(
+        page,
+        { selector: "button", timeoutMs: 300 },
+        async () => {},
+      );
       await vi.advanceTimersByTimeAsync(300);
       expect(scroll).toHaveBeenCalledOnce();
       expect(hover).toHaveBeenCalledOnce();
@@ -1878,17 +1886,43 @@ describe("server browser action timeout", () => {
     expect(selectOption).toHaveBeenCalledOnce();
   });
 
+  it("录屏等待拖动起点时超时，不再触发拖动或上报终点", async () => {
+    let now = 0;
+    using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const dragTo = vi.fn(async () => {});
+    const page = {
+      locator: () => ({
+        scrollIntoViewIfNeeded: async () => {},
+        boundingBox: async () => ({ x: 4, y: 6, width: 20, height: 20 }),
+        dragTo,
+      }),
+    } as unknown as Page;
+    const pointer = vi.fn<ServerBrowserPage.PointerReporter>(async () => {
+      now += 140;
+    });
+    await expect(
+      ServerBrowserPage.drag(page, { source: "#card", target: "#lane", timeoutMs: 80 }, pointer),
+    ).rejects.toMatchObject({ tag: "PreviewAutomationTimeoutError" });
+    expect(dragTo).not.toHaveBeenCalled();
+    expect(pointer).toHaveBeenCalledExactlyOnceWith({ x: 14, y: 16 }, "move");
+  });
+
   type StepOptions = { readonly timeout?: number };
   it.each([
     {
       action: "hover",
-      act: (page: Page) => ServerBrowserPage.hover(page, { selector: "#a", timeoutMs: 9_000 }),
+      act: (page: Page) =>
+        ServerBrowserPage.hover(page, { selector: "#a", timeoutMs: 9_000 }, async () => {}),
       last: ["#a.hover 1"],
     },
     {
       action: "drag",
       act: (page: Page) =>
-        ServerBrowserPage.drag(page, { source: "#a", target: "#b", timeoutMs: 9_000 }),
+        ServerBrowserPage.drag(
+          page,
+          { source: "#a", target: "#b", timeoutMs: 9_000 },
+          async () => {},
+        ),
       last: ["#a.dragTo 1", "#b.boundingBox 1"],
     },
   ])("gives the $action's steps one shared timeout", async ({ act, last }) => {
@@ -1901,15 +1935,15 @@ describe("server browser action timeout", () => {
         const record = (step: string, options: StepOptions) =>
           steps.push(`${selector}.${step} ${options.timeout}`);
         return {
-          // Each step that finds the target takes 5 of the 9 seconds.
-          evaluate: async () => false,
+          // 前两步耗尽预算中的 8999 毫秒，最后的派发只剩 1 毫秒。
+          evaluateAll: async () => false,
           scrollIntoViewIfNeeded: async (options: StepOptions) => {
             record("scrollIntoViewIfNeeded", options);
             now += 5_000;
           },
           boundingBox: async (options: StepOptions) => {
             record("boundingBox", options);
-            now += 5_000;
+            now += 3_999;
             return box;
           },
           hover: async (options: StepOptions) => record("hover", options),
@@ -1931,7 +1965,7 @@ describe("server browser click", () => {
     const page = {
       locator: () => ({
         // Playwright resolves the node once; a page re-rendering it detaches that node.
-        evaluate: async () => false,
+        evaluateAll: async () => false,
         scrollIntoViewIfNeeded: async () => {
           if (scrolls++ === 0) {
             throw new Error("locator.scrollIntoViewIfNeeded: Element is not attached to the DOM");
@@ -1947,10 +1981,12 @@ describe("server browser click", () => {
       off: () => {},
     } as unknown as Page;
 
-    await expect(ServerBrowserPage.click(page, { selector: "#save" })).resolves.toEqual({
+    const pointer = vi.fn<ServerBrowserPage.PointerReporter>(async () => {});
+    await expect(ServerBrowserPage.click(page, { selector: "#save" }, pointer)).resolves.toEqual({
       x: 10,
       y: 10,
     });
+    expect(pointer).toHaveBeenCalledExactlyOnceWith({ x: 10, y: 10 }, "click");
     expect(clicks).toHaveLength(1);
   });
 
@@ -1964,7 +2000,7 @@ describe("server browser click", () => {
       );
       const page = {
         locator: () => ({
-          evaluate: async () => false,
+          evaluateAll: async () => false,
           scrollIntoViewIfNeeded: async (options?: { timeout?: number }) => {
             timeouts.push(options?.timeout);
             vi.advanceTimersByTime(60);
@@ -1977,7 +2013,7 @@ describe("server browser click", () => {
       } as unknown as Page;
 
       await expect(
-        ServerBrowserPage.click(page, { selector: "#save", timeoutMs: 100 }),
+        ServerBrowserPage.click(page, { selector: "#save", timeoutMs: 100 }, async () => {}),
       ).rejects.toBe(detached);
       expect(timeouts).toEqual([100, 40]);
       expect(clicks).toHaveLength(0);
