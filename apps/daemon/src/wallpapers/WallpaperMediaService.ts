@@ -1,3 +1,4 @@
+import { writeFileAtomic } from "../utils/atomicWrite.js";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -557,7 +558,7 @@ export class WallpaperMediaService {
         const finalName =
           extname(preferredName).toLowerCase() === ext ? preferredName : `${preferredName}${ext}`;
         destPath = await ensureUniqueDestPathAsync(this.customWallpaperDir, finalName);
-        await this.atomicCopyFileAsync(resolvedSrc, destPath);
+        await writeFileAtomic(destPath, { source: resolvedSrc });
       }
     } else if (
       typeof request.fileName === "string" &&
@@ -595,7 +596,7 @@ export class WallpaperMediaService {
         destPath = existingDup;
       } else {
         destPath = await ensureUniqueDestPathAsync(this.customWallpaperDir, safeName);
-        await this.atomicWriteBytesAsync(destPath, bytes);
+        await writeFileAtomic(destPath, bytes);
       }
     } else {
       throw new WallpaperServiceError(
@@ -1332,40 +1333,6 @@ export class WallpaperMediaService {
       }
     });
     stream.pipe(res);
-  }
-
-  private async atomicCopyFileAsync(srcPath: string, destPath: string): Promise<void> {
-    const dir = dirname(destPath);
-    await NodeFSP.mkdir(dir, { recursive: true });
-    const tmpPath = join(dir, `.tmp-${basename(destPath)}-${process.pid}-${randomUUID()}`);
-    try {
-      await NodeFSP.copyFile(srcPath, tmpPath);
-      await NodeFSP.rename(tmpPath, destPath);
-    } catch (err) {
-      try {
-        await NodeFSP.rm(tmpPath, { force: true });
-      } catch {
-        // ignore cleanup failure
-      }
-      throw err;
-    }
-  }
-
-  private async atomicWriteBytesAsync(destPath: string, bytes: Uint8Array): Promise<void> {
-    const dir = dirname(destPath);
-    await NodeFSP.mkdir(dir, { recursive: true });
-    const tmpPath = join(dir, `.tmp-${basename(destPath)}-${process.pid}-${randomUUID()}`);
-    try {
-      await NodeFSP.writeFile(tmpPath, bytes);
-      await NodeFSP.rename(tmpPath, destPath);
-    } catch (err) {
-      try {
-        await NodeFSP.rm(tmpPath, { force: true });
-      } catch {
-        // ignore cleanup failure
-      }
-      throw err;
-    }
   }
 
   private writeError(res: ServerResponse, statusCode: number, code: string, message: string): void {

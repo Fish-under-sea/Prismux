@@ -1,7 +1,8 @@
-import { ThreadId } from "@prismux/core-contracts";
+import { EnvironmentId, ThreadId } from "@prismux/core-contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  clearUiStateEnvironment,
   legacyProjectCwdPreferenceKey,
   markThreadUnread,
   markThreadVisited,
@@ -18,6 +19,7 @@ import {
   setProjectExpanded,
   toggleThreadMinimapBookmark,
   type UiState,
+  useUiStateStore,
 } from "./uiStateStore";
 
 function makeUiState(overrides: Partial<UiState> = {}): UiState {
@@ -494,5 +496,28 @@ describe("uiStateStore persistence", () => {
     expect(resetA.workspaceOrderByProjectKey[projectA]).toBeUndefined();
     expect(resetA.workspaceOrderByProjectKey[projectB]).toEqual(["b-feat", "b-main"]);
     expect(resetWorkspaceOrder(resetA, projectA)).toBe(resetA);
+  });
+
+  it("clears environment-owned workspaceOrderByProjectKey entries when an environment is removed", () => {
+    const envA = EnvironmentId.make("env-a");
+    const envB = EnvironmentId.make("env-b");
+    useUiStateStore.setState({
+      ...makeUiState(),
+      workspaceOrderByProjectKey: {
+        "env-a:proj-1": ["env-a:ws-1", "env-a:ws-2"],
+        "env-b:proj-1": ["env-b:ws-1", "env-b:ws-2"],
+        "repo:shared": ["env-a:ws-3", "env-b:ws-3"],
+      },
+    });
+
+    clearUiStateEnvironment(envA);
+
+    expect(useUiStateStore.getState().workspaceOrderByProjectKey).toEqual({
+      "env-b:proj-1": ["env-b:ws-1", "env-b:ws-2"],
+      "repo:shared": ["env-b:ws-3"],
+    });
+    expect(useUiStateStore.getState().workspaceOrderByProjectKey["env-a:proj-1"]).toBeUndefined();
+    clearUiStateEnvironment(envB);
+    expect(useUiStateStore.getState().workspaceOrderByProjectKey).toEqual({});
   });
 });

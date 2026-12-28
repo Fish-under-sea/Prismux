@@ -1,3 +1,5 @@
+import * as FileSystem from "effect/FileSystem";
+import * as Legacy from "./DesktopLegacyLocalStorage.ts";
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -73,3 +75,22 @@ describe("DesktopEnvironment", () => {
     }),
   );
 });
+
+it.effect("迁移跳过当前用户目录的 LevelDB", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const base = yield* fs.makeTempDirectoryScoped();
+    const user = base + "/prismux";
+    yield* fs.makeDirectory(user + "/Local Storage/leveldb", { recursive: true });
+    const env = yield* makeEnvironment();
+    const legacy = yield* Legacy.DesktopLegacyLocalStorage.pipe(
+      Effect.provide(Legacy.layer),
+      Effect.provideService(DesktopEnvironment.DesktopEnvironment, {
+        ...env,
+        appDataDirectory: base,
+      }),
+    );
+    yield* legacy.load(user);
+    assert.isTrue(yield* fs.exists(user + "/v1-local-storage-imported"));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);

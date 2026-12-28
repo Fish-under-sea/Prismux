@@ -360,7 +360,7 @@ import {
   readThreadVisibleTurnItems,
   useQuietThreadShell,
   useThreadCheckpointSummaries,
-  useThreadShells,
+  useDirectChildThreadShells,
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
@@ -4262,15 +4262,9 @@ export default function ChatView(props: ChatViewProps) {
     cwd: activeContinueCwd,
     projection: serverProjection,
   });
-  const allAgentAuxShells = useThreadShells(isServerThread);
-  const agentAuxRelationshipShells =
-    isServerThread && activeThreadRef
-      ? allAgentAuxShells.filter(
-          (shell) =>
-            shell.environmentId === activeThreadRef.environmentId &&
-            shell.lineage.parentThreadId === activeThreadRef.threadId,
-        )
-      : undefined;
+  const agentAuxRelationshipShells = useDirectChildThreadShells(
+    isServerThread ? activeThreadRef : null,
+  );
   const agentAux = useAgentAuxActivation({
     activeThreadRef,
     isServerThread,

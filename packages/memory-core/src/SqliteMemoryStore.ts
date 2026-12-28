@@ -1,3 +1,4 @@
+import * as NodeOS from "node:os";
 import { mkdirSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import {
@@ -436,6 +437,7 @@ export class SqliteMemoryStore implements MemoryStore {
   readonly config: SqliteMemoryStoreConfig;
   private db: DatabaseSync | undefined;
   private readonly stmtCache = new Map<string, StatementSync>();
+  private incrementalEnabled = false;
   private vecEnabled = false;
   private vecRowCountCache: number | null = null;
   private vecVersion: string | null = null;
@@ -492,6 +494,9 @@ export class SqliteMemoryStore implements MemoryStore {
     const db = new DatabaseSync(this.config.dbPath, { allowExtension: true });
     try {
       db.exec("PRAGMA auto_vacuum = INCREMENTAL;");
+      this.incrementalEnabled = db.prepare("PRAGMA auto_vacuum").get()?.auto_vacuum === 2;
+      if (NodeOS.platform() === "win32") db.exec("PRAGMA mmap_size = 0;");
+      if (NodeOS.platform() === "darwin") db.exec("PRAGMA checkpoint_fullfsync = ON;");
       if (this.config.enableWal) {
         db.exec("PRAGMA journal_mode = WAL;");
       }
@@ -499,7 +504,11 @@ export class SqliteMemoryStore implements MemoryStore {
         `PRAGMA journal_size_limit = ${MEMORY_DB_JOURNAL_SIZE_LIMIT_BYTES}; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000;`,
       );
 
-      db.exec(`
+      runInTransaction(db, () => {
+        const version = Number(db.prepare("PRAGMA user_version").get()?.user_version);
+        if (version > 2) throw new Error("记忆库版本高于当前支持的版本");
+        if (version < 1) {
+          db.exec(`
         CREATE TABLE IF NOT EXISTS memory_entries (
           id TEXT PRIMARY KEY,
           namespace TEXT NOT NULL CHECK (
@@ -524,16 +533,8 @@ export class SqliteMemoryStore implements MemoryStore {
         CREATE INDEX IF NOT EXISTS idx_memory_ns_updated
           ON memory_entries(namespace, updated_at DESC);
 
-        CREATE INDEX IF NOT EXISTS idx_memory_ns_active_updated
-          ON memory_entries(namespace, updated_at DESC)
-          WHERE deleted_at IS NULL;
-
         CREATE INDEX IF NOT EXISTS idx_memory_active_updated
           ON memory_entries(updated_at DESC, id DESC)
-          WHERE deleted_at IS NULL;
-
-        CREATE INDEX IF NOT EXISTS idx_memory_ns_active_updated_id
-          ON memory_entries(namespace, updated_at DESC, id DESC)
           WHERE deleted_at IS NULL;
 
         CREATE INDEX IF NOT EXISTS idx_memory_deleted_at
@@ -567,15 +568,27 @@ export class SqliteMemoryStore implements MemoryStore {
           ON memory_recall_snapshots(updated_at DESC);
       `);
 
-      // Zero-loss automatic schema migration for existing memory.db files created before `tags_json`.
-      const columns = db.prepare("PRAGMA table_info(memory_entries)").all() as Array<{
-        name?: unknown;
-      }>;
-      const hasTagsColumn = columns.some((col) => col.name === "tags_json");
-      if (!hasTagsColumn) {
-        db.exec("ALTER TABLE memory_entries ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]';");
-      }
+          // 仅在接管未版本化的旧库时探测历史字段。
+          const columns = db.prepare("PRAGMA table_info(memory_entries)").all() as Array<{
+            name?: unknown;
+          }>;
+          const hasTagsColumn = columns.some((col) => col.name === "tags_json");
+          if (!hasTagsColumn) {
+            db.exec("ALTER TABLE memory_entries ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]';");
+          }
 
+          db.exec("PRAGMA user_version=1");
+        }
+        if (version < 2) {
+          db.exec(`
+          CREATE INDEX IF NOT EXISTS idx_memory_ns_active_updated_id
+            ON memory_entries(namespace, updated_at DESC, id DESC)
+            WHERE deleted_at IS NULL;
+          DROP INDEX IF EXISTS idx_memory_ns_active_updated;
+          PRAGMA user_version = 2;
+        `);
+        }
+      });
       this.vecEnabled = false;
       this.vecVersion = null;
       this.vecExtensionPath = null;
@@ -597,6 +610,9 @@ export class SqliteMemoryStore implements MemoryStore {
           try {
             db.exec(
               `CREATE VIRTUAL TABLE IF NOT EXISTS memory_vec USING vec0(id TEXT PRIMARY KEY, embedding FLOAT[${this.config.embeddingDimensions}] distance_metric=cosine)`,
+            );
+            db.exec(
+              "DELETE FROM memory_vec WHERE id NOT IN (SELECT id FROM memory_entries WHERE deleted_at IS NULL)",
             );
             this.vecEnabled = true;
             this.vecVersion = vecLoad.version;
@@ -769,6 +785,7 @@ export class SqliteMemoryStore implements MemoryStore {
       normalizedEmbedding: Float32Array | undefined;
     },
     now: number,
+    trustedCallerScope?: CallerScope,
   ): MemoryEntry {
     const {
       input,
@@ -780,29 +797,41 @@ export class SqliteMemoryStore implements MemoryStore {
       dedupeBySourceRef,
       normalizedEmbedding,
     } = prepared;
+    const scope =
+      trustedCallerScope === undefined ? undefined : this.buildScopeClause(trustedCallerScope);
+    const requiredNamespace =
+      scope?.kind === "qq_group" ? formatQqGroupNamespace(scope.groupId) : undefined;
+    if (requiredNamespace !== undefined && input.namespace !== requiredNamespace)
+      throw new Error("没有写入该命名空间的权限");
     let existingRow: DbRow | undefined;
     let matchedExactDuplicate = false;
 
     if (input.id !== undefined && input.id.trim().length > 0) {
       existingRow = this.prepareCached(
         db,
-        "SELECT rowid, id, created_at, updated_at, deleted_at, tags_json, importance FROM memory_entries WHERE id = ? LIMIT 1",
+        "SELECT rowid, id, namespace, created_at, updated_at, deleted_at, tags_json, importance FROM memory_entries WHERE id = ? LIMIT 1",
       ).get(input.id.trim());
     } else if (dedupeBySourceRef && sourceRef !== null) {
       existingRow = this.prepareCached(
         db,
-        "SELECT rowid, id, created_at, updated_at, deleted_at, tags_json, importance FROM memory_entries WHERE namespace = ? AND source_ref = ? AND deleted_at IS NULL LIMIT 1",
+        "SELECT rowid, id, namespace, created_at, updated_at, deleted_at, tags_json, importance FROM memory_entries WHERE namespace = ? AND source_ref = ? AND deleted_at IS NULL LIMIT 1",
       ).get(input.namespace, sourceRef);
     } else {
       // Never reuse an existing ID merely because two distinct memories share a provenance
       // `sourceRef` (e.g. `thread:<id>` or `manual-ui`). Only deduplicate exact active copies.
       existingRow = this.prepareCached(
         db,
-        "SELECT rowid, id, created_at, updated_at, deleted_at, tags_json, importance FROM memory_entries WHERE namespace = ? AND kind = ? AND title = ? AND content = ? AND deleted_at IS NULL LIMIT 1",
+        "SELECT rowid, id, namespace, created_at, updated_at, deleted_at, tags_json, importance FROM memory_entries WHERE namespace = ? AND kind = ? AND title = ? AND content = ? AND deleted_at IS NULL LIMIT 1",
       ).get(input.namespace, input.kind, cleanTitle, cleanContent);
       matchedExactDuplicate = existingRow !== undefined;
     }
 
+    if (
+      requiredNamespace !== undefined &&
+      existingRow &&
+      existingRow.namespace !== requiredNamespace
+    )
+      throw new Error("没有覆盖该记忆的权限");
     const explicitId = input.id?.trim();
     const id = existingRow
       ? String(existingRow.id)
@@ -907,11 +936,14 @@ export class SqliteMemoryStore implements MemoryStore {
   async upsert(
     input: MemoryUpsertInput,
     embedding?: Float32Array | number[],
+    trustedCallerScope?: CallerScope,
   ): Promise<MemoryEntry> {
     const db = this.requireDb();
     const prepared = this.validateAndNormalizeUpsert(input, embedding);
     const now = Date.now();
-    return runInTransaction(db, () => this.upsertSingleInTransaction(db, prepared, now));
+    return runInTransaction(db, () =>
+      this.upsertSingleInTransaction(db, prepared, now, trustedCallerScope),
+    );
   }
 
   /**
@@ -923,6 +955,7 @@ export class SqliteMemoryStore implements MemoryStore {
       input: MemoryUpsertInput;
       embedding?: Float32Array | number[];
     }>,
+    trustedCallerScope?: CallerScope,
   ): Promise<MemoryEntry[]> {
     const db = this.requireDb();
     if (items.length === 0) {
@@ -935,13 +968,17 @@ export class SqliteMemoryStore implements MemoryStore {
     return runInTransaction(db, () => {
       const results: MemoryEntry[] = new Array(preparedItems.length);
       for (let i = 0; i < preparedItems.length; i += 1) {
-        results[i] = this.upsertSingleInTransaction(db, preparedItems[i]!, now);
+        results[i] = this.upsertSingleInTransaction(db, preparedItems[i]!, now, trustedCallerScope);
       }
       return results;
     });
   }
 
-  async softDelete(id: string, deletedAt?: number): Promise<boolean> {
+  async softDelete(
+    id: string,
+    deletedAt?: number,
+    trustedCallerScope?: CallerScope,
+  ): Promise<boolean> {
     const db = this.requireDb();
     const ts = deletedAt ?? Date.now();
     if (!Number.isFinite(ts)) {
@@ -949,23 +986,15 @@ export class SqliteMemoryStore implements MemoryStore {
     }
 
     return runInTransaction(db, () => {
+      const scopeClause = this.buildScopeClause(
+        trustedCallerScope === undefined ? "owner_chief" : trustedCallerScope,
+      );
+      if (!scopeClause) return false;
       const existingRow = this.prepareCached(
         db,
-        "SELECT rowid, deleted_at FROM memory_entries WHERE id = ? LIMIT 1",
-      ).get(id);
-      if (!existingRow || existingRow.deleted_at !== null) {
-        return false;
-      }
-
-      const result = this.prepareCached(
-        db,
-        "UPDATE memory_entries SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL",
-      ).run(ts, ts, id);
-
-      if (Number(result.changes) <= 0) {
-        return false;
-      }
-
+        `UPDATE memory_entries AS m SET deleted_at = ?, updated_at = ? WHERE id = ? AND ${scopeClause.sql} RETURNING rowid`,
+      ).get(ts, ts, id, ...scopeClause.params);
+      if (!existingRow) return false;
       this.deleteFtsEntry(db, id, existingRow.rowid, true);
       if (this.vecEnabled) {
         const delVec = this.prepareCached(db, "DELETE FROM memory_vec WHERE id = ?").run(id);
@@ -1407,7 +1436,7 @@ export class SqliteMemoryStore implements MemoryStore {
           : null;
         for (const row of expiredRows) {
           if (typeof row.id !== "string" || row.id.length === 0) continue;
-          this.deleteFtsEntry(db, row.id, row.rowid, false);
+          this.deleteFtsEntry(db, row.id, row.rowid, true);
           deleteVecStatement?.run(row.id);
         }
         this.vecRowCountCache = null;
@@ -1450,7 +1479,7 @@ export class SqliteMemoryStore implements MemoryStore {
       } catch {
         walCheckpointed = false;
       }
-      if (incrementalVacuumPages > 0) {
+      if (this.incrementalEnabled && incrementalVacuumPages > 0) {
         try {
           db.exec(`PRAGMA incremental_vacuum(${incrementalVacuumPages});`);
           incrementalVacuumRan = true;
@@ -1463,7 +1492,7 @@ export class SqliteMemoryStore implements MemoryStore {
           // Ignore secondary checkpoint error
         }
       }
-    } else if (incrementalVacuumPages > 0) {
+    } else if (this.incrementalEnabled && incrementalVacuumPages > 0) {
       try {
         db.exec(`PRAGMA incremental_vacuum(${incrementalVacuumPages});`);
         incrementalVacuumRan = true;
@@ -1485,6 +1514,28 @@ export class SqliteMemoryStore implements MemoryStore {
     };
   }
 
+  enableIncrementalAutoVacuum(): void {
+    const db = this.requireDb();
+    db.exec("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;");
+    this.incrementalEnabled = db.prepare("PRAGMA auto_vacuum").get()?.auto_vacuum === 2;
+  }
+  quickCheck(): { ok: boolean; messages: string[] } {
+    const messages = this.requireDb()
+      .prepare("PRAGMA quick_check(1)")
+      .all()
+      .map((row) => String(row.quick_check));
+    return { ok: messages.length === 1 && messages[0] === "ok", messages };
+  }
+  async backupTo(destPath: string): Promise<void> {
+    if (
+      !destPath.trim() ||
+      destPath.includes("\0") ||
+      destPath === ":memory:" ||
+      /^file:/i.test(destPath)
+    )
+      throw new Error("无效的备份路径");
+    this.requireDb().prepare("VACUUM INTO ?").run(destPath);
+  }
   async close(): Promise<void> {
     this.clearMaintenanceTimer();
     this.stmtCache.clear();

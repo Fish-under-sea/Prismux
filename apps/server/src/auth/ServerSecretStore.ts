@@ -1,3 +1,5 @@
+import { isWindowsRenameLock } from "@prismux/core-shared/atomicWrite";
+import * as HostProcess from "@prismux/core-shared/HostProcess";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -183,7 +185,12 @@ export const make = Effect.gen(function* () {
 
   // Some names carry text from outside the server; one with a separator would leave the directory.
   const resolveSecretPath = (name: string): Effect.Effect<string, SecretStoreNameError> =>
-    /[/\\\0]/.test(name)
+    !name ||
+    name.trim() !== name ||
+    name.endsWith(".") ||
+    /[<>:"/\\|?*]/u.test(name) ||
+    Array.from(name).some((c) => c.charCodeAt(0) < 32) ||
+    /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu.test(name)
       ? Effect.fail(new SecretStoreNameError({ resource: `secret ${JSON.stringify(name)}` }))
       : Effect.succeed(path.join(serverConfig.secretsDir, `${name}.bin`));
   const emptySecretRepair = yield* Semaphore.make(1);
@@ -216,6 +223,16 @@ export const make = Effect.gen(function* () {
       Effect.withSpan("ServerSecretStore.set"),
     );
 
+  const writeTemporary = (tempPath: string, value: Uint8Array) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const file = yield* fileSystem.open(tempPath, { flag: "wx", mode: 0o600 });
+        yield* file.writeAll(value);
+        yield* fileSystem.chmod(tempPath, 0o600);
+        yield* file.sync;
+      }),
+    );
+
   const setAt = (name: string, secretPath: string, value: Uint8Array) =>
     crypto.uuidV4().pipe(
       Effect.mapError(
@@ -228,9 +245,15 @@ export const make = Effect.gen(function* () {
       Effect.flatMap((uuid) => {
         const tempPath = `${secretPath}.${uuid}.tmp`;
         return Effect.gen(function* () {
-          yield* fileSystem.writeFile(tempPath, value);
-          yield* fileSystem.chmod(tempPath, 0o600);
-          yield* fileSystem.rename(tempPath, secretPath);
+          yield* writeTemporary(tempPath, value);
+          const windows = yield* HostProcess.isWindows;
+          for (let retry = 0; ; retry++) {
+            const result = yield* fileSystem.rename(tempPath, secretPath).pipe(Effect.result);
+            if (result._tag === "Success") break;
+            if (!windows || retry >= 5 || !isWindowsRenameLock(result.failure))
+              return yield* result.failure;
+            yield* Effect.sleep(25 * 2 ** retry);
+          }
           yield* fileSystem.chmod(secretPath, 0o600);
         }).pipe(
           Effect.catch((cause) =>
@@ -267,14 +290,7 @@ export const make = Effect.gen(function* () {
       Effect.flatMap((uuid) => {
         const tempPath = `${secretPath}.${uuid}.tmp`;
         return Effect.gen(function* () {
-          yield* Effect.scoped(
-            Effect.gen(function* () {
-              const file = yield* fileSystem.open(tempPath, { flag: "wx", mode: 0o600 });
-              yield* file.writeAll(value);
-              yield* file.sync;
-            }),
-          );
-          yield* fileSystem.chmod(tempPath, 0o600);
+          yield* writeTemporary(tempPath, value);
           yield* fileSystem.link(tempPath, secretPath);
         }).pipe(
           Effect.ensuring(fileSystem.remove(tempPath).pipe(Effect.ignore)),

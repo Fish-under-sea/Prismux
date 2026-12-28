@@ -1,3 +1,5 @@
+import { readJsonProtected } from "../storage/VersionedJsonStore.js";
+import { writeFileAtomicSync } from "../utils/atomicWrite.js";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -3657,7 +3659,7 @@ export class OvernightRouteService {
       return createDefaultOvernightConfig();
     }
     try {
-      const raw = JSON.parse(NodeFS.readFileSync(this.configPath, "utf8")) as unknown;
+      const raw = readJsonProtected(this.configPath) as unknown;
       return normalizePersistedConfig(raw);
     } catch {
       return createDefaultOvernightConfig();
@@ -3677,7 +3679,7 @@ export class OvernightRouteService {
       return [];
     }
     try {
-      const parsed = JSON.parse(NodeFS.readFileSync(this.tasksPath, "utf8")) as unknown;
+      const parsed = readJsonProtected(this.tasksPath) as unknown;
       if (!Array.isArray(parsed)) return [];
       return parsed
         .filter(
@@ -3714,9 +3716,7 @@ export class OvernightRouteService {
       return { ledger: empty, existed: false };
     }
     try {
-      const parsed = JSON.parse(
-        NodeFS.readFileSync(this.emailProcessedLedgerPath, "utf8"),
-      ) as unknown;
+      const parsed = readJsonProtected(this.emailProcessedLedgerPath) as unknown;
       if (!isPlainRecord(parsed)) {
         return { ledger: empty, existed: true };
       }
@@ -3855,7 +3855,7 @@ export class OvernightRouteService {
       return [];
     }
     try {
-      const parsed = JSON.parse(NodeFS.readFileSync(this.emailInboxPath, "utf8")) as unknown;
+      const parsed = readJsonProtected(this.emailInboxPath) as unknown;
       if (!Array.isArray(parsed)) return [];
       return parsed
         .filter(
@@ -3975,7 +3975,7 @@ export class OvernightRouteService {
       return [];
     }
     try {
-      const parsed = JSON.parse(NodeFS.readFileSync(this.runsPath, "utf8")) as unknown;
+      const parsed = readJsonProtected(this.runsPath) as unknown;
       if (!Array.isArray(parsed)) return [];
       return parsed
         .filter(
@@ -5919,14 +5919,14 @@ export class OvernightRouteService {
           const bodyFileName = "body.html";
           const bodyContent = payload.html || payload.text || payload.subject;
           const bodyFormat = payload.html ? "html" : "plain";
-          NodeFS.writeFileSync(NodePath.join(tempDir, bodyFileName), bodyContent, "utf8");
+          writeFileAtomicSync(NodePath.join(tempDir, bodyFileName), bodyContent);
 
           const attachArgs: string[] = [];
           const stagedAttachments = payload.attachments ?? [];
           for (let idx = 0; idx < stagedAttachments.length; idx += 1) {
             const att = stagedAttachments[idx]!;
             const safeLocalName = `att-${idx + 1}-${att.filename.replace(/[\r\n\t/\\<>:"|?*]+/g, "_")}`;
-            NodeFS.writeFileSync(NodePath.join(tempDir, safeLocalName), att.content);
+            writeFileAtomicSync(NodePath.join(tempDir, safeLocalName), att.content);
             attachArgs.push("--attachment", `./${safeLocalName}`);
           }
 
@@ -6624,7 +6624,7 @@ export class OvernightRouteService {
                               baseDir,
                               `inline-${inlineIdx + 1}-${finalName}`,
                             );
-                            NodeFS.writeFileSync(localPath, bytes);
+                            writeFileAtomicSync(localPath, bytes);
                             parsedAtts.push({
                               kind: "image",
                               name: finalName,

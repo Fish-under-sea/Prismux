@@ -1,3 +1,6 @@
+import * as HostProcess from "@prismux/core-shared/HostProcess";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -163,6 +166,64 @@ const layerConcurrentEmptyRepairSecretStore = (firstReturned: Deferred.Deferred<
   );
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStore.layer", (it) => {
+  it.effect("凭据同步落盘后才发布，并在 Windows 文件锁解除后重试成功", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const firstAttempt = yield* Deferred.make<void>();
+      const events: string[] = [];
+      const codes = ["EBUSY", "EACCES", "EPERM"];
+      const recording = FileSystem.make({
+        ...fs,
+        open: (target, options) =>
+          fs.open(target, options).pipe(
+            Effect.map((file): FileSystem.File =>
+              Object.create(file, {
+                sync: {
+                  value: file.sync.pipe(
+                    Effect.tap(() =>
+                      Effect.sync(() => {
+                        events.push("sync");
+                      }),
+                    ),
+                  ),
+                },
+              }),
+            ),
+          ),
+        rename: (from, to) =>
+          Effect.suspend(() => {
+            const code = codes.shift();
+            events.push(code ?? "rename");
+            if (!code) return fs.rename(from, to);
+            return Deferred.succeed(firstAttempt, undefined).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "Unknown",
+                    module: "FileSystem",
+                    method: "rename",
+                    pathOrDescriptor: to,
+                    cause: Object.assign(new Error(code), { code }),
+                  }),
+                ),
+              ),
+            );
+          }),
+      });
+      const store = yield* ServerSecretStore.make.pipe(
+        Effect.provideService(FileSystem.FileSystem, recording),
+      );
+      const bytes = new Uint8Array([1, 2]);
+      const write = yield* store
+        .set("retry", bytes)
+        .pipe(Effect.provideService(HostProcess.Platform, "win32"), Effect.forkChild);
+      yield* Deferred.await(firstAttempt);
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(write);
+      assert.deepEqual(events, ["sync", "EBUSY", "EACCES", "EPERM", "rename"]);
+      assert.deepEqual(yield* store.get("retry"), Option.some(bytes));
+    }).pipe(Effect.provide(layerServerConfig())),
+  );
   it.effect("reuses an existing secret instead of regenerating it", () =>
     Effect.gen(function* () {
       const secretStore = yield* ServerSecretStore.ServerSecretStore;
@@ -178,7 +239,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
     Effect.gen(function* () {
       const secretStore = yield* ServerSecretStore.ServerSecretStore;
       const value = new TextEncoder().encode("planted");
-      for (const name of ["marker-x/../session-signing-key", "marker-x\\..\\session-signing-key"]) {
+      for (const name of [
+        "",
+        ".",
+        "..",
+        "x:y",
+        "NUL",
+        "key.",
+        "marker-x/../session-signing-key",
+        "marker-x\\..\\session-signing-key",
+      ]) {
         for (const write of [secretStore.create, secretStore.set]) {
           assert.equal((yield* write(name, value).pipe(Effect.flip))._tag, "SecretStoreNameError");
         }

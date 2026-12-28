@@ -1,8 +1,7 @@
-import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { readJsonProtected } from "../storage/VersionedJsonStore.js";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
-import process from "node:process";
+import { join } from "node:path";
 import { writeJsonAtomic } from "../utils/atomicWrite.js";
 import {
   ANTIGRAVITY_DISCLAIMER_VERSION,
@@ -331,7 +330,7 @@ export class SubscriptionWaiverStore {
 
   private parseWaiverJson(filePath: string): SubscriptionWaiverRecord {
     try {
-      const parsed = JSON.parse(readFileSync(filePath, "utf8")) as unknown;
+      const parsed = readJsonProtected(filePath) as unknown;
       if (!isPlainObject(parsed)) {
         return createDefaultWaiverRecord();
       }
@@ -372,7 +371,7 @@ export class SubscriptionWaiverStore {
 
   private parseLegacyPolicyJson(filePath: string): SubscriptionWaiverRecord {
     try {
-      const parsed = JSON.parse(readFileSync(filePath, "utf8")) as unknown;
+      const parsed = readJsonProtected(filePath) as unknown;
       if (!isPlainObject(parsed)) {
         return createDefaultWaiverRecord();
       }

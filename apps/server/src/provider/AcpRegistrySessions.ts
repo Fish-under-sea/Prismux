@@ -1,3 +1,4 @@
+import * as NodeSqliteClient from "@prismux/core-shared/nodeSqliteClient";
 import {
   AcpRegistryOperationError,
   CommandId,
@@ -92,6 +93,7 @@ const make = Effect.gen(function* () {
       ORDER BY thread.updated_at DESC
       LIMIT 1
     `.pipe(
+      NodeSqliteClient.readOnly,
       Effect.mapError(
         (cause) =>
           new AcpRegistryOperationError({

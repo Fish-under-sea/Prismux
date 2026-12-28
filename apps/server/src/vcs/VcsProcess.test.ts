@@ -367,6 +367,84 @@ describe("VcsProcess.run", () => {
     }),
   );
 
+  it.effect(
+    "caps checkpoint captures so foreground git branch/worktree commands never starve",
+    () =>
+      Effect.gen(function* () {
+        const checkpointGate = yield* Deferred.make<void>();
+        const activeCheckpoints = yield* Ref.make(0);
+        const peakCheckpoints = yield* Ref.make(0);
+        const startedCheckpoints = yield* Queue.unbounded<number>();
+        const service = yield* VcsProcess.make.pipe(
+          Effect.provideService(
+            ProcessRunner.ProcessRunner,
+            ProcessRunner.ProcessRunner.of({
+              run: (input) =>
+                Effect.gen(function* () {
+                  if (input.args[0] === "checkpoint-capture") {
+                    const count = yield* Ref.updateAndGet(activeCheckpoints, (n) => n + 1);
+                    yield* Ref.update(peakCheckpoints, (n) => Math.max(n, count));
+                    yield* Queue.offer(startedCheckpoints, count);
+                    yield* Deferred.await(checkpointGate);
+                  }
+                  return {
+                    stdout: "ok",
+                    stderr: "",
+                    code: ChildProcessSpawner.ExitCode(0),
+                    timedOut: false,
+                    stdoutTruncated: false,
+                    stderrTruncated: false,
+                    stdoutInvalidUtf8: false,
+                    stderrInvalidUtf8: false,
+                  };
+                }).pipe(
+                  Effect.ensuring(
+                    input.args[0] === "checkpoint-capture"
+                      ? Ref.update(activeCheckpoints, (n) => n - 1)
+                      : Effect.void,
+                  ),
+                ),
+            }),
+          ),
+        );
+
+        const checkpoints = yield* Effect.all(
+          Array.from({ length: 10 }, () =>
+            service.run({
+              operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
+              command: "git",
+              args: ["checkpoint-capture"],
+              cwd: "/workspace",
+            }),
+          ),
+          { concurrency: "unbounded" },
+        ).pipe(Effect.forkChild);
+
+        yield* Effect.all(Array.from({ length: 3 }, () => Queue.take(startedCheckpoints)));
+        yield* Effect.yieldNow;
+        expect(yield* Queue.size(startedCheckpoints)).toBe(0);
+        expect(yield* Ref.get(peakCheckpoints)).toBe(3);
+
+        // Interactive foreground git calls must complete immediately even while 10 checkpoints are queued.
+        const foreground = yield* Effect.all(
+          Array.from({ length: 4 }, () =>
+            service.run({
+              operation: "GitVcsDriver.createWorktree",
+              command: "git",
+              args: ["worktree", "add"],
+              cwd: "/workspace",
+            }),
+          ),
+          { concurrency: "unbounded" },
+        );
+        expect(foreground).toHaveLength(4);
+
+        yield* Deferred.succeed(checkpointGate, undefined);
+        yield* Fiber.join(checkpoints);
+        expect(yield* Ref.get(peakCheckpoints)).toBe(3);
+      }),
+  );
+
   it.effect("leaves git a slot while slow forge CLI processes are running", () =>
     Effect.gen(function* () {
       const gate = yield* Deferred.make<void>();

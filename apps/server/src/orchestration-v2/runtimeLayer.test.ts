@@ -13225,12 +13225,13 @@ it.layer(layerSharedApplicationDataPlaneTest)("shared application data plane", (
         { aggregate_kind: "thread", aggregate_id: threadId },
       ]);
 
-      const retiredWrites = yield* sql<{ readonly count: number }>`
-        SELECT
-          (SELECT COUNT(*) FROM orchestration_v2_events) +
-          (SELECT COUNT(*) FROM orchestration_v2_command_receipts) AS count
+      const retiredTables = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count
+        FROM sqlite_master
+        WHERE type = 'table'
+          AND name IN ('orchestration_v2_events', 'orchestration_v2_command_receipts')
       `;
-      assert.equal(retiredWrites[0]?.count, 0);
+      assert.equal(retiredTables[0]?.count, 0);
     }),
   );
 });

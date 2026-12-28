@@ -170,7 +170,6 @@ import {
   useQuietThreadShells,
   useWorkspaces,
   waitForProject,
-  waitForWorkspace,
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -337,6 +336,7 @@ import {
   resolveDelegatedTreeCollapseTiming,
   resolveDelegatedTreeExpanded,
   shouldDelegatedTreeAutoExpand,
+  stabilizeDelegatedChildrenByParent,
   toggleDelegatedTreeExpansion,
   type DelegatedTreeExpansionEntry,
 } from "./sidebar/delegatedThreadTree.logic";
@@ -477,6 +477,36 @@ const sidebarWorkspaceAgentCatalogAtom = Atom.make((get) => {
 
 const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
 const EMPTY_THREADS: readonly EnvironmentThreadShell[] = [];
+
+const FALLBACK_WORKSPACE_AGENT_OPTIONS: readonly OrcaWorkspaceAgentOption[] = [
+  {
+    id: "antigravity:",
+    providerInstanceId: "antigravity",
+    driverKind: "antigravity",
+    model: "",
+    displayName: formatAgentBrandName("antigravity"),
+    modelLabel: "",
+    online: true,
+  },
+  {
+    id: "codex:",
+    providerInstanceId: "codex",
+    driverKind: "codex",
+    model: "",
+    displayName: formatAgentBrandName("codex"),
+    modelLabel: "",
+    online: true,
+  },
+  {
+    id: "claudeAgent:",
+    providerInstanceId: "claudeAgent",
+    driverKind: "claudeAgent",
+    model: "",
+    displayName: formatAgentBrandName("claudeAgent"),
+    modelLabel: "",
+    online: true,
+  },
+];
 
 const SETTLED_TAIL_INITIAL_COUNT = 10;
 const SETTLED_TAIL_PAGE_COUNT = 25;
@@ -1415,7 +1445,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     orcaPrefs,
     localLastVisitedAtById,
   );
-  const delegatedChildrenByParent = groupDelegatedChildThreadsByParent(listedThreads);
+  const rawDelegatedChildrenByParent = groupDelegatedChildThreadsByParent(listedThreads);
+  const [stableDelegatedChildrenByParent, setStableDelegatedChildrenByParent] = useState<
+    ReadonlyMap<string, readonly EnvironmentThreadShell[]>
+  >(() => rawDelegatedChildrenByParent);
+  const delegatedChildrenByParent = stabilizeDelegatedChildrenByParent(
+    stableDelegatedChildrenByParent,
+    rawDelegatedChildrenByParent,
+  );
+  if (delegatedChildrenByParent !== stableDelegatedChildrenByParent) {
+    setStableDelegatedChildrenByParent(delegatedChildrenByParent);
+  }
   const delegatedChildByKey = (() => {
     const map = new Map<string, EnvironmentThreadShell>();
     for (const children of delegatedChildrenByParent.values()) {
@@ -4248,53 +4288,33 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     ),
   );
 
-  const resolveWorkspaceAgentCatalog = (input: {
-    readonly environmentId: EnvironmentId | null;
-    readonly projectId: ProjectId | null;
-  }): WorkspaceAgentSelectionCatalog | null => {
-    if (!input.environmentId) return null;
-    const providers = readEnvironmentProviders(input.environmentId) ?? [];
-    const envSettings = serverConfigs.get(input.environmentId)?.settings ?? null;
-    if (providers.length === 0) {
-      return workspaceAgentCatalogByEnvironment.get(input.environmentId) ?? null;
-    }
-    return buildWorkspaceAgentOptions({
-      providers,
-      settings: envSettings,
-      legacyModelPreferences,
-      projectId: input.projectId,
-    });
-  };
+  const resolveWorkspaceAgentCatalog = useStableCallback(
+    (input: {
+      readonly environmentId: EnvironmentId | null;
+      readonly projectId: ProjectId | null;
+    }): WorkspaceAgentSelectionCatalog | null => {
+      if (!input.environmentId) return null;
+      const providers = readEnvironmentProviders(input.environmentId) ?? [];
+      const envSettings = serverConfigs.get(input.environmentId)?.settings ?? null;
+      if (providers.length === 0) {
+        return workspaceAgentCatalogByEnvironment.get(input.environmentId) ?? null;
+      }
+      return buildWorkspaceAgentOptions({
+        providers,
+        settings: envSettings,
+        legacyModelPreferences,
+        projectId: input.projectId,
+      });
+    },
+  );
 
-  const fallbackAgentOptions: readonly OrcaWorkspaceAgentOption[] = [
-    {
-      id: "antigravity:",
-      providerInstanceId: "antigravity",
-      driverKind: "antigravity",
-      model: "",
-      displayName: formatAgentBrandName("antigravity"),
-      modelLabel: "",
-      online: true,
-    },
-    {
-      id: "codex:",
-      providerInstanceId: "codex",
-      driverKind: "codex",
-      model: "",
-      displayName: formatAgentBrandName("codex"),
-      modelLabel: "",
-      online: true,
-    },
-    {
-      id: "claudeAgent:",
-      providerInstanceId: "claudeAgent",
-      driverKind: "claudeAgent",
-      model: "",
-      displayName: formatAgentBrandName("claudeAgent"),
-      modelLabel: "",
-      online: true,
-    },
-  ];
+  const handlePinProjectGroup = useStableCallback((targetGroup: SidebarProjectSnapshot) => {
+    setProjectGroupPinned(targetGroup, true);
+  });
+
+  const handleUnpinProjectGroup = useStableCallback((targetGroup: SidebarProjectSnapshot) => {
+    setProjectGroupPinned(targetGroup, false);
+  });
 
   const handleUpdateOrcaPrefs = useStableCallback((patch: Partial<OrcaProjectsPrefs>) => {
     setOrcaPrefs((prev) => {
@@ -4669,6 +4689,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setCreateWorkspaceOpen(true);
   });
 
+  const handleOpenCreateWorkspaceForGroup = useStableCallback(
+    (targetGroup: SidebarProjectSnapshot) => {
+      handleOpenCreateWorkspace({
+        projectKey: targetGroup.projectKey,
+      });
+    },
+  );
+
+  const handleCreateWorkspaceDialogOpenChange = useStableCallback((nextOpen: boolean) => {
+    setCreateWorkspaceOpen(nextOpen);
+    if (!nextOpen) setCreateWorkspaceRequest(null);
+  });
+
   const handleOpenProviderSettings = useStableCallback(() => {
     if (isMobile) setOpenMobile(false);
     void router.navigate({ to: "/settings/providers" });
@@ -4730,14 +4763,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         return false;
       }
 
-      const persistedWorkspace = await waitForWorkspace({
-        environmentId: targetProjectRef.environmentId,
-        workspaceId,
-      }).catch(() => null);
-
-      const resolvedTitle = persistedWorkspace?.title ?? payload.workspaceName ?? group.displayName;
-      const resolvedWorktreePath = persistedWorkspace?.worktreePath ?? null;
-      const resolvedBranch = persistedWorkspace?.branch ?? payload.branch ?? null;
+      // Use the authoritative persisted workspace returned directly by `workspace.create`
+      // instead of blocking on `waitForWorkspace`, which queues behind high-volume streaming
+      // shell events when many concurrent sessions are running.
+      const createdWorkspace = created.value;
+      const resolvedWorkspaceId = createdWorkspace.id;
+      const resolvedTitle =
+        createdWorkspace.title?.trim() || payload.workspaceName || group.displayName;
+      const resolvedWorktreePath = createdWorkspace.worktreePath ?? null;
+      const resolvedBranch = createdWorkspace.branch ?? payload.branch ?? null;
 
       // Expand target project folder so the new persisted workspace card is immediately visible.
       setProjectExpanded(sidebarFolderExpansionKeys(group), true);
@@ -4746,7 +4780,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const requestedLane = createWorkspaceRequest?.targetLane;
       if (requestedLane && isWorkspaceBoardLaneId(requestedLane)) {
         const boardState = readWorkspaceBoardState();
-        const cardKey = `${targetProjectRef.environmentId}:${workspaceId}`;
+        const cardKey = `${targetProjectRef.environmentId}:${resolvedWorkspaceId}`;
         writeWorkspaceBoardState(moveWorkspaceCardToLane(boardState, cardKey, requestedLane));
       }
 
@@ -4767,7 +4801,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           : null;
 
       const opened = await handleNewThread(targetProjectRef, {
-        workspaceId,
+        workspaceId: resolvedWorkspaceId,
         worktreePath: resolvedWorktreePath,
         branch: resolvedBranch,
         envMode: resolvedWorktreePath ? "worktree" : "local",
@@ -5585,21 +5619,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                           onToggle={toggleProjectFolder}
                                           onPin={
                                             canPinProject(folder.group)
-                                              ? (targetGroup) =>
-                                                  setProjectGroupPinned(targetGroup, true)
+                                              ? handlePinProjectGroup
                                               : undefined
                                           }
                                           onUnpin={
                                             canPinProject(folder.group)
-                                              ? (targetGroup) =>
-                                                  setProjectGroupPinned(targetGroup, false)
+                                              ? handleUnpinProjectGroup
                                               : undefined
                                           }
-                                          onCreateWorkspace={(targetGroup) =>
-                                            handleOpenCreateWorkspace({
-                                              projectKey: targetGroup.projectKey,
-                                            })
-                                          }
+                                          onCreateWorkspace={handleOpenCreateWorkspaceForGroup}
                                           onNewThread={startThreadInProjectFolder}
                                           showQuickNewThreadAction={
                                             !hasPrimaryWorkspace || flattened
@@ -5869,21 +5897,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                       onToggle={toggleProjectFolder}
                                       onPin={
                                         canPinProject(folder.group)
-                                          ? (targetGroup) =>
-                                              setProjectGroupPinned(targetGroup, true)
+                                          ? handlePinProjectGroup
                                           : undefined
                                       }
                                       onUnpin={
                                         canPinProject(folder.group)
-                                          ? (targetGroup) =>
-                                              setProjectGroupPinned(targetGroup, false)
+                                          ? handleUnpinProjectGroup
                                           : undefined
                                       }
-                                      onCreateWorkspace={(targetGroup) =>
-                                        handleOpenCreateWorkspace({
-                                          projectKey: targetGroup.projectKey,
-                                        })
-                                      }
+                                      onCreateWorkspace={handleOpenCreateWorkspaceForGroup}
                                       onNewThread={startThreadInProjectFolder}
                                       showQuickNewThreadAction={!hasPrimaryWorkspace}
                                       onContextMenu={handleProjectFolderContextMenu}
@@ -6102,10 +6124,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         {/* Orca Create Workspace (`Ctrl+Shift+W`) & Add Project liquid-glass dialogs */}
         <OrcaCreateWorkspaceDialog
           open={createWorkspaceOpen}
-          onOpenChange={(nextOpen) => {
-            setCreateWorkspaceOpen(nextOpen);
-            if (!nextOpen) setCreateWorkspaceRequest(null);
-          }}
+          onOpenChange={handleCreateWorkspaceDialogOpenChange}
           projects={createWorkspaceProjectOptions}
           defaultProjectKey={defaultCreateWorkspaceProjectKey}
           environments={orcaEnvironments}
@@ -6113,7 +6132,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           agentOptionsByEnvironment={agentOptionsByEnvironment}
           defaultAgentByEnvironment={defaultAgentByEnvironment}
           resolveAgentCatalog={resolveWorkspaceAgentCatalog}
-          fallbackAgentOptions={fallbackAgentOptions}
+          fallbackAgentOptions={FALLBACK_WORKSPACE_AGENT_OPTIONS}
           onOpenProviderSettings={handleOpenProviderSettings}
           onBrowseFolder={handleBrowseFolder}
           onOpenCloneDialog={handleOpenCloneDialog}

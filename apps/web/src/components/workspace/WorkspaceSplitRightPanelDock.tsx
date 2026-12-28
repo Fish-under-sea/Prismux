@@ -74,7 +74,7 @@ import {
   useQuietThreadShell,
   useQuietThreadVisibleTurnItems,
   useThreadCheckpointSummaries,
-  useThreadShells,
+  useDirectChildThreadShells,
   useThreadStatus,
 } from "../../state/entities";
 import { useEnvironment } from "../../state/environments";
@@ -763,15 +763,8 @@ function BoundSplitThreadRightPanel(props: {
     store.open(threadRef, "side-chat-empty");
   });
 
-  const allShells = useThreadShells(isServerThread);
-  const relationshipShells = isServerThread
-    ? allShells.filter(
-        (shell) =>
-          shell.environmentId === threadRef.environmentId &&
-          shell.lineage.parentThreadId === threadRef.threadId,
-      )
-    : undefined;
-  const existingBtwSideThreads = (relationshipShells ?? [])
+  const relationshipShells = useDirectChildThreadShells(isServerThread ? threadRef : null);
+  const existingBtwSideThreads = relationshipShells
     .filter((shell) => shell.lineage.sideChat === true && shell.deletedAt == null)
     .map((shell) => ({
       threadId: shell.id,

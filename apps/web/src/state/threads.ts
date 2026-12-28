@@ -1,7 +1,12 @@
 import { createChildThreadApprovalsAtom } from "@prismux/client-runtime/state/thread-requests";
 import { useAtomValue } from "@effect/atom-react";
 import { enabledEnvironmentIds } from "@prismux/client-runtime/state/connections";
-import { arrayElementsEqual } from "@prismux/client-runtime/state/entities";
+import {
+  arrayElementsEqual,
+  parseThreadKey,
+  threadKey,
+} from "@prismux/client-runtime/state/entities";
+import type { EnvironmentThreadShell } from "@prismux/client-runtime/state/shell";
 import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
@@ -12,7 +17,12 @@ import {
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
 } from "@prismux/client-runtime/state/threads";
-import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@prismux/core-contracts";
+import type {
+  EnvironmentId,
+  OrchestrationV2ThreadShell,
+  ScopedThreadRef,
+  ThreadId,
+} from "@prismux/core-contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
@@ -47,6 +57,45 @@ export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,
   pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
 });
+
+export function createThreadLineageAtoms(
+  shells: Pick<
+    typeof environmentThreadShells,
+    "hiddenThreadKeysAtom" | "quietThreadShellsAtom" | "threadRefsAtom" | "quietThreadShellAtom"
+  >,
+) {
+  // 关系和用量需要包含被标签隐藏的子线程，但都不依赖流式文本或时间戳。
+  const allShellsAtom = Atom.make((get) => {
+    if (get(shells.hiddenThreadKeysAtom).size === 0) return get(shells.quietThreadShellsAtom);
+    const all: EnvironmentThreadShell[] = [];
+    for (const ref of get(shells.threadRefsAtom)) {
+      const shell = get(shells.quietThreadShellAtom(ref));
+      if (shell !== null) all.push(shell);
+    }
+    return all;
+  }).pipe(Atom.withLabel("web-thread-lineage-shells"));
+
+  const directChildren = Atom.family((key: string) => {
+    const ref = parseThreadKey(key);
+    let previous: ReadonlyArray<EnvironmentThreadShell> = [];
+    return Atom.make((get) => {
+      const next = get(allShellsAtom).filter(
+        (shell) =>
+          shell.environmentId === ref.environmentId &&
+          shell.lineage.parentThreadId === ref.threadId,
+      );
+      if (arrayElementsEqual(previous, next)) return previous;
+      previous = next;
+      return next;
+    }).pipe(Atom.withLabel(`web-direct-child-shells:${key}`));
+  });
+  return {
+    allShellsAtom,
+    directChildrenAtom: (ref: ScopedThreadRef) => directChildren(threadKey(ref)),
+  };
+}
+
+export const threadLineage = createThreadLineageAtoms(environmentThreadShells);
 
 const EMPTY_THREAD_STATE_ATOM = Atom.make(AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE)).pipe(
   Atom.withLabel("web-environment-thread:empty"),

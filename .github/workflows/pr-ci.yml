@@ -190,6 +190,13 @@ jobs:
           pnpm --filter @prismux/web exec vp test run --project unit src/reactCompilerCoverage.test.ts src/panelAnimations.test.tsx src/prismux/settings/plugins/pluginCenter.test.tsx
           pnpm --filter @prismux/web exec vp test run --project unit src/prismux/settings/plugins/settingsPluginSidebarFooter.test.tsx src/prismux/settings/chiefAvatar.test.tsx
 
+      - name: 验证并发事件分发、刷新队列和会话订阅隔离
+        run: |
+          pnpm --filter @prismux/server exec vp test run src/orchestration-v2/EventSink.test.ts src/orchestration-v2/LiveStreamBudget.test.ts src/utils/shareQueuedRefresh.test.ts
+          pnpm --filter @prismux/server exec vp test run src/vcs/VcsStatusBroadcaster.test.ts src/workspace/WorkspaceSearchIndex.test.ts -t "并发"
+          pnpm --filter @prismux/client-runtime exec vp test run src/state/projectEntities.test.ts src/state/threadShell.test.ts
+          pnpm --filter @prismux/web exec vp test run --project unit src/state/shell.test.ts src/components/chat/sessionTelemetry.test.ts src/components/workspace/workspaceTabsStore.test.tsx src/hooks/useProjectRemoval.test.ts
+
   changed-files-lint:
     name: Changed-Files Lint
     if: github.event_name == 'pull_request'

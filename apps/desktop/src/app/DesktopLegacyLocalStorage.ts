@@ -48,10 +48,27 @@ const make = Effect.gen(function* () {
     (effect, _directory) => effect.pipe(Effect.option),
   );
 
-  const findV1LocalStorage = Effect.gen(function* () {
+  const findV1LocalStorage = Effect.fnUntraced(function* (userDataPath: string) {
+    const current = yield* fs.realPath(userDataPath).pipe(Effect.option);
+    if (Option.isNone(current)) return null;
+    const currentDb = yield* fs
+      .realPath(path.join(userDataPath, "Local Storage", "leveldb"))
+      .pipe(Effect.option);
     let newest: { readonly directory: string; readonly mtime: number } | null = null;
     for (const name of V1_PROFILE_NAMES) {
-      const directory = path.join(environment.appDataDirectory, name, "Local Storage", "leveldb");
+      const profile = yield* fs
+        .realPath(path.join(environment.appDataDirectory, name))
+        .pipe(Effect.option);
+      if (Option.isNone(profile) || path.relative(current.value, profile.value) === "") continue;
+      const db = yield* fs
+        .realPath(path.join(profile.value, "Local Storage", "leveldb"))
+        .pipe(Effect.option);
+      if (
+        Option.isNone(db) ||
+        (Option.isSome(currentDb) && path.relative(currentDb.value, db.value) === "")
+      )
+        continue;
+      const directory = db.value;
       const mtime = yield* newestFileMtime(directory);
       if (Option.isNone(mtime)) continue;
       if (newest === null || mtime.value > newest.mtime) newest = { directory, mtime: mtime.value };
@@ -76,7 +93,7 @@ const make = Effect.gen(function* () {
     const marker = path.join(userDataPath, MARKER_FILE_NAME);
     if (yield* fs.exists(marker).pipe(Effect.orElseSucceed(() => true))) return;
     yield* Ref.set(markerPath, Option.some(marker));
-    const directory = yield* findV1LocalStorage;
+    const directory = yield* findV1LocalStorage(userDataPath);
     if (directory === null) return yield* writeMarker;
     const origin = ElectronProtocol.getDesktopUrl(false).replace(/\/$/, "");
     const read = yield* readChromiumLocalStorage(directory, origin).pipe(

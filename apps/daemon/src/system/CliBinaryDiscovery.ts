@@ -17,6 +17,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve, win32 } from "node:path";
 import process from "node:process";
 import { promisify } from "node:util";
+import * as NodeWorkerThreads from "node:worker_threads";
 import {
   buildSafeCliSpawnSpec,
   decodeWindowsProcessOutput,
@@ -33,7 +34,8 @@ import {
 
 const execFileAsync = promisify(execFile);
 
-export const DEFAULT_DIAGNOSTICS_CLI_TIMEOUT_MS = process.platform === "win32" ? 3_500 : 2_500;
+const isWindowsHost = process.platform === "win32";
+export const DEFAULT_DIAGNOSTICS_CLI_TIMEOUT_MS = isWindowsHost ? 3_500 : 2_500;
 const CLI_SPAWN_CONCURRENCY_LIMIT = 3;
 const WINDOWS_UNINSTALL_REG_TIMEOUT_MS = 600;
 export const CLI_DISCOVERY_POSITIVE_TTL_MS = 10 * 60 * 1000;
@@ -102,7 +104,13 @@ const packagedDshCache = new Map<
   TtlCacheEntry<{ executablePath: string; bootstrapPath: string } | null>
 >();
 const packagedAgyCache = new Map<string, TtlCacheEntry<string | null>>();
-const cliProbeCache = new Map<string, TtlCacheEntry<CliProbeResult>>();
+interface CliProbeCache {
+  readonly results: Map<string, TtlCacheEntry<CliProbeResult>>;
+  readonly pending: Map<string, Promise<CliProbeResult>>;
+}
+
+// 每个调用环境独立缓存，避免把环境变量中的凭据拼入键。
+let cliProbeCaches = new WeakMap<Record<string, string | undefined>, CliProbeCache>();
 const daemonUninstallDirsCache = new Map<string, TtlCacheEntry<readonly string[]>>();
 const inFlightUninstallWarmups = new Set<string>();
 const externalCacheClearHooks = new Set<() => void>();
@@ -123,7 +131,8 @@ export function registerCliDiscoveryCacheClearHook(hook: () => void): void {
 export function clearCliDiscoveryCaches(): void {
   packagedDshCache.clear();
   packagedAgyCache.clear();
-  cliProbeCache.clear();
+  // 清理前已发出的探测只能写回旧缓存，不能覆盖刷新后的结果。
+  cliProbeCaches = new WeakMap();
   daemonUninstallDirsCache.clear();
   asarHeaderCache.clear();
   inFlightUninstallWarmups.clear();
@@ -137,15 +146,19 @@ export function readEnvCaseInsensitive(
   key: string,
   platform: NodeJS.Platform,
 ): string | undefined {
-  if (platform !== "win32") {
+  // Windows 主线程的原生环境已忽略键名大小写，逐项枚举会让每次命中缓存都读取全部变量。
+  if (
+    platform !== "win32" ||
+    (env === process.env && isWindowsHost && NodeWorkerThreads.isMainThread)
+  ) {
     const val = env[key]?.trim();
     return val && val.length > 0 ? val : undefined;
   }
   const upper = key.toUpperCase();
-  for (const [k, v] of Object.entries(env)) {
-    if (k.toUpperCase() === upper && v?.trim()) {
-      return v.trim();
-    }
+  for (const k of Object.keys(env)) {
+    if (k.toUpperCase() !== upper) continue;
+    const value = env[k]?.trim();
+    if (value) return value;
   }
   return undefined;
 }
@@ -1872,41 +1885,78 @@ export async function defaultCliProbe(
     bypassCache?: boolean;
   } = {},
 ): Promise<CliProbeResult> {
-  const started = performance.now();
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
   const includeFallback = options.includeFallbackDirs !== false;
   const deepScan = options.deepScan === true;
-  const useCache = options.refresh !== true && options.bypassCache !== true;
-  const pathEnv = readEnvCaseInsensitive(env, "PATH", platform) ?? "";
-  const probeCacheKey = useCache
-    ? [
-        platform,
-        command.trim().toLowerCase(),
-        args.join("\0"),
-        includeFallback ? "fb1" : "fb0",
-        deepScan ? "deep1" : "deep0",
-        pathEnv,
-        readEnvCaseInsensitive(env, "LOCALAPPDATA", platform) ?? "",
-        readEnvCaseInsensitive(env, "USERPROFILE", platform) ?? "",
-      ].join("|")
-    : "";
-
-  if (useCache) {
-    const cached = getTtlCached(cliProbeCache, probeCacheKey);
-    if (cached.hit) {
-      return { ...cached.value };
-    }
-  }
-
-  const storeAndReturn = (result: CliProbeResult): CliProbeResult => {
-    if (useCache && result.timedOut !== true) {
-      setTtlCached(cliProbeCache, probeCacheKey, result, result.found && !result.error);
-    }
-    return result;
-  };
-
+  const bypassCache = options.refresh === true || options.bypassCache === true;
   const extraDirs = includeFallback ? getDefaultCliExtraDirs(env, platform) : [];
+  const run = () =>
+    probeCliVersion(command, args, timeoutMs, {
+      env,
+      platform,
+      includeFallback,
+      extraDirs,
+      deepScan,
+      bypassCache,
+    });
+  if (bypassCache) return run();
+
+  let cache = cliProbeCaches.get(env);
+  if (!cache) {
+    cache = { results: new Map(), pending: new Map() };
+    cliProbeCaches.set(env, cache);
+  }
+  const key = JSON.stringify([
+    platform,
+    command,
+    args,
+    includeFallback,
+    deepScan,
+    extraDirs,
+    readEnvCaseInsensitive(env, "PATH", platform),
+    readEnvCaseInsensitive(env, "PATHEXT", platform),
+    includeFallback && command.trim().toLowerCase() === "dsh"
+      ? buildDshDiscoveryCacheKey(env, platform, homedir(), true, deepScan)
+      : includeFallback && command.trim().toLowerCase() === "agy"
+        ? buildAgyDiscoveryCacheKey(env, platform, homedir(), true, deepScan)
+        : undefined,
+  ]);
+  const cached = getTtlCached(cache.results, key);
+  if (cached.hit) return { ...cached.value };
+
+  // 仅共享同一超时预算下的版本探测，派发鉴权和策略校验仍由每次调用单独执行。
+  const pendingKey = `${timeoutMs}:${key}`;
+  const pending = cache.pending.get(pendingKey);
+  if (pending) return { ...(await pending) };
+  const task = run();
+  cache.pending.set(pendingKey, task);
+  try {
+    const result = await task;
+    if (result.timedOut !== true) {
+      setTtlCached(cache.results, key, result, result.found && !result.error);
+    }
+    return { ...result };
+  } finally {
+    cache.pending.delete(pendingKey);
+  }
+}
+
+async function probeCliVersion(
+  command: string,
+  args: string[],
+  timeoutMs: number,
+  options: {
+    env: Record<string, string | undefined>;
+    platform: NodeJS.Platform;
+    includeFallback: boolean;
+    extraDirs: string[];
+    deepScan: boolean;
+    bypassCache: boolean;
+  },
+): Promise<CliProbeResult> {
+  const started = performance.now();
+  const { env, platform, includeFallback, extraDirs, deepScan, bypassCache } = options;
   let located = findExecutableOnPath([command], {
     env,
     platform,
@@ -1915,14 +1965,14 @@ export async function defaultCliProbe(
   if (!located && command.trim().toLowerCase() === "agy" && includeFallback) {
     located = await findPackagedAntigravityCliAsync(env, platform, homedir(), {
       deepScan,
-      bypassCache: options.refresh === true || options.bypassCache === true,
+      bypassCache,
     });
   }
   if (!located) {
     if (command.trim().toLowerCase() === "dsh" && includeFallback) {
       const packagedDsh = await findPackagedDshDesktopCliAsync(env, platform, homedir(), {
         deepScan,
-        bypassCache: options.refresh === true || options.bypassCache === true,
+        bypassCache,
       });
       if (packagedDsh) {
         const fastVersion = resolveDshInstalledVersionFastSync({
@@ -1932,12 +1982,12 @@ export async function defaultCliProbe(
           platform,
         });
         if (fastVersion) {
-          return storeAndReturn({
+          return {
             found: true,
             path: packagedDsh.executablePath,
             version: fastVersion,
             latencyMs: Math.max(0, Math.round(performance.now() - started)),
-          });
+          };
         }
         const dshEnv: Record<string, string | undefined> = {};
         for (const [key, value] of Object.entries(env)) {
@@ -1989,32 +2039,32 @@ export async function defaultCliProbe(
               }),
           );
           const combined = `${result.stdout}\n${result.stderr}`;
-          return storeAndReturn({
+          return {
             found: true,
             path: packagedDsh.executablePath,
             version: extractFirstVersionLine(combined),
             latencyMs: Math.max(0, Math.round(performance.now() - dshExecStarted)),
-          });
+          };
         } catch (err) {
           const timedOut = isProcessTimeoutError(err, performance.now() - started, timeoutMs);
-          return storeAndReturn({
+          return {
             found: true,
             path: packagedDsh.executablePath,
             version: null,
             latencyMs: Math.max(0, Math.round(performance.now() - started)),
             ...(timedOut ? { timedOut: true } : {}),
             error: err instanceof Error ? err.message : String(err),
-          });
+          };
         }
       }
     }
-    return storeAndReturn({
+    return {
       found: false,
       path: null,
       version: null,
       latencyMs: Math.max(0, Math.round(performance.now() - started)),
       error: `PATH 中未找到 ${command}`,
-    });
+    };
   }
 
   try {
@@ -2034,12 +2084,12 @@ export async function defaultCliProbe(
         version = fastVersion;
       }
     }
-    return storeAndReturn({
+    return {
       found: true,
       path: located,
       version,
       latencyMs: Math.max(0, Math.round(performance.now() - started)),
-    });
+    };
   } catch (err) {
     if (command.trim().toLowerCase() === "dsh") {
       const fastVersion = resolveDshInstalledVersionFastSync({
@@ -2048,22 +2098,22 @@ export async function defaultCliProbe(
         platform,
       });
       if (fastVersion) {
-        return storeAndReturn({
+        return {
           found: true,
           path: located,
           version: fastVersion,
           latencyMs: Math.max(0, Math.round(performance.now() - started)),
-        });
+        };
       }
     }
     const timedOut = isProcessTimeoutError(err, performance.now() - started, timeoutMs);
-    return storeAndReturn({
+    return {
       found: true,
       path: located,
       version: null,
       latencyMs: Math.max(0, Math.round(performance.now() - started)),
       ...(timedOut ? { timedOut: true } : {}),
       error: err instanceof Error ? err.message : String(err),
-    });
+    };
   }
 }

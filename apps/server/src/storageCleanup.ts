@@ -54,6 +54,11 @@ import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
+import {
+  nonGitStorageRoot,
+  workspaceStorageDir,
+  NON_GIT_RETENTION_MS,
+} from "./checkpointing/NonGitCheckpointOps.ts";
 import { checkpointRefForScopeOrdinal } from "./orchestration-v2/CheckpointService.ts";
 import { threadHasQueuedTurnStart } from "./orchestration-v2/ThreadSettlementService.ts";
 import { MAX_OVERDUE_ARM_MS } from "./orchestration-v2/UsageLimitRecoveryWorker.ts";
@@ -2339,6 +2344,84 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const inspectTree = Effect.fn("StorageCleanup.inspectTree")(function* (
+    realRoot: string,
+    now: number,
+    target: string,
+  ): Effect.fn.Return<
+    { readonly newestMtimeMs: number; readonly bytes: number; readonly hasSymlink: boolean },
+    PlatformError
+  > {
+    const stat = yield* fs.lstat(target);
+    if (stat.type === "SymbolicLink") {
+      return { newestMtimeMs: Infinity, bytes: 0, hasSymlink: true };
+    }
+    if ((yield* fs.realPath(target)) !== target) {
+      return { newestMtimeMs: Infinity, bytes: 0, hasSymlink: true };
+    }
+    let newestMtimeMs = Option.getOrNull(stat.mtime)?.getTime() ?? now;
+    if (stat.type === "File") {
+      return { newestMtimeMs, bytes: Number(stat.size), hasSymlink: false };
+    }
+    if (stat.type !== "Directory") {
+      return { newestMtimeMs: Infinity, bytes: 0, hasSymlink: true };
+    }
+    let bytes = 0;
+    for (const childName of yield* fs.readDirectory(target)) {
+      const child = path.join(target, childName);
+      if (!inside(realRoot, child)) {
+        return { newestMtimeMs: Infinity, bytes: 0, hasSymlink: true };
+      }
+      const childInfo = yield* inspectTree(realRoot, now, child);
+      if (childInfo.hasSymlink) return childInfo;
+      if (childInfo.newestMtimeMs > newestMtimeMs) newestMtimeMs = childInfo.newestMtimeMs;
+      bytes += childInfo.bytes;
+    }
+    return { newestMtimeMs, bytes, hasSymlink: false };
+  });
+
+  const cleanNonGit = Effect.fn("StorageCleanup.cleanNonGit")(function* (now: number) {
+    const primary = nonGitStorageRoot(config.baseDir);
+    for (const root of new Set([primary, nonGitStorageRoot()])) {
+      const realRoot = yield* resolveSafeRoot(root);
+      if (!realRoot || !(yield* resolveSafeRoot(path.dirname(root)))) continue;
+      const paths = yield* sql<{ cwd: string; deleted: number }>`
+        SELECT workspace_root AS cwd,deleted_at IS NOT NULL AS deleted FROM projection_projects
+        UNION ALL SELECT worktree_path,deleted_at IS NOT NULL FROM projection_workspaces WHERE worktree_path IS NOT NULL
+        UNION ALL SELECT task_folder_root,deleted_at IS NOT NULL FROM projection_workspaces WHERE task_folder_root IS NOT NULL
+        UNION ALL SELECT json_extract(payload_json,'$.worktreePath'),deleted_at IS NOT NULL FROM orchestration_v2_projection_threads
+        UNION ALL SELECT json_extract(s.payload_json,'$.cwd'),t.deleted_at IS NOT NULL
+          FROM orchestration_v2_projection_checkpoint_scopes s JOIN orchestration_v2_projection_threads t ON t.thread_id=s.thread_id
+      `.pipe(NodeSqliteClient.readOnly);
+      const live = new Set<string>();
+      const deleted = new Set<string>();
+      for (const row of paths) {
+        if (!row.cwd) continue;
+        const set = row.deleted ? deleted : live;
+        set.add(pathKey(workspaceStorageDir(realRoot, row.cwd)));
+        const resolved = yield* fs.realPath(row.cwd).pipe(Effect.orElseSucceed(() => row.cwd));
+        set.add(pathKey(workspaceStorageDir(realRoot, resolved)));
+      }
+      for (const name of yield* fs.readDirectory(realRoot)) {
+        if (!/^[0-9a-f]{16}$/u.test(name)) continue;
+        const target = path.join(realRoot, name);
+        // 旧目录可能由其他数据目录共享，仅处理本库明确删除过的工作区。
+        if (
+          live.has(pathKey(target)) ||
+          (pathKey(root) !== pathKey(primary) && !deleted.has(pathKey(target)))
+        )
+          continue;
+        if (
+          (yield* fs.lstat(target)).type !== "Directory" ||
+          !(yield* fs.exists(path.join(target, "manifests")))
+        )
+          continue;
+        const info = yield* inspectTree(realRoot, now, target);
+        if (info.hasSymlink || info.newestMtimeMs >= now - NON_GIT_RETENTION_MS) continue;
+        yield* fs.remove(target, { recursive: true });
+      }
+    }
+  });
   const cleanTriageDir = Effect.fn("StorageCleanup.cleanTriageDir")(function* (now: number) {
     const triageRoot = path.join(config.stateDir, "triage");
     const realRoot = yield* resolveSafeRoot(triageRoot);
@@ -2347,44 +2430,10 @@ const make = Effect.gen(function* () {
     let removedEntries = 0;
     let removedBytes = 0;
 
-    const inspectTree = Effect.fn("StorageCleanup.inspectTriageTree")(function* (
-      target: string,
-    ): Effect.fn.Return<
-      { readonly newestMtimeMs: number; readonly bytes: number; readonly hasSymlink: boolean },
-      PlatformError
-    > {
-      const stat = yield* fs.lstat(target);
-      if (stat.type === "SymbolicLink") {
-        return { newestMtimeMs: Infinity, bytes: 0, hasSymlink: true };
-      }
-      if ((yield* fs.realPath(target)) !== target) {
-        return { newestMtimeMs: Infinity, bytes: 0, hasSymlink: true };
-      }
-      let newestMtimeMs = Option.getOrNull(stat.mtime)?.getTime() ?? now;
-      if (stat.type === "File") {
-        return { newestMtimeMs, bytes: Number(stat.size), hasSymlink: false };
-      }
-      if (stat.type !== "Directory") {
-        return { newestMtimeMs: Infinity, bytes: 0, hasSymlink: true };
-      }
-      let bytes = 0;
-      for (const childName of yield* fs.readDirectory(target)) {
-        const child = path.join(target, childName);
-        if (!inside(realRoot, child)) {
-          return { newestMtimeMs: Infinity, bytes: 0, hasSymlink: true };
-        }
-        const childInfo = yield* inspectTree(child);
-        if (childInfo.hasSymlink) return childInfo;
-        if (childInfo.newestMtimeMs > newestMtimeMs) newestMtimeMs = childInfo.newestMtimeMs;
-        bytes += childInfo.bytes;
-      }
-      return { newestMtimeMs, bytes, hasSymlink: false };
-    });
-
     for (const name of yield* fs.readDirectory(realRoot)) {
       const target = path.join(realRoot, name);
       if (!inside(realRoot, target)) continue;
-      const info = yield* inspectTree(target);
+      const info = yield* inspectTree(realRoot, now, target);
       if (info.hasSymlink || info.newestMtimeMs >= cutoffMs) continue;
       yield* fs.remove(target, { recursive: true });
       removedEntries += 1;
@@ -2527,6 +2576,9 @@ const make = Effect.gen(function* () {
     const serverSettings = yield* settingsService.getSettings;
     const settings = serverSettings.storageCleanup;
     const entries: StorageCleanupReportEntry[] = [];
+    yield* cleanNonGit(now).pipe(
+      Effect.catch((cause) => Effect.logWarning("非 Git 快照清理失败", { cause })),
+    );
     yield* cleanCheckpointRefs().pipe(
       Effect.catch((cause) => Effect.logWarning("checkpoint ref cleanup failed", { cause })),
     );

@@ -175,3 +175,23 @@ describe("PrismuxDaemonService packaged CWD and env isolation", () => {
     assert.equal(env["ELECTRON_RUN_AS_NODE"], "1");
   });
 });
+
+describe("守护进程数据目录", () => {
+  it.each([
+    [true, {}, "/home/test/.prismux/dev-daemon"],
+    [false, {}, "/home/test/.prismux"],
+    [true, { PRISMUX_HOME: "/custom" }, "/custom"],
+    [true, { PRISMUX_HOME: "/custom", PRISMUX_DATA_DIR: " /data " }, "/data"],
+    [false, { PRISMUX_DATA_DIR: "/prod" }, "/prod"],
+  ] as const)("按开发态和显式目录选择根路径 %j %j", (isDevelopment, hostEnv, expected) => {
+    assert.equal(
+      PrismuxDaemonService.resolvePrismuxDaemonDataDir({
+        isDevelopment,
+        hostEnv,
+        homeDirectory: "/home/test",
+        joinPath: (...parts) => parts.join("/"),
+      }),
+      expected,
+    );
+  });
+});

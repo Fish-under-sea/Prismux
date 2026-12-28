@@ -814,3 +814,12 @@ describe("Prismux privacy-safe default server settings", () => {
     ).toBe(24);
   });
 });
+
+it("不回写已迁移的外观默认值，兼容旧配置", () => {
+  const defaults = decodeClientSettings({});
+  expect(defaults.chatWidth).toBe("comfortable");
+  expect(encodeClientSettings(defaults)).not.toHaveProperty("appearanceContrast");
+  expect(encodeClientSettings(defaults)).not.toHaveProperty("chatWidth");
+  const legacy = { appearanceContrast: 100, chatWidth: "wide" };
+  expect(encodeClientSettings(decodeClientSettings(legacy))).toMatchObject(legacy);
+});

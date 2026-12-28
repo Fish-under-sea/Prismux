@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { PrimaryConnectionTarget } from "../connection/model.ts";
 import { createEnvironmentProjectAtoms } from "./projectEntities.ts";
+import { createEnvironmentWorkspaceAtoms } from "./workspaceEntities.ts";
 import { v2Project, v2ShellSnapshot } from "./orchestrationV2TestFixtures.ts";
 
 const environmentId = EnvironmentId.make("local");
@@ -53,6 +54,28 @@ function makeHarness(withConfig = true) {
   });
   return { registry: AtomRegistry.make(), projects, configAtom, snapshotAtom, catalogValueAtom };
 }
+
+it("兼容旧服务端时，线程更新不重建主工作区，项目改名仍及时生效", () => {
+  const { registry, snapshotAtom, catalogValueAtom } = makeHarness();
+  try {
+    const { workspacesAtom } = createEnvironmentWorkspaceAtoms({ snapshotAtom, catalogValueAtom });
+    const local = snapshotAtom(environmentId);
+    const snapshot = registry.get(local);
+    const original = registry.get(workspacesAtom);
+    expect(original[0]?.title).toBe("No project");
+    registry.set(local, { ...snapshot, snapshotSequence: snapshot.snapshotSequence + 1 });
+    expect(registry.get(workspacesAtom)).toBe(original);
+    registry.set(local, {
+      ...snapshot,
+      projects: snapshot.projects.map((project) => ({ ...project, title: "新项目" })),
+    });
+    const renamed = registry.get(workspacesAtom);
+    expect(renamed[0]?.title).toBe("新项目");
+    expect(renamed[2]).toBe(original[2]);
+  } finally {
+    registry.dispose();
+  }
+});
 
 describe("project scratch identity", () => {
   it("waits for enabled project configs and ignores a disabled environment with no config", () => {

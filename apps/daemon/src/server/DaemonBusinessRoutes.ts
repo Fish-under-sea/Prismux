@@ -1,16 +1,10 @@
+import type { AppearanceConfigStore } from "../appearance/AppearanceConfigStore.js";
+import { DaemonStateDb } from "../storage/DaemonStateDb.js";
+import { readJsonProtected } from "../storage/VersionedJsonStore.js";
 import { createHash, randomUUID } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { registerHooks } from "node:module";
-import { basename, dirname, extname, join, relative, resolve } from "node:path";
+import { dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { writeJsonAtomic } from "../utils/atomicWrite.js";
 import {
@@ -64,7 +58,6 @@ import type {
   GitHubSyncConfig,
   MergeableMemoryRecord,
   S3SyncConfig,
-  SyncChannelKind,
   SyncDomainMatrix,
   SyncVaultEngine,
   SyncVaultPayload,
@@ -228,7 +221,11 @@ export interface PersistedSanitizedSyncConfig {
   syncMatrix: SyncDomainMatrix;
 }
 
+function hasSecret(value: unknown) {
+  return typeof value === "string" && value.length > 0;
+}
 export interface DaemonBusinessContext {
+  appearanceStore?: AppearanceConfigStore;
   dataDir: string;
   hostVersion: string;
   machineId?: string;
@@ -716,7 +713,7 @@ export class DaemonBusinessService {
       return;
     }
     try {
-      const raw = JSON.parse(readFileSync(this.syncConfigPath, "utf8")) as unknown;
+      const raw = readJsonProtected(this.syncConfigPath) as unknown;
       if (!isPlainRecord(raw)) {
         return;
       }
@@ -1233,7 +1230,7 @@ export class DaemonBusinessService {
       );
     }
     const deletedAt = Date.now();
-    const deleted = await this.ctx.memoryStore.softDelete(id, deletedAt);
+    const deleted = await this.ctx.memoryStore.softDelete(id, deletedAt, trustedCallerScope);
     if (!deleted) {
       throw new BusinessRouteError(
         404,
@@ -1256,18 +1253,10 @@ export class DaemonBusinessService {
     }
 
     const credHandle = this.ctx.pluginCredentialStore?.openForPlugin(SYNC_CREDENTIAL_BUCKET);
-    const hasWebdavSecret = credHandle
-      ? (await credHandle.get("webdav.password")) !== undefined
-      : false;
-    const hasS3Secret = credHandle
-      ? (await credHandle.get("s3.secretAccessKey")) !== undefined
-      : false;
-    const hasGithubSecret = credHandle
-      ? (await credHandle.get("github.token")) !== undefined
-      : false;
-    const hasPassphrase = credHandle
-      ? (await credHandle.get("vault.passphrase")) !== undefined
-      : false;
+    const hasWebdavSecret = credHandle ? hasSecret(await credHandle.get("webdav.password")) : false;
+    const hasS3Secret = credHandle ? hasSecret(await credHandle.get("s3.secretAccessKey")) : false;
+    const hasGithubSecret = credHandle ? hasSecret(await credHandle.get("github.token")) : false;
+    const hasPassphrase = credHandle ? hasSecret(await credHandle.get("vault.passphrase")) : false;
 
     const webdavCfg = sanitizeWebDavConfig(this.ctx.syncVault.getChannelConfig("webdav"));
     const s3Cfg = sanitizeS3Config(this.ctx.syncVault.getChannelConfig("s3"));
@@ -1447,7 +1436,7 @@ export class DaemonBusinessService {
         if (webdavEndpointUrl.length > 0) {
           const hasStoredWebdavSecret =
             (typeof webdavRaw["password"] === "string" && webdavRaw["password"].length > 0) ||
-            (credHandle ? (await credHandle.get("webdav.password")) !== undefined : false);
+            (credHandle ? hasSecret(await credHandle.get("webdav.password")) : false);
           const passwordRef =
             typeof webdavRaw["passwordRef"] === "string"
               ? webdavRaw["passwordRef"]
@@ -1492,7 +1481,7 @@ export class DaemonBusinessService {
         if (s3EndpointUrl.length > 0 && s3Bucket.length > 0) {
           const hasStoredS3Secret =
             (typeof s3Raw["secretAccessKey"] === "string" && s3Raw["secretAccessKey"].length > 0) ||
-            (credHandle ? (await credHandle.get("s3.secretAccessKey")) !== undefined : false);
+            (credHandle ? hasSecret(await credHandle.get("s3.secretAccessKey")) : false);
           const secretKeyRef =
             typeof s3Raw["secretKeyRef"] === "string"
               ? s3Raw["secretKeyRef"]
@@ -1540,7 +1529,7 @@ export class DaemonBusinessService {
         if (githubOwner.length > 0 && githubRepo.length > 0) {
           const hasStoredGithubSecret =
             (typeof githubRaw["token"] === "string" && githubRaw["token"].length > 0) ||
-            (credHandle ? (await credHandle.get("github.token")) !== undefined : false);
+            (credHandle ? hasSecret(await credHandle.get("github.token")) : false);
           const tokenRef =
             typeof githubRaw["tokenRef"] === "string"
               ? githubRaw["tokenRef"]
@@ -1705,12 +1694,31 @@ export class DaemonBusinessService {
       }
     }
 
+    const appearance = this.ctx.appearanceStore?.get().config;
+    const appearancePresets = appearance
+      ? [
+          {
+            id: "current",
+            themeMode: appearance.themeMode,
+            accent: appearance.accent,
+            glassPreset: appearance.glassPreset,
+            glassThemeBase: appearance.glassThemeBase,
+            updatedAt: appearance.updatedAt,
+          },
+        ]
+      : [];
+    const plugins = (await this.getMergedInstalledPlugins()).map(({ manifest }) => ({
+      id: manifest.id,
+      version: manifest.version,
+    }));
     const total = privateMemory.length + workspaceMemory.length + socialMemory.length;
     return {
       payload: {
         schemaVersion: 1,
         sourceMachineId: this.ctx.machineId ?? "local",
         exportedAt: Date.now(),
+        appearancePresets,
+        plugins,
         privateMemory,
         workspaceMemory,
         socialMemory,
@@ -1921,7 +1929,12 @@ export class DaemonBusinessService {
       );
     }
 
-    const { payload: localPayload, entryCount } = await this.buildLocalSyncPayload();
+    // 在读取本地快照前锁定各通道的比较基线，防止并发同步推进版本后旧快照误用新版本。
+    const baselines = DaemonStateDb.use(
+      this.ctx.dataDir,
+      (db) => new Map(targetChannels.map((kind) => [kind, db.syncChannelState.get(kind)])),
+    );
+    let { payload: localPayload, entryCount } = await this.buildLocalSyncPayload();
 
     const channelResults: SyncChannelOperationResult[] = [];
     let primaryEtag: string | null = null;
@@ -1950,26 +1963,13 @@ export class DaemonBusinessService {
       }
 
       try {
-        // Fetch current remote ETag (if present) for safe optimistic locking.
-        let expectedEtag: string | null = null;
-        try {
-          const client =
-            kind === "webdav"
-              ? this.ctx.syncVault.getChannelClient("webdav")
-              : kind === "s3"
-                ? this.ctx.syncVault.getChannelClient("s3")
-                : this.ctx.syncVault.getChannelClient("github");
-          const head = await client.head();
-          expectedEtag = head.exists ? head.etag : null;
-        } catch {
-          expectedEtag = null;
-        }
-
+        const previous = baselines.get(kind);
         const outcome = await this.ctx.syncVault.syncNow({
           channel: kind,
           passphrase,
           localPayload,
-          expectedEtag,
+          expectedEtag: previous?.lastSyncedEtag ?? null,
+          baseConfig: previous?.baseConfig ?? {},
           autoMergeOnConflict: true,
           retryOnCleanMerge: true,
         });
@@ -1981,11 +1981,13 @@ export class DaemonBusinessService {
         if (outcome.conflictDetected) {
           anyConflict = true;
         }
-        totalUploaded += entryCount;
+        const uploaded = outcome.conflictDetected ? 0 : entryCount;
+        totalUploaded += uploaded;
 
         // Apply any merged inbound records back into SQLite store cleanly.
         let mergedInboundCount = 0;
-        if (outcome.mergedPayload && this.ctx.memoryStore) {
+        if (!outcome.conflictDetected && outcome.mergedPayload && this.ctx.memoryStore) {
+          const updates = [];
           const mergedAll = [
             ...(outcome.mergedPayload.privateMemory ?? []),
             ...(outcome.mergedPayload.workspaceMemory ?? []),
@@ -2007,25 +2009,40 @@ export class DaemonBusinessService {
                 const rawTags = Array.isArray(rec["tags"])
                   ? rec["tags"].filter((t): t is string => typeof t === "string")
                   : undefined;
-                await this.ctx.memoryStore.upsert({
-                  id: rec.id,
-                  namespace: rec.namespace,
-                  kind: rec["kind"] as MemoryKind,
-                  title: rec["title"],
-                  content: rec["content"],
-                  ...(rawTags !== undefined ? { tags: rawTags } : {}),
-                  sourceRef: typeof rec["sourceRef"] === "string" ? rec["sourceRef"] : null,
-                  importance: typeof rec["importance"] === "number" ? rec["importance"] : 0.5,
-                  machineId:
-                    typeof rec["machineId"] === "string"
-                      ? rec["machineId"]
-                      : (this.ctx.machineId ?? "local"),
+                updates.push({
+                  input: {
+                    id: rec.id,
+                    namespace: rec.namespace,
+                    kind: rec["kind"] as MemoryKind,
+                    title: rec["title"],
+                    content: rec["content"],
+                    ...(rawTags !== undefined ? { tags: rawTags } : {}),
+                    sourceRef: typeof rec["sourceRef"] === "string" ? rec["sourceRef"] : null,
+                    importance: typeof rec["importance"] === "number" ? rec["importance"] : 0.5,
+                    machineId:
+                      typeof rec["machineId"] === "string"
+                        ? rec["machineId"]
+                        : (this.ctx.machineId ?? "local"),
+                  },
                 });
               }
               mergedInboundCount += 1;
             }
           }
+          if (updates.length) await this.ctx.memoryStore.upsertBatch(updates);
           totalDownloaded += mergedInboundCount;
+        }
+        if (!outcome.conflictDetected && single) {
+          DaemonStateDb.use(this.ctx.dataDir, (db) =>
+            db.syncChannelState.set(kind, {
+              lastSyncedEtag: single.etag ?? outcome.etag,
+              lastSyncedAt: Date.now(),
+              baseConfig: (outcome.mergedPayload ?? localPayload).config ?? {},
+            }),
+          );
+          if (mergedInboundCount && kind !== targetChannels.at(-1)) {
+            ({ payload: localPayload, entryCount } = await this.buildLocalSyncPayload());
+          }
         }
 
         channelResults.push({
@@ -2039,7 +2056,7 @@ export class DaemonBusinessService {
           degradedToHead: single?.degradedToHead,
           commitSha: single?.commitSha,
           latencyMs,
-          uploaded: entryCount,
+          uploaded,
           downloaded: mergedInboundCount,
           message: outcome.conflictDetected
             ? "检测到远端并发写入冲突，请复核合并状态"

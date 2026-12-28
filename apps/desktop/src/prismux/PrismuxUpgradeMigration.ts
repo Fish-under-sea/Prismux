@@ -1,8 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off - Startup upgrade migration must run synchronously before Chromium opens caches or Electron layers read settings.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as HostProcess from "@prismux/core-shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
@@ -52,7 +52,9 @@ export const RETIRED_PLUGIN_DIR_NAMES = [
   ...RETIRED_FISHDOCK_HOOK_PLUGIN_DIR_NAMES,
 ] as const;
 
-export const ACTIVE_OFFICIAL_PLUGIN_DIR_NAMES = ["qq", "plugin-qq", "prismux-plugin-qq"] as const;
+export const ACTIVE_OFFICIAL_PLUGIN_DIR_NAMES = ["qq", "composer-mascots", "atoll"].flatMap(
+  (id) => [id, "plugin-" + id, "prismux-plugin-" + id],
+);
 
 export const OBSOLETE_APPDATA_CACHE_RELPATHS = [
   "Cache",
@@ -247,20 +249,21 @@ export function isProtectedUserDataPath(
 export function resolvePrismuxUpgradeMigrationPaths(
   options: PrismuxUpgradeMigrationOptions = {},
 ): PrismuxUpgradeMigrationPaths {
-  const platform = options.platform ?? process.platform;
-  const env = options.env ?? process.env;
-  const homeDir = options.homeDir ?? NodeOS.homedir();
+  const platform = options.platform ?? HostProcess.Platform.defaultValue();
+  const env = options.env ?? HostProcess.Environment.defaultValue();
+  const homeDir = options.homeDir ?? HostProcess.HomeDirectory.defaultValue();
   const isDevelopment = options.isDevelopment ?? Boolean(env["VITE_DEV_SERVER_URL"]?.trim());
 
-  const t3Home = env["PRISMUX_HOME"]?.trim();
-  const t3HomeOption = t3Home && t3Home.length > 0 ? Option.some(t3Home) : Option.none<string>();
+  const prismuxHome = env["PRISMUX_HOME"]?.trim();
+  const prismuxHomeOption =
+    prismuxHome && prismuxHome.length > 0 ? Option.some(prismuxHome) : Option.none<string>();
 
   const baseDir =
     options.baseDir ??
     resolveDesktopBaseDir({
       homeDirectory: homeDir,
       joinPath: NodePath.join,
-      t3Home: t3HomeOption,
+      prismuxHome: prismuxHomeOption,
     });
 
   const stateDir =
@@ -269,7 +272,7 @@ export function resolvePrismuxUpgradeMigrationPaths(
       baseDir,
       isDevelopment,
       joinPath: NodePath.join,
-      t3Home: t3HomeOption,
+      prismuxHome: prismuxHomeOption,
     });
 
   const appDataDir =
@@ -473,19 +476,7 @@ function stripDeprecatedKeysFromJsonFile(
   }
 }
 
-/**
- * Executes versioned idempotent one-time upgrade cleanups (`0.2.0-rc.1` + `0.2.3-rc.3`):
- * 1. Sweeps obsolete cache directories under %APPDATA%\Prismux and %LOCALAPPDATA%\Prismux
- *    (plus legacy Prismux (Alpha), Tauri WebView2 EBWebView, and stale updater pending cache).
- * 2. Removes retired `pet`, `ssh`, and `fishdock-hook` plugin directories under ~/.prismux/plugins/
- *    while strictly preserving active official plugins (`qq`) and third-party plugins.
- *    For users who already completed `0.2.0-rc.1`, runs an incremental `0.2.3-rc.3` sweep that
- *    removes legacy `fishdock-hook` leftovers ONLY without touching runtime caches.
- * 3. Strips deprecated settings keys (`appearanceContrast`, `chatWidth`, obsolete T3 Connect
- *    cached keys) and removes obsolete T3 Connect / Clerk token caches.
- * 4. Strictly preserves `memory.db`, `credentials/`, wallpapers, active plugins, and all
- *    user sessions/projects.
- */
+/** 开发态仅迁移设置。正式版按版本清理缓存和已停用插件，保留用户数据。 */
 export function runPrismuxUpgradeMigrations(
   options: PrismuxUpgradeMigrationOptions = {},
 ): PrismuxUpgradeMigrationResult {
@@ -516,7 +507,7 @@ export function runPrismuxUpgradeMigrations(
   const errors: PrismuxUpgradeMigrationErrorEntry[] = [];
   const pluginRoots = deduplicatePaths([NodePath.join(paths.baseDir, "plugins")], paths.platform);
 
-  if (needsCoreMigration) {
+  if (needsCoreMigration && !paths.isDevelopment) {
     // 1. Clean obsolete disposable caches under %APPDATA%\Prismux (and legacy Prismux (Alpha)).
     const appDataRoots = deduplicatePaths(
       [
@@ -567,7 +558,8 @@ export function runPrismuxUpgradeMigrations(
         }
       }
     }
-
+  }
+  if (needsCoreMigration) {
     // 4. Remove obsolete T3 Connect / Clerk cached state files inside stateDir.
     for (const relState of OBSOLETE_T3_CONNECT_STATE_RELPATHS) {
       safeRemovePath(NodePath.join(paths.stateDir, relState), paths, removedPaths, errors);
@@ -597,7 +589,7 @@ export function runPrismuxUpgradeMigrations(
         }
       }
     }
-  } else if (needsFishdockRetirement) {
+  } else if (needsFishdockRetirement && !paths.isDevelopment) {
     // Incremental 0.2.3-rc.3 sweep for existing 0.2.0+ users: remove retired fishdock-hook leftovers ONLY.
     for (const pluginRoot of pluginRoots) {
       for (const retiredName of RETIRED_FISHDOCK_HOOK_PLUGIN_DIR_NAMES) {
