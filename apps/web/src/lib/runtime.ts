@@ -17,8 +17,8 @@ import {
 } from "../cloud/publicConfig";
 import * as ClientTracer from "../observability/clientTracer";
 
-function configuredRelayUrl(): string {
-  return resolveCloudPublicConfig().relayUrl ?? "http://relay.invalid";
+function configuredRelayUrl(): string | null {
+  return resolveCloudPublicConfig().relayUrl;
 }
 
 const layerHttpClient = layerRemoteHttpClient((input, init) => globalThis.fetch(input, init));
@@ -34,13 +34,17 @@ const layerRelayTracing = RelayTracing.layer(
   { isEnabled: () => relayTelemetryEnabled() === true },
 ).pipe(Layer.provide(layerHttpClient));
 
+const layerManagedRelay = ManagedRelayLayer.layer(configuredRelayUrl()).pipe(
+  Layer.provide(Layer.mergeAll(layerHttpClient, Dpop.layer)),
+);
+
 type RuntimeLayerSource =
   | typeof layerHttpClient
   | typeof Dpop.layer
   | typeof Socket.layerWebSocketConstructorGlobal
   | typeof layerRelayTracing
   | typeof ClientTracer.layer
-  | ReturnType<typeof ManagedRelayLayer.layer>;
+  | typeof layerManagedRelay;
 
 const primaryHttpRuntime = ManagedRuntime.make(
   PrimaryEnvironmentHttpClient.layer.pipe(Layer.provide(PrimaryEnvironmentHttpLayer.layer)),
@@ -69,9 +73,7 @@ const layerRuntime = Layer.mergeAll(
   Socket.layerWebSocketConstructorGlobal,
   ClientTracer.layer,
   layerRelayTracing,
-  ManagedRelayLayer.layer(configuredRelayUrl()).pipe(
-    Layer.provide(Layer.mergeAll(layerHttpClient, Dpop.layer)),
-  ),
+  layerManagedRelay,
 );
 
 export const runtime: ManagedRuntime.ManagedRuntime<
