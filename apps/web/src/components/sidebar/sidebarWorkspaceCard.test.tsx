@@ -1843,4 +1843,174 @@ describe("Orca Compact Sidebar UI components & Split Anything HTML5 drag bridge"
       `data-testid="sidebar-workspace-drag-handle-${LOCAL_ENV}:${primaryId}"`,
     );
   });
+
+  it("preserves custom primary workspace titles without being overwritten by git branches across grouping and SidebarWorkspaceCard rendering", () => {
+    const projId = ProjectId.make("proj-primary-title");
+    const primaryId = primaryWorkspaceId(projId);
+    const activeThread = makeShell({
+      id: ThreadId.make("t-primary-branch"),
+      projectId: projId,
+      workspaceId: primaryId,
+      worktreePath: null,
+      branch: "feat/agent-browser-device-control",
+      updatedAt: DateTime.makeUnsafe("2026-12-28T09:00:00.000Z"),
+    });
+
+    // 1. Custom-renamed primary workspace keeps its title and hasCustomTitle=true even when on a feature branch.
+    const renamedPrimary: EnvironmentWorkspace = {
+      environmentId: LOCAL_ENV,
+      id: primaryId,
+      projectId: projId,
+      kind: "primary",
+      title: "浏览器专项",
+      hasCustomTitle: true,
+      worktreePath: null,
+      branch: "feat/agent-browser-device-control",
+      pinnedAt: null,
+      archivedAt: null,
+      createdAt: "2026-12-20T08:00:00.000Z",
+      updatedAt: "2026-12-28T09:05:00.000Z",
+    };
+    const groupedRenamed = groupProjectThreadsByWorkspace([activeThread], {
+      projectDisplayName: "Prismux",
+      activeThreadKey: null,
+      persistedWorkspaces: [renamedPrimary],
+      environmentId: LOCAL_ENV,
+      projectId: projId,
+    });
+    expect(groupedRenamed).toHaveLength(1);
+    expect(groupedRenamed[0]!.isPrimary).toBe(true);
+    expect(groupedRenamed[0]!.hasCustomTitle).toBe(true);
+    expect(groupedRenamed[0]!.title).toBe("浏览器专项");
+    expect(groupedRenamed[0]!.branch).toBe("feat/agent-browser-device-control");
+
+    // 2. Switching the primary workspace branch later (newer workspace.updatedAt) updates branch subtitle
+    //    without overwriting the custom title or regressing to stale thread branch.
+    const switchedPrimary: EnvironmentWorkspace = {
+      ...renamedPrimary,
+      branch: "main",
+      updatedAt: "2026-12-28T09:15:00.000Z",
+    };
+    const groupedAfterSwitch = groupProjectThreadsByWorkspace([activeThread], {
+      projectDisplayName: "Prismux",
+      activeThreadKey: null,
+      persistedWorkspaces: [switchedPrimary],
+      environmentId: LOCAL_ENV,
+      projectId: projId,
+    });
+    expect(groupedAfterSwitch[0]!.hasCustomTitle).toBe(true);
+    expect(groupedAfterSwitch[0]!.title).toBe("浏览器专项");
+    expect(groupedAfterSwitch[0]!.branch).toBe("main");
+
+    // 3. Explicit custom title equal to default badge text ("主工作区") is preserved verbatim, not replaced by projectName.
+    const groupedCustomDefaultWord = groupProjectThreadsByWorkspace([activeThread], {
+      projectDisplayName: "Prismux",
+      activeThreadKey: null,
+      persistedWorkspaces: [{ ...renamedPrimary, title: "主工作区", hasCustomTitle: true }],
+      environmentId: LOCAL_ENV,
+      projectId: projId,
+    });
+    expect(groupedCustomDefaultWord[0]!.hasCustomTitle).toBe(true);
+    expect(groupedCustomDefaultWord[0]!.title).toBe("主工作区");
+
+    // 4. Legacy persisted primary workspace without hasCustomTitle field still detects a custom name distinct from projectDisplayName.
+    const legacyCustomPrimary: EnvironmentWorkspace = {
+      environmentId: LOCAL_ENV,
+      id: primaryId,
+      projectId: projId,
+      kind: "primary",
+      title: "核心主线",
+      worktreePath: null,
+      branch: "feat/agent-browser-device-control",
+      pinnedAt: null,
+      archivedAt: null,
+      createdAt: "2026-12-20T08:00:00.000Z",
+      updatedAt: "2026-12-28T09:05:00.000Z",
+    };
+    const groupedLegacyCustom = groupProjectThreadsByWorkspace([activeThread], {
+      projectDisplayName: "Prismux",
+      activeThreadKey: null,
+      persistedWorkspaces: [legacyCustomPrimary],
+      environmentId: LOCAL_ENV,
+      projectId: projId,
+    });
+    expect(groupedLegacyCustom[0]!.hasCustomTitle).toBe(true);
+    expect(groupedLegacyCustom[0]!.title).toBe("核心主线");
+
+    // 5. Un-renamed primary workspace (hasCustomTitle: false) stays in default branch-first mode.
+    const defaultPrimary: EnvironmentWorkspace = {
+      ...renamedPrimary,
+      title: "Prismux",
+      hasCustomTitle: false,
+    };
+    const groupedDefault = groupProjectThreadsByWorkspace([activeThread], {
+      projectDisplayName: "Prismux",
+      activeThreadKey: null,
+      persistedWorkspaces: [defaultPrimary],
+      environmentId: LOCAL_ENV,
+      projectId: projId,
+    });
+    expect(groupedDefault[0]!.hasCustomTitle).toBe(false);
+    expect(groupedDefault[0]!.title).toBe("Prismux");
+
+    // 6. SidebarWorkspaceCard renders custom primary title prominently alongside secondary branch & primary pill.
+    const customPrimaryHtml = wrap(
+      <ul>
+        <SidebarWorkspaceCard
+          workspace={groupedRenamed[0]!}
+          onActivateWorkspace={vi.fn()}
+          onNewSession={vi.fn()}
+        >
+          <li>child</li>
+        </SidebarWorkspaceCard>
+      </ul>,
+      "zh",
+    );
+    expect(customPrimaryHtml).toContain('data-testid="sidebar-workspace-title"');
+    expect(customPrimaryHtml).toContain(">浏览器专项<");
+    expect(customPrimaryHtml).toContain('data-testid="sidebar-workspace-branch"');
+    expect(customPrimaryHtml).toContain(">feat/agent-browser-device-control<");
+    expect(customPrimaryHtml).toContain('data-testid="sidebar-workspace-primary-pill"');
+    expect(customPrimaryHtml).toContain(">主工作区<");
+    // Title must appear BEFORE branch subtitle in DOM order.
+    expect(customPrimaryHtml.indexOf('data-testid="sidebar-workspace-title"')).toBeLessThan(
+      customPrimaryHtml.indexOf('data-testid="sidebar-workspace-branch"'),
+    );
+    expect(customPrimaryHtml).toContain("在「浏览器专项」中新建会话");
+
+    // 7. Custom title matching primary badge ("主工作区") avoids rendering a redundant duplicate pill.
+    const customBadgeTitleHtml = wrap(
+      <ul>
+        <SidebarWorkspaceCard workspace={groupedCustomDefaultWord[0]!}>
+          <li>child</li>
+        </SidebarWorkspaceCard>
+      </ul>,
+      "zh",
+    );
+    expect(customBadgeTitleHtml).toContain('data-testid="sidebar-workspace-title"');
+    expect(customBadgeTitleHtml).toContain(">主工作区<");
+    expect(customBadgeTitleHtml).toContain('data-testid="sidebar-workspace-branch"');
+    expect(customBadgeTitleHtml).not.toContain('data-testid="sidebar-workspace-primary-pill"');
+
+    // 8. Custom title equal to current branch name ("main") avoids duplicating the branch subtitle.
+    const customSameAsBranchHtml = wrap(
+      <ul>
+        <SidebarWorkspaceCard
+          workspace={{
+            ...groupedAfterSwitch[0]!,
+            title: "main",
+            branch: "main",
+            hasCustomTitle: true,
+          }}
+        >
+          <li>child</li>
+        </SidebarWorkspaceCard>
+      </ul>,
+      "zh",
+    );
+    expect(customSameAsBranchHtml).toContain('data-testid="sidebar-workspace-title"');
+    expect(customSameAsBranchHtml).toContain(">main<");
+    expect(customSameAsBranchHtml).not.toContain('data-testid="sidebar-workspace-branch"');
+    expect(customSameAsBranchHtml).toContain('data-testid="sidebar-workspace-primary-pill"');
+  });
 });

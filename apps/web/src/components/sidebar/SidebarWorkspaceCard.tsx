@@ -23,6 +23,7 @@ import {
 } from "./sidebarOrderDragMotion";
 import {
   isDefaultLikeWorkspaceBranch,
+  resolveWorkspaceDisplayLabel,
   type SidebarDropPlacement,
   type SidebarWorkspaceGroup,
 } from "./sidebarWorkspaceGrouping";
@@ -33,6 +34,7 @@ export interface SidebarWorkspaceCardProps {
     "workspaceKey" | "title" | "branch" | "isPrimary" | "isSelected" | "status"
   > & {
     readonly kind?: SidebarWorkspaceGroup["kind"] | undefined;
+    readonly hasCustomTitle?: boolean | undefined;
   };
   readonly isEmpty?: boolean | undefined;
   readonly compactMode?: boolean | undefined;
@@ -82,16 +84,25 @@ export const SidebarWorkspaceCard = memo(function SidebarWorkspaceCard({
 }: SidebarWorkspaceCardProps) {
   const copy = useOrcaProjectsCopy();
   const isLogical = !workspace.isPrimary && workspace.kind === "logical";
-  const newSessionLabel = copy.newSessionInWorkspaceTooltip(workspace.title);
+  const primaryHasCustomTitle = workspace.isPrimary && workspace.hasCustomTitle === true;
+  const trimmedTitle = workspace.title.trim();
+  const trimmedBranch = workspace.branch?.trim() || null;
+  const newSessionLabel = copy.newSessionInWorkspaceTooltip(
+    resolveWorkspaceDisplayLabel(workspace),
+  );
   const canResetDefaultBranch =
     workspace.isPrimary &&
-    Boolean(workspace.branch) &&
+    Boolean(trimmedBranch) &&
     onResetDefaultBranch !== undefined &&
-    !isDefaultLikeWorkspaceBranch(workspace.branch);
+    !isDefaultLikeWorkspaceBranch(trimmedBranch);
   const showSeparateBranch =
-    Boolean(workspace.branch) &&
-    !workspace.isPrimary &&
-    workspace.branch!.trim().toLowerCase() !== workspace.title.trim().toLowerCase();
+    Boolean(trimmedBranch) &&
+    (!workspace.isPrimary || primaryHasCustomTitle) &&
+    trimmedBranch!.toLowerCase() !== trimmedTitle.toLowerCase();
+  const showPrimaryPill =
+    workspace.isPrimary &&
+    (!primaryHasCustomTitle ||
+      trimmedTitle.toLowerCase() !== copy.primaryWorkspaceBadge.trim().toLowerCase());
   const canReorder = canReorderProp === true;
   const isDragging = canReorder && isDraggingProp === true;
   const dropIndicator = canReorder ? (dropIndicatorProp ?? null) : null;
@@ -202,13 +213,13 @@ export const SidebarWorkspaceCard = memo(function SidebarWorkspaceCard({
             )}
           >
             <KindIcon aria-hidden className="size-3 shrink-0 text-sidebar-muted-foreground/80" />
-            {workspace.isPrimary ? (
+            {workspace.isPrimary && !primaryHasCustomTitle ? (
               <>
                 <span
                   data-testid="sidebar-workspace-branch"
                   className="min-w-0 truncate text-xs leading-none font-medium text-sidebar-foreground/90"
                 >
-                  {workspace.branch || workspace.title}
+                  {trimmedBranch || workspace.title}
                 </span>
                 <span
                   data-testid="sidebar-workspace-primary-pill"
@@ -228,9 +239,20 @@ export const SidebarWorkspaceCard = memo(function SidebarWorkspaceCard({
                 {showSeparateBranch ? (
                   <span
                     data-testid="sidebar-workspace-branch"
-                    className="min-w-0 max-w-24 truncate font-mono text-3xs leading-none text-sidebar-muted-foreground/75"
+                    className={cn(
+                      "min-w-0 truncate font-mono text-3xs leading-none text-sidebar-muted-foreground/75",
+                      showPrimaryPill ? "max-w-20" : "max-w-24",
+                    )}
                   >
-                    {workspace.branch}
+                    {trimmedBranch}
+                  </span>
+                ) : null}
+                {showPrimaryPill ? (
+                  <span
+                    data-testid="sidebar-workspace-primary-pill"
+                    className="inline-flex h-4 shrink-0 items-center rounded-sm bg-sidebar-row-hover/75 px-1 text-3xs leading-none font-medium text-sidebar-muted-foreground [[data-pmx-glass='1']_&]:bg-white/[0.08]"
+                  >
+                    {copy.primaryWorkspaceBadge}
                   </span>
                 ) : null}
                 {isLogical ? (

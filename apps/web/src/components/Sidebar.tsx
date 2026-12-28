@@ -372,6 +372,7 @@ import {
   isChiefWorkspacePath,
   isChiefWorkspaceProject,
   isDefaultLikeWorkspaceBranch,
+  resolveWorkspaceDisplayLabel,
   type SidebarDropPlacement,
   type SidebarHostDescriptor,
   type SidebarWorkspaceGroup,
@@ -4057,7 +4058,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           workspaceKey: workspace.workspaceKey,
         }),
       );
-      const dragLabel = workspace.isPrimary ? workspace.branch || workspace.title : workspace.title;
+      const dragLabel = resolveWorkspaceDisplayLabel(workspace);
       event.dataTransfer.setData("text/plain", dragLabel);
       attachSidebarOrderDragGhost(event, {
         badgeText: orcaCopy.reorderDragBadge,

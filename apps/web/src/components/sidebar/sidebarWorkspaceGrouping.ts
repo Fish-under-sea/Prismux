@@ -272,6 +272,7 @@ export interface SidebarWorkspaceGroup<
   readonly worktreePath: string | null;
   readonly branch: string | null;
   readonly title: string;
+  readonly hasCustomTitle: boolean;
   readonly isPrimary: boolean;
   readonly isSelected: boolean;
   readonly status: SidebarWorkspaceStatus;
@@ -324,18 +325,48 @@ export function resolveWorkspaceGroupKey(
   return worktreeKey;
 }
 
+export function resolveWorkspaceHasCustomTitle(input: {
+  readonly isPrimary: boolean;
+  readonly hasCustomTitle?: boolean | undefined;
+  readonly explicitTitle?: string | null | undefined;
+  readonly projectDisplayName: string;
+}): boolean {
+  const explicit = input.explicitTitle?.trim();
+  if (!explicit) return false;
+  if (input.hasCustomTitle === true) return true;
+  if (input.hasCustomTitle === false) return false;
+  if (!input.isPrimary) return true;
+  const lower = explicit.toLowerCase();
+  if (DEFAULT_PRIMARY_WORKSPACE_TITLES.has(lower)) return false;
+  const projectLower = input.projectDisplayName.trim().toLowerCase();
+  if (projectLower.length > 0 && lower === projectLower) return false;
+  return true;
+}
+
+export function resolveWorkspaceDisplayLabel(
+  workspace: Pick<SidebarWorkspaceGroup, "isPrimary" | "title" | "branch"> & {
+    readonly hasCustomTitle?: boolean | undefined;
+  },
+): string {
+  if (workspace.isPrimary && workspace.hasCustomTitle !== true) {
+    return workspace.branch?.trim() || workspace.title;
+  }
+  return workspace.title;
+}
+
 export function deriveWorkspaceCardTitle(input: {
   readonly worktreePath: string | null;
   readonly branch: string | null;
   readonly projectDisplayName: string;
   readonly threads: ReadonlyArray<Pick<EnvironmentThreadShell, "title">>;
   readonly explicitTitle?: string | null | undefined;
+  readonly hasCustomTitle?: boolean | undefined;
   readonly isPrimary?: boolean | undefined;
 }): string {
   const explicit = input.explicitTitle?.trim();
   const projectName = input.projectDisplayName.trim();
   if (explicit) {
-    if (input.isPrimary) {
+    if (input.isPrimary && input.hasCustomTitle !== true) {
       if (DEFAULT_PRIMARY_WORKSPACE_TITLES.has(explicit.toLowerCase())) {
         return projectName || explicit;
       }
@@ -482,6 +513,7 @@ export function groupProjectThreadsByWorkspace<
     worktreePath: string | null;
     branch: string | null;
     explicitTitle: string | null;
+    hasCustomTitle: boolean | undefined;
     threads: TThread[];
     createdAtMs: number;
     latestActivityMs: number;
@@ -517,6 +549,8 @@ export function groupProjectThreadsByWorkspace<
       continue;
     }
     const scopedKey = `${workspace.environmentId}:${workspace.id}`;
+    const workspaceTimestampMs = resolveWorkspaceTimestampMs(workspace);
+    const persistedBranch = workspace.branch?.trim() || null;
     const bucket: WorkspaceBucket = {
       workspaceKey: scopedKey,
       workspaceId: workspace.id,
@@ -524,12 +558,13 @@ export function groupProjectThreadsByWorkspace<
       projectId: workspace.projectId,
       kind: workspace.kind,
       worktreePath: workspace.worktreePath?.trim() || null,
-      branch: workspace.branch?.trim() || null,
+      branch: persistedBranch,
       explicitTitle: workspace.title.trim() || null,
+      hasCustomTitle: workspace.hasCustomTitle,
       threads: [],
       createdAtMs: parseOptionalTimestampMs(workspace.createdAt),
-      latestActivityMs: resolveWorkspaceTimestampMs(workspace),
-      latestBranchActivityMs: -1,
+      latestActivityMs: workspaceTimestampMs,
+      latestBranchActivityMs: persistedBranch ? workspaceTimestampMs : -1,
       firstOrder: orderCursor++,
     };
     registerBucket(bucket);
@@ -550,6 +585,7 @@ export function groupProjectThreadsByWorkspace<
       worktreePath: null,
       branch: fallbackThread?.branch?.trim() || null,
       explicitTitle: null,
+      hasCustomTitle: false,
       threads: [],
       createdAtMs: parseOptionalTimestampMs(fallbackThread?.createdAt),
       latestActivityMs: 0,
@@ -592,6 +628,7 @@ export function groupProjectThreadsByWorkspace<
           worktreePath,
           branch,
           explicitTitle: null,
+          hasCustomTitle: false,
           threads: [],
           createdAtMs: parseOptionalTimestampMs(thread.createdAt),
           latestActivityMs: activityMs,
@@ -633,6 +670,12 @@ export function groupProjectThreadsByWorkspace<
       options.activeWorkspaceKey !== null &&
       options.activeWorkspaceKey !== undefined &&
       bucket.workspaceKey === options.activeWorkspaceKey;
+    const hasCustomTitle = resolveWorkspaceHasCustomTitle({
+      isPrimary,
+      hasCustomTitle: bucket.hasCustomTitle,
+      explicitTitle: bucket.explicitTitle,
+      projectDisplayName: options.projectDisplayName,
+    });
     return {
       workspaceKey: bucket.workspaceKey,
       workspaceId: bucket.workspaceId,
@@ -647,8 +690,10 @@ export function groupProjectThreadsByWorkspace<
         projectDisplayName: options.projectDisplayName,
         threads: bucket.threads,
         explicitTitle: bucket.explicitTitle,
+        hasCustomTitle,
         isPrimary,
       }),
+      hasCustomTitle,
       isPrimary,
       isSelected: isSelectedByThread || isSelectedByWorkspace,
       status: resolveWorkspaceStatus(bucket.threads, localVisited),
