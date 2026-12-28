@@ -284,10 +284,19 @@ export const DeviceControlReason = Schema.Literals([
 ]);
 export type DeviceControlReason = typeof DeviceControlReason.Type;
 
+// agent-device 定时单指滑动（gesture pan）的原生时长范围。
+const DeviceGestureDurationMs = Schema.Int.check(
+  Schema.isBetween({ minimum: 16, maximum: 10_000 }),
+);
+
 export const DeviceSessionTouchIndicator = Schema.Struct({
   x: Schema.Number,
   y: Schema.Number,
   at: Schema.String,
+  gesture: Schema.optional(Schema.Literals(["tap", "long_press", "swipe"])),
+  endX: Schema.optional(Schema.Number),
+  endY: Schema.optional(Schema.Number),
+  durationMs: Schema.optional(DeviceGestureDurationMs),
 });
 export type DeviceSessionTouchIndicator = typeof DeviceSessionTouchIndicator.Type;
 
@@ -1094,6 +1103,7 @@ export const DeviceToolActInput = Schema.Struct({
     "terminate_app",
     "open_url",
     "tap",
+    "long_press",
     "type",
     "swipe",
     "press_key",
@@ -1105,7 +1115,7 @@ export const DeviceToolActInput = Schema.Struct({
   ref: Schema.optional(
     TrimmedNonEmptyString.annotate({
       description:
-        "Accessibility element ref from `device_inspect` (e.g. `@e3`) for `tap` / `type`.",
+        "点击、长按或输入时使用最近一次设备快照的引用，例如 @e3。稳定回执中新增或保留的引用须带完整后缀，例如 @e3~s42。",
     }),
   ),
   x: Schema.optional(
@@ -1116,6 +1126,12 @@ export const DeviceToolActInput = Schema.Struct({
   ),
   endX: Schema.optional(Schema.Number.annotate({ description: "Swipe end X coordinate." })),
   endY: Schema.optional(Schema.Number.annotate({ description: "Swipe end Y coordinate." })),
+  durationMs: Schema.optional(
+    DeviceGestureDurationMs.annotate({
+      description:
+        "长按或滑动时长，范围为 16 到 10000 毫秒。长按默认 600 毫秒，滑动未指定时使用原生快速手势。",
+    }),
+  ),
   text: Schema.optional(Schema.String.annotate({ description: "Text to type for `type` action." })),
   appId: Schema.optional(
     TrimmedNonEmptyString.annotate({
@@ -1139,7 +1155,7 @@ export const DeviceToolActInput = Schema.Struct({
   settle: Schema.optional(
     Schema.Boolean.annotate({
       description:
-        "Wait for UI animations to settle before returning. Defaults to false for fast, non-blocking interactions (avoids ~10s stalls on pages with continuous requestAnimationFrame/HUD animations); pass true when waiting for a navigation transition.",
+        "点击、长按或按引用输入时，等待界面稳定并按实际回执返回可访问性树是否变化。默认 false，持续动画页面建议保留默认值。",
     }),
   ),
 });
@@ -1151,6 +1167,8 @@ export const DeviceToolActResult = Schema.Struct({
   ok: Schema.Boolean,
   summary: Schema.String,
   settled: Schema.optional(Schema.Boolean),
+  changed: Schema.optional(Schema.Boolean),
+  refHint: Schema.optional(Schema.String),
   output: Schema.optional(Schema.String),
 });
 export type DeviceToolActResult = typeof DeviceToolActResult.Type;

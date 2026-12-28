@@ -2,6 +2,7 @@
 import {
   type DeviceActionInput,
   type DeviceActionType,
+  type DeviceControlInterruptedError,
   type DeviceForegroundApp,
   type DeviceNetworkDiagnostics,
   DeviceOperationError,
@@ -18,11 +19,17 @@ import * as Schema from "effect/Schema";
 import { detectHostHttpProxy, normalizeProxyForAndroidEmulator } from "./AndroidAvdManager.ts";
 import type { DeviceHostReady } from "./DeviceHost.ts";
 
-type Runner = DeviceHostReady["run"];
+type HostRun = DeviceHostReady["run"];
+type Runner<E = never> = (
+  ...args: Parameters<HostRun>
+) => Effect.Effect<Effect.Success<ReturnType<HostRun>>, E>;
+type ActionRunner = Runner<DeviceControlInterruptedError>;
+type ActionHost = Pick<DeviceHostReady, "nodePath" | "helpers"> & { readonly run: ActionRunner };
 
 export const AGENT_DEVICE_IME_HELPER =
   "com.callstack.agentdevice.imehelper/.TestInputMethodService";
 const GBOARD_IME = "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME";
+const INPUT_TEXT_OPERATION = "input text";
 
 /** Tracks the most recent location applied via tools so Android/iOS detail reads echo it reliably. */
 const lastKnownLocations = new Map<
@@ -101,7 +108,8 @@ const ok = (operation: string) => (result: { code: number; stderr: string; stdou
           operation,
           reason: "command_failed",
           exitCode: result.code,
-          cause: result,
+          // 输入命令的输出可能回显原文或 Base64 载荷，错误只保留退出码。
+          cause: operation === INPUT_TEXT_OPERATION ? { code: result.code } : result,
         }),
       );
 
@@ -427,10 +435,18 @@ export function parseAndroidNetworkDiagnostics(input: {
   };
 }
 
+/** 每次下发都重新读取当前控制权。传给单次输入清理逻辑的执行器仍保持原样。 */
+export const checkedDeviceRunner = (
+  run: HostRun,
+  checkControl?: Effect.Effect<unknown, DeviceControlInterruptedError>,
+): ActionRunner =>
+  checkControl ? (...args) => Effect.flatMap(checkControl, () => run(...args)) : run;
+
 export const runDeviceAction = Effect.fn("DeviceActions.run")(function* (
   ready: DeviceHostReady,
   platform: DevicePlatform,
   input: DeviceActionInput,
+  checkControl?: Effect.Effect<unknown, DeviceControlInterruptedError>,
 ) {
   if (!supportsAction(platform, input)) {
     return yield* new DeviceActionUnavailableError({
@@ -439,17 +455,20 @@ export const runDeviceAction = Effect.fn("DeviceActions.run")(function* (
       reason: "unsupported",
     });
   }
-  if (platform === "ios") return yield* runIos(ready, input);
-  return yield* runAndroid(ready.run, input);
+  const run = checkedDeviceRunner(ready.run, checkControl);
+  if (platform === "ios") return yield* runIos(checkControl ? { ...ready, run } : ready, input);
+  // Android 清除定位只写本地缓存，不经过宿主执行器。
+  if (input.type === "clearLocation" && checkControl) yield* checkControl;
+  return yield* runAndroid(run, input, ready.run);
 });
 
-const simctl = (run: Runner, udid: string, args: ReadonlyArray<string>, operation: string) =>
+const simctl = (run: ActionRunner, udid: string, args: ReadonlyArray<string>, operation: string) =>
   run("xcrun", ["simctl", ...args.slice(0, 1), udid, ...args.slice(1)]).pipe(
     Effect.flatMap(ok(operation)),
   );
 
 const axSettings = Effect.fn("DeviceActions.axSettings")(function* (
-  ready: DeviceHostReady,
+  ready: ActionHost,
   udid: string,
   args: ReadonlyArray<string>,
 ) {
@@ -467,7 +486,7 @@ const axSettings = Effect.fn("DeviceActions.axSettings")(function* (
 });
 
 const runIos = Effect.fn("DeviceActions.runIos")(function* (
-  ready: DeviceHostReady,
+  ready: ActionHost,
   input: DeviceActionInput,
 ) {
   const udid = input.deviceId;
@@ -582,7 +601,7 @@ const runIos = Effect.fn("DeviceActions.runIos")(function* (
     }
     case "inputText": {
       yield* run("xcrun", ["simctl", "pbcopy", udid], { stdin: input.text }).pipe(
-        Effect.flatMap(ok("input text")),
+        Effect.flatMap(ok(INPUT_TEXT_OPERATION)),
       );
       return;
     }
@@ -603,7 +622,7 @@ const runIos = Effect.fn("DeviceActions.runIos")(function* (
 });
 
 const serveSimPermissions = Effect.fn("DeviceActions.serveSimPermissions")(function* (
-  ready: DeviceHostReady,
+  ready: ActionHost,
   udid: string,
   input: Extract<DeviceActionInput, { type: "setPermission" }>,
 ) {
@@ -627,24 +646,30 @@ const serveSimPermissions = Effect.fn("DeviceActions.serveSimPermissions")(funct
     .pipe(Effect.flatMap(ok("permission")));
 });
 
-const adb = (run: Runner, serial: string, args: ReadonlyArray<string>, operation: string) =>
-  run("adb", ["-s", serial, ...args]).pipe(Effect.flatMap(ok(operation)));
+const runAdb = <E>(run: Runner<E>, serial: string, args: ReadonlyArray<string>) =>
+  run("adb", ["-s", serial, ...args]);
+
+const adb = (run: ActionRunner, serial: string, args: ReadonlyArray<string>, operation: string) =>
+  runAdb(run, serial, args).pipe(Effect.flatMap(ok(operation)));
 
 // adb shell joins arguments without escaping before the device's shell parses them.
 const androidShellWord = (value: string) =>
   /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 
-/** Resolves the best non-imehelper default IME on an Android device so soft keyboards never stay hidden. */
-export const resolveAndroidUserIme = Effect.fn("DeviceActions.resolveAndroidUserIme")(function* (
-  run: Runner,
-  serial: string,
-): Effect.fn.Return<string | null> {
-  const shell = (args: ReadonlyArray<string>) =>
-    quiet(
-      adb(run, serial, ["shell", ...args.map(androidShellWord)], "ime").pipe(
-        Effect.map((s) => s.trim()),
-      ),
+// 输入法探测和恢复允许系统命令失败，不能吞掉控制权中断。
+const androidImeShell =
+  <E>(run: Runner<E>, serial: string) =>
+  (args: ReadonlyArray<string>) =>
+    runAdb(run, serial, ["shell", ...args.map(androidShellWord)]).pipe(
+      Effect.map(({ code, stdout }) => (code === 0 ? stdout.trim() : undefined)),
     );
+
+/** Resolves the best non-imehelper default IME on an Android device so soft keyboards never stay hidden. */
+export const resolveAndroidUserIme = Effect.fn("DeviceActions.resolveAndroidUserIme")(function* <E>(
+  run: Runner<E>,
+  serial: string,
+): Effect.fn.Return<string | null, E> {
+  const shell = androidImeShell(run, serial);
   const current = yield* shell(["settings", "get", "secure", "default_input_method"]);
   if (current && current !== "null" && !isAgentDeviceTestIme(current)) {
     return current;
@@ -671,17 +696,12 @@ export const resolveAndroidUserIme = Effect.fn("DeviceActions.resolveAndroidUser
 });
 
 /** Restores the user's real IME whenever Android default_input_method is stuck on agent-device imehelper. */
-export const restoreAndroidUserIme = Effect.fn("DeviceActions.restoreAndroidUserIme")(function* (
-  run: Runner,
+export const restoreAndroidUserIme = Effect.fn("DeviceActions.restoreAndroidUserIme")(function* <E>(
+  run: Runner<E>,
   serial: string,
   preferredIme?: string | null,
-): Effect.fn.Return<string | null> {
-  const shell = (args: ReadonlyArray<string>) =>
-    quiet(
-      adb(run, serial, ["shell", ...args.map(androidShellWord)], "ime").pipe(
-        Effect.map((s) => s.trim()),
-      ),
-    );
+): Effect.fn.Return<string | null, E> {
+  const shell = androidImeShell(run, serial);
   const current = yield* shell(["settings", "get", "secure", "default_input_method"]);
   if (current && current !== "null" && !isAgentDeviceTestIme(current)) {
     return current;
@@ -701,9 +721,15 @@ function escapeAndroidInputTextAscii(text: string): string {
   return text.replaceAll(" ", "%s");
 }
 
+// 可选操作只容忍命令退出失败，交接导致的中断必须立即向上返回。
+const optionalCommand = (
+  command: Effect.Effect<string, DeviceOperationError | DeviceControlInterruptedError>,
+) => command.pipe(Effect.catchTags({ DeviceOperationError: () => Effect.undefined }));
+
 const runAndroid = Effect.fn("DeviceActions.runAndroid")(function* (
-  run: Runner,
+  run: ActionRunner,
   input: DeviceActionInput,
+  cleanup: Runner,
 ) {
   const serial = input.deviceId;
   const shell = (args: ReadonlyArray<string>, operation: string) =>
@@ -722,7 +748,9 @@ const runAndroid = Effect.fn("DeviceActions.runAndroid")(function* (
       if (input.setting === "networkEnabled") {
         const state = input.value ? "enable" : "disable";
         if (input.value) {
-          yield* quiet(shell(["settings", "put", "global", "airplane_mode_on", "0"], "network"));
+          yield* optionalCommand(
+            shell(["settings", "put", "global", "airplane_mode_on", "0"], "network"),
+          );
         }
         yield* shell(["svc", "wifi", state], "network");
         yield* shell(["svc", "data", state], "network");
@@ -745,7 +773,7 @@ const runAndroid = Effect.fn("DeviceActions.runAndroid")(function* (
         reason: "unsupported",
       });
     case "setOrientation": {
-      const wmSize = yield* quiet(shell(["wm", "size"], "orientation"));
+      const wmSize = yield* optionalCommand(shell(["wm", "size"], "orientation"));
       const rotation = isLandscapeNative(wmSize)
         ? ANDROID_LANDSCAPE_NATIVE_ROTATION[input.value]
         : input.value;
@@ -791,9 +819,15 @@ const runAndroid = Effect.fn("DeviceActions.runAndroid")(function* (
         });
       }
       const verb = input.decision === "grant" ? "grant" : "revoke";
-      const results = yield* Effect.forEach(permissions, (permission) =>
-        shell(["pm", verb, input.appId, permission], "permission").pipe(Effect.result),
-      );
+      const results: ReadonlyArray<Result.Result<string, DeviceOperationError>> =
+        yield* Effect.forEach(permissions, (permission) =>
+          shell(["pm", verb, input.appId, permission], "permission").pipe(
+            Effect.map(Result.succeed),
+            Effect.catchTags({
+              DeviceOperationError: (error) => Effect.succeed(Result.fail(error)),
+            }),
+          ),
+        );
       const failure = results.find(Result.isFailure);
       if (failure && !results.some(Result.isSuccess)) return yield* failure.failure;
       return;
@@ -815,7 +849,7 @@ const runAndroid = Effect.fn("DeviceActions.runAndroid")(function* (
       return;
     case "setLocale": {
       const normalized = normalizeDeviceLocale(input.locale);
-      const currentConfigOut = yield* quiet(shell(["am", "get-config"], "locale"));
+      const currentConfigOut = yield* optionalCommand(shell(["am", "get-config"], "locale"));
       const activeBefore = parseAndroidActiveLocale(currentConfigOut);
       const alreadyActive =
         activeBefore !== undefined && activeBefore.toLowerCase() === normalized.bcp47.toLowerCase();
@@ -823,36 +857,40 @@ const runAndroid = Effect.fn("DeviceActions.runAndroid")(function* (
       // Root is required on Android 8-15 to persist `persist.sys.locale` and restart zygote so
       // SystemUI/Launcher/Settings immediately adopt the new locale.
       let hasRoot = false;
-      const uidBefore = yield* quiet(shell(["id", "-u"], "locale"));
+      const uidBefore = yield* optionalCommand(shell(["id", "-u"], "locale"));
       if (uidBefore?.trim() === "0") {
         hasRoot = true;
       } else {
-        const rootRes = yield* quiet(adb(run, serial, ["root"], "locale"));
+        const rootRes = yield* optionalCommand(adb(run, serial, ["root"], "locale"));
         if (rootRes !== undefined && !/cannot run as root/iu.test(rootRes)) {
-          yield* quiet(adb(run, serial, ["wait-for-device"], "locale"));
-          const uidAfter = yield* quiet(shell(["id", "-u"], "locale"));
+          yield* optionalCommand(adb(run, serial, ["wait-for-device"], "locale"));
+          const uidAfter = yield* optionalCommand(shell(["id", "-u"], "locale"));
           hasRoot = uidAfter?.trim() === "0";
         }
       }
 
-      yield* quiet(shell(["setprop", "persist.sys.locale", normalized.bcp47], "locale"));
-      yield* quiet(shell(["setprop", "persist.sys.language", normalized.language], "locale"));
-      yield* quiet(shell(["setprop", "persist.sys.country", normalized.country], "locale"));
+      yield* optionalCommand(shell(["setprop", "persist.sys.locale", normalized.bcp47], "locale"));
+      yield* optionalCommand(
+        shell(["setprop", "persist.sys.language", normalized.language], "locale"),
+      );
+      yield* optionalCommand(
+        shell(["setprop", "persist.sys.country", normalized.country], "locale"),
+      );
       yield* shell(["settings", "put", "system", "system_locales", normalized.bcp47], "locale");
 
       if (hasRoot && !alreadyActive) {
         // Soft-restart Android framework (zygote) so running SystemUI/Launcher/Settings reload locale.
-        yield* quiet(shell(["setprop", "ctl.restart", "zygote"], "locale"));
+        yield* optionalCommand(shell(["setprop", "ctl.restart", "zygote"], "locale"));
         for (let attempt = 0; attempt < 15; attempt += 1) {
           yield* Effect.sleep("1 second");
-          const svc = yield* quiet(shell(["service", "check", "activity"], "locale"));
+          const svc = yield* optionalCommand(shell(["service", "check", "activity"], "locale"));
           if (svc && /found/iu.test(svc)) {
-            const afterCfg = yield* quiet(shell(["am", "get-config"], "locale"));
+            const afterCfg = yield* optionalCommand(shell(["am", "get-config"], "locale"));
             if (parseAndroidActiveLocale(afterCfg) !== undefined) break;
           }
         }
       } else {
-        yield* quiet(
+        yield* optionalCommand(
           shell(["am", "broadcast", "-a", "android.intent.action.LOCALE_CHANGED"], "locale"),
         );
       }
@@ -895,19 +933,23 @@ const runAndroid = Effect.fn("DeviceActions.runAndroid")(function* (
       if (!text) return;
       // Fast ASCII path never switches default_input_method.
       if (/^[\x20-\x7e]+$/u.test(text) && !/[&|;<>()`$"\\']/u.test(text)) {
-        yield* shell(["input", "text", escapeAndroidInputTextAscii(text)], "input text");
+        yield* shell(["input", "text", escapeAndroidInputTextAscii(text)], INPUT_TEXT_OPERATION);
         return;
       }
-      // Unicode / CJK path temporarily uses imehelper base64 broadcast, then always restores the user IME.
+      // 仅实际尝试切换过输入法才恢复。切换前中断不能触碰用户的当前输入法。
       const previousIme = yield* resolveAndroidUserIme(run, serial);
-      const encoded = Buffer.from(text, "utf8").toString("base64");
-      yield* Effect.gen(function* () {
-        yield* quiet(shell(["ime", "enable", AGENT_DEVICE_IME_HELPER], "input text"));
-        const setRes = yield* shell(["ime", "set", AGENT_DEVICE_IME_HELPER], "input text").pipe(
-          Effect.result,
-        );
-        if (Result.isSuccess(setRes)) {
-          yield* shell(
+      const ime = androidImeShell(run, serial);
+      yield* ime(["ime", "enable", AGENT_DEVICE_IME_HELPER]);
+      yield* Effect.acquireUseRelease(
+        ime(["ime", "set", AGENT_DEVICE_IME_HELPER]),
+        (switched) => {
+          if (switched === undefined) {
+            // 只有设备实际拒绝临时输入法时才使用剪贴板，粘贴键单独校验控制权。
+            return shell(["cmd", "clipboard", "set", "text", text], INPUT_TEXT_OPERATION).pipe(
+              Effect.flatMap(() => shell(["input", "keyevent", "279"], INPUT_TEXT_OPERATION)),
+            );
+          }
+          return shell(
             [
               "am",
               "broadcast",
@@ -920,21 +962,16 @@ const runAndroid = Effect.fn("DeviceActions.runAndroid")(function* (
               "android-ime-helper-v1",
               "--es",
               "text",
-              encoded,
+              Buffer.from(text, "utf8").toString("base64"),
             ],
-            "input text",
+            INPUT_TEXT_OPERATION,
           );
-          return;
-        }
-        // Fallback if imehelper is not installed: set clipboard via cmd clipboard + send paste keycode (279).
-        yield* shell(["cmd", "clipboard", "set", "text", text], "input text");
-        yield* shell(["input", "keyevent", "279"], "input text");
-      }).pipe(
-        Effect.ensuring(
-          previousIme
-            ? quiet(shell(["ime", "set", previousIme], "restore ime")).pipe(Effect.asVoid)
-            : restoreAndroidUserIme(run, serial).pipe(Effect.asVoid),
-        ),
+        },
+        () =>
+          (previousIme
+            ? androidImeShell(cleanup, serial)(["ime", "set", previousIme])
+            : restoreAndroidUserIme(cleanup, serial)
+          ).pipe(Effect.asVoid),
       );
       return;
     }
@@ -961,7 +998,14 @@ export const readDeviceDetail = Effect.fn("DeviceActions.readDetail")(function* 
   ready: DeviceHostReady,
   platform: DevicePlatform,
   deviceId: string,
+  scope?: "foregroundApp",
 ): Effect.fn.Return<{ settings: DeviceSettings; foregroundApp: DeviceForegroundApp | null }> {
+  if (scope === "foregroundApp") {
+    // 快照只消费前台应用，避免读取网络、定位、输入法等无关设置。
+    const focus =
+      platform === "android" ? yield* readAndroidWindow(ready.run, deviceId) : undefined;
+    return { settings: {}, foregroundApp: androidForegroundApp(focus) };
+  }
   return platform === "ios"
     ? yield* readIos(ready, deviceId)
     : yield* readAndroid(ready.run, deviceId);
@@ -1038,6 +1082,15 @@ const isColorFilter = (value: unknown): value is DeviceSettings["colorFilter"] &
   value === "green-red" ||
   value === "blue-yellow";
 
+// API 36 的 dumpsys window windows 已移除焦点，统一读取未过滤的窗口输出。
+const readAndroidWindow = (run: Runner, serial: string) =>
+  quiet(adb(run, serial, ["shell", "dumpsys", "window"], "dumpsys"));
+
+function androidForegroundApp(focus: string | undefined): DeviceForegroundApp | null {
+  const focused = focus?.match(/m(?:CurrentFocus|FocusedApp)=\w+\{[^ ]+ u\d+ ([^/ ]+)\//);
+  return focused ? { id: focused[1]! } : null;
+}
+
 const readAndroid = Effect.fn("DeviceActions.readAndroid")(function* (run: Runner, serial: string) {
   const shell = (args: ReadonlyArray<string>) =>
     quiet(
@@ -1072,8 +1125,7 @@ const readAndroid = Effect.fn("DeviceActions.readAndroid")(function* (run: Runne
       shell(["settings", "get", "global", "wifi_on"]),
       shell(["settings", "get", "global", "mobile_data"]),
       shell(["settings", "get", "global", "airplane_mode_on"]),
-      // API 36 dropped focus from `dumpsys window windows`; use the unfiltered dump.
-      shell(["dumpsys", "window"]),
+      readAndroidWindow(run, serial),
       shell(["wm", "size"]),
       shell(["getprop", "persist.sys.locale"]),
       shell(["settings", "get", "system", "system_locales"]),
@@ -1099,7 +1151,6 @@ const readAndroid = Effect.fn("DeviceActions.readAndroid")(function* (run: Runne
   }
 
   const scale = fontScale && fontScale !== "null" ? Number(fontScale) : Number.NaN;
-  const focused = focus?.match(/m(?:CurrentFocus|FocusedApp)=\w+\{[^ ]+ u\d+ ([^/ ]+)\//);
   const orientation = parseAndroidOrientation(focus, isLandscapeNative(wmSize));
 
   const activeConfigLocale = parseAndroidActiveLocale(amConfig);
@@ -1151,6 +1202,6 @@ const readAndroid = Effect.fn("DeviceActions.readAndroid")(function* (run: Runne
   };
   return {
     settings,
-    foregroundApp: focused ? { id: focused[1]! } : null,
+    foregroundApp: androidForegroundApp(focus),
   };
 });
