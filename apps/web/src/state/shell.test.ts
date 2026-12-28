@@ -5,7 +5,13 @@ import {
 } from "@prismux/client-runtime/connection";
 import type { EnvironmentCatalogState } from "@prismux/client-runtime/state/connections";
 import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "@prismux/client-runtime/state/shell";
-import { EnvironmentId } from "@prismux/core-contracts";
+import { createEnvironmentThreadShellAtoms } from "@prismux/client-runtime/state/threads";
+import {
+  EnvironmentId,
+  RunId,
+  ThreadId,
+  type OrchestrationV2ShellSnapshot,
+} from "@prismux/core-contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -17,6 +23,8 @@ import {
 } from "./shell";
 import { environmentCatalog } from "../connection/catalog";
 import { defaultProjectFallbackReadyAtom } from "./projects";
+import { createThreadLineageAtoms } from "./threads";
+import { makeThreadFixture } from "../test-fixtures";
 
 const LOCAL = EnvironmentId.make("local");
 const REMOTE = EnvironmentId.make("remote");
@@ -80,6 +88,71 @@ function makeHarness(requiresPrimaryEnvironment = true) {
   const registry = AtomRegistry.make();
   return { catalog, shells, ready, registry };
 }
+
+it("同名父线程按环境隔离，流式增量不刷新子线程列表，隐藏标签不遮蔽子线程状态", () => {
+  const registry = AtomRegistry.make();
+  const parent = { ...makeThreadFixture().source, tags: ["hidden"] };
+  const runId = RunId.make("run");
+  const child = {
+    ...parent,
+    id: ThreadId.make("child"),
+    activeRunId: runId,
+    latestRunId: runId,
+    status: "running" as const,
+    itemCount: 1,
+    lineage: {
+      ...parent.lineage,
+      parentThreadId: parent.id,
+      relationshipToParent: "subagent" as const,
+    },
+  };
+  const background = makeThreadFixture({ id: ThreadId.make("background") }).source;
+  const snapshotAtom = Atom.family((_id: EnvironmentId) =>
+    Atom.make<OrchestrationV2ShellSnapshot>({
+      schemaVersion: 1,
+      snapshotSequence: 1,
+      projects: [],
+      threads: [parent, child, background],
+      archivedThreads: [],
+    }),
+  );
+  const hidden = Atom.make<readonly string[] | null>(null);
+  const shells = createEnvironmentThreadShellAtoms({
+    snapshotAtom,
+    catalogValueAtom: Atom.make(catalogState([LOCAL, REMOTE])),
+    hiddenThreadTagsAtom: () => hidden,
+  });
+  const lineage = createThreadLineageAtoms(shells);
+  const children = lineage.directChildrenAtom({ environmentId: LOCAL, threadId: parent.id });
+  const updates = vi.fn();
+  registry.subscribe(children, updates);
+  const initial = registry.get(children);
+  expect(initial.map((shell) => shell.environmentId)).toEqual([LOCAL]);
+  const local = snapshotAtom(LOCAL);
+  for (let i = 0; i < 100; i++) {
+    registry.set(local, {
+      ...registry.get(local),
+      threads: [parent, { ...child, itemCount: i + 2 }, { ...background, title: String(i) }],
+    });
+  }
+  registry.set(hidden, ["hidden"]);
+  expect(registry.get(shells.quietThreadShellsAtom).map((s) => s.id)).toEqual([
+    background.id,
+    background.id,
+  ]);
+  expect(registry.get(lineage.allShellsAtom)).toHaveLength(6);
+  expect(registry.get(children)).toBe(initial);
+  expect(updates).not.toHaveBeenCalled();
+  registry.set(local, {
+    ...registry.get(local),
+    threads: [parent, { ...child, activeRunId: null, status: "completed" }],
+  });
+  expect(registry.get(children)[0]?.runtime?.status).toBe("completed");
+  expect(updates).toHaveBeenCalledTimes(1);
+  registry.set(local, { ...registry.get(local), threads: [parent] });
+  expect(registry.get(children)).toEqual([]);
+  registry.dispose();
+});
 
 describe("project snapshot readiness", () => {
   it("does not clear a saved scope while the ready catalog is still empty", () => {

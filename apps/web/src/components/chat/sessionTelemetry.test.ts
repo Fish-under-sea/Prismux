@@ -2107,6 +2107,35 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     expect(dedupedDetail.aggregatedTaskTotalTokens).toBe(101_000 + 80_800);
   });
 
+  it("一次发布多层子代理的完整快照，保留同级顺序并忽略循环委派", () => {
+    const shells = Array.from({ length: 48 }, (_, index) => ({
+      id: `node-${index}`,
+      environmentId: "local",
+      lineage: {
+        parentThreadId: index === 0 ? "node-47" : `node-${index - 1}`,
+        rootThreadId: null,
+        relationshipToParent: "subagent",
+      },
+      delegatedFrom: index === 1 ? { threadId: "node-46" } : null,
+      modelSelection: { model: "test", instanceId: "test" },
+    }));
+    const published: string[][] = [];
+    const controller = createDescendantThreadSubscriptionController({
+      registry: {
+        getThreadShells: () => shells as never,
+        subscribeThreadShells: () => () => {},
+        getThreadStructure: () => null,
+        subscribeThreadStructure: () => () => {},
+      },
+      onChange: (entries) => published.push(entries.map(({ threadId }) => threadId)),
+    });
+    controller.sync("node-0", null);
+    controller.sync("node-0", { subagents: [] });
+    expect(published).toHaveLength(1);
+    expect(published[0]).toEqual(shells.slice(1).map(({ id }) => id));
+    controller.dispose();
+  });
+
   it("keeps reused child thread subscriptions live across parent serverProjection streaming updates and discovers grandchildren", () => {
     const childListeners = new Map<string, Set<(structure: never) => void>>();
     const childStructures = new Map<string, unknown>();

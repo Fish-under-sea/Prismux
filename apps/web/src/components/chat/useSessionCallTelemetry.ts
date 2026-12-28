@@ -16,7 +16,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { resolveAgentBrandId } from "../../prismux/agentBrand";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
+import { environmentThreadDetails, threadLineage } from "../../state/threads";
 import {
   clampTtftToDuration,
   computeCacheHitRate,
@@ -549,9 +549,32 @@ export function collectDescendantThreadRefs(input: {
   if (!threadId) return [];
 
   const shellByThreadId = new Map<string, EnvironmentThreadShell>();
+  // 按原顺序建立子线程索引，避免每展开一个后代就重扫所有环境的会话。
+  const childrenByParent = new Map<string, EnvironmentThreadShell[]>();
+  const addChild = (parent: string, shell: EnvironmentThreadShell) => {
+    const children = childrenByParent.get(parent);
+    if (children) children.push(shell);
+    else childrenByParent.set(parent, [shell]);
+  };
   for (const shell of allThreadShells) {
     if (!shellByThreadId.has(shell.id)) {
       shellByThreadId.set(shell.id, shell);
+    }
+    const { parentThreadId, rootThreadId, relationshipToParent } = shell.lineage;
+    if (relationshipToParent === "fork" && shell.delegatedFrom === null) continue;
+    const delegatedBy = shell.delegatedFrom?.threadId;
+    if (parentThreadId != null) addChild(parentThreadId, shell);
+    if (delegatedBy !== undefined && delegatedBy !== parentThreadId) addChild(delegatedBy, shell);
+    // 中间父线程可能尚未载入，根线程仍须能发现其后代。
+    if (
+      rootThreadId === threadId &&
+      parentThreadId !== threadId &&
+      delegatedBy !== threadId &&
+      (relationshipToParent === "subagent" ||
+        parentThreadId !== null ||
+        shell.delegatedFrom !== null)
+    ) {
+      addChild(threadId, shell);
     }
   }
   const activeShell = shellByThreadId.get(threadId) ?? null;
@@ -620,21 +643,8 @@ export function collectDescendantThreadRefs(input: {
     const parentId = queue[cursor]!;
     cursor += 1;
 
-    for (const shell of allThreadShells) {
-      if (visitedThreadIds.has(shell.id)) continue;
-      const isFork = shell.lineage.relationshipToParent === "fork" && shell.delegatedFrom === null;
-      if (isFork) continue;
-      const isDirectChild =
-        shell.lineage.parentThreadId === parentId || shell.delegatedFrom?.threadId === parentId;
-      const isRootDescendant =
-        parentId === threadId &&
-        shell.lineage.rootThreadId === threadId &&
-        (shell.lineage.relationshipToParent === "subagent" ||
-          shell.lineage.parentThreadId !== null ||
-          shell.delegatedFrom !== null);
-      if (isDirectChild || isRootDescendant) {
-        enqueueChild(shell.id, shell.environmentId);
-      }
+    for (const shell of childrenByParent.get(parentId) ?? []) {
+      enqueueChild(shell.id, shell.environmentId);
     }
 
     if (parentId !== threadId && hydratedProjections) {
@@ -756,18 +766,13 @@ export function createDescendantThreadSubscriptionController(input: {
 
   const publishIfChanged = () => {
     if (controllerDisposed) return;
-    const entries = Array.from(snapshots.values());
-    const combinedFp = entries
-      .map((entry) => {
-        const sub = Array.from(childSubscriptions.entries()).find(([key]) =>
-          key.endsWith(`\0${entry.threadId}`),
-        )?.[1];
-        return `${entry.threadId}:${entry.model ?? ""}:${sub?.fingerprint ?? ""}`;
-      })
-      .join("||");
+    const combinedFp = Array.from(snapshots, ([key, entry]) => {
+      const sub = childSubscriptions.get(key);
+      return `${entry.threadId}:${entry.model ?? ""}:${sub?.fingerprint ?? ""}`;
+    }).join("||");
     if (combinedFp === lastPublishedFingerprint) return;
     lastPublishedFingerprint = combinedFp;
-    onChange(entries);
+    onChange(Array.from(snapshots.values()));
   };
 
   const syncDescendants = () => {
@@ -786,9 +791,9 @@ export function createDescendantThreadSubscriptionController(input: {
       if (!desiredKeys.has(key)) {
         sub.unsubscribe();
         childSubscriptions.delete(key);
+        snapshots.delete(key);
         const removedId = key.split("\0")[1];
         if (removedId) {
-          snapshots.delete(removedId);
           projectionsById.delete(removedId);
         }
         changed = true;
@@ -800,9 +805,9 @@ export function createDescendantThreadSubscriptionController(input: {
       if (existing) {
         if (existing.shell !== entry.shell) {
           existing.shell = entry.shell;
-          const current = snapshots.get(entry.ref.threadId);
+          const current = snapshots.get(entry.key);
           if (current) {
-            snapshots.set(entry.ref.threadId, {
+            snapshots.set(entry.key, {
               ...current,
               parentThreadId: entry.shell?.lineage.parentThreadId ?? current.parentThreadId,
               rootThreadId: entry.shell?.lineage.rootThreadId ?? current.rootThreadId,
@@ -826,7 +831,7 @@ export function createDescendantThreadSubscriptionController(input: {
         recordRef.fingerprint = nextFp;
         const proj = structure?.projection ?? null;
         projectionsById.set(entry.ref.threadId, proj);
-        snapshots.set(entry.ref.threadId, {
+        snapshots.set(entry.key, {
           threadId: entry.ref.threadId,
           parentThreadId:
             recordRef.shell?.lineage.parentThreadId ?? proj?.thread?.lineage.parentThreadId ?? null,
@@ -841,8 +846,9 @@ export function createDescendantThreadSubscriptionController(input: {
             null,
           projection: proj,
         });
-        if (nextFp !== prevFp) {
-          if (allowResync && proj && (proj.subagents?.length ?? 0) > 0) {
+        // 初始化在本轮订阅全部就绪后统一发布，避免向界面逐个推送不完整的列表。
+        if (allowResync && nextFp !== prevFp) {
+          if (proj && (proj.subagents?.length ?? 0) > 0) {
             syncDescendants();
           }
           publishIfChanged();
@@ -917,9 +923,9 @@ export function createDescendantThreadSubscriptionController(input: {
 }
 
 const DEFAULT_DESCENDANT_REGISTRY: DescendantThreadSubscriberRegistry = {
-  getThreadShells: () => appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+  getThreadShells: () => appAtomRegistry.get(threadLineage.allShellsAtom),
   subscribeThreadShells: (listener) =>
-    appAtomRegistry.subscribe(environmentThreadShells.threadShellsAtom, listener),
+    appAtomRegistry.subscribe(threadLineage.allShellsAtom, listener),
   getThreadStructure: (ref) => appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(ref)),
   subscribeThreadStructure: (ref, listener) =>
     appAtomRegistry.subscribe(environmentThreadDetails.quietThreadAtom(ref), listener),
@@ -952,8 +958,7 @@ export function useSessionCallTelemetry(input: UseSessionCallTelemetryInput): vo
   const lastLivePatchFingerprintRef = useRef<string | null>(null);
   const lastDetailFingerprintRef = useRef<string | null>(null);
 
-  // Zero-coupling subscription to all recursive descendant subagent threads (MCP/Swarm/ACP/native)
-  // via `environmentThreadShells` + `environmentThreadDetails` without touching `ChatView.tsx`.
+  // 订阅子代理关系和各个后代的用量，不跟随无关线程的文本增量重新计算。
   const [descendantThreads, setDescendantThreads] = useState<
     readonly SubagentThreadTelemetryInput[]
   >([]);
