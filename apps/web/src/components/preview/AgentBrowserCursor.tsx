@@ -1,5 +1,5 @@
 import { MousePointer2 } from "lucide-react";
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 
 import { useBrowserPointerStore } from "~/browser/browserPointerStore";
 import type { BrowserController } from "./agentBrowserCursorLogic";
@@ -17,6 +17,7 @@ export function AgentPointerGlyph(props: {
         key={props.press ?? "move"}
         data-pressed={props.press !== undefined ? "1" : undefined}
         className="pmx-ego-pointer-arrow"
+        viewBox="2 2 21 21"
         strokeWidth={1.8}
       />
       {props.label ? (
@@ -67,6 +68,24 @@ export function AgentCursorMark(props: {
   const { phase, sequence, left, top, controller, label } = props;
   const [inactiveSequence, setInactiveSequence] = useState<number | null>(null);
   const active = inactiveSequence !== sequence;
+  const arrow = useRef<HTMLDivElement>(null);
+  const press = phase === "click" ? sequence : undefined;
+
+  // 单独到达的点击也会触发移动。用当前过渡的剩余时间对齐下压峰值，不延迟真实输入。
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 在第一次绘制前为本次点击设置实际需要的过渡延迟
+  useLayoutEffect(() => {
+    const mark = arrow.current;
+    if (!mark || press === undefined) return;
+    const movement = mark
+      .getAnimations()
+      .find(
+        (animation) =>
+          "transitionProperty" in animation && animation.transitionProperty === "transform",
+      );
+    const end = movement?.effect?.getComputedTiming().endTime ?? 0;
+    const remaining = Number(end) - Number(movement?.currentTime ?? 0);
+    mark.parentElement?.style.setProperty("--pmx-press-delay", Math.max(0, remaining - 40) + "ms");
+  }, [press]);
   const transform = `translate3d(${left}px, ${top}px, 0)`;
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 定时收起点击反馈，指针和动作名牌在交还前持续可见
@@ -98,11 +117,12 @@ export function AgentCursorMark(props: {
         </div>
       ) : null}
       <div
+        ref={arrow}
         className="pmx-ego-pointer absolute left-0 top-0"
         style={{ transform }}
         data-agent-browser-cursor=""
       >
-        <AgentPointerGlyph label={label} press={phase === "click" ? sequence : undefined} />
+        <AgentPointerGlyph label={label} press={press} />
       </div>
     </div>
   );

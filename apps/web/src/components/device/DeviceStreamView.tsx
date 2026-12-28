@@ -146,8 +146,6 @@ function DeviceTouchFeedback(props: {
             left: `${endX}%`,
             top: `${endY}%`,
             "--pmx-touch-angle": `${Math.atan2((endY - y) * height, (endX - x) * width)}rad`,
-            "--pmx-touch-from-x": `${x - endX}%`,
-            "--pmx-touch-from-y": `${y - endY}%`,
           } as React.CSSProperties
         }
       >
@@ -187,7 +185,7 @@ function DeviceTouchFeedback(props: {
           </svg>
         ) : null}
         <span className="pmx-ego-touch-ring absolute left-0 top-0 size-9 rounded-full border border-primary/70 bg-primary/15" />
-        <span className="pmx-ego-touch-core absolute left-0 top-0 size-3 rounded-full bg-primary shadow-md" />
+        <span className="pmx-ego-touch-core absolute left-0 top-0 size-3 rounded-full bg-primary" />
         <AgentPointerGlyph label={props.label} press={swipe ? undefined : touch.at} />
       </div>
     </div>

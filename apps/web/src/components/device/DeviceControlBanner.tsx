@@ -76,7 +76,7 @@ export function DeviceControlBanner(props: {
         ) : isHuman ? (
           <Hand className="size-5" />
         ) : (
-          <MousePointerClick className="size-5" />
+          <MousePointerClick className="size-5 fill-current" />
         )}
       </span>
       <Tooltip disabled={props.pending}>
@@ -119,7 +119,7 @@ export function DeviceControlBanner(props: {
           onClick={props.onEndTask}
         >
           <span>{gt("End task")}</span>
-          <Square aria-hidden="true" className="size-3 fill-current" />
+          <Square aria-hidden="true" className="size-3 fill-current text-current" />
         </Button>
       ) : null}
     </div>

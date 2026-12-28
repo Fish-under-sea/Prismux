@@ -40,14 +40,10 @@ function ThreadControlBanner({
   const stop = async () => {
     if (stopping || !runId) return;
     setStopping(true);
-    try {
-      await interrupt({
-        environmentId: threadRef.environmentId,
-        input: { threadId: threadRef.threadId, runId },
-      });
-    } finally {
-      setStopping(false);
-    }
+    await interrupt({
+      environmentId: threadRef.environmentId,
+      input: { threadId: threadRef.threadId, runId },
+    }).finally(() => setStopping(false));
   };
   return (
     <DeviceControlBanner

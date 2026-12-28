@@ -5601,7 +5601,8 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
 
 /* 实测左右边光同相上行，每 3.5 秒一轮。两条窄纹理只做合成位移，不逐帧重画模糊。 */
 .pmx-ego-control-halo {
-  --pmx-depth: clamp(24px, min(21cqw, 13cqh), 130px);
+  /* 纵向窄屏把光留在边缘，给左右两侧的图标与小字留足对比度。 */
+  --pmx-depth: clamp(24px, min(11cqw, 13cqh), 130px);
   box-shadow: inset 0 0 12px var(--pmx-ego-glow);
 }
 .pmx-ego-control-halo::before,
@@ -5609,20 +5610,20 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
   content: "";
   position: absolute;
   inset: 0 auto auto 0;
-  width: var(--pmx-depth);
+  /* 两个周期绘在同一张纹理上，避免非整数缩放下平铺的亮边采到另一侧。 */
+  width: calc(var(--pmx-depth) + 3px);
   height: 200%;
   color: var(--pmx-ego-light);
+  --pmx-wave-stops:
+    color-mix(in srgb, currentColor 94%, transparent),
+    color-mix(in srgb, currentColor 75%, transparent) 26%,
+    color-mix(in srgb, currentColor 39%, transparent) 53%,
+    color-mix(in srgb, currentColor 8%, transparent) 83%, transparent;
   background:
-    radial-gradient(
-        ellipse 100% 54% at left,
-        color-mix(in srgb, currentColor 94%, transparent),
-        color-mix(in srgb, currentColor 75%, transparent) 26%,
-        color-mix(in srgb, currentColor 39%, transparent) 53%,
-        color-mix(in srgb, currentColor 8%, transparent) 83%,
-        transparent
-      )
-      0 0 / 100% 50% repeat-y,
+    radial-gradient(ellipse var(--pmx-depth) 27% at left 25%, var(--pmx-wave-stops)),
+    radial-gradient(ellipse var(--pmx-depth) 27% at left 75%, var(--pmx-wave-stops)),
     linear-gradient(to right, var(--pmx-ego-glow), transparent 38%);
+  background-repeat: no-repeat;
   animation: pmx-ego-wave 3.5s linear -2.8s infinite;
 }
 .pmx-ego-control-halo::after {
@@ -5699,14 +5700,14 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
   width: 88px;
   height: 88px;
   translate: calc(var(--pmx-pointer-x) - 50%) calc(var(--pmx-pointer-y) - 50%);
-  background: radial-gradient(white 12%, transparent 70%);
+  background: radial-gradient(closest-side, var(--color-white), transparent);
   transition: translate 400ms var(--pmx-ego-ease);
   animation: pmx-ego-pulse 950ms linear infinite;
 }
 .pmx-ego-pointer-grid::after {
   width: 132px;
   height: 132px;
-  background: radial-gradient(rgb(255 255 255 / 26%), transparent 70%);
+  background: radial-gradient(closest-side, rgb(255 255 255 / 26%), transparent);
   transition-duration: 575ms;
   animation-delay: -250ms;
 }
@@ -5724,10 +5725,9 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
 }
 [data-device-ai-touch-ripple] .pmx-ego-pointer-grid::before,
 [data-device-ai-touch-ripple] .pmx-ego-pointer-grid::after {
-  animation:
-    pmx-ego-swipe var(--pmx-touch-duration) var(--pmx-ease-out) var(--pmx-touch-delay) both,
-    pmx-ego-trail-fade 480ms var(--pmx-ease-out)
-      calc(var(--pmx-touch-duration) + var(--pmx-touch-delay)) forwards;
+  transform: var(--pmx-swipe-offset, none);
+  animation: pmx-ego-trail-fade 480ms var(--pmx-ease-out)
+    calc(var(--pmx-touch-duration) + var(--pmx-touch-delay)) forwards;
 }
 
 @starting-style {
@@ -5744,9 +5744,25 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
 }
 
 /* 实际指尖保持在目标坐标。悬停的上下起伏独立于移动，连续动作不重置相位。 */
+@property --pmx-glyph-x {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+@property --pmx-glyph-y {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+.pmx-ego-pointer .pmx-ego-pointer-glyph {
+  transition:
+    --pmx-glyph-x 400ms var(--pmx-ego-ease),
+    --pmx-glyph-y 400ms var(--pmx-ego-ease);
+}
 .pmx-ego-pointer-glyph {
-  --pmx-flip-x: max(0, sign(var(--pmx-pointer-x) - max(50cqw, 100cqw - 196px)));
-  --pmx-flip-y: max(0, sign(var(--pmx-pointer-y) - max(50cqh, 100cqh - 126px)));
+  --pmx-glyph-x: var(--pmx-pointer-x);
+  --pmx-glyph-y: var(--pmx-pointer-y);
+  --pmx-flip-y: max(0, sign(var(--pmx-glyph-y) - max(50cqh, 100cqh - 138px)));
   position: absolute;
   top: 0;
   left: 0;
@@ -5763,14 +5779,14 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
 }
 .pmx-ego-pointer-arrow {
   position: absolute;
-  width: 23px;
-  height: 25px;
-  top: -4px;
-  left: -4px;
-  transform-origin: 4px 4px;
+  width: 27px;
+  height: 27px;
+  top: -3px;
+  left: -3px;
+  transform-origin: 3px 3px;
   rotate: 5deg;
-  scale: calc(1 - 2 * max(0, sign(var(--pmx-pointer-x) - 100cqw + 22px)))
-    calc(1 - 2 * max(0, sign(var(--pmx-pointer-y) - 100cqh + 24px)));
+  scale: calc(1 - 2 * max(0, sign(var(--pmx-glyph-x) - 100cqw + 24px)))
+    calc(1 - 2 * max(0, sign(var(--pmx-glyph-y) - 100cqh + 28px)));
   fill: var(--color-neutral-800);
   stroke: var(--color-white);
   stroke-linejoin: round;
@@ -5778,7 +5794,7 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
 }
 .pmx-ego-pointer-arrow[data-pressed],
 .pmx-ego-pointer-arrow[data-pressed] + .pmx-ego-pointer-label {
-  animation: pmx-ego-press 120ms ease-in-out;
+  animation: pmx-ego-press 120ms ease-in-out var(--pmx-press-delay, 0ms);
 }
 @keyframes pmx-ego-press {
   50% {
@@ -5788,9 +5804,13 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
 
 .pmx-ego-pointer-label {
   position: absolute;
-  top: 10px;
-  left: 9px;
-  translate: calc((-100% - 18px) * var(--pmx-flip-x)) calc((-100% - 20px) * var(--pmx-flip-y));
+  --pmx-label-top: 10px;
+  --pmx-label-left: 9px;
+  top: var(--pmx-label-top);
+  left: var(--pmx-label-left);
+  /* 按名牌自身的实际宽度连续收进视口，避免短标签在中途突然跳到指针另一边。 */
+  --pmx-label-shift: clamp(-100% - 18px, 2 * (100cqw - var(--pmx-glyph-x) - 100% - 16px), 0px);
+  translate: var(--pmx-label-shift) calc((-100% - 20px) * var(--pmx-flip-y));
   padding: 5px 10px;
   max-width: min(280px, 50cqw - 14px);
   width: max-content;
@@ -5816,28 +5836,45 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
   border: none;
   background: radial-gradient(color-mix(in srgb, currentColor 8%, white), transparent 70%);
   mask: var(--pmx-ego-grid);
-  animation: pmx-ego-trail-fade 420ms ease-out forwards;
+  opacity: 0;
+  animation: pmx-ego-trail-fade 420ms ease-out var(--pmx-press-delay, 0ms) forwards;
 }
 
 /* 窄面板优先利用当前行空隙。靠近底边时翻转名牌，不截掉真实指尖。 */
 @container (width <= 420px) and (height >= 168px) {
   .pmx-ego-pointer-glyph {
-    --pmx-flip-y: max(0, sign(var(--pmx-pointer-y) - 100cqh + 75px));
+    --pmx-flip-y: max(0, sign(var(--pmx-glyph-y) - 100cqh + var(--pmx-dock-reserve)));
   }
   .pmx-ego-pointer-label {
     font-size: 12px;
     line-height: 17px;
     padding: 4px 8px;
     max-width: min(164px, 50cqw - 14px);
-    top: min(10px, 100cqh - 91px - var(--pmx-pointer-y) + 96px * var(--pmx-flip-y));
+    --pmx-label-shift: clamp(
+      -100% - 18px,
+      2 * (100cqw - var(--pmx-glyph-x) - 100% - min(20cqw, 80px)),
+      0px
+    );
+    --pmx-label-top: min(
+      10px,
+      100cqh - var(--pmx-dock-reserve) - 18px - var(--pmx-glyph-y) + 110px * var(--pmx-flip-y)
+    );
   }
 }
 
-@container (height < 168px) {
+@container (height < 225px) or (width < 235px) {
   .pmx-ego-pointer-label {
-    top: clamp(16px - var(--pmx-pointer-y), 0px, 100cqh - var(--pmx-pointer-y) - 16px);
-    left: 20px;
+    --pmx-edge-room: calc(100cqh - var(--pmx-glyph-y));
+    --pmx-above: max(0, sign(var(--pmx-dock-reserve) - var(--pmx-edge-room)));
+    --pmx-label-top: clamp(
+      20px - var(--pmx-glyph-y),
+      min(0px, var(--pmx-edge-room) - 66px * (1 - var(--pmx-above))),
+      var(--pmx-edge-room) - 20px
+    );
+    --pmx-label-left: 20px;
     max-width: min(114px, 50cqw - 24px);
+    /* 超小窗用侧向避让，不让名牌横穿触点。 */
+    --pmx-flip-x: max(0, sign(var(--pmx-glyph-x) - max(50cqw, 100cqw - 138px)));
     translate: calc((-100% - 40px) * var(--pmx-flip-x)) -50%;
     font-size: 12px;
     line-height: 17px;
@@ -5906,8 +5943,12 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
 
 /* 仍停靠时自动避让下方操作，用户拖动后只约束边界。 */
 @supports (anchor-scope: --pmx-agent-target) and (bottom: anchor(top)) {
-  .pmx-ego-pointer-plane .pmx-ego-pointer,
-  .pmx-ego-touch-contact {
+  /* 用目标作为锚点，避免追随补间轨迹时控制条先上抬再回落。 */
+  :is(.pmx-ego-pointer-plane, [data-device-ai-touch-ripple])::after {
+    content: "";
+    position: absolute;
+    top: var(--pmx-pointer-y);
+    left: var(--pmx-pointer-x);
     anchor-name: --pmx-agent-target;
   }
   .pmx-ego-control-surface:has(.pmx-ego-pointer, .pmx-ego-touch-contact)
@@ -5956,6 +5997,7 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
   margin-right: 7px;
 }
 .pmx-ego-grip {
+  stroke-width: 2.5;
   margin-right: -4px;
 }
 .pmx-ego-task {
@@ -5985,7 +6027,7 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
   background-color: rgb(255 255 255 / 12%);
 }
 .pmx-ego-control-pill [data-agent-end-task] {
-  color: oklch(from var(--color-red-400) 0.78 c h);
+  color: oklch(from var(--color-red-400) 0.82 c h);
 }
 .pmx-ego-control-pill button:focus-visible {
   outline: 2px solid var(--pmx-pill-status);
@@ -5995,7 +6037,7 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
 }
 
 @container (width <= 420px) or (height < 300px) {
-  .pmx-ego-pill-dock {
+  :is(.pmx-ego-pill-dock, .pmx-ego-pointer-glyph) {
     --pmx-dock-gap: 12px;
     --pmx-dock-reserve: 75px;
   }
@@ -6025,6 +6067,10 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
   }
 }
 @container (width <= 340px) {
+  /* 两行标题增加一行高度，指针名牌与控制条必须同时让出这段空间。 */
+  :is(.pmx-ego-pill-dock, .pmx-ego-pointer-glyph) {
+    --pmx-dock-reserve: 92px;
+  }
   .pmx-ego-control-pill {
     gap: 4px;
   }
@@ -6046,10 +6092,12 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
     overflow-wrap: anywhere;
   }
 }
-@container (width < 235px) or (height < 168px) {
+@container (width < 235px) or (height < 225px) {
+  :is(.pmx-ego-pill-dock, .pmx-ego-pointer-glyph) {
+    --pmx-dock-reserve: 46px;
+  }
   .pmx-ego-pill-dock {
     --pmx-dock-gap: 6px;
-    --pmx-dock-reserve: 46px;
     max-width: calc(100% - 8px);
   }
   .pmx-ego-control-pill {
@@ -6078,6 +6126,13 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
 .pmx-ego-touch-contact .pmx-ego-pointer-glyph {
   animation: pmx-ego-trail-fade 360ms ease-out calc(var(--pmx-touch-release) + 340ms) forwards;
 }
+/* 手机动作层按次挂载，仅使用轮廓来维持对比度，避免首次滑动同步编译模糊滤镜。 */
+.pmx-ego-touch-contact .pmx-ego-pointer-arrow {
+  filter: none;
+}
+.pmx-ego-touch-contact .pmx-ego-pointer-label {
+  box-shadow: none;
+}
 
 @keyframes pmx-ego-trace {
   from {
@@ -6088,22 +6143,35 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
   }
 }
 
+/* 轨迹、点阵、触点与名牌共用一个进度，避免首帧繁忙时彼此错开。静态模式默认落在终点。 */
+@property --pmx-swipe-remaining {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
 @keyframes pmx-ego-swipe {
   from {
-    transform: translate(var(--pmx-touch-from-x), var(--pmx-touch-from-y));
+    --pmx-swipe-remaining: 1;
   }
   to {
-    transform: translate(0, 0);
+    --pmx-swipe-remaining: 0;
   }
 }
 
 @keyframes pmx-ego-trail-fade {
+  from {
+    opacity: 1;
+  }
   to {
     opacity: 0;
   }
 }
 
 [data-device-ai-touch-ripple][data-gesture="swipe"] {
+  animation: pmx-ego-swipe var(--pmx-touch-duration) var(--pmx-ease-out) var(--pmx-touch-delay) both;
+  --pmx-swipe-x: calc(var(--pmx-touch-from-x) * var(--pmx-swipe-remaining));
+  --pmx-swipe-y: calc(var(--pmx-touch-from-y) * var(--pmx-swipe-remaining));
+  --pmx-swipe-offset: translate(var(--pmx-swipe-x), var(--pmx-swipe-y));
   --pmx-ego-trail-start: color-mix(in oklab, var(--pmx-ego-accent) 62%, var(--pmx-ego-ink));
 }
 
@@ -6116,11 +6184,9 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
 
 .pmx-ego-touch-trail {
   stroke-dasharray: 1;
-  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 32%)) drop-shadow(0 0 3px var(--pmx-ego-cool));
-  animation:
-    pmx-ego-trace var(--pmx-touch-duration) var(--pmx-ease-out) var(--pmx-touch-delay) both,
-    pmx-ego-trail-fade 440ms ease-out calc(var(--pmx-touch-duration) + var(--pmx-touch-delay))
-      forwards;
+  stroke-dashoffset: var(--pmx-swipe-remaining);
+  animation: pmx-ego-trail-fade 440ms ease-out
+    calc(var(--pmx-touch-duration) + var(--pmx-touch-delay)) forwards;
 }
 
 .pmx-ego-touch-contact {
@@ -6131,14 +6197,28 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
 }
 
 [data-gesture="swipe"] .pmx-ego-touch-contact {
-  animation: pmx-ego-swipe var(--pmx-touch-duration) var(--pmx-ease-out) var(--pmx-touch-delay) both;
+  transform: var(--pmx-swipe-offset);
+}
+
+/* 手势沿用同一帧坐标。横向靠边时只限制名牌的行程，垂直留空以免盖住触点。 */
+[data-gesture="swipe"] .pmx-ego-pointer-glyph {
+  --pmx-glyph-x: calc(var(--pmx-pointer-x) + var(--pmx-swipe-x));
+  --pmx-glyph-y: calc(var(--pmx-pointer-y) + var(--pmx-swipe-y));
+}
+
+@container (height >= 225px) {
+  [data-gesture="swipe"] .pmx-ego-pointer-label {
+    --pmx-label-left: 9px;
+    --pmx-label-top: 20px;
+    translate: min(0px, 100cqw - var(--pmx-glyph-x) - 100% - 16px)
+      calc((-100% - 40px) * var(--pmx-flip-y));
+  }
 }
 
 .pmx-ego-swipe-direction,
 .pmx-ego-hold-progress {
   position: absolute;
   color: var(--pmx-ego-accent);
-  filter: drop-shadow(0 0 1px white) drop-shadow(0 1px 2px rgb(0 0 0 / 42%));
   animation: pmx-ego-trail-fade 440ms ease-out var(--pmx-touch-release) forwards;
 }
 
@@ -6164,9 +6244,8 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
 .pmx-ego-touch-core {
   transform: translate(-50%, -50%);
   box-shadow:
-    0 0 0 1.5px white,
-    0 1px 3px 2px rgb(0 0 0 / 46%),
-    0 0 12px var(--pmx-ego-glow);
+    0 0 0 1.5px var(--color-white),
+    0 1px 0 2px rgb(0 0 0 / 46%);
 }
 .pmx-ego-touch-ring {
   transform: translate(-50%, -50%) translate(var(--pmx-wave-x), var(--pmx-wave-y));
@@ -6248,6 +6327,9 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
   .pmx-ego-pointer-grid::before,
   .pmx-ego-pointer-grid::after {
     display: none;
+  }
+  .pmx-ego-pointer-impact {
+    opacity: 1;
   }
   .pmx-ego-shimmer-text {
     background: none;
