@@ -110,7 +110,8 @@ export class ServerConfig extends Context.Service<
     readonly resourceMonitorPath?: string | undefined;
     readonly autoBootstrapProjectFromCwd: boolean;
     readonly logWebSocketEvents: boolean;
-    readonly tailscaleServeEnabled: boolean;
+    // 旧启动协议的兼容占位，禁止启用。
+    readonly tailscaleServeEnabled: false;
     readonly tailscaleServePort: number;
   }
 >()("@prismux/server/config/ServerConfig") {

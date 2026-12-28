@@ -1,6 +1,7 @@
+import { writeFileAtomicSync } from "../utils/atomicWrite.js";
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { lstat as lstatAsync, readdir as readdirAsync, rm as rmAsync } from "node:fs/promises";
 import net from "node:net";
 import { homedir, tmpdir } from "node:os";
@@ -149,10 +150,9 @@ function ensureInsideFactoryGitExclude(repoPath: string): void {
     }
     mkdirSync(dirname(excludePath), { recursive: true });
     const prefix = existing.length === 0 || existing.endsWith("\n") ? existing : `${existing}\n`;
-    writeFileSync(
+    writeFileAtomicSync(
       excludePath,
       `${prefix}# Prismux managed worktrees\n/.prismux/worktrees/\n`,
-      "utf8",
     );
   } catch {
     // Best-effort local exclude write.
@@ -3240,18 +3240,7 @@ export class OvernightFactory {
           throw new Error(pre.feedback ?? `PreToolUse blocked write_file on ${resolved}`);
         }
         mkdirSync(dirname(resolved), { recursive: true });
-        const tmpPath = `${resolved}.tmp-${process.pid}-${randomUUID()}`;
-        try {
-          writeFileSync(tmpPath, content, "utf8");
-          renameSync(tmpPath, resolved);
-        } catch (err) {
-          try {
-            rmSync(tmpPath, { force: true });
-          } catch {
-            // ignore cleanup failure
-          }
-          throw err;
-        }
+        writeFileAtomicSync(resolved, content);
         await this.hookBus.emit({
           event: "PostToolUse",
           sessionId,

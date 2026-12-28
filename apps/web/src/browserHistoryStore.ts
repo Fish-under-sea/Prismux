@@ -34,6 +34,10 @@ import { readPreparedConnection } from "~/state/session";
 import { isLocalLoopbackHost, normalizeHostname } from "./browser/browserTargetResolver";
 import { useComposerDraftStore } from "./composerDraftStore";
 import {
+  registerEnvironmentDataCleaner,
+  scopedKeyBelongsToEnvironment,
+} from "./connection/environmentCleanup";
+import {
   ensureClientSettingsHydrated,
   getClientSettings,
   isClientSettingsHydrated,
@@ -757,6 +761,85 @@ export function useThreadRecentHistory(
     }),
   );
 }
+
+export function clearBrowserHistoryEnvironment(environmentId: EnvironmentId): void {
+  const belongsToEnvironment = (key: string): boolean =>
+    scopedKeyBelongsToEnvironment(key, environmentId);
+  const belongsToEnvironmentThread = (threadKey: string): boolean =>
+    scopedKeyBelongsToEnvironment(threadKey, environmentId);
+
+  const filterPersisted = (history: PersistedBrowserHistory): PersistedBrowserHistory => {
+    const removedProjectKeys = new Set<string>();
+    const keptProjectKeysByRemainingThreads = new Set<string>();
+    const nextProjectKeyByThreadKey: Record<string, string> = {};
+    let changed = false;
+
+    for (const [threadKey, projectKey] of Object.entries(history.projectKeyByThreadKey)) {
+      if (belongsToEnvironmentThread(threadKey) || belongsToEnvironment(projectKey)) {
+        removedProjectKeys.add(projectKey);
+        changed = true;
+      } else {
+        nextProjectKeyByThreadKey[threadKey] = projectKey;
+        keptProjectKeysByRemainingThreads.add(projectKey);
+      }
+    }
+
+    const nextByProjectKey: Record<string, BrowserHistoryEntry[]> = {};
+    for (const [projectKey, entries] of Object.entries(history.byProjectKey)) {
+      const orphanedByEnvRemoval =
+        removedProjectKeys.has(projectKey) && !keptProjectKeysByRemainingThreads.has(projectKey);
+      if (belongsToEnvironment(projectKey) || orphanedByEnvRemoval) {
+        changed = true;
+        continue;
+      }
+      nextByProjectKey[projectKey] = entries;
+    }
+
+    if (!changed) {
+      return history;
+    }
+    return {
+      byProjectKey: nextByProjectKey,
+      projectKeyByThreadKey: nextProjectKeyByThreadKey,
+    };
+  };
+
+  useBrowserHistoryStore.setState((state) => {
+    const filtered = filterPersisted(state);
+    const nextPendingVisitsByThreadKey: Record<string, PendingVisit[]> = {};
+    let pendingChanged = false;
+    for (const [threadKey, visits] of Object.entries(state.pendingVisitsByThreadKey)) {
+      if (belongsToEnvironmentThread(threadKey)) {
+        pendingChanged = true;
+        continue;
+      }
+      nextPendingVisitsByThreadKey[threadKey] = visits;
+    }
+    if (filtered === state && !pendingChanged) {
+      return state;
+    }
+    return {
+      byProjectKey: filtered.byProjectKey,
+      projectKeyByThreadKey: filtered.projectKeyByThreadKey,
+      pendingVisitsByThreadKey: nextPendingVisitsByThreadKey,
+    };
+  });
+
+  if (typeof window !== "undefined") {
+    void transactIndexedHistory(filterPersisted).then(
+      ({ changed }) => {
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel is scoped to the origin
+        if (changed) historyChannel?.postMessage(null);
+      },
+      () => {
+        const { byProjectKey, projectKeyByThreadKey } = useBrowserHistoryStore.getState();
+        transactLegacyHistory(filterPersisted, { byProjectKey, projectKeyByThreadKey });
+      },
+    );
+  }
+}
+
+registerEnvironmentDataCleaner("browserHistoryStore", clearBrowserHistoryEnvironment);
 
 export function resetBrowserHistoryForTests(): void {
   useBrowserHistoryStore.setState({

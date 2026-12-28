@@ -1,10 +1,21 @@
-import { Debouncer } from "@tanstack/react-pacer";
-import { PullRequestMergeMethod } from "@prismux/core-contracts";
+import { normalizeProjectPathForComparison } from "@prismux/client-runtime/state/projects";
+import { type EnvironmentId, PullRequestMergeMethod } from "@prismux/core-contracts";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
-import { normalizeProjectPathForComparison } from "@prismux/client-runtime/state/projects";
+import {
+  registerEnvironmentDataCleaner,
+  scopedKeyBelongsToEnvironment,
+} from "./connection/environmentCleanup";
+import {
+  createDebouncedStateStorage,
+  createSafeStorageAdapter,
+  getBrowserLocalStorage,
+  pruneRecordByLru,
+  subscribeStorageKey,
+} from "./lib/storageFacade";
 
 export const PERSISTED_STATE_KEY = "prismux:ui-state:v1";
+export const UI_STATE_MAX_THREAD_ENTRIES = 200;
 const THREAD_CHANGED_FILES_EXPANSION_VERSION = 2;
 const LEGACY_PERSISTED_STATE_KEYS = [
   "prismux:renderer-state:v8",
@@ -167,15 +178,17 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
 }
 
 function readPersistedState(): UiState {
-  if (typeof window === "undefined") {
+  const storage = getBrowserLocalStorage();
+  if (!storage) {
     return initialState;
   }
+  const safeStorage = createSafeStorageAdapter(storage);
   try {
-    const raw = window.localStorage.getItem(PERSISTED_STATE_KEY);
-    if (!raw) {
+    const raw = safeStorage.getItem(PERSISTED_STATE_KEY);
+    if (typeof raw !== "string") {
       for (const legacyKey of LEGACY_PERSISTED_STATE_KEYS) {
-        const legacyRaw = window.localStorage.getItem(legacyKey);
-        if (!legacyRaw) {
+        const legacyRaw = safeStorage.getItem(legacyKey);
+        if (typeof legacyRaw !== "string") {
           continue;
         }
         return parsePersistedState(JSON.parse(legacyRaw) as PersistedUiState);
@@ -237,41 +250,79 @@ function sanitizePersistedThreadMinimapBookmarks(
   return nextState;
 }
 
-export function persistState(state: UiState): void {
-  if (typeof window === "undefined") {
-    return;
-  }
-  try {
-    window.localStorage.setItem(
-      PERSISTED_STATE_KEY,
-      JSON.stringify({
-        projectExpandedById: state.projectExpandedById,
-        projectOrder: state.projectOrder,
-        hostOrder: state.hostOrder,
-        threadLastVisitedAtById: state.threadLastVisitedAtById,
-        defaultAdvertisedEndpointKey: state.defaultAdvertisedEndpointKey,
-        sidebarProjectScopeKeys: state.sidebarProjectScopeKeys,
-        // Older clients read only this field.
-        sidebarProjectScopeKey:
-          state.sidebarProjectScopeKeys.length === 1
-            ? (state.sidebarProjectScopeKeys[0] ?? null)
-            : null,
-        threadChangedFilesExpansionVersion: THREAD_CHANGED_FILES_EXPANSION_VERSION,
-        threadChangedFilesExpandedById: state.threadChangedFilesExpandedById,
-        threadMinimapBookmarksById: state.threadMinimapBookmarksById,
-        pullRequestMergeMethod: state.pullRequestMergeMethod,
-      } satisfies PersistedUiState),
-    );
-    if (!legacyKeysCleanedUp) {
-      legacyKeysCleanedUp = true;
-      for (const legacyKey of LEGACY_PERSISTED_STATE_KEYS) {
-        window.localStorage.removeItem(legacyKey);
-      }
-    }
-  } catch {}
+function serializeUiState(state: UiState): string {
+  const prunedVisited = pruneRecordByLru(
+    state.threadLastVisitedAtById,
+    UI_STATE_MAX_THREAD_ENTRIES,
+    {
+      getTimestamp: (iso) => {
+        const parsed = Date.parse(iso);
+        return Number.isFinite(parsed) ? parsed : 0;
+      },
+    },
+  );
+  const prunedChangedFiles = pruneRecordByLru(
+    state.threadChangedFilesExpandedById,
+    UI_STATE_MAX_THREAD_ENTRIES,
+  );
+  const prunedBookmarks = pruneRecordByLru(
+    state.threadMinimapBookmarksById,
+    UI_STATE_MAX_THREAD_ENTRIES,
+  );
+  return JSON.stringify({
+    projectExpandedById: state.projectExpandedById,
+    projectOrder: state.projectOrder,
+    hostOrder: state.hostOrder,
+    threadLastVisitedAtById: prunedVisited,
+    defaultAdvertisedEndpointKey: state.defaultAdvertisedEndpointKey,
+    sidebarProjectScopeKeys: state.sidebarProjectScopeKeys,
+    sidebarProjectScopeKey:
+      state.sidebarProjectScopeKeys.length === 1
+        ? (state.sidebarProjectScopeKeys[0] ?? null)
+        : null,
+    threadChangedFilesExpansionVersion: THREAD_CHANGED_FILES_EXPANSION_VERSION,
+    threadChangedFilesExpandedById: prunedChangedFiles,
+    threadMinimapBookmarksById: prunedBookmarks,
+    pullRequestMergeMethod: state.pullRequestMergeMethod,
+  } satisfies PersistedUiState);
 }
 
-const debouncedPersistState = new Debouncer(persistState, { wait: 500 });
+function cleanupLegacyUiStateKeys(storage: Storage): void {
+  if (legacyKeysCleanedUp) {
+    return;
+  }
+  legacyKeysCleanedUp = true;
+  const safe = createSafeStorageAdapter(storage);
+  for (const legacyKey of LEGACY_PERSISTED_STATE_KEYS) {
+    safe.removeItem(legacyKey);
+  }
+}
+
+export function persistState(state: UiState): void {
+  const storage = getBrowserLocalStorage();
+  if (!storage) {
+    return;
+  }
+  const safeStorage = createSafeStorageAdapter(storage);
+  safeStorage.setItem(PERSISTED_STATE_KEY, serializeUiState(state));
+  cleanupLegacyUiStateKeys(storage);
+}
+
+const uiStateDebouncedStorage = createDebouncedStateStorage({
+  baseStorage: {
+    getItem: (name) => getBrowserLocalStorage()?.getItem(name) ?? null,
+    setItem: (name, value) => {
+      const storage = getBrowserLocalStorage();
+      if (!storage) return;
+      storage.setItem(name, value);
+      cleanupLegacyUiStateKeys(storage);
+    },
+    removeItem: (name) => {
+      getBrowserLocalStorage()?.removeItem(name);
+    },
+  },
+  debounceMs: 500,
+});
 
 export function markThreadVisited(state: UiState, threadId: string, visitedAt: string): UiState {
   const visitedAtMs = Date.parse(visitedAt);
@@ -554,6 +605,56 @@ export function resetHostOrder(state: UiState): UiState {
   };
 }
 
+function clearEnvironmentFromUiState(state: UiState, environmentId: EnvironmentId): UiState {
+  const filterByEnv = <T>(record: Record<string, T>): Record<string, T> => {
+    let changed = false;
+    const next: Record<string, T> = {};
+    for (const [key, value] of Object.entries(record)) {
+      if (scopedKeyBelongsToEnvironment(key, environmentId)) {
+        changed = true;
+        continue;
+      }
+      next[key] = value;
+    }
+    return changed ? next : record;
+  };
+
+  const projectExpandedById = filterByEnv(state.projectExpandedById);
+  const projectOrder = state.projectOrder.filter(
+    (key) => !scopedKeyBelongsToEnvironment(key, environmentId),
+  );
+  const hostOrder = state.hostOrder.filter((hostId) => hostId !== environmentId);
+  const sidebarProjectScopeKeys = state.sidebarProjectScopeKeys.filter(
+    (key) => !scopedKeyBelongsToEnvironment(key, environmentId),
+  );
+  const threadLastVisitedAtById = filterByEnv(state.threadLastVisitedAtById);
+  const threadChangedFilesExpandedById = filterByEnv(state.threadChangedFilesExpandedById);
+  const threadMinimapBookmarksById = filterByEnv(state.threadMinimapBookmarksById);
+
+  if (
+    projectExpandedById === state.projectExpandedById &&
+    projectOrder.length === state.projectOrder.length &&
+    hostOrder.length === state.hostOrder.length &&
+    sidebarProjectScopeKeys.length === state.sidebarProjectScopeKeys.length &&
+    threadLastVisitedAtById === state.threadLastVisitedAtById &&
+    threadChangedFilesExpandedById === state.threadChangedFilesExpandedById &&
+    threadMinimapBookmarksById === state.threadMinimapBookmarksById
+  ) {
+    return state;
+  }
+
+  return {
+    ...state,
+    projectExpandedById,
+    projectOrder,
+    hostOrder,
+    sidebarProjectScopeKeys,
+    threadLastVisitedAtById,
+    threadChangedFilesExpandedById,
+    threadMinimapBookmarksById,
+  };
+}
+
 interface UiStateStore extends UiState {
   markThreadVisited: (threadId: string, visitedAt: string) => void;
   markThreadUnread: (threadId: string, latestTurnCompletedAt: string | null | undefined) => void;
@@ -576,7 +677,10 @@ interface UiStateStore extends UiState {
     placement?: SidebarOrderPlacement,
   ) => void;
   resetHostOrder: () => void;
+  clearEnvironment: (environmentId: EnvironmentId) => void;
 }
+
+let applyingExternalStorageSync = false;
 
 export const useUiStateStore = create<UiStateStore>((set) => ({
   ...readPersistedState(),
@@ -602,12 +706,30 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
   reorderHosts: (currentHostOrder, draggedHostId, targetHostId, placement) =>
     set((state) => reorderHosts(state, currentHostOrder, draggedHostId, targetHostId, placement)),
   resetHostOrder: () => set((state) => resetHostOrder(state)),
+  clearEnvironment: (environmentId) => {
+    set((state) => clearEnvironmentFromUiState(state, environmentId));
+    uiStateDebouncedStorage.flush();
+  },
 }));
 
-useUiStateStore.subscribe((state) => debouncedPersistState.maybeExecute(state));
+useUiStateStore.subscribe((state) => {
+  if (applyingExternalStorageSync) {
+    return;
+  }
+  uiStateDebouncedStorage.setItem(PERSISTED_STATE_KEY, serializeUiState(state));
+});
 
-if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-  window.addEventListener("beforeunload", () => {
-    debouncedPersistState.flush();
-  });
+subscribeStorageKey(PERSISTED_STATE_KEY, () => {
+  applyingExternalStorageSync = true;
+  try {
+    useUiStateStore.setState(readPersistedState());
+  } finally {
+    applyingExternalStorageSync = false;
+  }
+});
+
+export function clearUiStateEnvironment(environmentId: EnvironmentId): void {
+  useUiStateStore.getState().clearEnvironment(environmentId);
 }
+
+registerEnvironmentDataCleaner("uiStateStore", clearUiStateEnvironment);

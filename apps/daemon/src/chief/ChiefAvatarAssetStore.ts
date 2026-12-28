@@ -1,8 +1,9 @@
+import { readJsonProtected } from "../storage/VersionedJsonStore.js";
+import { writeFileAtomicSync as writeFileAtomic } from "../utils/atomicWrite.js";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import type * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
-import * as NodeProcess from "node:process";
 import type { CallerScope } from "@prismux/protocol";
 import { CHIEF_AGENTS_MD_DIR } from "@prismux/protocol";
 import type { ChiefThreadManager } from "./ChiefThreadManager.js";
@@ -113,26 +114,6 @@ function decodeBase64Payload(raw: string): Buffer {
     throw new ChiefAvatarAssetError(400, "INVALID_BASE64", "Decoded avatar image is empty.");
   }
   return decoded;
-}
-
-function writeFileAtomic(filePath: string, content: Buffer | string): void {
-  const dir = NodePath.dirname(filePath);
-  NodeFS.mkdirSync(dir, { recursive: true });
-  const tempPath = NodePath.join(
-    dir,
-    `.${NodePath.basename(filePath)}.${NodeProcess.pid}.${NodeCrypto.randomUUID()}.tmp`,
-  );
-  try {
-    NodeFS.writeFileSync(tempPath, content);
-    NodeFS.renameSync(tempPath, filePath);
-  } catch (error: unknown) {
-    try {
-      NodeFS.rmSync(tempPath, { force: true });
-    } catch {
-      // Ignore temp cleanup failure
-    }
-    throw error;
-  }
 }
 
 async function readBoundedJsonBody(
@@ -252,7 +233,7 @@ export class ChiefAvatarAssetStore {
       return null;
     }
     try {
-      const parsed: unknown = JSON.parse(NodeFS.readFileSync(this.metaPath, "utf8"));
+      const parsed: unknown = readJsonProtected(this.metaPath);
       if (!isPlainRecord(parsed) || typeof parsed["revision"] !== "string") {
         return null;
       }

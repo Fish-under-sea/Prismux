@@ -1,3 +1,5 @@
+import { writeJsonAtomicSync, publishFileSync } from "../utils/atomicWrite.js";
+import { readJsonProtected } from "../storage/VersionedJsonStore.js";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -7,12 +9,9 @@ import {
   lstatSync,
   mkdirSync,
   readdirSync,
-  readFileSync,
   realpathSync,
-  renameSync,
   rmSync,
   statSync,
-  writeFileSync,
 } from "node:fs";
 import { lstat as lstatAsync, readdir as readdirAsync, rm as rmAsync } from "node:fs/promises";
 import * as http from "node:http";
@@ -3437,7 +3436,7 @@ export class AppUpdater {
       return null;
     }
     try {
-      const parsed = JSON.parse(readFileSync(filePath, "utf8")) as unknown;
+      const parsed = readJsonProtected(filePath) as unknown;
       return isRecord(parsed) ? (parsed as UpdatePolicyPatch) : null;
     } catch {
       return null;
@@ -3447,11 +3446,7 @@ export class AppUpdater {
   private savePersistedPolicy(policy: UpdatePolicyConfig): void {
     try {
       mkdirSync(this.dataDir, { recursive: true });
-      writeFileSync(
-        join(this.dataDir, POLICY_FILENAME),
-        `${JSON.stringify(policy, null, 2)}\n`,
-        "utf8",
-      );
+      writeJsonAtomicSync(join(this.dataDir, POLICY_FILENAME), policy);
     } catch {
       // Best-effort policy persistence
     }
@@ -4873,7 +4868,7 @@ export class AppUpdater {
     }
 
     rmSync(params.targetPath, { force: true });
-    renameSync(params.partPath, params.targetPath);
+    publishFileSync(params.partPath, params.targetPath);
 
     return {
       downloadedAt: Date.now(),
@@ -5118,7 +5113,7 @@ export class AppUpdater {
       });
 
       rmSync(finalPartPath, { force: true });
-      renameSync(tempPartPath, finalPartPath);
+      publishFileSync(tempPartPath, finalPartPath);
       knownPartSizes[i] = transfer.bytes;
       totalArchiveBytes = computeTotalArchiveBytes();
       partDownloadedBytes[i] = transfer.bytes;
@@ -5405,7 +5400,7 @@ export class AppUpdater {
     }
 
     rmSync(params.targetPath, { force: true });
-    renameSync(extractedExePath, params.targetPath);
+    publishFileSync(extractedExePath, params.targetPath);
     rmSync(workDir, { recursive: true, force: true });
 
     return {

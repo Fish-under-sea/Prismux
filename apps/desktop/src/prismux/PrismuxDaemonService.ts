@@ -1,3 +1,4 @@
+import { resolveDesktopBaseDir, type JoinPath } from "../app/DesktopStatePaths.ts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Daemon supervision spawns and reaps a local child process directly via node:child_process.
 import * as NodeChildProcess from "node:child_process";
 
@@ -101,6 +102,19 @@ export function normalizeCoreHttpUrl(rawUrl: string): string {
   } catch {
     return trimmed;
   }
+}
+
+export function resolvePrismuxDaemonDataDir(input: {
+  readonly isDevelopment: boolean;
+  readonly homeDirectory: string;
+  readonly hostEnv: NodeJS.ProcessEnv;
+  readonly joinPath: JoinPath;
+}): string {
+  const explicit = input.hostEnv.PRISMUX_DATA_DIR?.trim();
+  if (explicit) return explicit;
+  const home = input.hostEnv.PRISMUX_HOME?.trim();
+  const base = resolveDesktopBaseDir({ ...input, prismuxHome: Option.fromNullishOr(home) });
+  return input.isDevelopment && !home ? input.joinPath(base, "dev-daemon") : base;
 }
 
 export function resolvePrismuxDaemonCwd(input: {
@@ -704,6 +718,15 @@ const make = Effect.gen(function* () {
           entryPath,
           "start",
           "--headless",
+          "--data-dir",
+          environment.path.resolve(
+            resolvePrismuxDaemonDataDir({
+              isDevelopment: environment.isDevelopment,
+              homeDirectory: environment.homeDirectory,
+              hostEnv,
+              joinPath: environment.path.join,
+            }),
+          ),
           "--host",
           DAEMON_HOST,
           "--port",

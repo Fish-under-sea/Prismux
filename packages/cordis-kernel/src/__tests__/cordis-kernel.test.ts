@@ -1736,3 +1736,89 @@ test("CordisPluginHost forwards unmount reason (upgrade vs host_exit vs disable 
     rmSync(workDir, { recursive: true, force: true });
   }
 });
+
+test("损坏的安装元数据不会阻断列表", async (t) => {
+  const pluginsDir = mkdtempSync(join(tmpdir(), "bad-record-"));
+  t.after(() => rmSync(pluginsDir, { recursive: true, force: true }));
+  const installer = new CordisStreamingInstaller({ pluginsDir, hostVersion: "1.0.0" });
+  for (const [id, raw] of [
+    ["bad", "{"],
+    ["invalid", "null"],
+  ] as const) {
+    mkdirSync(join(pluginsDir, id));
+    writeFileSync(join(pluginsDir, id, ".prismux-install.json"), raw);
+    assert.equal(await installer.getInstalledRecord(id), null);
+  }
+  assert.deepEqual(await installer.listInstalled(), []);
+});
+test("回滚与卸载按插件排队，失败释放锁", async (t) => {
+  const pluginsDir = mkdtempSync(join(tmpdir(), "queue-"));
+  t.after(() => rmSync(pluginsDir, { recursive: true, force: true }));
+  const installer = new CordisStreamingInstaller({ pluginsDir, hostVersion: "1.0.0" });
+  const gate = Promise.withResolvers<void>();
+  const read = Promise.withResolvers<void>();
+  installer.getInstalledRecord = async () => {
+    read.resolve();
+    await gate.promise;
+    return null;
+  };
+  const rollback = assert.rejects(installer.rollback("qq"), /快照/);
+  await read.promise;
+  let done = false;
+  const uninstall = installer.uninstall("qq").then(() => {
+    done = true;
+  });
+  try {
+    await installer.uninstall("other");
+    await installer.uninstall("other");
+    assert.equal(done, false);
+  } finally {
+    gate.resolve();
+    await Promise.all([rollback, uninstall]);
+  }
+  assert.ok(done);
+});
+
+test("凭据原子写失败保留原值并清理临时文件", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "atomic-cred-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { writePrivateFileAtomicSync } = await import("../index.js");
+  const path = join(dir, "record");
+  writePrivateFileAtomicSync(path, "before");
+  const fs = await import("node:fs");
+  const { syncBuiltinESMExports } = await import("node:module");
+  const failure = () => {
+    throw Object.assign(new Error("写盘失败"), { code: "EIO" });
+  };
+  const mock = t.mock.method(fs.default, "fsyncSync", failure);
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => writePrivateFileAtomicSync(path, "after"), /写盘失败/);
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(readFileSync(path, "utf8"), "before");
+  assert.deepEqual(fs.readdirSync(dir), ["record"]);
+  if (process.platform === "win32") {
+    const rename = fs.renameSync;
+    const codes = ["EBUSY", "EPERM", "EACCES"];
+    const busy = t.mock.method(
+      fs.default,
+      "renameSync",
+      (from: import("node:fs").PathLike, to: import("node:fs").PathLike) => {
+        const code = codes.shift();
+        if (code) throw Object.assign(new Error("占用"), { code });
+        rename(from, to);
+      },
+    );
+    syncBuiltinESMExports();
+    try {
+      writePrivateFileAtomicSync(path, "after");
+      assert.equal(readFileSync(path, "utf8"), "after");
+    } finally {
+      busy.mock.restore();
+      syncBuiltinESMExports();
+    }
+  }
+});

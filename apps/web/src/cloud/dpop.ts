@@ -1,5 +1,4 @@
 import { msg } from "gt-react";
-import { m } from "../i18n/messages";
 import { DpopProof } from "@prismux/client-runtime/relay";
 import { computeDpopJwkThumbprint, DpopPublicJwk } from "@prismux/core-shared/dpop";
 import * as Digest from "effect/crypto/Digest";
@@ -8,6 +7,8 @@ import * as Signature from "effect/crypto/Signature";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+
+import { m } from "../i18n/messages";
 
 export interface BrowserDpopKey {
   readonly privateKey: CryptoKey;
@@ -21,12 +22,10 @@ export class BrowserDpopError extends Schema.TaggedError<BrowserDpopError>()("Br
 }) {}
 
 const isBrowserDpopError = Schema.is(BrowserDpopError);
-
-const DPOP_DATABASE_NAME = "prismux:cloud-auth";
-const DPOP_DATABASE_VERSION = 1;
-const DPOP_KEY_STORE_NAME = "keys";
-const DPOP_KEY_ID = "relay-dpop-proof-key";
 const decodeDpopPublicJwk = Schema.decodeUnknownEffect(DpopPublicJwk);
+
+// Cloud relay auth is retired in Prismux; keep any ad-hoc proof key strictly in memory without opening `prismux:cloud-auth` IndexedDB.
+let ephemeralBrowserDpopKey: BrowserDpopKey | null = null;
 
 export const layer = Layer.mergeAll(Digest.layerWebCrypto, Signature.layerWebCrypto).pipe(
   Layer.provideMerge(SecureRandom.layerWebCrypto),
@@ -34,73 +33,6 @@ export const layer = Layer.mergeAll(Digest.layerWebCrypto, Signature.layerWebCry
 
 function dpopError(message: string, cause?: unknown) {
   return new BrowserDpopError({ message, ...(cause === undefined ? {} : { cause }) });
-}
-
-function openDpopDatabase(): Effect.Effect<IDBDatabase, BrowserDpopError> {
-  return Effect.callback<IDBDatabase, BrowserDpopError>((resume) => {
-    const request = indexedDB.open(DPOP_DATABASE_NAME, DPOP_DATABASE_VERSION);
-    request.addEventListener("error", () =>
-      resume(
-        Effect.fail(
-          dpopError(m(msg("Could not open DPoP key storage.")), request.error ?? undefined),
-        ),
-      ),
-    );
-    request.addEventListener("upgradeneeded", () => {
-      if (!request.result.objectStoreNames.contains(DPOP_KEY_STORE_NAME)) {
-        request.result.createObjectStore(DPOP_KEY_STORE_NAME);
-      }
-    });
-    request.addEventListener("success", () => resume(Effect.succeed(request.result)));
-  });
-}
-
-function readStoredBrowserDpopKey(): Effect.Effect<BrowserDpopKey | null, BrowserDpopError> {
-  if (typeof indexedDB === "undefined") {
-    return Effect.succeed(null);
-  }
-  return Effect.acquireUseRelease(
-    openDpopDatabase(),
-    (database) =>
-      Effect.callback<BrowserDpopKey | null, BrowserDpopError>((resume) => {
-        const request = database
-          .transaction(DPOP_KEY_STORE_NAME, "readonly")
-          .objectStore(DPOP_KEY_STORE_NAME)
-          .get(DPOP_KEY_ID);
-        request.addEventListener("error", () =>
-          resume(
-            Effect.fail(dpopError(m(msg("Could not read DPoP key.")), request.error ?? undefined)),
-          ),
-        );
-        request.addEventListener("success", () =>
-          resume(Effect.succeed((request.result as BrowserDpopKey | undefined) ?? null)),
-        );
-      }),
-    (database) => Effect.sync(() => database.close()),
-  );
-}
-
-function writeStoredBrowserDpopKey(key: BrowserDpopKey): Effect.Effect<void, BrowserDpopError> {
-  if (typeof indexedDB === "undefined") {
-    return Effect.void;
-  }
-  return Effect.acquireUseRelease(
-    openDpopDatabase(),
-    (database) =>
-      Effect.callback<void, BrowserDpopError>((resume) => {
-        const transaction = database.transaction(DPOP_KEY_STORE_NAME, "readwrite");
-        transaction.addEventListener("error", () =>
-          resume(
-            Effect.fail(
-              dpopError(m(msg("Could not write DPoP key.")), transaction.error ?? undefined),
-            ),
-          ),
-        );
-        transaction.addEventListener("complete", () => resume(Effect.void));
-        transaction.objectStore(DPOP_KEY_STORE_NAME).put(key, DPOP_KEY_ID);
-      }),
-    (database) => Effect.sync(() => database.close()),
-  );
 }
 
 const generateBrowserDpopKey = Effect.gen(function* () {
@@ -141,12 +73,11 @@ const generateBrowserDpopKey = Effect.gen(function* () {
   };
 });
 
-/** The stored key, or a new one persisted on first use, as a DPoP proof key. */
+/** In-memory ephemeral DPoP proof key; never touches `prismux:cloud-auth` IndexedDB. */
 export const loadOrCreateProofKey = Effect.fn("dpop.loadOrCreateProofKey")(function* () {
   const signature = yield* Signature.Signature;
-  const stored = yield* readStoredBrowserDpopKey();
-  const browserKey = stored ?? (yield* generateBrowserDpopKey);
-  if (stored === null) yield* writeStoredBrowserDpopKey(browserKey);
+  const browserKey = ephemeralBrowserDpopKey ?? (yield* generateBrowserDpopKey);
+  ephemeralBrowserDpopKey = browserKey;
   const privateKey = yield* Signature.privateKeyFromCryptoKey(
     Signature.ecdsaP256,
     browserKey.privateKey,

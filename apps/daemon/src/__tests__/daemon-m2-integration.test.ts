@@ -1,3 +1,4 @@
+import type { CordisPluginModule } from "@prismux/cordis-kernel";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -164,6 +165,7 @@ test("daemon M2 integration: SQLite WAL persistence, physical qq_group REST/RPC 
     {
       namespace: "social/qq-group-99999",
       kind: "episodic",
+      id: "foreign-group-id",
       title: "Other Group Secret",
       content: "Unrelated group discussed OTHER_GROUP_DELTA secrets.",
     },
@@ -181,6 +183,53 @@ test("daemon M2 integration: SQLite WAL persistence, physical qq_group REST/RPC 
     assert.equal(res.status, 200);
   }
 
+  const groupModule: CordisPluginModule = {
+    manifest: {
+      id: "group-reader",
+      version: "1.0.0",
+      realms: ["daemon"],
+      permissions: ["memory:social-qq"],
+      modelVisible: false,
+    },
+    async apply(ctx) {
+      assert.ok(ctx.host?.queryMemory);
+      await assert.rejects(
+        ctx.host.queryMemory({ callerScope: "owner_chief", query: "PRIVATE_SECRET_ALPHA" }),
+      );
+      const result = await ctx.host.queryMemory({
+        callerScope: "qq_group:88888",
+        query: "QQ_GROUP_TOPIC_GAMMA",
+        namespaces: ["private/chief", "social/qq-group-99999"],
+      });
+      assert.deepEqual(
+        result.hits.map((hit) => hit.entry.namespace),
+        ["social/qq-group-88888"],
+      );
+    },
+  };
+  await daemon.mountPluginModule(
+    {
+      manifest: groupModule.manifest,
+      packageName: "prismux-plugin-group-reader",
+      distribution: "managed",
+      enabled: true,
+      installPath: join(dataDir, "plugins", "group-reader"),
+      installedAt: Date.now(),
+    },
+    groupModule,
+  );
+  const hijack = await fetch(`${ready.httpUrl}/v1/memory/upsert`, {
+    method: "POST",
+    headers: { "content-type": "application/json", Authorization: `Bearer ${qqGroupToken}` },
+    body: JSON.stringify({
+      id: "foreign-group-id",
+      namespace: "social/qq-group-88888",
+      kind: "episodic",
+      title: "拒绝覆写",
+      content: "越权",
+    }),
+  });
+  assert.equal(hijack.status, 403);
   // 3. Restricted qq_group:88888 token attempts forged owner_chief escalation on REST & RPC
   for (const forbiddenTerm of [
     "PRIVATE_SECRET_ALPHA",

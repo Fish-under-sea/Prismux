@@ -132,7 +132,7 @@ layer("050_ProjectionThreadPullRequests", (it) => {
         {
           threadId: "thread-github",
           host: "github.com",
-          repository: "Fish-under-sea/Prismux",
+          repository: "fish-under-sea/prismux",
           number: 42,
           url: "https://github.com/Fish-under-sea/Prismux/pull/42",
           source: "manual",

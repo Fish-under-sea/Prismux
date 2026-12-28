@@ -415,6 +415,8 @@ export const make = Effect.gen(function* () {
   const listShells: WorkspaceStoreV2["Service"]["listShells"] = (options) =>
     list(options).pipe(Effect.map((rows) => rows.map(toWorkspaceShell)));
 
+  // 启动流程直接记录本机工作区的安装结果，不追加线程事件。
+  // 重试可更新状态，首次完成时间由 COALESCE 保留。
   const markSetupCompleted: WorkspaceStoreV2["Service"]["markSetupCompleted"] = (input) =>
     sql`
       UPDATE projection_workspaces

@@ -1,3 +1,4 @@
+import * as NodeSqliteClient from "@prismux/core-shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -73,6 +74,7 @@ const make = Effect.gen(function* () {
   return IssueTrackerBindingsRepository.of({
     list: Effect.fn("IssueTrackerBindingsRepository.list")((projectId?: ProjectId) =>
       listRows(projectId).pipe(
+        NodeSqliteClient.readOnly,
         Effect.map(
           (rows) =>
             new Map(

@@ -147,6 +147,9 @@ export class DesktopConnectionCatalogStoreProtectionError extends Schema.TaggedE
   },
 ) {
   override get message(): string {
+    if (ElectronSafeStorage.isWeakBackendError(this.cause)) {
+      return ElectronSafeStorage.weakBackendHint;
+    }
     return `Desktop connection catalog protection failed during ${this.operation} at ${this.catalogPath}.`;
   }
 }
@@ -389,7 +392,10 @@ export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const savedEnvironments = yield* DesktopSavedEnvironments.DesktopSavedEnvironments;
   const catalogPath = path.join(environment.stateDir, "connection-catalog.json");
-  const encryptionAvailable = safeStorage.isEncryptionAvailable.pipe(
+  const encryptionAvailable = ElectronSafeStorage.canProtectCredentials(
+    safeStorage,
+    environment.platform,
+  ).pipe(
     Effect.mapError(
       (cause) =>
         new DesktopConnectionCatalogStoreProtectionError({

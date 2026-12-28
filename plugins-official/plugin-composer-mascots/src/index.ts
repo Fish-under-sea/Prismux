@@ -1,3 +1,6 @@
+import * as NodeOS from "node:os";
+import * as NodeCrypto from "node:crypto";
+
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
@@ -369,20 +372,51 @@ function readPersistedConfig(configPath: string): MascotPluginConfig {
       return { ...DEFAULT_CONFIG };
     }
     const raw = JSON.parse(NodeFS.readFileSync(configPath, "utf8")) as unknown;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw))
+      throw new SyntaxError("伴宠配置格式错误");
     return normalizeConfig(raw, DEFAULT_CONFIG);
-  } catch {
+  } catch (error) {
+    if (error instanceof SyntaxError)
+      NodeFS.copyFileSync(configPath, `${configPath}.corrupt.${Date.now()}`);
     return { ...DEFAULT_CONFIG };
   }
 }
 
 function writePersistedConfig(configPath: string, nextConfig: MascotPluginConfig): void {
-  const dir = NodePath.dirname(configPath);
-  NodeFS.mkdirSync(dir, { recursive: true });
-  const tempPath = `${configPath}.${process.pid}.${Date.now()}.tmp`;
-  NodeFS.writeFileSync(tempPath, `${JSON.stringify(nextConfig, null, 2)}\n`, "utf8");
-  NodeFS.renameSync(tempPath, configPath);
+  writeFileAtomicSync(configPath, JSON.stringify(nextConfig, null, 2) + "\n");
 }
-
+function writeFileAtomicSync(targetPath: string, content: string | Uint8Array): void {
+  const dir = NodePath.dirname(targetPath);
+  NodeFS.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const temp = NodePath.join(dir, `.tmp-${NodeCrypto.randomUUID()}.tmp`);
+  const fd = NodeFS.openSync(temp, "wx", 0o600);
+  let published = false;
+  try {
+    try {
+      NodeFS.writeFileSync(fd, content);
+      NodeFS.fsyncSync(fd);
+    } finally {
+      NodeFS.closeSync(fd);
+    }
+    for (let attempt = 0; ; attempt++) {
+      try {
+        NodeFS.renameSync(temp, targetPath);
+        published = true;
+        break;
+      } catch (error) {
+        if (
+          NodeOS.platform() !== "win32" ||
+          attempt >= 5 ||
+          !["EBUSY", "EPERM", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")
+        )
+          throw error;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * 2 ** attempt);
+      }
+    }
+  } finally {
+    if (!published) NodeFS.rmSync(temp, { force: true });
+  }
+}
 const RESOLVED_VERSION = readBundledManifestVersion(resolvePluginRootDir());
 
 export const manifest: PluginManifest & { readonly ui: "components" } = {
@@ -406,15 +440,16 @@ export function apply(ctx: PluginContext & DeclarativePanelRegistrar): void {
   const dataDir =
     typeof ctx.dataDir === "string" && ctx.dataDir.trim().length > 0
       ? ctx.dataDir
-      : NodePath.join(pluginRootDir, ".runtime-data");
+      : NodePath.join(NodeOS.tmpdir(), "prismux-plugin-composer-mascots");
   const configPath = NodePath.join(dataDir, "config.json");
 
   let currentConfig = readPersistedConfig(configPath);
   const atlasDataUrlCache = new Map<string, { readonly bytes: number; readonly dataUrl: string }>();
 
   const saveConfigPatch = (patch: unknown): MascotPluginConfig => {
-    currentConfig = normalizeConfig(patch, currentConfig);
-    writePersistedConfig(configPath, currentConfig);
+    const next = normalizeConfig(patch, currentConfig);
+    writePersistedConfig(configPath, next);
+    currentConfig = next;
     return { ...currentConfig };
   };
 

@@ -13,7 +13,7 @@ import {
   type StorageScope,
   type StorageSurgeEntry,
   type StorageSurgeLevel,
-  checkpointStateV2Database,
+  StorageClient,
   classifyAgentTopLevelEntry,
   computeNodeSurgeDelta,
   defaultAgentSpecs,
@@ -21,9 +21,7 @@ import {
   isProtectedAgentPath,
   loadAutoCleanupConfig,
   loadStorageSnapshots,
-  readRegisteredProjectsFromStateDb,
   readStorageLocationSettings,
-  readThreadRetentionFromStateDb,
   recordDailyStorageSnapshot,
   saveAutoCleanupConfig,
 } from "./StorageQuotaTrackers.js";
@@ -167,6 +165,8 @@ export interface StorageAutoCleanupRunResult {
 }
 
 export interface StorageQuotaServiceOptions {
+  coreToken?: string;
+  coreServerUrl?: string;
   /** Primary Prismux data directory (`~/.prismux`). */
   dataDir: string;
   /** Optional override for Electron userData dir (`%APPDATA%\prismux`). */
@@ -548,7 +548,12 @@ export class StorageQuotaService {
   private lastChildTargets = new Map<string, ChildTargetDescriptor>();
   private autoCleanupTimer: ReturnType<typeof setInterval> | null = null;
 
+  private readonly client: StorageClient;
+  setCoreToken(token: string) {
+    this.client.setToken(token);
+  }
   constructor(options: StorageQuotaServiceOptions) {
+    this.client = new StorageClient(options);
     this.baseDir = resolve(options.dataDir);
     this.electronUserDataDir = resolve(options.electronUserDataDir ?? defaultElectronUserDataDir());
     this.updaterLocalCacheDir = resolve(
@@ -658,7 +663,7 @@ export class StorageQuotaService {
           errors.push(`memory.db 维护失败: ${err instanceof Error ? err.message : String(err)}`);
         }
       }
-      const stateWal = await checkpointStateV2Database(this.baseDir);
+      const stateWal = await this.client.checkpoint();
       if (stateWal.found) {
         freedBytes += stateWal.freedBytes;
         errors.push(...stateWal.errors);
@@ -669,7 +674,7 @@ export class StorageQuotaService {
       }
     }
 
-    const retention = readThreadRetentionFromStateDb(this.baseDir);
+    const retention = await this.client.retention();
 
     // 2. Orphan attachment cleanup (strictly requires statev2.sqlite thread list to avoid touching active threads)
     if (config.orphanAttachmentRetentionDays > 0 && retention.available) {
@@ -925,7 +930,7 @@ export class StorageQuotaService {
     if (this.getRegisteredProjectsOption) {
       return await this.getRegisteredProjectsOption();
     }
-    return readRegisteredProjectsFromStateDb(this.baseDir);
+    return this.client.projects();
   }
 
   async getInventory(options: { refresh?: boolean } = {}): Promise<StorageInventoryResponse> {
@@ -993,7 +998,7 @@ export class StorageQuotaService {
           errors.push(`compact-db 失败: ${err instanceof Error ? err.message : String(err)}`);
         }
       }
-      const stateWal = await checkpointStateV2Database(this.baseDir);
+      const stateWal = await this.client.checkpoint();
       if (stateWal.found) {
         ranAny = true;
         freedBytes += stateWal.freedBytes;
@@ -2348,7 +2353,7 @@ export class StorageQuotaService {
     let projectTotalBytes = 0;
     const registeredProjects = await this.resolveRegisteredProjects();
     const locationSettings = readStorageLocationSettings(this.baseDir);
-    const threadRetention = readThreadRetentionFromStateDb(this.baseDir);
+    const threadRetention = await this.client.retention();
 
     for (const proj of registeredProjects) {
       const repoSlug = basename(proj.workspaceRoot);
