@@ -198,8 +198,9 @@ it.effect(
         step: "running npm install",
         reason: "npm_not_found",
       });
-      expect(npmError.message).toContain("Prismux");
-      expect(npmError.message).not.toContain("Prismux");
+      expect(npmError.message).toContain("Prismux server's PATH");
+      expect(npmError.message).toContain("restart Prismux");
+      expect(npmError.message).not.toContain("T3 Code");
       expect(npmError.message).not.toContain("T3 server");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

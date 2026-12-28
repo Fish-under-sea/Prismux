@@ -21,6 +21,8 @@ const mocks = vi.hoisted(() => ({
   open: vi.fn<(request: unknown) => Promise<CommandResult>>(),
   close: vi.fn<(request: unknown) => Promise<CommandResult>>(),
   list: vi.fn<(request: unknown) => Promise<CommandResult>>(),
+  bootstrapInspect: vi.fn<(request: unknown) => Promise<void>>(),
+  bootstrap: vi.fn(),
   openDevice: vi.fn(),
   closeSurface: vi.fn(),
 }));
@@ -62,28 +64,32 @@ const deviceState: DeviceServiceState = {
   revision: 1,
 };
 let currentState = deviceState;
-// One probe per environment, however many views mount it; each probe sends one list.
+// 同一环境内分别复用主机列表和初始化检查，挂载面板不会触发安装。
 vi.mock("~/state/device", async () => {
   const Effect = await import("effect/Effect");
   const { AsyncResult, Atom } = await import("effect/reactivity");
+  const probeAtom = (run: (request: unknown) => Promise<unknown>) =>
+    Atom.family((environmentId: EnvironmentId) =>
+      Atom.make(() => Effect.promise(() => run({ environmentId, input: {} })).pipe(Effect.asVoid)),
+    );
   return {
-    deviceEnvironment: { list: "list", open: "open", close: "close", shutdown: "shutdown" },
-    deviceHostProbeAtom: Atom.family((environmentId: string) =>
-      Atom.make(() => Effect.promise(() => mocks.list({ environmentId, input: {} }))),
-    ),
+    deviceEnvironment: {
+      list: mocks.list,
+      open: mocks.open,
+      close: mocks.close,
+      shutdown: vi.fn(),
+      manage: vi.fn(),
+      bootstrapInspect: mocks.bootstrapInspect,
+      bootstrap: mocks.bootstrap,
+    },
+    deviceHostProbeAtom: probeAtom(mocks.list),
+    deviceBootstrapProbeAtom: probeAtom(mocks.bootstrapInspect),
     NO_DEVICE_PROBE_ATOM: Atom.make(AsyncResult.initial<void, never>()),
     useDeviceState: () => ({ state: currentState, loaded: true }),
   };
 });
 vi.mock("~/state/use-atom-command", () => ({
-  useAtomCommand: (command: string) =>
-    command === "open"
-      ? mocks.open
-      : command === "close"
-        ? mocks.close
-        : command === "list"
-          ? mocks.list
-          : () => Promise.resolve({ _tag: "Success", value: {} }),
+  useAtomCommand: (command: unknown) => command,
 }));
 vi.mock("~/state/entities", () => ({
   useServerConfigs: () => new Map(),
@@ -157,6 +163,7 @@ const errors = () => container.querySelectorAll('[role="alert"]');
 function setup() {
   vi.resetAllMocks();
   mocks.list.mockResolvedValue({ _tag: "Success", value: { hostId: "local", deviceId: "" } });
+  mocks.bootstrapInspect.mockResolvedValue(undefined);
   currentState = deviceState;
   container = document.createElement("div");
   container.style.width = "480px";
@@ -203,17 +210,23 @@ describe("DevicePanel thread switches", () => {
 });
 
 describe("DevicePanel host probe", () => {
-  it("probes the hosts once while setup shows inside the panel", async () => {
+  it("显示设置面板时仅探测一次主机和初始化环境，不自动安装", async () => {
     setup();
     currentState = { ...deviceState, onboardingCompleted: false };
     // An environment no other test probed, so its probe starts fresh.
     const threadRef = { ...threadA, environmentId: EnvironmentId.make("environment-setup") };
-    await using _screen = await render(devicePanel(threadRef), { container });
+    await using screen = await render(devicePanel(threadRef), { container });
 
-    await vi.waitFor(() => expect(mocks.list).toHaveBeenCalled());
-    expect(mocks.list.mock.calls).toEqual([
-      [{ environmentId: threadRef.environmentId, input: {} }],
-    ]);
+    await expect
+      .element(screen.getByRole("heading", { name: "One-Click Mobile Emulator Setup" }))
+      .toBeVisible();
+    await screen.rerender(devicePanel(threadRef));
+    const expectedCalls = [[{ environmentId: threadRef.environmentId, input: {} }]];
+    await vi.waitFor(() => {
+      expect(mocks.list.mock.calls).toEqual(expectedCalls);
+      expect(mocks.bootstrapInspect.mock.calls).toEqual(expectedCalls);
+    });
+    expect(mocks.bootstrap).not.toHaveBeenCalled();
   });
 });
 

@@ -59,12 +59,24 @@ it("switches tools from the keyboard after a toolbar button is clicked", () => {
   ).toBe("select");
 });
 
-it("keeps the tool while typing a tool key in the comment", () => {
-  const shadowRoot = startAnnotation();
-  const comment = shadowRoot.querySelector("textarea");
+// 先选中页面元素并显示编辑器。隐藏的输入框在 jsdom 中无法聚焦。
+const openComment = () => {
+  const card = document.body.appendChild(document.createElement("div"));
+  document.elementsFromPoint = () => [card];
+  const root = startAnnotation();
+  card.dispatchEvent(
+    new PointerEvent("pointerdown", { button: 0, clientX: 10, clientY: 10, bubbles: true }),
+  );
+  const comment = root.querySelector("textarea");
   if (!comment) throw new Error("comment textarea not found");
-
   comment.focus();
+  expect(root.activeElement).toBe(comment);
+  return { comment, shadowRoot: root };
+};
+
+it("keeps the tool while typing a tool key in the comment", () => {
+  const { comment } = openComment();
+
   comment.dispatchEvent(new KeyboardEvent("keydown", { key: "r", bubbles: true, composed: true }));
 
   expect(document.documentElement.getAttribute("data-prismux-annotation-tool")).toBe("select");
@@ -73,11 +85,8 @@ it("keeps the tool while typing a tool key in the comment", () => {
 it("keeps comment keystrokes away from the page's capture-phase shortcuts", () => {
   const pageShortcut = vi.fn((event: KeyboardEvent) => event.preventDefault());
   window.addEventListener("keydown", pageShortcut, { capture: true });
-  const shadowRoot = startAnnotation();
-  const comment = shadowRoot.querySelector("textarea");
-  if (!comment) throw new Error("comment textarea not found");
+  const { comment } = openComment();
 
-  comment.focus();
   const space = new KeyboardEvent("keydown", {
     key: " ",
     code: "Space",
@@ -93,12 +102,9 @@ it("keeps comment keystrokes away from the page's capture-phase shortcuts", () =
 });
 
 it("keeps the annotation when Escape dismisses an IME candidate in the comment", () => {
-  const shadowRoot = startAnnotation();
-  const comment = shadowRoot.querySelector("textarea");
-  if (!comment) throw new Error("comment textarea not found");
+  const { comment, shadowRoot } = openComment();
 
   comment.value = "draft";
-  comment.focus();
   comment.dispatchEvent(
     new KeyboardEvent("keydown", {
       key: "Escape",
