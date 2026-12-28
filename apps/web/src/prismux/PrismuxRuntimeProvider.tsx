@@ -60,6 +60,11 @@ import {
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import type { AppRouter } from "../router";
 import {
+  collectDirtyFieldPaths,
+  mergeHydratedAppearanceConfig,
+  mergeHydratedWallpaperPatch,
+} from "./appearanceHydrateMerge";
+import {
   prismuxDaemonClient,
   type DaemonChiefStatusResponse,
   type DaemonConnectionInfo,
@@ -1060,7 +1065,8 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
   });
 
   const hydratedFromDaemonRef = useRef<boolean>(false);
-  const userMutatedSelectedIdRef = useRef<boolean>(false);
+  const dirtyAppearancePathsRef = useRef<Set<string>>(new Set());
+  const dirtyWallpaperPathsRef = useRef<Set<string>>(new Set());
   const syncingRef = useRef<boolean>(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -1117,6 +1123,11 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
       const prev = appearanceRef.current;
       const rawNext = typeof nextOrUpdater === "function" ? nextOrUpdater(prev) : nextOrUpdater;
       const normalized = normalizeAppearanceConfig(rawNext);
+      if (!hydratedFromDaemonRef.current) {
+        for (const path of collectDirtyFieldPaths(prev, normalized)) {
+          dirtyAppearancePathsRef.current.add(path);
+        }
+      }
       appearanceRef.current = normalized;
       setAppearanceState(normalized);
 
@@ -1134,6 +1145,12 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
           const patch = appearanceToWallpaperPatch(normalized, currentWs);
           if (Object.keys(patch).length > 0) {
             wallpaperStore.updateSettings(patch);
+            const nextWs = wallpaperStore.getSnapshot().settings;
+            if (!hydratedFromDaemonRef.current) {
+              for (const path of collectDirtyFieldPaths(currentWs, nextWs)) {
+                dirtyWallpaperPathsRef.current.add(path);
+              }
+            }
           }
           lastSyncedWallpaperRef.current = wallpaperStore.getSnapshot().settings;
         });
@@ -1311,20 +1328,28 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
       if (nextWs === prevWs) {
         return;
       }
-      if (nextWs.selectedId !== prevWs.selectedId) {
-        userMutatedSelectedIdRef.current = true;
+      if (!hydratedFromDaemonRef.current) {
+        for (const path of collectDirtyFieldPaths(prevWs, nextWs)) {
+          dirtyWallpaperPathsRef.current.add(path);
+        }
       }
       lastSyncedWallpaperRef.current = nextWs;
 
+      const prevAppearance = appearanceRef.current;
       const { changed, next: nextAppearance } = diffWallpaperToAppearance(
-        appearanceRef.current,
+        prevAppearance,
         prevWs,
         nextWs,
       );
       if (changed) {
+        if (!hydratedFromDaemonRef.current) {
+          for (const path of collectDirtyFieldPaths(prevAppearance, nextAppearance)) {
+            dirtyAppearancePathsRef.current.add(path);
+          }
+        }
         const themeChanged =
-          nextAppearance.themeMode !== appearanceRef.current.themeMode ||
-          nextAppearance.glassBasePolarity !== appearanceRef.current.glassBasePolarity;
+          nextAppearance.themeMode !== prevAppearance.themeMode ||
+          nextAppearance.glassBasePolarity !== prevAppearance.glassBasePolarity;
         appearanceRef.current = nextAppearance;
         setAppearanceState(nextAppearance);
         if (themeChanged) {
@@ -2032,8 +2057,11 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
         void wallpaperStore.refreshLibrary(wallpaperHost, false);
       }
 
-      // 1. Hydrate appearance + wallpaper settings from Daemon.
+      // 1. Hydrate appearance + wallpaper settings from Daemon without clobbering startup user edits.
       let migratedWallpaperConfig = false;
+      const hadStartupDirtyEdits = () =>
+        dirtyAppearancePathsRef.current.size > 0 || dirtyWallpaperPathsRef.current.size > 0;
+      let shouldPersistStartupEdits = false;
       try {
         const raw = await prismuxDaemonClient.getAppearance();
         if (!cancelled && isPlainRecord(raw)) {
@@ -2043,31 +2071,35 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
             wallpaperMigrated,
           } = extractAppearanceConfigFromDaemonPayload(raw, appearanceRef.current);
           migratedWallpaperConfig = wallpaperMigrated;
+          shouldPersistStartupEdits = hadStartupDirtyEdits();
           withBooleanRefGuard(syncingRef, () => {
-            appearanceRef.current = remoteAppearance;
-            setAppearanceState(remoteAppearance);
-            syncHostPolarity(remoteAppearance);
+            const mergedAppearance = mergeHydratedAppearanceConfig(
+              remoteAppearance,
+              appearanceRef.current,
+              dirtyAppearancePathsRef.current,
+            );
+            appearanceRef.current = mergedAppearance;
+            setAppearanceState(mergedAppearance);
+            syncHostPolarity(mergedAppearance);
 
             const currentWs = wallpaperStore.getSnapshot().settings;
-            // Guard against stale initial getAppearance() response clobbering a wallpaper
-            // selectedId the user already chose locally before Daemon hydration settled.
-            let safeWallpaperPatch: Partial<WallpaperSettingsState> | null = wallpaperPatch;
-            if (userMutatedSelectedIdRef.current && wallpaperPatch) {
-              const { selectedId: _ignoredSelectedId, ...restPatch } = wallpaperPatch;
-              safeWallpaperPatch = restPatch;
-            }
+            const safeWallpaperPatch = mergeHydratedWallpaperPatch(
+              wallpaperPatch,
+              currentWs,
+              dirtyWallpaperPathsRef.current,
+            );
             const mergedPatch: Partial<WallpaperSettingsState> = {
-              ...(safeWallpaperPatch ?? {}),
-              ...appearanceToWallpaperPatch(remoteAppearance, {
+              ...safeWallpaperPatch,
+              ...appearanceToWallpaperPatch(mergedAppearance, {
                 ...currentWs,
-                ...(safeWallpaperPatch ?? {}),
+                ...safeWallpaperPatch,
               }),
             };
             if (Object.keys(mergedPatch).length > 0) {
               wallpaperStore.updateSettings(mergedPatch);
             }
             lastSyncedWallpaperRef.current = wallpaperStore.getSnapshot().settings;
-            writeLocalJson(APPEARANCE_STORAGE_KEY, remoteAppearance);
+            writeLocalJson(APPEARANCE_STORAGE_KEY, mergedAppearance);
             writeLocalJson(WALLPAPER_STORAGE_KEY, wallpaperStore.getSnapshot().settings);
           });
         }
@@ -2075,12 +2107,15 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
         // Keep local cache if daemon appearance endpoint isn't ready yet.
       }
       hydratedFromDaemonRef.current = true;
+      const shouldFlushBackToDaemon =
+        migratedWallpaperConfig || shouldPersistStartupEdits || hadStartupDirtyEdits();
+      dirtyAppearancePathsRef.current.clear();
+      dirtyWallpaperPathsRef.current.clear();
 
       if (cancelled) return;
 
-      // Persist self-healed legacy wallpaper values (e.g. wallpaperOpacity: 100 → 0, scrim: 35 → 0.35)
-      // or a user-selected wallpaper chosen before initial hydration settled back to Daemon.
-      if (migratedWallpaperConfig || userMutatedSelectedIdRef.current) {
+      // Persist self-healed legacy wallpaper values or startup user edits made before hydration settled.
+      if (shouldFlushBackToDaemon) {
         scheduleDaemonSave(appearanceRef.current, wallpaperStore.getSnapshot().settings);
       }
 

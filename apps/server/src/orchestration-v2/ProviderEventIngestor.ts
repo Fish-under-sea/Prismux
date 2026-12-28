@@ -1,3 +1,4 @@
+import { boundCheckpoint, boundTurnItem } from "./storage/PayloadTruncation.ts";
 import {
   NodeId,
   CommandId,
@@ -463,7 +464,7 @@ export const layer: Layer.Layer<
           nodeId: checkpoint.nodeId,
           providerInstanceId: input.providerInstanceId,
           occurredAt: now,
-          payload: { ...checkpoint, status: "stale" },
+          payload: { ...boundCheckpoint(checkpoint), status: "stale" },
         });
       }
       for (const run of runs) {
@@ -642,7 +643,7 @@ export const layer: Layer.Layer<
                   threadId: input.event.turnItem.threadId,
                   payload: boundContextInjectionForStorage(
                     boundFileChangeForStorage(
-                      stripUnservedToolOutputImageBytes(input.event.turnItem),
+                      boundTurnItem(stripUnservedToolOutputImageBytes(input.event.turnItem)),
                     ),
                   ),
                   runId: input.event.turnItem.runId,

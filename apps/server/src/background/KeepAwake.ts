@@ -1,3 +1,4 @@
+import * as NodeSqliteClient from "@prismux/core-shared/nodeSqliteClient";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -158,6 +159,7 @@ export const layer = Layer.effectDiscard(
         WHERE status IN ('preparing', 'starting', 'running')
       ) AS active
     `.pipe(
+      NodeSqliteClient.readOnly,
       Effect.map((rows) => rows[0]?.active === 1),
       retryWithBackoff("keep-awake could not read active runs"),
     );

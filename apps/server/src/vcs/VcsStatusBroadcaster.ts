@@ -39,8 +39,9 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { shareQueuedRefresh } from "../utils/shareQueuedRefresh.ts";
-import type * as GitVcsDriver from "./GitVcsDriver.ts";
+import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
+import * as VcsProcess from "./VcsProcess.ts";
 
 const VCS_STATUS_REFRESH_FAILURE_BASE_DELAY = Duration.seconds(30);
 const VCS_STATUS_REFRESH_FAILURE_MAX_DELAY = Duration.minutes(15);
@@ -270,6 +271,14 @@ export const make = Effect.gen(function* () {
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  // Isolate periodic polling, HEAD-watcher reconciliation, and post-checkout background refreshes
+  // into the background git/VCS lanes so bursty multi-session activity never starves interactive
+  // branch listing, branch creation, or worktree provisioning.
+  const runInBackgroundGitLane = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(
+      Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
+      Effect.provideService(VcsProcess.Background, true),
+    );
   const changesPubSub = yield* Effect.acquireRelease(
     PubSub.unbounded<VcsStatusChange>(),
     (pubsub) => PubSub.shutdown(pubsub),
@@ -796,7 +805,7 @@ export const make = Effect.gen(function* () {
     // Owned by the broadcaster so a client disconnecting mid-switch still leaves status correct.
     yield* refreshLocalStatusCore(cwd).pipe(
       Effect.ensuring(Deferred.succeed(localDone, undefined)),
-      Effect.andThen(refreshRemoteAndLocalTotals(cwd, rawCwd, null)),
+      Effect.andThen(runInBackgroundGitLane(refreshRemoteAndLocalTotals(cwd, rawCwd, null))),
       Effect.ignoreCause({ log: true }),
       Effect.forkIn(broadcasterScope),
     );
@@ -882,11 +891,13 @@ export const make = Effect.gen(function* () {
           return activeInterval;
         }
 
-        const exit = yield* refreshRemoteStatus(cwd, {
-          refreshUpstream: !Duration.isZero(configuredInterval),
-          policyCwds: [...demandCwds.keys()],
-          refsAtLocalRead: refsAtLocalReadRef,
-        }).pipe(Effect.exit);
+        const exit = yield* runInBackgroundGitLane(
+          refreshRemoteStatus(cwd, {
+            refreshUpstream: !Duration.isZero(configuredInterval),
+            policyCwds: [...demandCwds.keys()],
+            refsAtLocalRead: refsAtLocalReadRef,
+          }),
+        ).pipe(Effect.exit);
         if (Exit.isSuccess(exit)) {
           yield* Ref.set(needsInitialRefreshRef, false);
           yield* Ref.set(consecutiveFailuresRef, 0);
@@ -1132,10 +1143,14 @@ export const make = Effect.gen(function* () {
         Stream.debounce(HEAD_WATCH_DEBOUNCE),
         // Refresh once for whatever arrived while an earlier refresh is still in flight.
         Stream.buffer({ capacity: 1, strategy: "sliding" }),
-        Stream.mapEffect(() => retryCheckedOutRef(cwd, publishCheckedOutRef(cwd))),
+        Stream.mapEffect(() =>
+          runInBackgroundGitLane(retryCheckedOutRef(cwd, publishCheckedOutRef(cwd))),
+        ),
         // Detailed status waits behind its own reads; the branch keeps up on the stage above.
         Stream.buffer({ capacity: 1, strategy: "sliding" }),
-        Stream.runForEach(() => retryCheckedOutRef(cwd, reconcileCheckedOutRef(cwd))),
+        Stream.runForEach(() =>
+          runInBackgroundGitLane(retryCheckedOutRef(cwd, reconcileCheckedOutRef(cwd))),
+        ),
       );
   });
 
@@ -1254,7 +1269,7 @@ export const make = Effect.gen(function* () {
     }
     const { observation, refName, isRepo } = yield* readHeadBranch(cwd);
     yield* publishBranch(cwd, { refName, isRepo }, observation);
-    yield* refreshBranchStatusCore(cwd).pipe(
+    yield* runInBackgroundGitLane(refreshBranchStatusCore(cwd)).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("VCS branch refresh failed", {
           cwdLength: cwd.length,

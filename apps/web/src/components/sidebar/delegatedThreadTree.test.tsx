@@ -36,7 +36,10 @@ import {
 } from "./DelegatedSubthreadTree";
 import { SidebarThreadRow, type SidebarProviderEntry } from "./SidebarThreadRow";
 import {
+  buildDelegatedTreeConnectorGeometry,
+  buildDelegatedTreeMaskDataUri,
   collectDelegatedChildThreadRefs,
+  computeSyncedAnimationDelaySec,
   groupDelegatedChildThreadsByParent,
   hasDelegatedChildInLatestParentTurn,
   isDelegatedChildThreadActive,
@@ -46,6 +49,7 @@ import {
   resolveDelegatedTreeCollapseTiming,
   resolveDelegatedTreeExpanded,
   shouldDelegatedTreeAutoExpand,
+  stabilizeDelegatedChildrenByParent,
   toggleDelegatedTreeExpansion,
   type DelegatedTreeExpansionEntry,
 } from "./delegatedThreadTree.logic";
@@ -539,6 +543,75 @@ describe("delegatedThreadTree.logic", () => {
       }),
     ).toBe(false);
   });
+
+  it("aligns concurrent animations to a shared clock epoch with smooth downward cascade offsets", () => {
+    // At t = 10_000ms (10.0s) with period 3.2s: 10.0 mod 3.2 = 0.4s -> delay = -0.4s
+    expect(computeSyncedAnimationDelaySec(10_000, 3.2, 0)).toBe("-0.4s");
+    // A second row activating 1.7s later at t = 11_700ms gets -2.1s, matching exact phase at any t >= 11.7s:
+    // (t - 10.0) + 0.4 = t - 9.6 ≡ (t - 11.7) + 2.1 (mod 3.2).
+    expect(computeSyncedAnimationDelaySec(11_700, 3.2, 0)).toBe("-2.1s");
+    // Stagger offset shifts child phase smoothly downstream without wrapping into positive delays.
+    expect(computeSyncedAnimationDelaySec(100, 3.2, 0.32)).toBe("-2.98s");
+    expect(computeSyncedAnimationDelaySec(3_200, 3.2, 0)).toBe("0s");
+  });
+
+  it("builds a single continuous seamless trunk + non-overlapping rounded L-bends across multi-agent trees", () => {
+    const geometry = buildDelegatedTreeConnectorGeometry([true, false, true, true]);
+    expect(geometry.totalHeight).toBe(112);
+    expect(geometry.lastActiveIndex).toBe(3);
+    // Static vertical trunk spans continuously from y=0 to row 3's bend entry (3*28 + 14 - 6 = 92)
+    expect(geometry.staticTrunkPath).toBe("M 8 0 L 8 92");
+    expect(geometry.staticBranchPaths).toHaveLength(4);
+    // Active path has ONE unbroken trunk (M 8 0 L 8 92) + bends ONLY for active rows 0, 2, 3 (skipping idle row 1)
+    expect(geometry.activeCombinedPath).toBe(
+      "M 8 0 L 8 92 M 8 8 Q 8 14 14 14 L 20 14 M 8 64 Q 8 70 14 70 L 20 70 M 8 92 Q 8 98 14 98 L 20 98",
+    );
+    expect(geometry.rows.map((r) => [r.kind, r.isChildActive, r.conductTrunkBelow])).toEqual([
+      ["middle", true, true],
+      ["middle", false, true],
+      ["middle", true, true],
+      ["last", true, false],
+    ]);
+
+    const maskUri = buildDelegatedTreeMaskDataUri(
+      geometry.activeCombinedPath!,
+      geometry.totalHeight,
+    );
+    expect(maskUri.startsWith('url("data:image/svg+xml,')).toBe(true);
+    expect(decodeURIComponent(maskUri)).toContain('stroke-width="3.6"');
+    expect(decodeURIComponent(maskUri)).toContain('stroke-width="1.7"');
+
+    // Idle tree mounts zero active RGB conduction paths
+    const idleGeometry = buildDelegatedTreeConnectorGeometry([false, false]);
+    expect(idleGeometry.lastActiveIndex).toBe(-1);
+    expect(idleGeometry.activeCombinedPath).toBeNull();
+  });
+
+  it("stabilizes delegated child bucket references across renders when children are unchanged", () => {
+    const childA = { id: "a" };
+    const childB = { id: "b" };
+    const childC = { id: "c" };
+    const prev = new Map<string, readonly { id: string }[]>([
+      ["p1", [childA, childB]],
+      ["p2", [childC]],
+    ]);
+    const sameNext = new Map<string, readonly { id: string }[]>([
+      ["p1", [childA, childB]],
+      ["p2", [childC]],
+    ]);
+    expect(stabilizeDelegatedChildrenByParent(prev, sameNext)).toBe(prev);
+
+    const childBUpdated = { id: "b" };
+    const partialNext = new Map<string, readonly { id: string }[]>([
+      ["p1", [childA, childBUpdated]],
+      ["p2", [childC]],
+    ]);
+    const stabilized = stabilizeDelegatedChildrenByParent(prev, partialNext);
+    expect(stabilized).not.toBe(prev);
+    expect(stabilized.get("p1")).toEqual([childA, childBUpdated]);
+    // Unchanged parent bucket keeps exact referential identity to avoid memo busting.
+    expect(stabilized.get("p2")).toBe(prev.get("p2"));
+  });
 });
 
 describe("DelegatedSubthreadTree & SidebarThreadRow SSR rendering", () => {
@@ -618,30 +691,32 @@ describe("DelegatedSubthreadTree & SidebarThreadRow SSR rendering", () => {
       "zh",
     );
 
-    // Tree structure + middle (`├─`) vs last (`└─`) SVG connectors
+    // Tree structure + unified continuous connector rail (single SVG + single O(1) GPU RGB beam)
     expect(html).toContain('data-testid="delegated-subthread-tree"');
+    expect(html).toContain('data-testid="delegated-tree-connector-rail"');
     expect(html).toContain('data-connector-kind="middle"');
     expect(html).toContain('data-connector-kind="last"');
-    expect(html).toContain('d="M 8 0 L 8 28"');
-    expect(html).toContain('d="M 8 0 L 8 8 Q 8 14 14 14 L 20 14"');
+    expect(html).toContain('d="M 8 0 L 8 36"');
+    expect(html).toContain('d="M 8 8 Q 8 14 14 14 L 20 14"');
+    expect(html).toContain('d="M 8 36 Q 8 42 14 42 L 20 42"');
 
     // RGB conduction: first child is idle (`data-rgb-active="0"`) but conducts RGB trunk down (`data-rgb-trunk-active="1"`),
-    // second child is running (`data-rgb-active="1"`, `data-sidebar-agent-active="1"`) with RGB beam & full palette gradient.
+    // second child is running (`data-rgb-active="1"`, `data-sidebar-agent-active="1"`).
+    // Strictly ONE unified GPU RGB layer/beam per tree and zero per-row fragmented <linearGradient> tags.
     expect(html).toContain(
       'data-connector-kind="middle" data-rgb-active="0" data-rgb-trunk-active="1"',
     );
     expect(html).toContain(
       'data-connector-kind="last" data-rgb-active="1" data-rgb-trunk-active="0"',
     );
-    expect(html).toContain('data-connector-part="trunk-rgb-beam"');
-    expect(html).toContain('data-connector-part="branch-rgb-beam"');
-    expect(html).toContain('data-pmx-tree-rgb-beam="1"');
-    expect(html).toContain("#ff3b7f");
-    expect(html).toContain("#ff9f1c");
-    expect(html).toContain("#34d399");
-    expect(html).toContain("#38bdf8");
-    expect(html).toContain("#818cf8");
-    expect(html).toContain("#c084fc");
+    expect(html).toContain('data-pmx-tree-rgb-layer="1"');
+    expect(html).toContain('data-connector-part="tree-rgb-base"');
+    expect(html).toContain('data-connector-part="tree-rgb-beam"');
+    expect((html.match(/data-pmx-tree-rgb-beam="1"/g) ?? []).length).toBe(1);
+    expect(html).not.toContain("<linearGradient");
+    expect(html).toContain("--pmx-tree-phase-delay:");
+    expect(html).toContain("--pmx-rgb-phase-delay:");
+    expect(html).toContain("--pmx-logo-phase-delay:");
 
     // Child row states: completed child shows checkmark only (no logo); running child shows breathing logo only (no spinner)
     expect(html).toContain('data-delegated-status="done"');

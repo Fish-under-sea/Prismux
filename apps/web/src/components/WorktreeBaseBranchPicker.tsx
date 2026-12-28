@@ -47,8 +47,15 @@ export function WorktreeBaseBranchPicker({
     },
     messages,
   );
+  const selectedRefInPage = value
+    ? branches.refs.find((branch) => branch.name === value)
+    : undefined;
+  // Skip redundant targeted `listRefs` RPC whenever the current page already resolved the branch.
   const selectedRefQuery = useEnvironmentQuery(
-    cwd && value
+    cwd &&
+      value &&
+      selectedRefInPage === undefined &&
+      !(branches.isPending && branches.data === null)
       ? vcsEnvironment.listRefs({
           environmentId,
           input: { cwd, query: value, limit: 10 },
@@ -56,8 +63,7 @@ export function WorktreeBaseBranchPicker({
       : null,
   );
   const selectedRef =
-    branches.refs.find((branch) => branch.name === value) ??
-    selectedRefQuery.data?.refs.find((branch) => branch.name === value);
+    selectedRefInPage ?? selectedRefQuery.data?.refs.find((branch) => branch.name === value);
   const label = resolveBranchTriggerLabel(
     {
       activeWorktreePath: null,

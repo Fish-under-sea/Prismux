@@ -1,17 +1,9 @@
-import { randomBytes, randomUUID } from "node:crypto";
-import {
-  chmodSync,
-  closeSync,
-  existsSync,
-  fsyncSync,
-  linkSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  unlinkSync,
-  writeFileSync,
-  writeSync,
-} from "node:fs";
+import { execFile } from "node:child_process";
+import { writeFileAtomicSync } from "./utils/atomicWrite.js";
+import { DaemonStateDb } from "./storage/DaemonStateDb.js";
+import { parseQqGroupScope } from "@prismux/protocol";
+import { randomBytes } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -185,15 +177,35 @@ function loadOrGeneratePluginMasterKey(dataDir: string, explicitKey?: string | U
     return keyBuf;
   }
 
-  const keyFilePath = join(dataDir, PLUGIN_MASTER_KEY_FILENAME);
-  if (existsSync(keyFilePath)) {
-    const existing = readFileSync(keyFilePath);
-    if (existing.byteLength > 0) {
-      return existing;
+  const path = join(dataDir, PLUGIN_MASTER_KEY_FILENAME);
+  return ensureMasterKeyPersisted(dataDir, existsSync(path) ? undefined : randomBytes(32));
+}
+
+export function ensureMasterKeyPersisted(dataDir: string, candidate?: Buffer) {
+  const path = join(dataDir, PLUGIN_MASTER_KEY_FILENAME);
+  if (candidate) {
+    try {
+      writeFileAtomicSync(path, candidate, { mode: 0o600, exclusive: true });
+      if (process.platform === "win32" && process.env.USERNAME) {
+        const user = process.env.USERDOMAIN
+          ? process.env.USERDOMAIN + "\\" + process.env.USERNAME
+          : process.env.USERNAME;
+        execFile(
+          "icacls.exe",
+          [path, "/inheritance:r", "/grant:r", user + ":F"],
+          { windowsHide: true, timeout: 5000 },
+          (error) => {
+            if (error) console.warn("无法收紧凭据主密钥权限");
+          },
+        );
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }
   }
-
-  return randomBytes(32);
+  const key = readFileSync(path);
+  if (!key.length) throw new Error("磁盘凭据主密钥为空");
+  return key;
 }
 
 export interface DaemonStartOptions {
@@ -304,7 +316,7 @@ export class PrismuxDaemon {
 
   private qqOutboundHandlers: PluginQqOutboundHandlers | undefined;
 
-  private readonly pluginMasterKey: Buffer;
+  private stateDb: DaemonStateDb | undefined;
   private readonly pluginModules = new Map<string, PrismuxPluginModule | CordisPluginModule>();
   private running = false;
   private readyInfo: DaemonReadyInfo | undefined;
@@ -474,7 +486,9 @@ export class PrismuxDaemon {
               policyGuard: this.subscriptionOrchestrationGuard,
             });
           },
-          queryMemory: async (request) => this.memoryStore.query(request),
+          queryMemory: async () => {
+            throw new Error("未授权的插件记忆访问");
+          },
           askChief: async (request) => this.chiefResponder.reply(request),
           sendQqPrivateMessage: async (userId, text, meta) => {
             if (!this.qqOutboundHandlers) {
@@ -537,10 +551,10 @@ export class PrismuxDaemon {
         },
       },
     });
-    this.pluginMasterKey = loadOrGeneratePluginMasterKey(options.dataDir, options.pluginMasterKey);
+    const pluginMasterKey = loadOrGeneratePluginMasterKey(options.dataDir, options.pluginMasterKey);
     this.pluginCredentialStore = new EncryptedPluginCredentialStore({
       dataDir: options.dataDir,
-      masterKey: this.pluginMasterKey,
+      masterKey: pluginMasterKey,
     });
     const resolvedHostVersion = options.hostVersion ?? resolveDaemonPackageVersion();
     this.pluginInstaller = new CordisStreamingInstaller({
@@ -728,6 +742,9 @@ export class PrismuxDaemon {
     });
     this.storageQuotaService = new StorageQuotaService({
       ...options.storageQuotaOptions,
+      coreServerUrl:
+        resolvedCoreHealthUrl ?? resolvedCoreUrl ?? options.storageQuotaOptions?.coreServerUrl,
+      coreToken: resolvedCoreToken ?? options.storageQuotaOptions?.coreToken,
       dataDir: options.dataDir,
       memoryStore: this.memoryStore,
       appUpdater: this.appUpdater,
@@ -761,6 +778,7 @@ export class PrismuxDaemon {
       providerProbeService: this.providerProbeService,
     });
     this.businessService = new DaemonBusinessService({
+      appearanceStore: this.appearanceStore,
       dataDir: options.dataDir,
       hostVersion: resolvedHostVersion,
       machineId: this.machineId,
@@ -997,9 +1015,35 @@ export class PrismuxDaemon {
     module: PrismuxPluginModule | CordisPluginModule,
   ): Promise<void> {
     const pluginId = record.manifest.id;
-    this.pluginModules.set(pluginId, module);
+    // 内核共享宿主桥，按安装时确认的权限为每个插件单独绑定查询能力。
+    const permissions = new Set(record.manifest.permissions);
+    const scopedModule: CordisPluginModule = {
+      manifest: module.manifest,
+      apply: (ctx) =>
+        module.apply({
+          ...ctx,
+          host: {
+            ...ctx.host,
+            queryMemory: async (request) => {
+              const gid = parseQqGroupScope(request.callerScope);
+              if (
+                !this.pluginHost.isMounted(pluginId) ||
+                !gid ||
+                !permissions.has("memory:social-qq")
+              )
+                throw new Error("插件没有访问该记忆空间的权限");
+              return this.memoryStore.query({
+                ...request,
+                callerScope: `qq_group:${gid}`,
+                namespaces: [`social/qq-group-${gid}`],
+              });
+            },
+          },
+        }),
+    };
+    this.pluginModules.set(pluginId, scopedModule);
     const credentials = this.pluginCredentialStore.openForPlugin(pluginId);
-    await this.pluginHost.mountPlugin(record, module, credentials);
+    await this.pluginHost.mountPlugin(record, scopedModule, credentials);
     this.diagnosticsService.clearCache();
   }
 
@@ -1066,67 +1110,6 @@ export class PrismuxDaemon {
     });
     this.activeStopPromise = stopRun;
     return stopRun;
-  }
-
-  private ensureMasterKeyPersisted(): void {
-    if (this.options.pluginMasterKey !== undefined) {
-      return;
-    }
-    const keyFilePath = join(this.options.dataDir, PLUGIN_MASTER_KEY_FILENAME);
-    if (existsSync(keyFilePath)) {
-      return;
-    }
-    mkdirSync(this.options.dataDir, { recursive: true });
-    const tmpPath = join(
-      this.options.dataDir,
-      `.tmp-${PLUGIN_MASTER_KEY_FILENAME}-${process.pid}-${randomUUID()}`,
-    );
-    let fd: number | undefined;
-    try {
-      fd = openSync(tmpPath, "wx", 0o600);
-      writeSync(fd, this.pluginMasterKey);
-      fsyncSync(fd);
-      closeSync(fd);
-      fd = undefined;
-      try {
-        chmodSync(tmpPath, 0o600);
-      } catch {
-        // Best-effort POSIX permission lock on Windows.
-      }
-      try {
-        linkSync(tmpPath, keyFilePath);
-      } catch (linkErr: unknown) {
-        const code = (linkErr as { code?: unknown })?.code;
-        if (code === "EEXIST") {
-          return;
-        }
-        try {
-          writeFileSync(keyFilePath, this.pluginMasterKey, { flag: "wx", mode: 0o600 });
-          try {
-            chmodSync(keyFilePath, 0o600);
-          } catch {
-            // Best-effort POSIX permission lock on Windows.
-          }
-        } catch (wxErr: unknown) {
-          if ((wxErr as { code?: unknown })?.code !== "EEXIST") {
-            throw wxErr;
-          }
-        }
-      }
-    } finally {
-      if (fd !== undefined) {
-        try {
-          closeSync(fd);
-        } catch {
-          // ignore close error
-        }
-      }
-      try {
-        unlinkSync(tmpPath);
-      } catch {
-        // ignore cleanup error
-      }
-    }
   }
 
   private async unmountAllActivePlugins(): Promise<void> {
@@ -1208,6 +1191,7 @@ export class PrismuxDaemon {
     }
     this.coreChiefBridge.setToken(trimmed);
     this.diagnosticsService.setCoreToken(trimmed);
+    this.storageQuotaService.setCoreToken(trimmed);
     if (this.coreRpcClient !== undefined) {
       this.coreRpcClient.setAuthToken(trimmed);
       if (!this.coreRpcClient.isConnected()) {
@@ -1311,7 +1295,7 @@ export class PrismuxDaemon {
 
   private async performStart(): Promise<DaemonReadyInfo> {
     try {
-      this.ensureMasterKeyPersisted();
+      this.stateDb = DaemonStateDb.attach(this.options.dataDir);
       await this.memoryStore.initialize();
       await this.businessService.hydrateInstalledPlugins();
       const slot = await this.chiefManager.init();
@@ -1468,7 +1452,12 @@ export class PrismuxDaemon {
             try {
               await this.ptyPool.dispose();
             } finally {
-              await this.memoryStore.close();
+              try {
+                await this.memoryStore.close();
+              } finally {
+                this.stateDb?.close();
+                this.stateDb = undefined;
+              }
               this.running = false;
               this.readyInfo = undefined;
             }

@@ -1,3 +1,4 @@
+import { createServer as createStorageServer } from "node:http";
 import assert from "node:assert/strict";
 import * as NodeDiagnosticsChannel from "node:diagnostics_channel";
 import {
@@ -805,7 +806,7 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
     assert.ok(autoRunJson.ranAt.length > 0);
   });
 
-  test("StorageQuotaService tracks Prismux blind spots, 6-Agent safety redlines, Project assets, Surge deltas & Auto-Cleanup guardrails", async () => {
+  test("StorageQuotaService tracks Prismux blind spots, 6-Agent safety redlines, Project assets, Surge deltas & Auto-Cleanup guardrails", async (t) => {
     const sandbox = makeTempDir("pmx-storage-extended-");
     const baseDir = join(sandbox, "prismux-base");
     const fakeClaude = join(sandbox, "fake-claude");
@@ -891,22 +892,30 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
       fortyDaysAgo,
     );
 
-    // Seed statev2.sqlite with registered project + archived thread
-    const stateDbPath = join(baseDir, "userdata", "statev2.sqlite");
-    const stateDb = new DatabaseSync(stateDbPath);
-    stateDb.exec(`
-      PRAGMA journal_mode = WAL;
-      CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, title TEXT NOT NULL, workspace_root TEXT NOT NULL, deleted_at TEXT);
-      CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, archived_at TEXT, deleted_at TEXT, updated_at TEXT);
-    `);
-    stateDb
-      .prepare("INSERT INTO projection_projects VALUES (?, ?, ?, NULL)")
-      .run("proj-1", "demo-app", repoRoot);
-    stateDb
-      .prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, NULL, ?)")
-      .run("thread-archived", "proj-1", fortyDaysAgo.toISOString(), fortyDaysAgo.toISOString());
-    stateDb.close();
-
+    const server = createStorageServer((req, res) => {
+      if (req.headers.authorization !== "Bearer test") {
+        res.writeHead(403).end();
+        return;
+      }
+      const payload =
+        req.url === "/api/internal/storage/registered-projects"
+          ? { projects: [{ projectId: "proj-1", title: "demo-app", workspaceRoot: repoRoot }] }
+          : req.url === "/api/internal/storage/thread-retention"
+            ? {
+                available: true,
+                activeThreadIds: ["thread-active"],
+                deletedThreadIds: [],
+                archivedThreadAtMs: { "thread-archived": fortyDaysAgo.getTime() },
+              }
+            : { found: true, freedBytes: 0, errors: [] };
+      res.end(JSON.stringify(payload));
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    t.after(() => {
+      server.close();
+    });
+    const addr = server.address();
+    assert.ok(addr && typeof addr === "object");
     // Seed a prior-day snapshot to verify 7-day surge detection (>50 MiB growth simulated via large file or delta check)
     writeFileSync(
       join(baseDir, "userdata", "storage-snapshots.json"),
@@ -925,6 +934,8 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
 
     const svc = new StorageQuotaService({
       dataDir: baseDir,
+      coreServerUrl: `http://127.0.0.1:${addr.port}`,
+      coreToken: "test",
       electronUserDataDir: join(sandbox, "no-electron"),
       updaterLocalCacheDir: join(sandbox, "no-updater"),
       tempCacheDirs: [],

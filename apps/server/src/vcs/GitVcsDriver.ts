@@ -165,6 +165,11 @@ export interface CreateWorktreeOptions {
   readonly worktreesDirectory?: string;
   /** Clone the checkout from the macOS worktree checkout cache. */
   readonly fastCheckout?: boolean;
+  /**
+   * Run the post-checkout racily-clean `update-index --refresh` in the background git lane
+   * instead of blocking `createWorktree` (safe for freshly created idle workspaces).
+   */
+  readonly deferIndexRefresh?: boolean;
 }
 
 export interface GitCommitProgress {

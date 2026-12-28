@@ -1,3 +1,4 @@
+import * as NodeSqliteClient from "@prismux/core-shared/nodeSqliteClient";
 import {
   resolveUsageProviderKind,
   type ModelSelection,
@@ -817,7 +818,7 @@ export const make = Effect.gen(function* () {
       `;
       const existingColumns = yield* sql<{ readonly name: string }>`
         PRAGMA table_info(usage_ledger_records)
-      `;
+      `.pipe(NodeSqliteClient.readOnly);
       const columnNames = new Set(existingColumns.map((column) => column.name));
       if (!columnNames.has("decode_ms")) {
         yield* sql`ALTER TABLE usage_ledger_records ADD COLUMN decode_ms REAL`;
@@ -979,7 +980,10 @@ export const make = Effect.gen(function* () {
     const rows = yield* sql<SqlUsageLedgerSourceRow>`
       SELECT provider, resolved_home_path, host_id, volume_id, physical_source_id, last_seen_at_ms
       FROM usage_ledger_sources
-    `.pipe(Effect.catchCause(() => Effect.succeed([] as ReadonlyArray<SqlUsageLedgerSourceRow>)));
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.catchCause(() => Effect.succeed([] as ReadonlyArray<SqlUsageLedgerSourceRow>)),
+    );
     const result: Array<UsageLedgerSourceRow> = [];
     for (const row of rows) {
       if (!VALID_USAGE_PROVIDERS.has(row.provider as UsageProviderKind)) continue;
@@ -1043,7 +1047,10 @@ export const make = Effect.gen(function* () {
           )
         )
       ORDER BY r.timestamp_ms ASC, r.provider ASC, r.record_key ASC
-    `.pipe(Effect.catchCause(() => Effect.succeed([] as ReadonlyArray<SqlUsageLedgerRecordRow>)));
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.catchCause(() => Effect.succeed([] as ReadonlyArray<SqlUsageLedgerRecordRow>)),
+    );
 
     const decoded: Array<UsageLedgerRecordRow> = [];
     for (const row of rows) {
@@ -1058,6 +1065,7 @@ export const make = Effect.gen(function* () {
     const rows = yield* sql<{ readonly value: string }>`
       SELECT value FROM usage_ledger_meta WHERE key = ${key}
     `.pipe(
+      NodeSqliteClient.readOnly,
       Effect.catchCause(() => Effect.succeed([] as ReadonlyArray<{ readonly value: string }>)),
     );
     return rows[0]?.value ?? null;
@@ -1084,6 +1092,7 @@ export const make = Effect.gen(function* () {
         WHERE provider = 'antigravity'
           AND model LIKE 'antigravity-model-%'
       `.pipe(
+        NodeSqliteClient.readOnly,
         Effect.catchCause(() =>
           Effect.succeed(
             [] as ReadonlyArray<{ readonly record_key: string; readonly model: string }>,
@@ -1164,6 +1173,7 @@ export const make = Effect.gen(function* () {
         WHERE pt.status IN ('completed', 'failed', 'interrupted', 'cancelled')
           AND pt.payload_json LIKE '%turnTokenUsage%'
       `.pipe(
+        NodeSqliteClient.readOnly,
         Effect.catchCause(() => Effect.succeed([] as ReadonlyArray<SqlProviderTurnBackfillRow>)),
       );
 
@@ -1200,6 +1210,7 @@ export const make = Effect.gen(function* () {
         WHERE pt.thread_id = ${threadId}
           AND pt.payload_json LIKE '%turnTokenUsage%'
       `.pipe(
+        NodeSqliteClient.readOnly,
         Effect.catchCause(() => Effect.succeed([] as ReadonlyArray<SqlProviderTurnBackfillRow>)),
       );
 
@@ -1231,10 +1242,12 @@ export const make = Effect.gen(function* () {
             for (let offset = 0; offset < uniqueSessions.length; offset += REPAIR_IN_BATCH_SIZE) {
               const slice = uniqueSessions.slice(offset, offset + REPAIR_IN_BATCH_SIZE);
               const placeholders = slice.map(() => "?").join(",");
-              const countRows = yield* sql.unsafe<{ readonly cnt: number }>(
-                `SELECT COUNT(*) AS cnt FROM usage_ledger_records WHERE provider = ? AND source_origin IN ('scan', 'cache_backfill') AND record_version < ? AND session_id IN (${placeholders})`,
-                [input.provider, minVersion, ...slice],
-              );
+              const countRows = yield* sql
+                .unsafe<{ readonly cnt: number }>(
+                  `SELECT COUNT(*) AS cnt FROM usage_ledger_records WHERE provider = ? AND source_origin IN ('scan', 'cache_backfill') AND record_version < ? AND session_id IN (${placeholders})`,
+                  [input.provider, minVersion, ...slice],
+                )
+                .pipe(NodeSqliteClient.readOnly);
               const toDelete = countRows[0]?.cnt ?? 0;
               if (toDelete > 0) {
                 yield* sql.unsafe(

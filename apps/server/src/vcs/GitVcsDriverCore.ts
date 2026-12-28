@@ -83,7 +83,7 @@ const legacyBranchBaseConfigKey = (branch: string) => `branch.${branch}.gh-merge
 const isAliasOfUpstreamHead = (branch: string, upstreamBranch: string, upstreamRef: string) =>
   branch === upstreamBranch ||
   (branch.endsWith(`/${upstreamBranch}`) && upstreamRef.endsWith(`/${branch}`));
-const gitProcesses = Semaphore.makeUnsafe(8);
+const gitProcesses = Semaphore.makeUnsafe(12);
 
 export interface SharedConfigLockPool {
   readonly withLock: <A, E>(key: string, effect: Effect.Effect<A, E>) => Effect.Effect<A, E>;
@@ -5316,6 +5316,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     operation: string,
     input: GitVcsDriver.GitCreateBranchInput,
     fallbackErrorDetail: string,
+    knownStartRef?: string | null,
   ) {
     // `git branch` does not read a lone - as the previous checkout.
     const startPoint = input.startPoint === "-" ? "@{-1}" : input.startPoint;
@@ -5325,12 +5326,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ["branch", "--no-track", "--", input.branch, startPoint],
       { fallbackErrorDetail },
     );
-    const startRef = yield* executeGit(
-      `${operation}.resolveStartPoint`,
-      input.cwd,
-      ["rev-parse", "--symbolic-full-name", startPoint],
-      { allowNonZeroExit: true },
-    ).pipe(Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : "")));
+    const startRef =
+      knownStartRef !== undefined && knownStartRef !== null
+        ? knownStartRef
+        : yield* executeGit(
+            `${operation}.resolveStartPoint`,
+            input.cwd,
+            ["rev-parse", "--symbolic-full-name", startPoint],
+            { allowNonZeroExit: true },
+          ).pipe(Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : "")));
     if (!startRef.startsWith("refs/remotes/")) return;
     yield* executeGitWithStableDiagnostics(
       `${operation}.track`,
@@ -5754,32 +5758,88 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     },
   );
 
+  interface WorktreeRefFilesProbe {
+    readonly probed: boolean;
+    readonly hasPrismuxProjectFile: boolean;
+    readonly hasLegacyProjectFile: boolean;
+    readonly hasGitmodules: boolean;
+  }
+
+  // One lightweight tree lookup checks prismux.json, t3.json, and .gitmodules together so
+  // repositories without project files or submodules skip 3 separate git process spawns.
+  const probeWorktreeRefFiles = Effect.fn("probeWorktreeRefFiles")(function* (
+    cwd: string,
+    refName: string,
+  ): Effect.fn.Return<WorktreeRefFilesProbe, GitCommandError> {
+    const ref = refName === "-" ? "@{-1}" : refName;
+    const listed = yield* executeGit(
+      "GitVcsDriver.createWorktree.probeRefFiles",
+      cwd,
+      [
+        "ls-tree",
+        "--full-tree",
+        "--name-only",
+        ref,
+        "--",
+        PRISMUX_PROJECT_FILE_NAME,
+        LEGACY_T3_PROJECT_FILE_NAME,
+        ".gitmodules",
+      ],
+      { allowNonZeroExit: true },
+    );
+    if (listed.exitCode !== 0) {
+      return {
+        probed: false,
+        hasPrismuxProjectFile: false,
+        hasLegacyProjectFile: false,
+        hasGitmodules: false,
+      };
+    }
+    const present = new Set(
+      listed.stdout
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0),
+    );
+    return {
+      probed: true,
+      hasPrismuxProjectFile: present.has(PRISMUX_PROJECT_FILE_NAME),
+      hasLegacyProjectFile: present.has(LEGACY_T3_PROJECT_FILE_NAME),
+      hasGitmodules: present.has(".gitmodules"),
+    };
+  });
+
   // A new worktree has no files yet, so prismux.json (or legacy t3.json) and its pattern file come from the ref itself.
   const readProjectFileFromRef = Effect.fn("readProjectFileFromRef")(function* (
     cwd: string,
     ref: string,
+    probe?: WorktreeRefFilesProbe,
   ) {
-    const primary = yield* executeGit(
-      "GitVcsDriver.createWorktree.readProjectFile",
-      cwd,
-      ["show", `${ref}:${PRISMUX_PROJECT_FILE_NAME}`],
-      { allowNonZeroExit: true },
-    );
-    if (primary.exitCode === 0) {
-      return { fileName: PRISMUX_PROJECT_FILE_NAME, stdout: primary.stdout } as const;
-    }
-    const legacy = yield* executeGit(
-      "GitVcsDriver.createWorktree.readProjectFile",
-      cwd,
-      ["show", `${ref}:${LEGACY_T3_PROJECT_FILE_NAME}`],
-      { allowNonZeroExit: true },
-    );
-    if (legacy.exitCode === 0) {
-      yield* Effect.logWarning(
-        `Loaded legacy ${LEGACY_T3_PROJECT_FILE_NAME} read-only from ${ref}; migrate this file to ${PRISMUX_PROJECT_FILE_NAME}.`,
-        { cwd, ref },
+    if (!probe?.probed || probe.hasPrismuxProjectFile) {
+      const primary = yield* executeGit(
+        "GitVcsDriver.createWorktree.readProjectFile",
+        cwd,
+        ["show", `${ref}:${PRISMUX_PROJECT_FILE_NAME}`],
+        { allowNonZeroExit: true },
       );
-      return { fileName: LEGACY_T3_PROJECT_FILE_NAME, stdout: legacy.stdout } as const;
+      if (primary.exitCode === 0) {
+        return { fileName: PRISMUX_PROJECT_FILE_NAME, stdout: primary.stdout } as const;
+      }
+    }
+    if (!probe?.probed || probe.hasLegacyProjectFile) {
+      const legacy = yield* executeGit(
+        "GitVcsDriver.createWorktree.readProjectFile",
+        cwd,
+        ["show", `${ref}:${LEGACY_T3_PROJECT_FILE_NAME}`],
+        { allowNonZeroExit: true },
+      );
+      if (legacy.exitCode === 0) {
+        yield* Effect.logWarning(
+          `Loaded legacy ${LEGACY_T3_PROJECT_FILE_NAME} read-only from ${ref}; migrate this file to ${PRISMUX_PROJECT_FILE_NAME}.`,
+          { cwd, ref },
+        );
+        return { fileName: LEGACY_T3_PROJECT_FILE_NAME, stdout: legacy.stdout } as const;
+      }
     }
     return null;
   });
@@ -5787,11 +5847,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const readWorktreeSparsePatterns = Effect.fn("readWorktreeSparsePatterns")(function* (
     cwd: string,
     refName: string,
+    probe?: WorktreeRefFilesProbe,
   ) {
+    if (probe?.probed && !probe.hasPrismuxProjectFile && !probe.hasLegacyProjectFile) {
+      return { sparsePatterns: null, projectFile: null } as const;
+    }
     // `git show` does not read a lone - as the previous checkout either.
     const ref = refName === "-" ? "@{-1}" : refName;
-    const projectFile = yield* readProjectFileFromRef(cwd, ref);
-    if (projectFile === null) return null;
+    const projectFile = yield* readProjectFileFromRef(cwd, ref, probe);
+    if (projectFile === null) return { sparsePatterns: null, projectFile: null } as const;
     const file = parsePrismuxProjectFile(projectFile.stdout);
     if (file === null) {
       yield* Effect.logWarning(
@@ -5801,9 +5865,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ref,
         },
       );
-      return null;
+      return { sparsePatterns: null, projectFile } as const;
     }
-    if (file.worktreeSparsePatternsPath === undefined) return null;
+    if (file.worktreeSparsePatternsPath === undefined) {
+      return { sparsePatterns: null, projectFile } as const;
+    }
     // Git reads <ref>:./path from the working directory, so keep the path repository-relative.
     const patternsPath = file.worktreeSparsePatternsPath.replace(/^(?:\.\/)+/, "");
     const patterns = patternsPath.split("/").includes("..")
@@ -5822,7 +5888,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         detail: `${projectFile.fileName} names the sparse-checkout pattern file "${file.worktreeSparsePatternsPath}", which is not a file in ${refName}.`,
       });
     }
-    return patterns.stdout;
+    return { sparsePatterns: patterns.stdout, projectFile } as const;
   });
 
   // A checkout stamps most files in the second it writes the index, and Git re-reads every file
@@ -5852,6 +5918,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       { timeoutMs: WORKTREE_INDEX_REFRESH_TIMEOUT_MS },
     );
     const checkoutSecond = yield* indexSecond;
+    // Wait out the checkout's own second BEFORE refreshing so we pay for ONE full refresh instead
+    // of scanning the entire working tree twice whenever checkout finished within the same second.
+    if (Option.isSome(checkoutSecond)) {
+      const preDelay = (checkoutSecond.value + 1) * 1000 + 50 - (yield* Clock.currentTimeMillis);
+      if (preDelay > 0 && preDelay < 2_000) {
+        yield* Effect.sleep(Duration.millis(preDelay));
+      }
+    }
     yield* refresh;
     const refreshedSecond = yield* indexSecond;
     if (
@@ -5861,10 +5935,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     ) {
       return;
     }
-    // The refresh finished within the checkout's second, so its index is just as racy. Wait that
-    // second out (file timestamps can trail the clock by a kernel tick) and refresh again. Two
-    // seconds or more means this clock does not match the file timestamps, as on a share stamped
-    // by another machine, so it cannot say when that second ends.
+    // Clock jitter or coarse filesystem mtime granularity kept the index in the same second; retry once.
     const delay = (checkoutSecond.value + 1) * 1000 + 50 - (yield* Clock.currentTimeMillis);
     if (delay >= 2_000) return;
     if (delay > 0) yield* Effect.sleep(Duration.millis(delay));
@@ -5876,8 +5947,37 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     cwd: string,
     reason: string,
     remove: boolean,
+    knownWorktreePath?: string,
   ) {
-    const commonDir = yield* readGitCommonDir(cwd);
+    // O(1) fast path when unlocking a freshly created worktree at a known path: avoids scanning
+    // every `.git/worktrees/*` admin folder under repositories with many concurrent worktrees.
+    if (!remove && knownWorktreePath !== undefined) {
+      const dotGitContent = yield* fileSystem
+        .readFileString(path.join(knownWorktreePath, ".git"))
+        .pipe(Effect.orElseSucceed(() => ""));
+      const gitdirMatch = /^gitdir:\s*(.+?)\s*$/m.exec(dotGitContent);
+      if (gitdirMatch?.[1]) {
+        const adminDir = path.resolve(knownWorktreePath, gitdirMatch[1]);
+        const locked = yield* fileSystem
+          .readFileString(path.join(adminDir, "locked"))
+          .pipe(Effect.orElseSucceed(() => ""));
+        if (locked.replace(/\r?\n$/, "") === reason) {
+          yield* runGit("GitVcsDriver.createWorktree.unlock", cwd, [
+            "worktree",
+            "unlock",
+            "--",
+            knownWorktreePath,
+          ]);
+          return;
+        }
+      }
+    }
+
+    const commonDir =
+      (yield* Cache.getOption(repositoryPathsCache, normalizeRepositoryPathsCacheKey(cwd)).pipe(
+        Effect.map((cached) => Option.getOrNull(cached)?.gitCommonDir ?? null),
+        Effect.orElseSucceed(() => null),
+      )) ?? (yield* readGitCommonDir(cwd));
     if (commonDir === null) return;
     const registrations = path.join(commonDir, "worktrees");
     const entries = yield* fileSystem.readDirectory(registrations).pipe(
@@ -5905,33 +6005,82 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
   });
 
+  // Cache `git worktree add -h` capability check once per driver instance (saves 1 git spawn per worktree).
+  let cachedSupportsWorktreeLockReason: boolean | null = null;
+  const resolveSupportsWorktreeLockReason = Effect.fn("resolveSupportsWorktreeLockReason")(
+    function* (cwd: string) {
+      if (cachedSupportsWorktreeLockReason !== null) return cachedSupportsWorktreeLockReason;
+      const addHelp = yield* executeGit(
+        "GitVcsDriver.createWorktree.capabilities",
+        cwd,
+        ["worktree", "add", "-h"],
+        { allowNonZeroExit: true },
+      );
+      const supported = `${addHelp.stdout}\n${addHelp.stderr}`.includes("--reason");
+      if (addHelp.stdout.length > 0 || addHelp.stderr.length > 0) {
+        cachedSupportsWorktreeLockReason = supported;
+      }
+      return supported;
+    },
+  );
+
   const createWorktree: GitVcsDriver.GitVcsDriver["Service"]["createWorktree"] = Effect.fn(
     "createWorktree",
   )(function* (input, options) {
     yield* refuseOptionLikeRefName("GitVcsDriver.createWorktree", input.cwd, input.refName);
     yield* refuseOptionLikeRefName("GitVcsDriver.createWorktree", input.cwd, input.newRefName);
     const targetBranch = input.newRefName ?? input.refName;
+    const newRefName = input.newRefName;
     // Resolve sub/.. before taking the basename.
     const repoName = path.basename(path.resolve(input.cwd));
-    let worktreePath = input.path;
-    if (worktreePath == null) {
-      const location = resolveWorktreeCreationLocation({
-        worktreeLocationMode: options?.worktreeLocationMode,
-        worktreesDirectory: options?.worktreesDirectory ?? "",
-        defaultDir: worktreesDir,
-        projectRoot: input.cwd,
-        path,
-        home: yield* HostProcess.HomeDirectory,
+    const needsAutoPath = input.path == null;
+    const location = needsAutoPath
+      ? resolveWorktreeCreationLocation({
+          worktreeLocationMode: options?.worktreeLocationMode,
+          worktreesDirectory: options?.worktreesDirectory ?? "",
+          defaultDir: worktreesDir,
+          projectRoot: input.cwd,
+          path,
+          home: yield* HostProcess.HomeDirectory,
+        })
+      : null;
+    if (needsAutoPath && location === null) {
+      return yield* new GitCommandError({
+        operation: "GitVcsDriver.createWorktree",
+        command: "git worktree add",
+        cwd: input.cwd,
+        detail: `The worktree location "${options?.worktreesDirectory}" must be an absolute folder on this machine, not a drive root. Change it in Settings → Worktrees.`,
       });
-      if (location === null) {
-        return yield* new GitCommandError({
-          operation: "GitVcsDriver.createWorktree",
-          command: "git worktree add",
-          cwd: input.cwd,
-          detail: `The worktree location "${options?.worktreesDirectory}" must be an absolute folder on this machine, not a drive root. Change it in Settings → Worktrees.`,
-        });
-      }
-      const gitCommonDir = yield* readGitCommonDir(input.cwd);
+    }
+
+    // Batch every independent read-only preflight query into ONE parallel round-trip before mutating refs.
+    const [gitCommonDir, refFilesProbe, supportsLockReason, configuredCheckoutWorkers, base] =
+      yield* Effect.all(
+        [
+          needsAutoPath
+            ? Effect.gen(function* () {
+                const cached = yield* Cache.getOption(
+                  repositoryPathsCache,
+                  normalizeRepositoryPathsCacheKey(input.cwd),
+                ).pipe(
+                  Effect.map((entry) => Option.getOrNull(entry)?.gitCommonDir ?? null),
+                  Effect.orElseSucceed(() => null),
+                );
+                return cached ?? (yield* readGitCommonDir(input.cwd));
+              })
+            : Effect.succeed<string | null>(null),
+          probeWorktreeRefFiles(input.cwd, input.refName),
+          newRefName ? resolveSupportsWorktreeLockReason(input.cwd) : Effect.succeed(false),
+          readConfigValue(input.cwd, "checkout.workers"),
+          input.newRefName && input.baseRefName
+            ? resolveBranchBase(input.cwd, input.baseRefName)
+            : Effect.succeed(null),
+        ],
+        { concurrency: "unbounded" },
+      );
+
+    let worktreePath = input.path;
+    if (worktreePath == null && location !== null) {
       if (location.mode === "project-inside" && gitCommonDir !== null) {
         yield* ensureInsideWorktreeGitExclude(gitCommonDir, fileSystem, path);
       }
@@ -5957,30 +6106,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
     }
     // Later steps run git inside the worktree, so resolve a relative path the way worktree add does.
-    worktreePath = path.resolve(input.cwd, worktreePath);
+    worktreePath = path.resolve(input.cwd, worktreePath!);
     // Read before the branch exists, so a missing pattern file leaves nothing behind.
-    const sparsePatterns = yield* readWorktreeSparsePatterns(input.cwd, input.refName);
-    const newRefName = input.newRefName;
-    // Older Git still creates worktrees normally, but cannot prove ownership for cancellation.
-    const addHelp = newRefName
-      ? yield* executeGit(
-          "GitVcsDriver.createWorktree.capabilities",
-          input.cwd,
-          ["worktree", "add", "-h"],
-          { allowNonZeroExit: true },
-        )
-      : null;
-    const lockReason =
-      addHelp && `${addHelp.stdout}\n${addHelp.stderr}`.includes("--reason")
-        ? `prismux-create-${yield* random.uuidV4()}`
-        : undefined;
+    const { sparsePatterns, projectFile: preloadedProjectFile } = yield* readWorktreeSparsePatterns(
+      input.cwd,
+      input.refName,
+      refFilesProbe,
+    );
+    const lockReason = supportsLockReason ? `prismux-create-${yield* random.uuidV4()}` : undefined;
 
     if (newRefName) {
+      const knownStartRef =
+        input.baseRefName !== undefined && input.baseRefName === input.refName
+          ? (base?.baseRef ?? null)
+          : null;
       // Kept apart from the checkout so the shared-config lock only covers the tracking write.
       yield* createBranchAt(
         "GitVcsDriver.createWorktree.createBranch",
         { cwd: input.cwd, branch: newRefName, startPoint: input.refName },
         "git branch failed",
+        knownStartRef,
       );
     }
     const checkoutRef = newRefName ?? input.refName;
@@ -6000,16 +6145,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
       : {};
 
-    // Both reads leave the repository alone, so they share one round trip before the checkout.
-    const [configuredCheckoutWorkers, base] = yield* Effect.all(
-      [
-        readConfigValue(input.cwd, "checkout.workers"),
-        input.newRefName && input.baseRefName
-          ? resolveBranchBase(input.cwd, input.baseRefName)
-          : Effect.succeed(null),
-      ],
-      { concurrency: "unbounded" },
-    );
     const checkoutWorkers = configuredCheckoutWorkers ?? "0";
     // The cache clones a full checkout, so a sparse worktree uses Git's own checkout.
     const fastCheckout =
@@ -6126,7 +6261,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ),
       Effect.onExit(() =>
         lockReason
-          ? releaseWorktreeRegistration(input.cwd, lockReason, false).pipe(
+          ? releaseWorktreeRegistration(input.cwd, lockReason, false, worktreePath).pipe(
               Effect.catch((cause) =>
                 Effect.logWarning("could not unlock a created worktree", { cause }),
               ),
@@ -6136,15 +6271,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
 
     // worktree add leaves submodules empty, potentially omitting project skills, tools or source.
-    // Ask HEAD, because sparse patterns can leave .gitmodules out of the working tree.
-    const hasSubmodules = yield* runGit(
-      "GitVcsDriver.createWorktree.findSubmodules",
-      worktreePath,
-      ["cat-file", "-e", "HEAD:.gitmodules"],
-    ).pipe(
-      Effect.as(true),
-      Effect.orElseSucceed(() => false),
-    );
+    // Reuse the preflight tree probe only when no onWorktreeClaimed callback could have moved HEAD.
+    const canReusePreflightTree = onWorktreeClaimed === undefined && refFilesProbe.probed;
+    const hasSubmodules = canReusePreflightTree
+      ? refFilesProbe.hasGitmodules
+      : yield* runGit("GitVcsDriver.createWorktree.findSubmodules", worktreePath, [
+          "cat-file",
+          "-e",
+          "HEAD:.gitmodules",
+        ]).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        );
     const submoduleMode = !hasSubmodules
       ? { value: "none" as const, source: "environment" as const }
       : resolveProjectFileBackedSetting(
@@ -6152,8 +6290,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           options?.submodules ?? null,
           options?.submodules != null
             ? null
-            : // Read HEAD for the same reason: sparse patterns can leave prismux.json (or legacy t3.json) out too.
-              yield* readProjectFileFromRef(worktreePath, "HEAD").pipe(
+            : // Reuse the already-loaded project file only when HEAD still matches the probed ref.
+              yield* (
+                canReusePreflightTree && preloadedProjectFile !== null
+                  ? Effect.succeed(preloadedProjectFile)
+                  : readProjectFileFromRef(
+                      worktreePath,
+                      "HEAD",
+                      canReusePreflightTree ? refFilesProbe : undefined,
+                    )
+              ).pipe(
                 Effect.flatMap((projectFile) => {
                   if (projectFile === null) return Effect.succeed(null);
                   const file = parsePrismuxProjectFile(projectFile.stdout);
@@ -6273,9 +6419,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
     }
 
-    // Before the worktree is returned: a refresh holds index.lock, so running it in the
-    // background would race the setup script's and the agent's own git commands.
-    yield* refreshNewWorktreeIndex(worktreePath).pipe(
+    const runIndexRefresh = refreshNewWorktreeIndex(worktreePath).pipe(
       Effect.catch((cause) =>
         Effect.logWarning(
           "worktree index refresh failed; Git keeps re-reading its files until the index is rewritten",
@@ -6283,6 +6427,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ),
       ),
     );
+    if (options?.deferIndexRefresh === true) {
+      // Freshly created idle workspaces have no concurrent setup script or agent yet; refresh
+      // the racily-clean index in the background git lane so the user gets instant UI response.
+      yield* runIndexRefresh.pipe(
+        Effect.provideService(BackgroundGitWork, true),
+        Effect.ignore,
+        Effect.forkIn(serviceScope),
+      );
+    } else {
+      // Before the worktree is returned: a refresh holds index.lock, so running it in the
+      // background would race the setup script's and the agent's own git commands.
+      yield* runIndexRefresh;
+    }
 
     if (newRefName && base) {
       yield* Effect.gen(function* () {
@@ -7066,16 +7223,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const invalidateWorktreeCreationCaches = Effect.fn(
     "GitVcsDriverCore.invalidateWorktreeCreationCaches",
   )(function* (cwd: string) {
-    let gitCommonDir = yield* readGitCommonDir(cwd).pipe(
-      Effect.catchTags({ GitCommandError: () => Effect.succeed(null) }),
+    // Prefer the in-memory repositoryPathsCache hit to avoid spawning an extra `git rev-parse`
+    // at the end of every worktree creation.
+    let gitCommonDir = yield* Cache.getOption(
+      repositoryPathsCache,
+      normalizeRepositoryPathsCacheKey(cwd),
+    ).pipe(
+      Effect.map((cached) => Option.getOrNull(cached)?.gitCommonDir ?? null),
+      Effect.orElseSucceed(() => null),
     );
     if (gitCommonDir === null) {
-      gitCommonDir = yield* Cache.getOption(
-        repositoryPathsCache,
-        normalizeRepositoryPathsCacheKey(cwd),
-      ).pipe(
-        Effect.map((cached) => Option.getOrNull(cached)?.gitCommonDir ?? null),
-        Effect.orElseSucceed(() => null),
+      gitCommonDir = yield* readGitCommonDir(cwd).pipe(
+        Effect.catchTags({ GitCommandError: () => Effect.succeed(null) }),
       );
     }
     yield* Effect.all([

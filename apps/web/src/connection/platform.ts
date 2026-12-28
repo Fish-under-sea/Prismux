@@ -22,7 +22,6 @@ import {
 } from "@prismux/client-runtime/connection";
 import { bootstrapRemoteBearerSession } from "@prismux/client-runtime/authorization";
 import { fetchRemoteEnvironmentDescriptor } from "@prismux/client-runtime/environment";
-import { managedRelayAccountChanges, managedRelaySessionAtom } from "@prismux/client-runtime/relay";
 import { EnvironmentRpcRequestObserver } from "@prismux/client-runtime/rpc";
 import {
   AuthStandardClientScopes,
@@ -53,16 +52,26 @@ import {
 import { clearComposerDraftsEnvironment } from "../composerDraftStore";
 import { isHostedStaticApp } from "../hostedPairing";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
-import { appAtomRegistry } from "../rpc/atomRegistry";
 import { acknowledgeRpcRequest, trackRpcRequestSent } from "../rpc/requestLatencyState";
 import {
   desktopLocalConnectionId,
   readDesktopSecondaryBootstrapsResult,
   type DesktopSecondaryBootstrapsRead,
 } from "./desktopLocal";
+import {
+  clearEnvironmentOwnedData,
+  registerEnvironmentDataCleaner,
+  unregisterEnvironmentDataCleaner,
+} from "./environmentCleanup";
 import * as ConnectionStorage from "./storage";
 import { clientPresentationMetadata } from "./clientMetadata";
 import { m } from "../i18n/messages";
+
+export {
+  clearEnvironmentOwnedData,
+  registerEnvironmentDataCleaner,
+  unregisterEnvironmentDataCleaner,
+};
 
 let nextObservedRpcRequestId = 0;
 
@@ -160,9 +169,6 @@ const layerWakeups = Wakeups.layer({
               window.removeEventListener("focus", listener);
             }),
         ).pipe(Effect.asVoid),
-      ),
-      managedRelayAccountChanges(appAtomRegistry).pipe(
-        Stream.map(() => "credentials-changed" as const),
       ),
       networkPathChanges,
     ],
@@ -358,34 +364,13 @@ const layerCapabilities = Layer.effectContext(
       metadata: currentClientMetadata(),
     });
     const cloudSession = ClientCapabilities.CloudSession.of({
-      identity: Effect.sync(() =>
-        Option.fromNullishOr(appAtomRegistry.get(managedRelaySessionAtom)),
+      identity: Effect.succeedNone,
+      clerkToken: Effect.fail(
+        new ConnectionBlockedError({
+          reason: "unsupported",
+          detail: m(msg("Cloud relay authentication is disabled in Prismux.")),
+        }),
       ),
-      clerkToken: Effect.gen(function* () {
-        const session = appAtomRegistry.get(managedRelaySessionAtom);
-        if (session === null) {
-          return yield* new ConnectionBlockedError({
-            reason: "authentication",
-            detail: m(msg("Sign in to Prismux Connect to connect this environment.")),
-          });
-        }
-        const token = yield* session.readClerkToken().pipe(
-          Effect.mapError(
-            (error) =>
-              new ConnectionTransientError({
-                reason: "network",
-                detail: error.message,
-              }),
-          ),
-        );
-        if (token === null) {
-          return yield* new ConnectionBlockedError({
-            reason: "authentication",
-            detail: m(msg("The Prismux Connect session is unavailable.")),
-          });
-        }
-        return token;
-      }),
     });
     const identity = ClientCapabilities.RelayDeviceIdentity.of({
       deviceId: Effect.succeedNone,
@@ -908,10 +893,11 @@ const layerPlatformConnectionSource = Layer.effect(
 const layerEnvironmentOwnedDataCleanup = Layer.succeed(
   Persistence.EnvironmentOwnedDataCleanup,
   Persistence.EnvironmentOwnedDataCleanup.of({
-    clear: Effect.fn("Persistence.EnvironmentOwnedDataCleanup.clear")(function (environmentId) {
-      return Effect.sync(() => {
+    clear: Effect.fn("Persistence.EnvironmentOwnedDataCleanup.clear")(function* (environmentId) {
+      yield* Effect.sync(() => {
         clearComposerDraftsEnvironment(environmentId);
       });
+      yield* Effect.promise(() => clearEnvironmentOwnedData(environmentId));
     }),
   }),
 );

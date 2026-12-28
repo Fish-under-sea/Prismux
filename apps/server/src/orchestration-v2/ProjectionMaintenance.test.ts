@@ -412,7 +412,7 @@ it.effect(
           ('github.com', 'org/repo', 2, ${JSON.stringify({ generatedAt: freshIso })})
       `;
 
-      // Seed orchestration_command_receipts (v2 old + fresh) & orchestration_v2_command_receipts (old + fresh)
+      // Seed orchestration_command_receipts (v2 old + fresh)
       yield* sql`
         INSERT INTO orchestration_command_receipts (
           command_id, aggregate_kind, aggregate_id, accepted_at, result_sequence, status, error, command_type
@@ -420,18 +420,11 @@ it.effect(
           ('cmd-old-v2', 'thread', 't-1', ${oldIso}, 1, 'accepted', NULL, 'thread.create'),
           ('cmd-fresh-v2', 'thread', 't-1', ${freshIso}, 2, 'accepted', NULL, 'thread.create')
       `;
-      yield* sql`
-        INSERT INTO orchestration_v2_command_receipts (
-          command_id, thread_id, command_type, accepted_at, result_sequence, status, error
-        ) VALUES
-          ('v2-cmd-old', 't-1', 'thread.create', ${oldIso}, 1, 'accepted', NULL),
-          ('v2-cmd-fresh', 't-1', 'thread.create', ${freshIso}, 2, 'accepted', NULL)
-      `;
 
       const result = yield* maintenance.pruneEventStore();
       assert.equal(result.deletedAuthSessionCount, 2);
       assert.equal(result.deletedReviewGuideCount, 1);
-      assert.equal(result.deletedReceiptCount, 2);
+      assert.equal(result.deletedReceiptCount, 1);
 
       const remainingSessions = yield* sql<{ readonly session_id: string }>`
         SELECT session_id FROM auth_sessions
@@ -456,13 +449,76 @@ it.effect(
         remainingReceipts.map((r) => r.command_id),
         ["cmd-fresh-v2"],
       );
-
-      const remainingV2Receipts = yield* sql<{ readonly command_id: string }>`
-        SELECT command_id FROM orchestration_v2_command_receipts
-      `;
-      assert.deepEqual(
-        remainingV2Receipts.map((r) => r.command_id),
-        ["v2-cmd-fresh"],
-      );
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("清除超期孤立线程和全文索引，保留活跃线程、多级祖先和近期删除", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-26T00:00:00Z"));
+    const sql = yield* SqlClient.SqlClient;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    for (const [id, parent, deleted] of [
+      ["live", "middle", null],
+      ["middle", "root", "2025-01-01"],
+      ["root", null, "2025-01-01"],
+      ["gone", null, "2025-01-01"],
+      ["recent", null, "2026-11-25"],
+    ] as const) {
+      yield* sql`INSERT INTO orchestration_v2_projection_threads(thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,deleted_at,payload_json) VALUES (${id},'p','t','codex','x','x','a','a',${deleted},${JSON.stringify({ forkedFrom: parent ? { threadId: parent } : null })})`;
+    }
+    yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,role,streaming,created_at,updated_at,payload_json,search_text) VALUES ('msg','gone','user',0,'a','a','{"text":"needle"}','needle')`;
+    const matches = sql`SELECT rowid FROM orchestration_v2_message_search WHERE orchestration_v2_message_search MATCH 'needle'`;
+    assert.equal((yield* matches).length, 1);
+    yield* sql`INSERT INTO provider_session_runtime(thread_id,provider_name,adapter_key,status,last_seen_at)
+      VALUES ('gone','x','x','x','a')`;
+    yield* sql`INSERT INTO orchestration_v2_projection_provider_sessions
+      (provider_session_id,thread_id,provider,status,updated_at,payload_json)
+      VALUES ('shared','gone','codex','idle','a','{}'), ('alone','gone','codex','idle','a','{}')`;
+    yield* sql`INSERT INTO orchestration_v2_projection_provider_session_bindings
+      VALUES ('shared','gone'), ('shared','live'), ('alone','gone')`;
+    yield* maintenance.pruneEventStore();
+    assert.deepEqual(yield* sql`SELECT thread_id FROM provider_session_runtime`, []);
+    assert.deepEqual(
+      (yield* sql<{
+        thread_id: string;
+      }>`SELECT thread_id FROM orchestration_v2_projection_threads ORDER BY thread_id`).map(
+        (r) => r.thread_id,
+      ),
+      ["live", "middle", "recent", "root"],
+    );
+    assert.deepEqual(yield* matches, []);
+    assert.deepEqual(
+      yield* sql`SELECT provider_session_id FROM orchestration_v2_projection_provider_sessions`,
+      [{ provider_session_id: "shared" }],
+    );
+    assert.deepEqual(
+      yield* sql`SELECT thread_id FROM orchestration_v2_projection_provider_session_bindings`,
+      [{ thread_id: "live" }],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("分批清理失效配对链接和终态任务", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-26T00:00:00Z"));
+    const sql = yield* SqlClient.SqlClient;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    yield* sql`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<52)
+INSERT INTO auth_pairing_links(id,credential,method,scopes,subject,created_at,expires_at,consumed_at,revoked_at) SELECT n,n,'x','[]','x','2025-01-01',CASE WHEN n<50 THEN '2025-01-01' ELSE '2027-01-01' END,CASE WHEN n=50 THEN '2025-02-01' END,CASE WHEN n=51 THEN '2025-02-01' END FROM seq`;
+    for (const status of ["running", "succeeded", "failed", "pending"]) {
+      yield* sql`INSERT INTO orchestration_v2_effect_outbox(effect_id,command_id,thread_id,effect_type,payload_json,status,available_at,created_at,updated_at) VALUES (${status},'c','t','x','{}',${status},'2025-01-01','2025-01-01','2025-01-01')`;
+    }
+    let pages = 0;
+    yield* maintenance.pruneEventStore(
+      Effect.sync(() => {
+        pages++;
+      }),
+    );
+    assert.deepEqual(yield* sql`SELECT id FROM auth_pairing_links`, [{ id: "52" }]);
+    assert.deepEqual(
+      yield* sql`SELECT status FROM orchestration_v2_effect_outbox ORDER BY status`,
+      [{ status: "pending" }, { status: "running" }],
+    );
+    assert.isAtLeast(pages, 3);
+  }).pipe(Effect.provide(layerTest)),
 );

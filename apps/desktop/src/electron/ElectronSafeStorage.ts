@@ -100,3 +100,24 @@ export const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(ElectronSafeStorage, make);
+
+export const weakBackendHint =
+  "Linux 凭据存储不可用，请安装或解锁 gnome-keyring 或其他 Secret Service 后重试。";
+
+const isAvailabilityError = Schema.is(ElectronSafeStorageAvailabilityError);
+export const isWeakBackendError = (cause: unknown) =>
+  isAvailabilityError(cause) && cause.cause === weakBackendHint;
+
+export const canProtectCredentials = Effect.fn("canProtectCredentials")(function* (
+  storage: ElectronSafeStorage["Service"],
+  platform: NodeJS.Platform,
+) {
+  const available = yield* storage.isEncryptionAvailable;
+  if (
+    platform === "linux" &&
+    Option.contains(yield* storage.selectedStorageBackend, "basic_text")
+  ) {
+    return yield* new ElectronSafeStorageAvailabilityError({ cause: weakBackendHint });
+  }
+  return available;
+});

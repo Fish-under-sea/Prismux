@@ -217,3 +217,16 @@ it.effect("registers every migration file", () =>
     );
   }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it.effect("升级 112 移除废弃对象并保留强制索引", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* runMigrations({ toMigrationInclusive: 111 });
+    yield* runMigrations();
+    assert.deepEqual(
+      yield* sql`SELECT name FROM sqlite_master WHERE name IN ('orchestration_v2_events','orchestration_v2_command_receipts','orchestration_v2_thread_launch_workflows','orchestration_v2_projection_threads_worktree_path_idx')`,
+      [],
+    );
+    yield* sql`SELECT run_id FROM orchestration_v2_projection_runs INDEXED BY orchestration_v2_projection_runs_run_status_idx`;
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);

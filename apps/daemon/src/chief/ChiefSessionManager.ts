@@ -1,15 +1,7 @@
+import { readJsonProtected } from "../storage/VersionedJsonStore.js";
 import { randomUUID } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import process from "node:process";
+import { existsSync, rmSync, statSync } from "node:fs";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import type { SqliteMemoryStore } from "@prismux/memory-core";
 import { writeJsonAtomic } from "../utils/atomicWrite.js";
 import {
@@ -1045,7 +1037,7 @@ export class ChiefSessionManager {
       return summary ? { ...summary, turns: [] } : null;
     }
     try {
-      const parsed = JSON.parse(readFileSync(filePath, "utf8")) as unknown;
+      const parsed = readJsonProtected(filePath) as unknown;
       if (!isPlainRecord(parsed) || typeof parsed["id"] !== "string") {
         return null;
       }
@@ -1503,7 +1495,7 @@ export class ChiefSessionManager {
       };
     }
     try {
-      const parsed = JSON.parse(readFileSync(this.policyPath, "utf8")) as unknown;
+      const parsed = readJsonProtected(this.policyPath) as unknown;
       return normalizeChiefSessionPolicy(parsed, DEFAULT_CHIEF_SESSION_POLICY);
     } catch {
       return {
@@ -1518,7 +1510,7 @@ export class ChiefSessionManager {
       return;
     }
     try {
-      const parsed = JSON.parse(readFileSync(this.indexPath, "utf8")) as unknown;
+      const parsed = readJsonProtected(this.indexPath) as unknown;
       if (!isPlainRecord(parsed)) return;
       if (typeof parsed["lastSweepAt"] === "number" && Number.isFinite(parsed["lastSweepAt"])) {
         this.lastSweepAt = parsed["lastSweepAt"];

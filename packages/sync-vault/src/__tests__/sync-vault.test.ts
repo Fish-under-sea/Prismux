@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, createHmac, createSign, generateKeyPairSync } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { readdirSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import { tmpdir } from "node:os";
@@ -1228,6 +1228,7 @@ test("DoD 3c: portable mode converges all vault paths into executableDir/data/ w
 
     const paths = resolveVaultPaths(portRes);
     assert.equal(paths.isPortable, true);
+    assert.equal(paths.dbPath, join(expectedDataDir, "data", "memory.db"));
     for (const p of [
       paths.dataDir,
       paths.dbPath,
@@ -1731,4 +1732,19 @@ test("threeWayMerge: large vault merge (10,000 memories + 10,000 usage ledger en
   // Mutating original input must not mutate merged output
   localMem[0]!.title = "MUTATED";
   assert.equal(mergedMem[0]!.title, "Title 0");
+});
+
+test("同步基线按通道持久化并备份损坏状态", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "sync-state-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { SyncChannelStateStore, resolvePrismuxDataLayout } = await import("../index.js");
+  const path = resolvePrismuxDataLayout(dir).syncStatePath;
+  const state = { lastSyncedAt: 42, lastSyncedEtag: "etag", baseConfig: { enabled: true } };
+  const store = new SyncChannelStateStore(path);
+  store.set("github", state);
+  store.set("s3", { ...state, lastSyncedEtag: "other" });
+  assert.deepEqual(new SyncChannelStateStore(path).get("github"), state);
+  writeFileSync(path, "{");
+  assert.equal(store.get("github"), undefined);
+  assert.ok(readdirSync(dir).some((f) => f.includes(".corrupt.")));
 });

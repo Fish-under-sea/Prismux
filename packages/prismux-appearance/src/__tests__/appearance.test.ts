@@ -4865,14 +4865,24 @@ describe("6th glass zone `workPanels` (Tasks / Workspace Board / Scheduled Tasks
       bridgeCss,
       /@keyframes pmx-rgb-border-hue-flow\s*\{[\s\S]*?filter:\s*hue-rotate\(0deg\);[\s\S]*?filter:\s*hue-rotate\(360deg\);/,
     );
-    assert.match(bridgeCss, /@keyframes pmx-agent-logo-breathe\b/);
     assert.match(
       bridgeCss,
-      /\[data-sidebar-card=['"]1['"]\]\[data-sidebar-agent-active=['"]1['"]\]::before[\s\S]*?linear-gradient\(\s*125deg,[\s\S]*?mask-composite:\s*exclude;[\s\S]*?will-change:\s*filter;[\s\S]*?animation:\s*pmx-rgb-border-hue-flow 3\.2s linear infinite;/,
+      /@keyframes pmx-agent-logo-breathe\s*\{[\s\S]*?transform:\s*scale\(1\);[\s\S]*?opacity:\s*0\.78;[\s\S]*?transform:\s*scale\(1\.12\);[\s\S]*?opacity:\s*1;\s*\}/,
+    );
+    const logoBreatheBlock =
+      /@keyframes pmx-agent-logo-breathe\s*\{[\s\S]*?\n\}/.exec(bridgeCss)?.[0] ?? "";
+    assert.equal(
+      logoBreatheBlock.includes("drop-shadow"),
+      false,
+      "pmx-agent-logo-breathe must stay transform/opacity compositor-only without per-frame drop-shadow blur repaints",
     );
     assert.match(
       bridgeCss,
-      /\[data-agent-logo-breathing=['"]1['"]\][\s\S]*?animation:\s*pmx-agent-logo-breathe 2\.2s ease-in-out infinite;/,
+      /\[data-sidebar-card=['"]1['"]\]\[data-sidebar-agent-active=['"]1['"]\]::before[\s\S]*?contain:\s*strict;[\s\S]*?linear-gradient\(\s*125deg,[\s\S]*?mask-composite:\s*exclude;[\s\S]*?will-change:\s*filter;[\s\S]*?animation:\s*pmx-rgb-border-hue-flow 3\.2s linear infinite;[\s\S]*?animation-delay:\s*var\(--pmx-rgb-phase-delay,\s*0s\);/,
+    );
+    assert.match(
+      bridgeCss,
+      /\[data-agent-logo-breathing=['"]1['"]\][\s\S]*?will-change:\s*transform,\s*opacity;[\s\S]*?animation:\s*pmx-agent-logo-breathe 2\.2s ease-in-out infinite;[\s\S]*?animation-delay:\s*var\(--pmx-logo-phase-delay,\s*0s\);/,
     );
     assert.match(
       bridgeCss,
@@ -5716,11 +5726,25 @@ describe("Composer outer-ring GPU constant-speed RGB shimmer & sidebar tree RGB 
       /\[data-pmx-glass-base\]:not\(\[data-pmx-glass-base=['"]pure['"]\]\)[\s\S]*?\[data-pmx-composer-layout=['"]agy['"]\]\[data-pmx-composer-active=['"]1['"]\]/,
     );
 
-    // 4. Sidebar level-2 delegated tree RGB branch beam keyframes + selector.
-    assert.match(bridgeCss, /@keyframes pmx-tree-rgb-flow\b/);
+    // 4. Sidebar level-2 delegated tree continuous GPU-composited RGB beam (zero main-thread stroke-dashoffset).
+    const treeFlowBlock =
+      /@keyframes pmx-tree-rgb-flow\s*\{[\s\S]*?\n\}/.exec(bridgeCss)?.[0] ?? "";
+    assert.match(
+      treeFlowBlock,
+      /transform:\s*translate3d\(0,\s*-112px,\s*0\);[\s\S]*?transform:\s*translate3d\(0,\s*0,\s*0\);/,
+    );
+    assert.equal(
+      treeFlowBlock.includes("stroke-dashoffset"),
+      false,
+      "pmx-tree-rgb-flow must animate transform on the GPU compositor instead of main-thread stroke-dashoffset",
+    );
     assert.match(
       bridgeCss,
-      /\[data-pmx-tree-rgb-beam=['"]1['"]\]\s*\{[^}]*stroke-dasharray:[^}]*animation:\s*pmx-tree-rgb-flow/s,
+      /\[data-pmx-tree-rgb-layer=['"]1['"]\]\s*\{[^}]*contain:\s*strict;[^}]*mask-repeat:\s*no-repeat;/s,
+    );
+    assert.match(
+      bridgeCss,
+      /\[data-pmx-tree-rgb-beam=['"]1['"]\]\s*\{[^}]*contain:\s*strict;[^}]*will-change:\s*transform;[^}]*repeating-linear-gradient\([\s\S]*?#ff3b7f[\s\S]*?#c084fc[\s\S]*?animation:\s*pmx-tree-rgb-flow 2\.2s linear infinite;[^}]*animation-delay:\s*var\(--pmx-tree-phase-delay,\s*0s\);/s,
     );
 
     // 5. Reduced-motion calm fallback stops composer shimmer, fallback ::before, and tree beam flow.

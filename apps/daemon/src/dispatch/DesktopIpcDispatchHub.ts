@@ -1,8 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
-import process from "node:process";
-import { writeJsonAtomic } from "../utils/atomicWrite.js";
+import { join } from "node:path";
+import { daemonCollection } from "../storage/DaemonStateDb.js";
 import {
   isDispatchCallerKind,
   isDispatchReasoningEffort,
@@ -753,7 +751,7 @@ export class DesktopIpcDispatchHub {
       const entries = Array.from(this.tasks.values()).sort((a, b) =>
         b.createdAt.localeCompare(a.createdAt),
       );
-      writeJsonAtomic(this.persistPath, {
+      daemonCollection("dispatch_tasks", this.persistPath, {
         schemaVersion: 1,
         tasks: entries,
       });
@@ -763,14 +761,14 @@ export class DesktopIpcDispatchHub {
   }
 
   private hydrateFromDisk(): void {
-    if (!this.persistPath || !existsSync(this.persistPath)) {
+    if (!this.persistPath) {
       return;
     }
     try {
-      const parsed = JSON.parse(readFileSync(this.persistPath, "utf8")) as {
+      const parsed = daemonCollection("dispatch_tasks", this.persistPath) as {
         tasks?: unknown;
       };
-      if (!Array.isArray(parsed.tasks)) {
+      if (!Array.isArray(parsed?.tasks)) {
         return;
       }
       for (const raw of parsed.tasks) {

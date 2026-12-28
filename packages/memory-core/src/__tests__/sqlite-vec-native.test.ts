@@ -327,3 +327,44 @@ test("SqliteMemoryStore degrades gracefully to FTS5-only with diagnostics when v
     await store.close();
   }
 });
+
+test("重启后清除软删除和缺失的向量并保留有效向量", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "vec-clean-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, "memory.db");
+  const store = new SqliteMemoryStore({
+    dbPath,
+    machineId: "test",
+    enableWal: true,
+    embeddingDimensions: 4,
+  });
+  await store.initialize();
+  for (const id of ["deleted", "missing", "active"])
+    await store.upsert(
+      { id, namespace: "private/chief", kind: "fact", title: id, content: id, machineId: "test" },
+      [1, 0, 0, 0],
+    );
+  await store.close();
+  const db = new DatabaseSync(dbPath, { allowExtension: true });
+  try {
+    await loadSqliteVecExtension(db);
+    db.exec(
+      "DELETE FROM memory_entries WHERE id='missing'; UPDATE memory_entries SET deleted_at=1 WHERE id='deleted'",
+    );
+    await store.initialize();
+    try {
+      assert.ok(store.isVectorSearchEnabled());
+      assert.deepEqual(
+        db
+          .prepare("SELECT id FROM memory_vec")
+          .all()
+          .map((row) => row.id),
+        ["active"],
+      );
+    } finally {
+      await store.close();
+    }
+  } finally {
+    db.close();
+  }
+});

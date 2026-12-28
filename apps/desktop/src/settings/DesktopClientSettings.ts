@@ -1,3 +1,4 @@
+import * as SynchronizedRef from "effect/SynchronizedRef";
 import { ClientSettingsSchema, type ClientSettings } from "@prismux/core-contracts";
 import { fromLenientJson } from "@prismux/core-shared/schemaJson";
 import { resolveSymlinkTarget } from "@prismux/core-shared/symlink";
@@ -192,37 +193,29 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
-  let cachedSettings: Option.Option<ClientSettings> = Option.none();
-
+  const cache = yield* SynchronizedRef.make(Option.none<ClientSettings>());
   return DesktopClientSettings.of({
-    get: readClientSettings(fileSystem, environment.clientSettingsPath).pipe(
-      Effect.tap((loaded) =>
-        Effect.sync(() => {
-          cachedSettings = loaded;
-        }),
-      ),
-      Effect.withSpan("desktop.clientSettings.get"),
-    ),
+    get: SynchronizedRef.updateAndGetEffect(cache, () =>
+      readClientSettings(fileSystem, environment.clientSettingsPath),
+    ).pipe(Effect.withSpan("desktop.clientSettings.get")),
     set: Effect.fn("desktop.clientSettings.set")(function (settings) {
-      return random.uuidV4().pipe(
-        Effect.map((uuid) => uuid.replace(/-/g, "")),
-        Effect.flatMap((suffix) =>
-          writeClientSettings({
-            fileSystem,
-            path,
-            settingsPath: environment.clientSettingsPath,
-            settings,
-            suffix,
-          }),
-        ),
-        Effect.tap(() =>
-          Effect.sync(() => {
-            cachedSettings = Option.some(settings);
-          }),
+      return SynchronizedRef.updateEffect(cache, () =>
+        random.uuidV4().pipe(
+          Effect.map((uuid) => uuid.replace(/-/g, "")),
+          Effect.flatMap((suffix) =>
+            writeClientSettings({
+              fileSystem,
+              path,
+              settingsPath: environment.clientSettingsPath,
+              settings,
+              suffix,
+            }),
+          ),
+          Effect.as(Option.some(settings)),
         ),
       );
     }),
-    getCachedSync: () => cachedSettings,
+    getCachedSync: () => SynchronizedRef.getUnsafe(cache),
   });
 });
 

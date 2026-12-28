@@ -1,8 +1,19 @@
 import { parseScopedThreadKey, scopedThreadKey } from "@prismux/client-runtime/environment";
-import { type ScopedThreadRef } from "@prismux/core-contracts";
+import { type EnvironmentId, type ScopedThreadRef } from "@prismux/core-contracts";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
-import { resolveStorage } from "./lib/storage";
+import {
+  registerEnvironmentDataCleaner,
+  scopedKeyBelongsToEnvironment,
+} from "./connection/environmentCleanup";
+import {
+  createDebouncedStateStorage,
+  createMemoryStateStorage,
+  getBrowserLocalStorage,
+  pruneRecordByLru,
+  subscribeStorageKey,
+  toZustandStateStorage,
+} from "./lib/storageFacade";
 import {
   DEFAULT_THREAD_TERMINAL_HEIGHT,
   DEFAULT_THREAD_TERMINAL_ID,
@@ -20,6 +31,7 @@ interface ThreadTerminalUiState {
 }
 
 const TERMINAL_UI_STATE_STORAGE_KEY = "prismux:terminal-state:v1";
+export const TERMINAL_UI_STATE_MAX_THREADS = 200;
 
 interface PersistedTerminalUiStateStoreState {
   terminalUiStateByThreadKey?: Record<string, ThreadTerminalUiState>;
@@ -37,18 +49,31 @@ export function migratePersistedTerminalUiStateStoreState(
   const candidate = persistedState as PersistedTerminalUiStateStoreState;
   const persistedUiStateByThreadKey =
     candidate.terminalUiStateByThreadKey ?? candidate.terminalStateByThreadKey ?? {};
-  const terminalUiStateByThreadKey = Object.fromEntries(
-    Object.entries(persistedUiStateByThreadKey).filter(([threadKey]) =>
-      parseScopedThreadKey(threadKey),
+  const terminalUiStateByThreadKey = pruneRecordByLru(
+    Object.fromEntries(
+      Object.entries(persistedUiStateByThreadKey).filter(([threadKey]) =>
+        parseScopedThreadKey(threadKey),
+      ),
     ),
+    TERMINAL_UI_STATE_MAX_THREADS,
   );
 
   return { terminalUiStateByThreadKey };
 }
 
-function createTerminalUiStateStorage() {
-  return resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined);
-}
+const terminalUiFallbackStorage = createMemoryStateStorage();
+const terminalUiDebouncedStorage = createDebouncedStateStorage({
+  baseStorage: {
+    getItem: (name) => (getBrowserLocalStorage() ?? terminalUiFallbackStorage).getItem(name),
+    setItem: (name, value) => {
+      (getBrowserLocalStorage() ?? terminalUiFallbackStorage).setItem(name, value);
+    },
+    removeItem: (name) => {
+      (getBrowserLocalStorage() ?? terminalUiFallbackStorage).removeItem(name);
+    },
+  },
+  debounceMs: 200,
+});
 
 function normalizeTerminalIds(terminalIds: string[]): string[] {
   const normalizedIds: string[] = [];
@@ -516,8 +541,10 @@ function updateTerminalUiStateByThreadKey(
     return rest;
   }
 
+  // Re-insert updated key at tail so insertion order tracks LRU recency.
+  const { [threadKey]: _previous, ...rest } = terminalUiStateByThreadKey;
   return {
-    ...terminalUiStateByThreadKey,
+    ...rest,
     [threadKey]: next,
   };
 }
@@ -608,6 +635,7 @@ interface TerminalUiStateStoreState {
   clearTerminalUiState: (threadRef: ScopedThreadRef) => void;
   removeTerminalUiState: (threadRef: ScopedThreadRef) => void;
   removeOrphanedTerminalUiStates: (activeThreadKeys: Set<string>) => void;
+  clearEnvironment: (environmentId: EnvironmentId) => void;
 }
 
 export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
@@ -826,21 +854,71 @@ export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
               serverObservationsByThreadKey,
             };
           }),
+        clearEnvironment: (environmentId) => {
+          set((state) => {
+            const filterOutEnv = <T>(record: Record<string, T>): Record<string, T> => {
+              let changed = false;
+              const next: Record<string, T> = {};
+              for (const [threadKey, value] of Object.entries(record)) {
+                if (scopedKeyBelongsToEnvironment(threadKey, environmentId)) {
+                  changed = true;
+                  continue;
+                }
+                next[threadKey] = value;
+              }
+              return changed ? next : record;
+            };
+            const terminalUiStateByThreadKey = filterOutEnv(state.terminalUiStateByThreadKey);
+            const suppressedTerminalIdsByThreadKey = filterOutEnv(
+              state.suppressedTerminalIdsByThreadKey,
+            );
+            const serverObservationsByThreadKey = filterOutEnv(state.serverObservationsByThreadKey);
+            if (
+              terminalUiStateByThreadKey === state.terminalUiStateByThreadKey &&
+              suppressedTerminalIdsByThreadKey === state.suppressedTerminalIdsByThreadKey &&
+              serverObservationsByThreadKey === state.serverObservationsByThreadKey
+            ) {
+              return state;
+            }
+            return {
+              terminalUiStateByThreadKey,
+              suppressedTerminalIdsByThreadKey,
+              serverObservationsByThreadKey,
+            };
+          });
+          terminalUiDebouncedStorage.flush();
+        },
       };
     },
     {
       name: TERMINAL_UI_STATE_STORAGE_KEY,
       version: 4,
-      storage: createJSONStorage(createTerminalUiStateStorage),
+      storage: createJSONStorage(() => toZustandStateStorage(terminalUiDebouncedStorage)),
       migrate: migratePersistedTerminalUiStateStoreState,
       partialize: (state) => ({
-        terminalUiStateByThreadKey: state.terminalUiStateByThreadKey,
-        serverObservationsByThreadKey: Object.fromEntries(
-          Object.entries(state.serverObservationsByThreadKey).filter(
-            ([, observation]) => typeof observation.snapshotId === "string",
+        terminalUiStateByThreadKey: pruneRecordByLru(
+          state.terminalUiStateByThreadKey,
+          TERMINAL_UI_STATE_MAX_THREADS,
+        ),
+        serverObservationsByThreadKey: pruneRecordByLru(
+          Object.fromEntries(
+            Object.entries(state.serverObservationsByThreadKey).filter(
+              ([, observation]) => typeof observation.snapshotId === "string",
+            ),
           ),
+          TERMINAL_UI_STATE_MAX_THREADS,
         ),
       }),
     },
   ),
 );
+
+subscribeStorageKey(TERMINAL_UI_STATE_STORAGE_KEY, () => {
+  void useTerminalUiStateStore.persist.rehydrate();
+});
+
+export function clearTerminalUiStatesEnvironment(environmentId: EnvironmentId): void {
+  useTerminalUiStateStore.getState().clearEnvironment(environmentId);
+}
+
+registerEnvironmentDataCleaner("terminalUiStateStore", clearTerminalUiStatesEnvironment);
