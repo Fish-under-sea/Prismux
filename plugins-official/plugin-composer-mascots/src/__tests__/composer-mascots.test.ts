@@ -362,3 +362,11 @@ NodeTest.test(
     }
   },
 );
+
+NodeTest.test("损坏的伴宠配置保留原文备份", (t) => {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "bad-mascots-"));
+  t.after(() => NodeFS.rmSync(dir, { recursive: true, force: true }));
+  NodeFS.writeFileSync(NodePath.join(dir, "config.json"), "{");
+  apply(createMockContext(dir).ctx);
+  NodeAssert.ok(NodeFS.readdirSync(dir).some((f) => f.startsWith("config.json.corrupt.")));
+});

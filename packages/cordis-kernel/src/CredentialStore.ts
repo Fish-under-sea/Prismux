@@ -1,3 +1,4 @@
+import * as NodeOS from "node:os";
 import {
   createCipheriv,
   createDecipheriv,
@@ -6,15 +7,9 @@ import {
   randomBytes,
   randomUUID,
 } from "node:crypto";
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { chmodSync, existsSync, readFileSync } from "node:fs";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import { basename, dirname, resolve } from "node:path";
 import type { PluginCredentialsHandle } from "@prismux/protocol";
 
@@ -302,24 +297,10 @@ export class EncryptedPluginCredentialStore implements PluginCredentialStore {
   }
 
   private writePluginMap(pluginId: string, filePath: string, map: Record<string, string>): void {
-    mkdirSync(this.credentialsDir, { recursive: true, mode: 0o700 });
-    const encrypted = this.encryptMapForPlugin(pluginId, map);
-    const tempPath = resolve(
-      this.credentialsDir,
-      `.${pluginId}.enc.tmp-${process.pid}-${randomUUID()}`,
-    );
-
-    try {
-      writeFileSync(tempPath, encrypted, { mode: 0o600 });
-      chmodSync(tempPath, 0o600);
-      renameSync(tempPath, filePath);
-      chmodSync(filePath, 0o600);
-    } catch (error) {
-      rmSync(tempPath, { force: true });
-      throw error;
-    }
+    NodeFS.mkdirSync(this.credentialsDir, { recursive: true, mode: 0o700 });
+    if (NodePath.sep === "/") chmodSync(this.credentialsDir, 0o700);
+    writePrivateFileAtomicSync(filePath, this.encryptMapForPlugin(pluginId, map));
   }
-
   private enqueue<T>(pluginId: string, task: () => T): Promise<T> {
     const previous = this.pluginQueues.get(pluginId) ?? Promise.resolve();
     const run = previous.then(
@@ -337,5 +318,39 @@ export class EncryptedPluginCredentialStore implements PluginCredentialStore {
       }
     });
     return run;
+  }
+}
+
+export function writePrivateFileAtomicSync(targetPath: string, content: string | Uint8Array): void {
+  const dir = NodePath.dirname(targetPath);
+  NodeFS.mkdirSync(dir, { recursive: true, mode: 0o700 });
+
+  const temp = NodePath.join(dir, `.tmp-${randomUUID()}.tmp`);
+  const fd = NodeFS.openSync(temp, "wx", 0o600);
+  let published = false;
+  try {
+    try {
+      NodeFS.writeFileSync(fd, content);
+      NodeFS.fsyncSync(fd);
+    } finally {
+      NodeFS.closeSync(fd);
+    }
+    for (let attempt = 0; ; attempt++) {
+      try {
+        NodeFS.renameSync(temp, targetPath);
+        published = true;
+        break;
+      } catch (error) {
+        if (
+          NodeOS.platform() !== "win32" ||
+          attempt >= 5 ||
+          !["EBUSY", "EPERM", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")
+        )
+          throw error;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * 2 ** attempt);
+      }
+    }
+  } finally {
+    if (!published) NodeFS.rmSync(temp, { force: true });
   }
 }

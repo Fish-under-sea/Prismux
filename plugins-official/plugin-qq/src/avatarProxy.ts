@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { writeFileAtomicSync } from "./version.js";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 export type QqAvatarEntityType = "group" | "user";
@@ -305,12 +306,12 @@ export class QqAvatarCacheProxy {
     try {
       mkdirSync(this.cacheDir, { recursive: true });
       const { binPath, metaPath } = this.getDiskPaths(type, id);
-      writeFileSync(binPath, entry.bytes);
+      writeFileAtomicSync(binPath, entry.bytes);
       const meta: DiskAvatarMeta = {
         contentType: entry.contentType,
         fetchedAt: entry.fetchedAt,
       };
-      writeFileSync(metaPath, JSON.stringify(meta), "utf8");
+      writeFileAtomicSync(metaPath, JSON.stringify(meta));
     } catch {
       // Non-fatal: in-memory cache still serves the request.
     }

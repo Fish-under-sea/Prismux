@@ -10,6 +10,9 @@ export interface ResolvePortableDataDirInput {
 export interface SyncVaultPaths {
   isPortable: boolean;
   dataDir: string;
+  assetsDir: string;
+  pluginsDir: string;
+  pluginDataDir: string;
   dbPath: string;
   cacheDir: string;
   logsDir: string;
@@ -48,15 +51,20 @@ export function resolvePortableDataDir(input: ResolvePortableDataDirInput): Port
  * In portable mode, 100% of returned paths reside inside `<executableDir>/data/`.
  */
 export function resolveVaultPaths(resolution: PortableModeResolution): SyncVaultPaths {
+  return { isPortable: resolution.isPortable, ...resolvePrismuxDataLayout(resolution.dataDir) };
+}
+export function resolvePrismuxDataLayout(dataDir: string): Omit<SyncVaultPaths, "isPortable"> {
   return {
-    isPortable: resolution.isPortable,
-    dataDir: resolution.dataDir,
-    dbPath: join(resolution.dataDir, "memory.db"),
-    cacheDir: join(resolution.dataDir, "cache"),
-    logsDir: join(resolution.dataDir, "logs"),
-    configDir: join(resolution.dataDir, "config"),
-    credentialsDir: join(resolution.dataDir, "credentials"),
-    backupsDir: join(resolution.dataDir, "backups"),
-    syncStatePath: join(resolution.dataDir, "sync-state.json"),
+    dataDir,
+    dbPath: join(dataDir, "data", "memory.db"),
+    cacheDir: join(dataDir, "caches"),
+    configDir: join(dataDir, "config"),
+    logsDir: join(dataDir, "logs"),
+    credentialsDir: join(dataDir, "credentials"),
+    assetsDir: join(dataDir, "assets"),
+    pluginsDir: join(dataDir, "plugins"),
+    pluginDataDir: join(dataDir, "plugin-data"),
+    backupsDir: join(dataDir, "backups"),
+    syncStatePath: join(dataDir, "sync-state.json"),
   };
 }

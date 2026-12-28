@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { maintainQqCaches } from "./cacheMaintenance.js";
 import { randomUUID } from "node:crypto";
 import {
   existsSync,
@@ -5044,6 +5045,15 @@ export function applyWithOptions(
   runtimeByContext.set(ctx, runtime);
 
   if (ctx.realm === "daemon") {
+    const clean = () => {
+      void maintainQqCaches(options?.pluginDataDir ?? ctx.dataDir).catch(() =>
+        console.warn("QQ 缓存清理失败"),
+      );
+    };
+    clean();
+    const timer = setInterval(clean, 3600000);
+    timer.unref();
+    ctx.effect(() => clearInterval(timer));
     ctx.registerRoute?.("GET", "/plugins/qq/status", () => runtime.getStatus());
     ctx.registerRoute?.("GET", "/plugins/qq/env-detect", async () => runtime.detectEnvironment());
     ctx.registerRoute?.("GET", "/plugins/qq/processes", async () => ({

@@ -1,3 +1,4 @@
+import * as NodeOS from "node:os";
 import { createHash, randomUUID } from "node:crypto";
 import {
   cpSync,
@@ -55,6 +56,23 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_ARCHIVE_BYTES = 64 * 1024 * 1024;
 const DEFAULT_MAX_UNCOMPRESSED_BYTES = 128 * 1024 * 1024;
 const DEFAULT_MAX_ENTRY_BYTES = 32 * 1024 * 1024;
+// 同一目录可能由手动安装和后台更新的不同实例共享。
+const pluginWrites = new Map<string, Promise<void>>();
+async function serializePluginWrite<T>(path: string, task: () => Promise<T>): Promise<T> {
+  const key = NodeOS.platform() === "win32" ? path.toLowerCase() : path;
+  const previous = pluginWrites.get(key) ?? Promise.resolve();
+  const run = previous.then(task);
+  const settled = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  pluginWrites.set(key, settled);
+  try {
+    return await run;
+  } finally {
+    if (pluginWrites.get(key) === settled) pluginWrites.delete(key);
+  }
+}
 const INSTALL_METADATA_FILENAME = PLUGIN_INSTALL_METADATA_FILENAME;
 const SNAPSHOTS_DIR_NAME = ".snapshots";
 const MAX_PLUGIN_SNAPSHOTS = 3;
@@ -2115,7 +2133,22 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
     if (!existsSync(metaPath)) {
       return null;
     }
-    return JSON.parse(readFileSync(metaPath, "utf8")) as InstalledPluginDetails;
+    return this.readInstalledMetadata(metaPath, safeId);
+  }
+  private readInstalledMetadata(metaPath: string, id: string): InstalledPluginDetails | null {
+    try {
+      const record = JSON.parse(readFileSync(metaPath, "utf8")) as InstalledPluginDetails;
+      if (
+        record?.manifest?.id !== id ||
+        typeof record.manifest.version !== "string" ||
+        !record.manifest.version.trim()
+      )
+        throw new Error("插件标识或版本无效");
+      return record;
+    } catch {
+      console.warn(`跳过损坏或无法读取的插件安装记录：${metaPath}`);
+      return null;
+    }
   }
 
   async listInstalled(): Promise<InstalledPluginDetails[]> {
@@ -2130,7 +2163,8 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
       }
       const metaPath = join(this.pluginsDir, entry.name, INSTALL_METADATA_FILENAME);
       if (existsSync(metaPath)) {
-        records.push(JSON.parse(readFileSync(metaPath, "utf8")) as InstalledPluginDetails);
+        const record = this.readInstalledMetadata(metaPath, entry.name);
+        if (record) records.push(record);
       }
     }
     return records;
@@ -2166,82 +2200,88 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
 
   async rollback(pluginId: string, targetVersion?: string): Promise<InstalledPluginDetails> {
     const safeId = validateSafePluginId(pluginId);
-    const current = await this.getInstalledRecord(safeId);
-    const pluginSnapRoot = resolve(this.pluginsDir, SNAPSHOTS_DIR_NAME, safeId);
-    if (!existsSync(pluginSnapRoot)) {
-      throw new Error(`插件 "${safeId}" 没有可回滚的历史版本快照。`);
-    }
+    return serializePluginWrite(resolve(this.pluginsDir, safeId), async () => {
+      const current = await this.getInstalledRecord(safeId);
+      const pluginSnapRoot = resolve(this.pluginsDir, SNAPSHOTS_DIR_NAME, safeId);
+      if (!existsSync(pluginSnapRoot)) {
+        throw new Error(`插件 "${safeId}" 没有可回滚的历史版本快照。`);
+      }
 
-    const desiredVersion =
-      targetVersion?.trim() || current?.previousVersion?.trim() || this.listSnapshots(safeId)[0];
-    if (!desiredVersion) {
-      throw new Error(`插件 "${safeId}" 没有找到可回滚的目标版本快照。`);
-    }
+      const desiredVersion =
+        targetVersion?.trim() || current?.previousVersion?.trim() || this.listSnapshots(safeId)[0];
+      if (!desiredVersion) {
+        throw new Error(`插件 "${safeId}" 没有找到可回滚的目标版本快照。`);
+      }
 
-    const snapDir = resolve(pluginSnapRoot, sanitizeSnapshotSegment(desiredVersion));
-    const snapMetaPath = join(snapDir, INSTALL_METADATA_FILENAME);
-    if (!existsSync(snapMetaPath)) {
-      throw new Error(`插件 "${safeId}" 的目标版本快照 v${desiredVersion} 不存在或已损坏。`);
-    }
+      const snapDir = resolve(pluginSnapRoot, sanitizeSnapshotSegment(desiredVersion));
+      const snapMetaPath = join(snapDir, INSTALL_METADATA_FILENAME);
+      if (!existsSync(snapMetaPath)) {
+        throw new Error(`插件 "${safeId}" 的目标版本快照 v${desiredVersion} 不存在或已损坏。`);
+      }
 
-    const snapshotRecord = JSON.parse(readFileSync(snapMetaPath, "utf8")) as InstalledPluginDetails;
-    const stagingDir = resolve(this.pluginsDir, `.rollback-${randomUUID()}`);
-    const targetDir = resolve(this.pluginsDir, safeId);
+      const snapshotRecord = JSON.parse(
+        readFileSync(snapMetaPath, "utf8"),
+      ) as InstalledPluginDetails;
+      const stagingDir = resolve(this.pluginsDir, `.rollback-${randomUUID()}`);
+      const targetDir = resolve(this.pluginsDir, safeId);
 
-    try {
-      await cp(snapDir, stagingDir, { recursive: true, force: true });
-      const restored: InstalledPluginDetails = {
-        ...snapshotRecord,
-        distribution: "managed",
-        enabled: current?.enabled ?? true,
-        installPath: targetDir,
-        installedAt: Date.now(),
-        ...(current && current.manifest.version !== snapshotRecord.manifest.version
-          ? { previousVersion: current.manifest.version }
-          : {}),
-      };
-      await writeFile(
-        join(stagingDir, INSTALL_METADATA_FILENAME),
-        `${JSON.stringify(restored, null, 2)}\n`,
-        "utf8",
-      );
+      try {
+        await cp(snapDir, stagingDir, { recursive: true, force: true });
+        const restored: InstalledPluginDetails = {
+          ...snapshotRecord,
+          distribution: "managed",
+          enabled: current?.enabled ?? true,
+          installPath: targetDir,
+          installedAt: Date.now(),
+          ...(current && current.manifest.version !== snapshotRecord.manifest.version
+            ? { previousVersion: current.manifest.version }
+            : {}),
+        };
+        await writeFile(
+          join(stagingDir, INSTALL_METADATA_FILENAME),
+          `${JSON.stringify(restored, null, 2)}\n`,
+          "utf8",
+        );
 
-      await this.atomicReplacePluginDirectory(
-        stagingDir,
-        targetDir,
-        safeId,
-        snapshotRecord.manifest.version,
-      );
-      return restored;
-    } finally {
-      await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
-    }
+        await this.atomicReplacePluginDirectory(
+          stagingDir,
+          targetDir,
+          safeId,
+          snapshotRecord.manifest.version,
+        );
+        return restored;
+      } finally {
+        await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
+      }
+    });
   }
 
   async uninstall(pluginId: string, options?: UninstallPluginOptions): Promise<void> {
     const safeId = validateSafePluginId(pluginId);
-    const targetDir = resolve(this.pluginsDir, safeId);
-    const rel = relative(this.pluginsDir, targetDir);
-    if (rel.startsWith("..") || isAbsolute(rel) || rel === "" || rel.includes(sep)) {
-      throw new Error(`Unsafe plugin uninstall path: "${targetDir}".`);
-    }
-    await rm(targetDir, { recursive: true, force: true });
-    const snapDir = resolve(this.pluginsDir, SNAPSHOTS_DIR_NAME, safeId);
-    await rm(snapDir, { recursive: true, force: true });
-
-    if (options?.purgeData === true) {
-      const dataDir = this.getPluginDataDir(safeId);
-      const dataRel = relative(this.pluginDataRoot, dataDir);
-      if (
-        dataRel.startsWith("..") ||
-        isAbsolute(dataRel) ||
-        dataRel === "" ||
-        dataRel.includes(sep)
-      ) {
-        throw new Error(`Unsafe plugin data purge path: "${dataDir}".`);
+    return serializePluginWrite(resolve(this.pluginsDir, safeId), async () => {
+      const targetDir = resolve(this.pluginsDir, safeId);
+      const rel = relative(this.pluginsDir, targetDir);
+      if (rel.startsWith("..") || isAbsolute(rel) || rel === "" || rel.includes(sep)) {
+        throw new Error(`Unsafe plugin uninstall path: "${targetDir}".`);
       }
-      await rm(dataDir, { recursive: true, force: true });
-    }
+      await rm(targetDir, { recursive: true, force: true });
+      const snapDir = resolve(this.pluginsDir, SNAPSHOTS_DIR_NAME, safeId);
+      await rm(snapDir, { recursive: true, force: true });
+
+      if (options?.purgeData === true) {
+        const dataDir = this.getPluginDataDir(safeId);
+        const dataRel = relative(this.pluginDataRoot, dataDir);
+        if (
+          dataRel.startsWith("..") ||
+          isAbsolute(dataRel) ||
+          dataRel === "" ||
+          dataRel.includes(sep)
+        ) {
+          throw new Error(`Unsafe plugin data purge path: "${dataDir}".`);
+        }
+        await rm(dataDir, { recursive: true, force: true });
+      }
+    });
   }
 
   private async installFromRegistryBase(
@@ -2555,51 +2595,39 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
         throw new Error(`Unsafe plugin installation target: "${targetDir}".`);
       }
 
-      let previousVersion: string | undefined;
-      let existingEnabled: boolean | undefined;
-      const existingMetaPath = join(targetDir, INSTALL_METADATA_FILENAME);
-      if (existsSync(existingMetaPath)) {
-        try {
-          const existingRecord = JSON.parse(
-            readFileSync(existingMetaPath, "utf8"),
-          ) as InstalledPluginDetails;
-          const prevVer = existingRecord.manifest?.version;
-          if (typeof prevVer === "string" && prevVer.length > 0 && prevVer !== manifest.version) {
-            previousVersion = prevVer;
-          }
-          if (typeof existingRecord.enabled === "boolean") {
-            existingEnabled = existingRecord.enabled;
-          }
-        } catch {
-          // Ignore malformed legacy metadata
-        }
-      }
+      return await serializePluginWrite(targetDir, async () => {
+        const current = await this.getInstalledRecord(manifest.id);
+        const previousVersion =
+          current?.manifest.version !== manifest.version ? current?.manifest.version : undefined;
+        const nextEnabled = !(options.preserveDisabled === true && current?.enabled === false);
+        // Managed single-write lock: market/registry installs ALWAYS write distribution="managed".
+        const details: InstalledPluginDetails = {
+          manifest,
+          packageName,
+          distribution: "managed",
+          enabled: nextEnabled,
+          installPath: targetDir,
+          installedAt: Date.now(),
+          sha256: effectiveSha256,
+          audit,
+          ...(previousVersion !== undefined ? { previousVersion } : {}),
+          ignoredInstallScripts: [...audit.ignoredInstallScripts],
+        };
 
-      const nextEnabled =
-        options.preserveDisabled === true && existingEnabled === false ? false : true;
+        writeFileSync(
+          join(pluginRoot, INSTALL_METADATA_FILENAME),
+          `${JSON.stringify(details, null, 2)}\n`,
+          "utf8",
+        );
 
-      // Managed single-write lock: market/registry installs ALWAYS write distribution="managed".
-      const details: InstalledPluginDetails = {
-        manifest,
-        packageName,
-        distribution: "managed",
-        enabled: nextEnabled,
-        installPath: targetDir,
-        installedAt: Date.now(),
-        sha256: effectiveSha256,
-        audit,
-        ...(previousVersion !== undefined ? { previousVersion } : {}),
-        ignoredInstallScripts: [...audit.ignoredInstallScripts],
-      };
-
-      writeFileSync(
-        join(pluginRoot, INSTALL_METADATA_FILENAME),
-        `${JSON.stringify(details, null, 2)}\n`,
-        "utf8",
-      );
-
-      await this.atomicReplacePluginDirectory(pluginRoot, targetDir, manifest.id, manifest.version);
-      return details;
+        await this.atomicReplacePluginDirectory(
+          pluginRoot,
+          targetDir,
+          manifest.id,
+          manifest.version,
+        );
+        return details;
+      });
     } finally {
       rmSync(stagingDir, { recursive: true, force: true });
     }
