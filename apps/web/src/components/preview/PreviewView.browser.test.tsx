@@ -35,6 +35,14 @@ const mocks = vi.hoisted(() => ({
   idleDesktopOverlay: false,
   loading: false,
   nativeServerTab: false,
+  agentControlled: false,
+  openWindow: vi.fn(async (_input: { onDismiss?: () => void }) => true),
+  floatingRuntime: null as string | null,
+  transfer: vi.fn(),
+  closeWindow: vi.fn(),
+  mirror: false,
+  confirmViewer: vi.fn(async (_tabId: string, _challenge: string) => {}),
+  confirmStream: null as ((challenge: string) => void) | null,
   streamedServerTab: false,
   serverEpoch: null as string | null,
   servers: [] as PreviewableServer[],
@@ -53,6 +61,31 @@ const STUB_BROWSER_DEFAULTS = {
 };
 
 // The desktop bridge only exists inside Electron; the view reads it once at import.
+vi.mock(import("~/browser/serverPictureInPicture"), async (original) => ({
+  ...(await original()),
+  openBrowserPopout: mocks.openWindow,
+  closeServerPictureInPicture: mocks.closeWindow,
+  useBrowserPopout: () =>
+    mocks.floatingRuntime
+      ? {
+          ...TEST_THREAD_REF,
+          tabId: "tab-1",
+          root: document.body,
+          runtimeTabId: mocks.floatingRuntime,
+        }
+      : null,
+  useServerPictureInPictureKey: () =>
+    mocks.floatingRuntime
+      ? JSON.stringify([TEST_THREAD_REF.environmentId, TEST_THREAD_REF.threadId, "tab-1"])
+      : null,
+  supportsBrowserPopout: () => true,
+}));
+
+vi.mock(import("~/browser/previewWindowStream"), async (original) => ({
+  ...(await original()),
+  transferPreviewWindowStream: mocks.transfer,
+}));
+
 vi.mock(import("./previewBridge"), async (original) => ({
   ...(await original()),
   previewBridge: {
@@ -73,6 +106,10 @@ vi.mock(import("./previewBridge"), async (original) => ({
     clearCookies: vi.fn(async () => undefined),
     clearCache: vi.fn(async () => undefined),
     pictureInPicture: {
+      confirmViewer: mocks.confirmViewer,
+      get mirror() {
+        return mocks.mirror ? { start: vi.fn() } : undefined;
+      },
       open: mocks.openPictureInPicture,
       close: mocks.closePictureInPicture,
     },
@@ -139,6 +176,7 @@ vi.mock(import("~/previewStateStore"), async (original) => ({
               threadId: "thread-1",
               tabId: "tab-1",
               runtime: mocks.nativeServerTab || mocks.streamedServerTab ? "server" : "desktop",
+              controlOwner: mocks.agentControlled ? "agent" : "unclaimed",
               navStatus: { _tag: "Success", url: "http://example.com/", title: "Example" },
               canGoBack: false,
               canGoForward: false,
@@ -176,9 +214,20 @@ vi.mock(import("~/browser/browserViewportActions"), { spy: true });
 // The real surface opens a preview stream to the server; only its box matters here.
 vi.mock(import("~/browser/ServerBrowserSurface"), async (original) => ({
   ...(await original()),
-  ServerBrowserSurface: ((props: { className?: string }) => (
-    <div data-testid="server-browser-surface" className={props.className} />
-  )) as never,
+  ServerBrowserSurface: ((props: {
+    className?: string;
+    desktopMirror?: { runtimeTabId: string };
+    onConfirmViewer?: (challenge: string) => void;
+  }) => {
+    mocks.confirmStream = props.onConfirmViewer ?? null;
+    return (
+      <div
+        data-testid="server-browser-surface"
+        data-mirror={props.desktopMirror?.runtimeTabId}
+        className={props.className}
+      />
+    );
+  }) as never,
 }));
 
 import { useComposerDraftStore } from "~/composerDraftStore";
@@ -189,6 +238,7 @@ import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
 import { dispatchPreviewAction } from "./previewActionBus";
 import { PreviewView } from "./PreviewView";
+import { useRightPanelStore, selectActiveRightPanelSurface } from "~/rightPanelStore";
 import { PreviewPanelShell } from "./PreviewPanelShell";
 import { ToastProvider } from "~/components/ui/toast";
 
@@ -238,6 +288,10 @@ function setup() {
   mocks.idleDesktopOverlay = false;
   mocks.loading = false;
   mocks.nativeServerTab = false;
+  mocks.agentControlled = false;
+  mocks.openWindow.mockReset().mockResolvedValue(true);
+  mocks.mirror = false;
+  mocks.floatingRuntime = null;
   mocks.streamedServerTab = false;
   mocks.serverEpoch = null;
   mocks.servers = [];
@@ -252,6 +306,141 @@ function setup() {
 }
 
 describe("PreviewView", () => {
+  it.each(["legacy", "native", "streamed"])(
+    "独立窗复用原画面，只有本地旧标签启用原生镜像（%s）",
+    async (mode) => {
+      setup();
+      mocks.nativeServerTab = mode === "native";
+      mocks.streamedServerTab = mode === "streamed";
+      mocks.mirror = true;
+      await using screen = await render(
+        <ToastProvider timeout={0}>
+          <PreviewView threadRef={TEST_THREAD_REF} tabId="tab-1" visible inPopout />
+        </ToastProvider>,
+      );
+      const frame = screen.container.querySelector('[data-testid="server-browser-surface"]');
+      expect(frame).not.toBeNull();
+      if (mode === "native") {
+        expect(mocks.confirmStream).toBeTypeOf("function");
+        mocks.confirmStream?.("4535c9df-1e19-4183-8705-144f26e14ac9");
+        expect(mocks.confirmViewer).toHaveBeenCalledWith(
+          TEST_RUNTIME_TAB_ID,
+          "4535c9df-1e19-4183-8705-144f26e14ac9",
+        );
+      } else expect(mocks.confirmStream).toBeNull();
+      expect(frame?.getAttribute("data-mirror")).toBe(
+        mode === "legacy" ? TEST_RUNTIME_TAB_ID : null,
+      );
+      expect(screen.container.querySelector("[data-browser-surface-slot]")).toBeNull();
+      expect(mocks.navigate).not.toHaveBeenCalled();
+    },
+  );
+  it.each(["native", "streamed"])("AI 工作时直接打开独立置顶窗，沿用原标签（%s）", async (mode) => {
+    setup();
+    mocks.agentControlled = true;
+    mocks.nativeServerTab = mode === "native";
+    mocks.streamedServerTab = mode === "streamed";
+    await using screen = await render(<ToastProvider timeout={0}>{view()}</ToastProvider>);
+    await screen.getByRole("button", { name: "Open always-on-top browser window" }).click();
+    expect(mocks.openWindow).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        ...TEST_THREAD_REF,
+        tabId: "tab-1",
+        runtimeTabId: TEST_RUNTIME_TAB_ID,
+      }),
+    );
+    expect(mocks.openPictureInPicture).not.toHaveBeenCalled();
+    expect(mocks.navigate).not.toHaveBeenCalled();
+  });
+
+  it.each(["panel", "window", "system"])(
+    "置顶时重开同一标签不建立第二条流，收回时延续原会话（%s）",
+    async (source) => {
+      setup();
+      mocks.streamedServerTab = true;
+      const initial = useRightPanelStore.getState();
+      try {
+        initial.openBrowser(TEST_THREAD_REF, "tab-1");
+        await using screen = await render(<ToastProvider timeout={0}>{view()}</ToastProvider>);
+        await screen.getByRole("button", { name: "Open always-on-top browser window" }).click();
+        const dismiss = mocks.openWindow.mock.calls[0]![0].onDismiss;
+        initial.openBrowser(TEST_THREAD_REF, "tab-1");
+        mocks.floatingRuntime = TEST_RUNTIME_TAB_ID;
+        await screen.rerender(<ToastProvider timeout={0}>{view()}</ToastProvider>);
+        const surface = () =>
+          screen.container.querySelector('[data-testid="server-browser-surface"]');
+        expect(surface()).toBeNull();
+        if (source === "system") {
+          await act(() => dismiss!());
+        } else {
+          if (source === "window") {
+            await screen.rerender(
+              <ToastProvider timeout={0}>
+                <PreviewView threadRef={TEST_THREAD_REF} tabId="tab-1" visible inPopout />
+              </ToastProvider>,
+            );
+            expect(surface()).not.toBeNull();
+          }
+          await screen.getByRole("button", { name: "Close separate preview window" }).click();
+          expect(mocks.closeWindow).toHaveBeenCalledOnce();
+        }
+        expect(mocks.transfer).toHaveBeenCalledExactlyOnceWith(TEST_RUNTIME_TAB_ID, false);
+        mocks.floatingRuntime = null;
+        await screen.rerender(<ToastProvider timeout={0}>{view()}</ToastProvider>);
+        expect(surface()).not.toBeNull();
+      } finally {
+        useRightPanelStore.setState(initial, true);
+      }
+    },
+  );
+
+  it.each([true, false])("系统关闭置顶窗后只恢复刚收起的原侧栏，期间切走 %s", async (changed) => {
+    setup();
+    mocks.streamedServerTab = true;
+    const initial = useRightPanelStore.getState();
+    try {
+      initial.openBrowser(TEST_THREAD_REF, "tab-1");
+      await using screen = await render(<ToastProvider timeout={0}>{view()}</ToastProvider>);
+      await screen.getByRole("button", { name: "Open always-on-top browser window" }).click();
+      const selected = () =>
+        selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, TEST_THREAD_REF);
+      expect(selected()).toBeNull();
+      const onDismiss = mocks.openWindow.mock.calls[0]![0].onDismiss;
+      expect(onDismiss).toBeTypeOf("function");
+      if (changed) initial.openBrowser(TEST_THREAD_REF, "tab-2");
+      await act(() => onDismiss!());
+      expect(selected()).toMatchObject({
+        kind: "preview",
+        resourceId: changed ? "tab-2" : "tab-1",
+      });
+    } finally {
+      useRightPanelStore.setState(initial, true);
+    }
+  });
+
+  it("旧客户端沿用独立置顶预览，切换按钮按实际窗口状态关闭", async () => {
+    setup();
+    const panel = () => <ToastProvider timeout={0}>{view()}</ToastProvider>;
+    await using screen = await render(panel());
+    await screen.getByRole("button", { name: "Open always-on-top browser window" }).click();
+    expect(mocks.openPictureInPicture).toHaveBeenCalledExactlyOnceWith(TEST_RUNTIME_TAB_ID);
+    mocks.pictureInPicture = true;
+    await screen.rerender(panel());
+    await screen.getByRole("button", { name: "Close separate preview window" }).click();
+    expect(mocks.closePictureInPicture).toHaveBeenCalledExactlyOnceWith(TEST_RUNTIME_TAB_ID);
+  });
+
+  it("子窗口打开被拒时保留当前面板并给出错误，不能偷偷降为右下角小窗", async () => {
+    setup();
+    mocks.nativeServerTab = true;
+    mocks.openWindow.mockRejectedValueOnce(new Error("Window blocked"));
+    await using screen = await render(<ToastProvider timeout={0}>{view()}</ToastProvider>);
+    await screen.getByRole("button", { name: "Open always-on-top browser window" }).click();
+    await expect.element(page.getByText("Unable to update popped-out preview")).toBeVisible();
+    expect(mocks.openPictureInPicture).not.toHaveBeenCalled();
+    expect(screen.container.querySelector("[data-browser-surface-slot]")).not.toBeNull();
+  });
+
   it.each([false, true])("接管后保留整条侧栏拖动热区，流式模式 %s", async (streamed) => {
     setup();
     mocks.streamedServerTab = streamed;

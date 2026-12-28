@@ -1150,12 +1150,12 @@ function BrowserAutoShowFloatingPreviewSetting({ disabled }: { readonly disabled
       {...searchableSetting("browser-auto-show-floating-preview")}
       devicePreference
       description={gt(
-        "Show the floating preview when an agent opens a browser or device unless the agent says otherwise.",
+        "Show the browser or device in the sidebar when an agent opens it, unless the agent explicitly requests otherwise.",
       )}
       resetAction={
         !disabled && autoShow !== DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW ? (
           <SettingResetButton
-            ariaLabel={gt("Reset auto-show floating preview to default")}
+            ariaLabel={gt("Reset automatic sidebar preview to default")}
             onClick={() =>
               updateSettings({
                 browserAutoShowFloatingPreview: DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW,
@@ -1171,7 +1171,7 @@ function BrowserAutoShowFloatingPreviewSetting({ disabled }: { readonly disabled
           onCheckedChange={(checked) =>
             updateSettings({ browserAutoShowFloatingPreview: Boolean(checked) })
           }
-          aria-label={gt("Auto-show floating preview")}
+          aria-label={gt("Show previews in the sidebar automatically")}
         />
       }
     />

@@ -9,11 +9,27 @@ interface Subscription {
 
 interface Target {
   readonly subscriptions: Set<Subscription>;
+  readonly pool: ObserverPool;
   waiting: Set<Subscription> | null;
   last: ResizeObserverEntry | null;
 }
 
-let observer: ResizeObserver | null = null;
+// 同一窗口共享一次绘制前的通知。跨窗口观察会漏掉子窗的首次布局或后续缩放。
+interface ObserverPool {
+  readonly type: typeof ResizeObserver;
+  readonly observer: ResizeObserver;
+  size: number;
+}
+const pools = new WeakMap<typeof ResizeObserver, ObserverPool>();
+function poolFor(element: Element): ObserverPool {
+  const type = element.ownerDocument?.defaultView?.ResizeObserver ?? ResizeObserver;
+  let pool = pools.get(type);
+  if (!pool) {
+    pool = { type, observer: new type(deliver), size: 0 };
+    pools.set(type, pool);
+  }
+  return pool;
+}
 const targets = new Map<Element, Target>();
 
 function deliver(entries: readonly ResizeObserverEntry[]) {
@@ -61,36 +77,43 @@ export function observeResize(
   callback: ResizeCallback,
 ): () => void {
   if (typeof ResizeObserver === "undefined") return () => {};
-  const shared = (observer ??= new ResizeObserver(deliver));
   const subscription: Subscription = { callback, active: true };
   const observed: readonly Element[] = Array.isArray(elements) ? elements : [elements as Element];
   for (const element of observed) {
     const target = targets.get(element);
     if (!target) {
-      targets.set(element, { subscriptions: new Set([subscription]), waiting: null, last: null });
-      shared.observe(element);
+      const pool = poolFor(element);
+      targets.set(element, {
+        pool,
+        subscriptions: new Set([subscription]),
+        waiting: null,
+        last: null,
+      });
+      pool.size++;
+      pool.observer.observe(element);
       continue;
     }
     target.subscriptions.add(subscription);
     if (!target.last) continue;
     (target.waiting ??= new Set()).add(subscription);
-    shared.unobserve(element);
-    shared.observe(element);
+    target.pool.observer.unobserve(element);
+    target.pool.observer.observe(element);
   }
   return () => {
     if (!subscription.active) return;
     subscription.active = false;
-    const unobserved = observed.filter((element) => {
+    for (const element of observed) {
       const target = targets.get(element);
-      if (!target?.subscriptions.delete(subscription)) return false;
+      if (!target?.subscriptions.delete(subscription)) continue;
       target.waiting?.delete(subscription);
-      return target.subscriptions.size === 0 && targets.delete(element);
-    });
-    if (targets.size > 0) {
-      for (const element of unobserved) shared.unobserve(element);
-    } else {
-      observer?.disconnect();
-      observer = null;
+      if (target.subscriptions.size) continue;
+      targets.delete(element);
+      const { pool } = target;
+      if (--pool.size) pool.observer.unobserve(element);
+      else {
+        pool.observer.disconnect();
+        pools.delete(pool.type);
+      }
     }
   };
 }

@@ -5,6 +5,7 @@ import {
   previewStreamModifiers,
   type PreviewFramePainter,
   type PreviewStreamClient,
+  type PreviewStreamEvents,
   type PreviewStreamControl,
   type PreviewStreamDownload,
   type PreviewStreamFileChooser,
@@ -49,6 +50,8 @@ import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
 import { observeResize } from "~/lib/observeResize";
+import { connectPreviewWindowStream } from "./previewWindowStream";
+import { createDesktopPreviewMirror, type DesktopMirrorSource } from "./desktopPreviewMirror";
 
 export interface ServerBrowserHandle {
   readonly navigate: (url: string) => void;
@@ -184,6 +187,11 @@ export function ServerBrowserSurface(props: {
   readonly threadId: string;
   readonly tabId: string;
   readonly visible: boolean;
+  readonly desktopMirror?: DesktopMirrorSource | undefined;
+  readonly onConfirmViewer?: ((challenge: string) => void) | undefined;
+  readonly streamKey?: string | undefined;
+  readonly inPopout?: boolean;
+  readonly onMirrorControl?: (owner: "human" | "agent") => Promise<boolean>;
   readonly followSize?: boolean;
   readonly fillContainer?: RefObject<HTMLElement | null>;
   readonly controlPosition?: "top" | "bottom";
@@ -203,6 +211,11 @@ export function ServerBrowserSurface(props: {
     threadId,
     tabId,
     visible,
+    desktopMirror,
+    onConfirmViewer,
+    streamKey,
+    inPopout = false,
+    onMirrorControl,
     followSize = true,
     fillContainer,
     controlPosition = "top",
@@ -248,11 +261,26 @@ export function ServerBrowserSurface(props: {
   };
   const unauthorizedRef = useRef(0);
   const [accessDenied, setAccessDenied] = useState(false);
-  const access = usePreviewStreamAccess(environmentId, { retry: visible && !accessDenied });
+  // 面板更新控制状态时会重建参数对象。只有镜像身份、权限或实际桥接变更才重连。
+  const {
+    runtimeTabId: mirrorTabId,
+    mirror,
+    onPointerEvent: mirrorPointerEvent,
+    owner: mirrorOwner,
+    canOperate: mirrorCanOperate,
+  } = desktopMirror ?? {};
+  const access = usePreviewStreamAccess(mirror ? null : environmentId, {
+    retry: visible && !accessDenied,
+  });
+  const needsConfirmation = onConfirmViewer !== undefined;
+  const confirmViewer = useEffectEvent((challenge: string) => onConfirmViewer?.(challenge));
+  const changeMirrorOwner = useEffectEvent(
+    (owner: "human" | "agent") => onMirrorControl?.(owner) ?? Promise.resolve(false),
+  );
   const [hostSetup, setHostSetup] = useState<PreviewStreamHostSetup | null>(null);
   const pendingMoveRef = useRef<MouseInput | null>(null);
   const pendingWheelRef = useRef<WheelInput | null>(null);
-  const inputFrameRef = useRef<number | null>(null);
+  const inputFrameRef = useRef<(() => void) | null>(null);
   const mouseButtonsRef = useRef(0);
   const mouseClicksRef = useRef({ left: 1, middle: 1, right: 1, none: 1 });
   const lastClickRef = useRef<{
@@ -328,7 +356,7 @@ export function ServerBrowserSurface(props: {
   };
 
   const clearInput = useEffectEvent(() => {
-    if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);
+    inputFrameRef.current?.();
     inputFrameRef.current = null;
     pendingMoveRef.current = pendingWheelRef.current = null;
     mouseButtonsRef.current = 0;
@@ -341,7 +369,7 @@ export function ServerBrowserSurface(props: {
   });
 
   const flushInput = () => {
-    if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);
+    inputFrameRef.current?.();
     inputFrameRef.current = null;
     const move = pendingMoveRef.current;
     const wheel = pendingWheelRef.current;
@@ -352,7 +380,10 @@ export function ServerBrowserSurface(props: {
   };
 
   const scheduleFlush = () => {
-    if (inputFrameRef.current === null) inputFrameRef.current = requestAnimationFrame(flushInput);
+    if (inputFrameRef.current !== null) return;
+    const view = canvasRef.current?.ownerDocument.defaultView ?? window;
+    const frame = view.requestAnimationFrame(flushInput);
+    inputFrameRef.current = () => view.cancelAnimationFrame(frame);
   };
 
   const queueWheel = (point: PagePoint, deltaX: number, deltaY: number, modifiers: number) => {
@@ -446,8 +477,17 @@ export function ServerBrowserSurface(props: {
   useEffect(() => {
     const canvas = canvasRef.current;
     const size = sizeRef.current;
-    if (!visible || accessDenied || hostSetup || !access || !measured || !size || !canvas) return;
-    const ratio = window.devicePixelRatio || 1;
+    if (
+      !visible ||
+      accessDenied ||
+      hostSetup ||
+      (!mirror && !access) ||
+      !measured ||
+      !size ||
+      !canvas
+    )
+      return;
+    const ratio = canvas.ownerDocument.defaultView?.devicePixelRatio || 1;
     const initialFill = fillSize();
     const stream = {
       refresh: null as ReturnType<typeof setTimeout> | null,
@@ -504,111 +544,159 @@ export function ServerBrowserSurface(props: {
       clearInput();
     };
     startPainter();
-    const client = createPreviewStreamClient(
-      {
+    const events: PreviewStreamEvents = {
+      ...(needsConfirmation ? { onConfirmViewer: confirmViewer } : {}),
+      onFrame: (jpeg) => {
+        unauthorizedRef.current = 0;
+        stream.painter?.paint(jpeg);
+      },
+      onProbe: (result) => {
+        if (!readyViewportRef.current || controlRef.current?.controller !== "you") return;
+        lastProbeRef.current = { ...result, at: performance.now() };
+        const probe = probeRef.current;
+        if (!probe || probe.x !== result.x || probe.y !== result.y) return;
+        probe.editable = result.editable;
+        probe.answered = true;
+        if (!probe.tapped) return;
+        probeRef.current = null;
+        if (result.editable) inputRef.current?.focus({ preventScroll: true });
+        else inputRef.current?.blur();
+      },
+      onPointer: (pointer) => {
+        // 清除动画时仍保留已见序号，交还控制权后不重播迟到或重复的点击。
+        if (pointer.sequence <= stream.lastSequence) return;
+        stream.lastSequence = pointer.sequence;
+        if (controlRef.current?.controller !== "agent") return;
+        pointerRef.current = pointer;
+        positionCursor();
+      },
+      onClipboard: (text) => void copyPageText(text),
+      onDownload: offerDownload,
+      onPopup: popupOpened,
+      onFileChooser: setFileChooser,
+      onViewport: (next) => {
+        const { viewport } = stream;
+        if (!sameSize(viewport, next)) {
+          if (viewport) {
+            // 换向时唯一的新图可能已在解码。只有新旧比例无法区分时才取消在途解码。
+            if (frameMatchesViewport(viewport, next)) startPainter();
+            if (readyViewportRef.current) stream.frame = null;
+          }
+          stream.viewport = next;
+          syncFrame();
+        }
+        viewportChanged(next);
+      },
+      onControl: (next) => {
+        const previous = controlRef.current;
+        controlRef.current = next;
+        if (next.controller !== "agent" || previous?.generation !== next.generation) {
+          clearCursor();
+        }
+        setControl(next);
+        controlChanged(next);
+        if (
+          next.dialog?.message !== previous?.dialog?.message ||
+          next.dialog?.defaultValue !== previous?.dialog?.defaultValue
+        )
+          setPromptText(next.dialog?.defaultValue ?? "");
+        if (next.controller !== "you" || !next.canOperate) clearInput();
+        if (
+          next.controller !== previous?.controller ||
+          next.generation !== previous.generation ||
+          next.canOperate !== previous.canOperate
+        )
+          syncSize();
+      },
+      onConnectedChange: (connected) => {
+        if (!connected) return disconnect();
+        if (!stream.painter) startPainter();
+        clearNoFrameTimer();
+        if (!stream.painted)
+          stream.noFrame = setTimeout(() => {
+            setFramesStalled(true);
+            noFrames();
+          }, NO_FRAME_TIMEOUT_MS);
+      },
+      onHostSetup: setHostSetup,
+      onUnauthorized: () => {
+        if (mirror) {
+          setAccessDenied(true);
+          noFrames();
+          return;
+        }
+        const refusals = ++unauthorizedRef.current;
+        if (refusals >= MAX_UNAUTHORIZED_REFUSALS) {
+          inputRef.current?.blur();
+          setAccessDenied(true);
+          return;
+        }
+        stream.refresh = setTimeout(
+          () => refreshPreviewStreamAccess(environmentId),
+          refusals === 1 ? 0 : 1_000 * 2 ** (refusals - 1),
+        );
+      },
+    };
+    let client: PreviewStreamClient;
+    if (
+      mirror &&
+      mirrorTabId &&
+      mirrorPointerEvent &&
+      mirrorOwner &&
+      mirrorCanOperate !== undefined
+    ) {
+      client = createDesktopPreviewMirror(
+        {
+          runtimeTabId: mirrorTabId,
+          mirror,
+          onPointerEvent: mirrorPointerEvent,
+          owner: mirrorOwner,
+          canOperate: mirrorCanOperate,
+        },
+        events,
+        changeMirrorOwner,
+      );
+    } else {
+      if (!access) return;
+      const target = {
         access,
         threadId,
         tabId,
         maxWidth: Math.round(size.width * ratio),
         maxHeight: Math.round(size.height * ratio),
         ...(initialFill ? { fillSize: initialFill } : {}),
-      },
-      {
-        onFrame: (jpeg) => {
-          unauthorizedRef.current = 0;
-          stream.painter?.paint(jpeg);
-        },
-        onProbe: (result) => {
-          if (!readyViewportRef.current || controlRef.current?.controller !== "you") return;
-          lastProbeRef.current = { ...result, at: performance.now() };
-          const probe = probeRef.current;
-          if (!probe || probe.x !== result.x || probe.y !== result.y) return;
-          probe.editable = result.editable;
-          probe.answered = true;
-          if (!probe.tapped) return;
-          probeRef.current = null;
-          if (result.editable) inputRef.current?.focus({ preventScroll: true });
-          else inputRef.current?.blur();
-        },
-        onPointer: (pointer) => {
-          // 清除动画时仍保留已见序号，交还控制权后不重播迟到或重复的点击。
-          if (pointer.sequence <= stream.lastSequence) return;
-          stream.lastSequence = pointer.sequence;
-          if (controlRef.current?.controller !== "agent") return;
-          pointerRef.current = pointer;
-          positionCursor();
-        },
-        onClipboard: (text) => void copyPageText(text),
-        onDownload: offerDownload,
-        onPopup: popupOpened,
-        onFileChooser: setFileChooser,
-        onViewport: (next) => {
-          const { viewport } = stream;
-          if (!sameSize(viewport, next)) {
-            if (viewport) {
-              // 换向时唯一的新图可能已在解码。只有新旧比例无法区分时才取消在途解码。
-              if (frameMatchesViewport(viewport, next)) startPainter();
-              if (readyViewportRef.current) stream.frame = null;
-            }
-            stream.viewport = next;
-            syncFrame();
-          }
-          viewportChanged(next);
-        },
-        onControl: (next) => {
-          const previous = controlRef.current;
-          controlRef.current = next;
-          if (next.controller !== "agent" || previous?.generation !== next.generation) {
-            clearCursor();
-          }
-          setControl(next);
-          controlChanged(next);
-          if (
-            next.dialog?.message !== previous?.dialog?.message ||
-            next.dialog?.defaultValue !== previous?.dialog?.defaultValue
-          )
-            setPromptText(next.dialog?.defaultValue ?? "");
-          if (next.controller !== "you") clearInput();
-          if (
-            next.controller !== previous?.controller ||
-            next.generation !== previous.generation ||
-            next.canOperate !== previous.canOperate
-          )
-            syncSize();
-        },
-        onConnectedChange: (connected) => {
-          if (!connected) return disconnect();
-          if (!stream.painter) startPainter();
-          clearNoFrameTimer();
-          if (!stream.painted)
-            stream.noFrame = setTimeout(() => {
-              setFramesStalled(true);
-              noFrames();
-            }, NO_FRAME_TIMEOUT_MS);
-        },
-        onHostSetup: setHostSetup,
-        onUnauthorized: () => {
-          const refusals = ++unauthorizedRef.current;
-          if (refusals >= MAX_UNAUTHORIZED_REFUSALS) {
-            inputRef.current?.blur();
-            setAccessDenied(true);
-            return;
-          }
-          stream.refresh = setTimeout(
-            () => refreshPreviewStreamAccess(environmentId),
-            refusals === 1 ? 0 : 1_000 * 2 ** (refusals - 1),
-          );
-        },
-      },
-    );
+      };
+      client = streamKey
+        ? connectPreviewWindowStream(streamKey, inPopout, target, events)
+        : createPreviewStreamClient(target, events);
+    }
     clientRef.current = client;
+    // 切换窗口时可能同步收到了原连接的控制状态。等句柄就绪后再同步新尺寸。
+    if (controlRef.current) syncSize();
     return () => {
       if (stream.refresh !== null) clearTimeout(stream.refresh);
       client.stop();
       if (clientRef.current === client) clientRef.current = null;
       disconnect();
     };
-  }, [access, accessDenied, environmentId, hostSetup, measured, tabId, threadId, visible]);
+  }, [
+    access,
+    accessDenied,
+    mirror,
+    mirrorCanOperate,
+    mirrorOwner,
+    mirrorPointerEvent,
+    mirrorTabId,
+    needsConfirmation,
+    streamKey,
+    inPopout,
+    environmentId,
+    hostSetup,
+    measured,
+    tabId,
+    threadId,
+    visible,
+  ]);
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- registers a non-passive wheel listener on the canvas so it can stop the panel scrolling
   useEffect(() => {
@@ -634,7 +722,7 @@ export function ServerBrowserSurface(props: {
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- cancels the pending input animation frame when the component unmounts
   useEffect(
     () => () => {
-      if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);
+      inputFrameRef.current?.();
     },
     [],
   );
@@ -869,9 +957,10 @@ export function ServerBrowserSurface(props: {
 
   const handleInput = (event: FormEvent<HTMLTextAreaElement>) => {
     const native = event.nativeEvent;
-    if (native instanceof InputEvent && native.isComposing) return;
     const textarea = event.currentTarget;
-    const inputType = native instanceof InputEvent ? native.inputType : "";
+    const InputType = textarea.ownerDocument.defaultView?.InputEvent ?? InputEvent;
+    if (native instanceof InputType && native.isComposing) return;
+    const inputType = native instanceof InputType ? native.inputType : "";
     if (keySentRef.current) keySentRef.current = false;
     else if (inputType === "deleteContentBackward") sendKeyPress(BACKSPACE);
     else if (inputType === "deleteContentForward") sendKeyPress(DELETE);
@@ -883,6 +972,11 @@ export function ServerBrowserSurface(props: {
   };
 
   const isAgentControlled = control?.controller === "agent";
+  // 接管时保持同一块画布和同一个浮条，避免工具栏挤压页面、改变指针落点。
+  const humanOverlay =
+    control?.controller === "you" &&
+    desktopMirror?.owner !== "unclaimed" &&
+    controlPosition !== "bottom";
 
   return (
     <div
@@ -891,7 +985,7 @@ export function ServerBrowserSurface(props: {
       data-server-browser-surface={tabId}
       onMouseUp={handleMouseUp}
     >
-      {!isAgentControlled ? (
+      {!isAgentControlled && !humanOverlay && desktopMirror?.owner !== "unclaimed" ? (
         <div
           className={cn(
             "visible relative z-20 flex shrink-0 items-center justify-between gap-2 border-border bg-background px-2 py-1",
@@ -937,19 +1031,20 @@ export function ServerBrowserSurface(props: {
           onMouseDown={(event) => event.preventDefault()}
           onContextMenu={(event) => event.preventDefault()}
         />
-        {isAgentControlled ? (
+        {isAgentControlled || humanOverlay ? (
           <AgentControlOverlay
             threadRef={{ environmentId, threadId: ThreadId.make(threadId) }}
-            owner="agent"
+            owner={humanOverlay ? "human" : "agent"}
             agentName={controlAgentName}
             lastAction={controlAction}
-            canToggle={control?.canOperate === true}
+            canToggle={humanOverlay || control?.canOperate === true}
+            pending={humanOverlay && !control.canOperate}
             onTakeOver={() => send({ type: "takeControl" })}
             onReturnToAgent={() => send({ type: "releaseControl" })}
             className="inset-0 z-20"
           >
             {/* 换向时暂时隐藏标记，保留同一次点击的淡出计时和动画节点。 */}
-            {!pdfUrl && agentCursor ? (
+            {isAgentControlled && !pdfUrl && agentCursor ? (
               <div className={cn("contents", !frameReady && "invisible")}>
                 <AgentCursorMark
                   {...agentCursor}
@@ -1105,7 +1200,7 @@ export function ServerBrowserSurface(props: {
             onClick={() => {
               unauthorizedRef.current = 0;
               setAccessDenied(false);
-              refreshPreviewStreamAccess(environmentId);
+              if (!desktopMirror) refreshPreviewStreamAccess(environmentId);
             }}
           >
             <T>Reconnect</T>

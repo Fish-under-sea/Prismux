@@ -5,6 +5,7 @@ import type {
   PreviewStreamInput,
 } from "@prismux/client-runtime/preview/server-browser-stream";
 import { createRef, Profiler } from "react";
+import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -121,6 +122,115 @@ async function renderSurface(controller: PreviewStreamControl["controller"], fol
 }
 
 const keys = () => mocks.sent.filter((input) => input.type === "key");
+
+it("窄屏终止按钮仅显示图标时沿用按钮的高对比度前景", async () => {
+  setup();
+  mocks.canInterrupt = true;
+  const { screen } = await renderSurface("agent");
+  await using _screen = screen;
+  screen.container.style.width = "320px";
+  await waitForResize(screen.container);
+  const button = screen.container.querySelector<HTMLElement>("[data-agent-end-task]")!;
+  const icon = button.querySelector("svg")!;
+  expect(getComputedStyle(icon).display).toBe("block");
+  expect(getComputedStyle(icon).color).toBe(getComputedStyle(button).color);
+});
+
+it("置顶窗口刷新控制状态时复用本地镜像，控制人切换时撤销旧输入", async () => {
+  setup();
+  const container = document.createElement("div");
+  container.style.cssText = "width: 400px; height: 300px; display: flex;";
+  const mirror = {
+    start: vi.fn(async () => {}),
+    send: vi.fn(async () => {}),
+    stop: vi.fn(async () => {}),
+    onFrame: vi.fn(() => () => {}),
+  };
+  const onPointerEvent = vi.fn(() => () => {});
+  const surface = (owner: "agent" | "human") => (
+    <ServerBrowserSurface
+      environmentId={EnvironmentId.make("environment-copy")}
+      threadId="thread-copy"
+      tabId="tab-copy"
+      visible
+      followSize={false}
+      fillContainer={{ current: container }}
+      className="flex-1"
+      desktopMirror={{ runtimeTabId: "runtime", owner, canOperate: true, mirror, onPointerEvent }}
+    />
+  );
+  await using screen = await render(surface("human"), { container });
+  await vi.waitFor(() => expect(mirror.start).toHaveBeenCalledTimes(1));
+  for (let i = 0; i < 6; i++) await screen.rerender(surface("human"));
+  expect(mirror.start).toHaveBeenCalledTimes(1);
+  expect(mirror.stop).not.toHaveBeenCalled();
+  await screen.rerender(surface("agent"));
+  expect(mirror.start).toHaveBeenCalledTimes(2);
+  expect(mirror.stop).toHaveBeenCalledTimes(1);
+  expect(onPointerEvent).toHaveBeenCalledOnce();
+  expect(mocks.createClient).not.toHaveBeenCalled();
+});
+
+it("置顶窗口按所属文档测量画面，中文输入只发送最终文本", async () => {
+  setup();
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  try {
+    const child = frame.contentWindow! as Window & typeof globalThis;
+    const dest = child.document.body;
+    dest.style.cssText = "width: 400px; height: 300px; margin: 0;";
+    const style = child.document.createElement("style");
+    style.textContent =
+      "div {width:100%;height:100%;} canvas {display:block;width:100%;height:100%}";
+    child.document.head.append(style);
+    const observer = vi.spyOn(child, "ResizeObserver");
+    await using view = await render(
+      createPortal(
+        <ServerBrowserSurface
+          environmentId={EnvironmentId.make("env")}
+          threadId="thread"
+          tabId="popout"
+          visible
+          fillContainer={{ current: dest }}
+        />,
+        dest,
+      ),
+    );
+    await vi.waitFor(() => expect(mocks.createClient).toHaveBeenCalled());
+    expect.soft(observer).toHaveBeenCalled();
+    const events = mocks.createClient.mock.calls.at(-1)![1];
+    const input = dest.querySelector("textarea")!;
+    const canvas = dest.querySelector("canvas")!;
+    await act(() => {
+      events.onConnectedChange(true);
+      events.onControl?.({ canOperate: true, controller: "you", generation: 1, dialog: null });
+      events.onViewport({ width: 400, height: 300 });
+      canvas.width = 400;
+      canvas.height = 300;
+      mocks.painted!();
+    });
+    mocks.sent.length = 0;
+    await act(() => {
+      for (const [text, isComposing] of [
+        ["拼音中间态", true],
+        ["完成", false],
+      ] as const) {
+        input.value = text;
+        input.dispatchEvent(
+          new child.InputEvent("input", { bubbles: true, isComposing, inputType: "insertText" }),
+        );
+      }
+    });
+    expect(mocks.sent).toEqual([{ type: "text", text: "完成" }]);
+    dest.style.width = "520px";
+    await vi.waitFor(() =>
+      expect(mocks.sent).toContainEqual({ type: "resize", width: 520, height: 300 }),
+    );
+    expect(view.container.querySelector("canvas")).toBeNull();
+  } finally {
+    frame.remove();
+  }
+});
 
 describe("流式浏览器面板填充尺寸", () => {
   it("首连与重获 AI 控制时上报包含设备栏的区域", async () => {
@@ -248,6 +358,31 @@ describe("流式浏览器的 AI 控制反馈", () => {
     expect.soft(screen.container.querySelector('button[aria-label="End task"]')).toBeNull();
   });
 
+  it("接管和交还共用底部浮条，画布保持原尺寸，等待交还时禁用输入", async () => {
+    setup();
+    const { screen, canvas, input, handlers } = await renderSurface("agent", true);
+    await using _screen = screen;
+    const before = canvas.getBoundingClientRect();
+    const owned = { controller: "you", canOperate: true, generation: 2, dialog: null } as const;
+    await act(() => handlers.onControl?.(owned));
+    expect(canvas.getBoundingClientRect().height).toBe(before.height);
+    expect(screen.container.querySelector('[data-device-control-banner="human"]')).not.toBeNull();
+    expect(screen.container.querySelector('[data-agent-frame="1"]')).toBeNull();
+    const release = screen.getByRole("button", { name: "Return to agent" });
+    await release.click();
+    expect(mocks.sent.filter((action) => action.type === "releaseControl")).toHaveLength(1);
+    await act(() => handlers.onControl?.({ ...owned, canOperate: false }));
+    expect(input.disabled).toBe(true);
+    expect(
+      screen.container
+        .querySelector('[data-device-control-banner="human"]')
+        ?.getAttribute("aria-busy"),
+    ).toBe("true");
+    expect(canvas.getBoundingClientRect().height).toBe(before.height);
+    await act(() => handlers.onControl?.({ ...owned, controller: "agent", generation: 3 }));
+    expect(screen.container.querySelector('[data-device-control-banner="agent"]')).not.toBeNull();
+  });
+
   it("双行控制条绑定所属线程，只中断当前运行，拖动控制条不会夺取网页控制权", async () => {
     setup();
     mocks.canInterrupt = true;
@@ -285,6 +420,123 @@ describe("流式浏览器的 AI 控制反馈", () => {
       input: { threadId: "thread-copy", runId: "run-trip" },
     });
     expect(mocks.sent).toEqual([]);
+  });
+
+  it("指针从右下角离开时名牌全程不裁字，控制条不会先反向移动", async () => {
+    setup();
+    const { screen, canvas, handlers } = await renderSurface("agent");
+    await using _screen = screen;
+    const surface = canvas.parentElement!;
+    const bounds = canvas.getBoundingClientRect();
+    await act(() => handlers.onPointer?.({ phase: "move", sequence: 1, x: 396, y: 296 }));
+    const mark = surface.querySelector<HTMLElement>("[data-agent-browser-cursor]")!;
+    const dock = surface.querySelector<HTMLElement>(".pmx-ego-pill-dock")!;
+    const initial = dock.getBoundingClientRect();
+    for (const animation of dock.getAnimations()) animation.finish();
+    const start = dock.getBoundingClientRect().top;
+    expect(start).toBeLessThanOrEqual(initial.top);
+    await act(() => handlers.onPointer?.({ phase: "click", sequence: 2, x: 38, y: 45 }));
+    const name = mark.querySelector("[data-agent-cursor-label]")!;
+    name.textContent = "确认下一段行程安排";
+    const moves = mark.getAnimations({ subtree: true });
+    expect(moves.length).toBeGreaterThan(0);
+    let lastTop = start;
+    for (const ms of [0, 1, 8, 16, 32, 52, 75, 100, 163, 230, 300, 400]) {
+      for (const animation of moves) {
+        animation.pause();
+        animation.currentTime = ms;
+      }
+      const box = name.getBoundingClientRect();
+      expect.soft(box.left).toBeGreaterThanOrEqual(bounds.left);
+      expect.soft(box.right).toBeLessThanOrEqual(bounds.right);
+      expect.soft(box.top).toBeGreaterThanOrEqual(bounds.top);
+      expect.soft(box.bottom).toBeLessThanOrEqual(bounds.bottom);
+      const top = dock.getBoundingClientRect().top;
+      expect.soft(top).toBeGreaterThanOrEqual(lastTop - 0.5);
+      lastTop = top;
+    }
+  });
+
+  it("移入和离开右下角时，短名牌在移动途中也不会钻进上抬的浮条", async () => {
+    setup();
+    mocks.canInterrupt = true;
+    const { screen, canvas, handlers, paint } = await renderSurface("agent");
+    await using _screen = screen;
+    screen.container.style.width = "960px";
+    screen.container.style.height = "640px";
+    await act(() => {
+      handlers.onViewport({ width: 960, height: 640 });
+      paint(960, 640);
+      handlers.onPointer?.({ phase: "move", sequence: 1, x: 566, y: 448 });
+    });
+    const layer = canvas.parentElement!;
+    const dock = layer.querySelector<HTMLElement>(".pmx-ego-pill-dock")!;
+    const mark = layer.querySelector<HTMLElement>("[data-agent-browser-cursor]")!;
+    const bounds = canvas.getBoundingClientRect();
+    expect(bounds.width).toBe(960);
+    for (const [sequence, x, y] of [
+      [2, 924, 610],
+      [3, 310, 220],
+    ] as const) {
+      await act(() => handlers.onPointer?.({ phase: "move", sequence, x, y }));
+      const name = mark.querySelector("[data-agent-cursor-label]")!;
+      name.textContent = "查看页面底部";
+      const moves = [...mark.getAnimations({ subtree: true }), ...dock.getAnimations()];
+      for (let t = 0; t <= 400; t += 8) {
+        for (const animation of moves) {
+          animation.pause();
+          animation.currentTime = t;
+        }
+        const caption = name.getBoundingClientRect();
+        const bar = dock.getBoundingClientRect();
+        expect
+          .soft(
+            caption.left >= bar.right ||
+              caption.right <= bar.left ||
+              caption.bottom <= bar.top ||
+              caption.top >= bar.bottom,
+            "浮条避让 " + sequence + " " + t + " ms",
+          )
+          .toBe(true);
+        expect.soft(caption.right).toBeLessThanOrEqual(bounds.right);
+      }
+      for (const animation of moves) {
+        if (animation.effect?.getTiming().iterations !== Infinity) animation.finish();
+      }
+    }
+  });
+
+  it("跨位置点击时先移动再按下，停在相同位置时立即反馈", async () => {
+    setup();
+    const { screen, handlers } = await renderSurface("agent");
+    await using _screen = screen;
+    const host = screen.container;
+    await act(() => handlers.onPointer?.({ phase: "move", sequence: 1, x: 20, y: 20 }));
+    const mark = host.querySelector<HTMLElement>("[data-agent-browser-cursor]")!;
+    const start = mark.getBoundingClientRect();
+    const click = (sequence: number) =>
+      act(() => handlers.onPointer?.({ phase: "click", sequence, x: 310, y: 200 }));
+    await click(2);
+    const press = () => mark.querySelector("svg")!.getAnimations()[0]!.effect!.getComputedTiming();
+    const impact = () =>
+      host
+        .querySelector("[data-agent-cursor-impact]")!
+        .getAnimations()[0]!
+        .effect!.getComputedTiming();
+    const travel = mark.getAnimations()[0]!;
+    const duration = Number(travel.effect!.getComputedTiming().duration);
+    expect(press().delay).toBeGreaterThanOrEqual(duration - 95);
+    expect(press().delay).toBeLessThanOrEqual(duration);
+    expect(impact().delay).toBe(press().delay);
+    travel.finish();
+    expect(mark.getBoundingClientRect().x - start.x).toBeCloseTo(290, 0);
+    await click(3);
+    expect(press().delay).toBe(0);
+    expect(impact().delay).toBe(0);
+    expect(
+      getComputedStyle(host.querySelector("[data-agent-control-halo]")!, "::before")
+        .backgroundRepeat,
+    ).not.toMatch(/repeat-y/);
   });
 
   it("按实际画布映射落点，接管、断线和过期事件不重播点击", async () => {
@@ -448,6 +700,64 @@ describe("流式浏览器的 AI 控制反馈", () => {
 });
 
 describe("流式指针的边缘和动效偏好", () => {
+  it.each([
+    [1902, 977, 1704],
+    [960, 592, 756],
+    [560, 420, 283],
+    [421, 318, 211],
+    [320, 500, 160],
+    [280, 500, 140],
+    [235, 175, 117],
+    [180, 128, 90],
+  ])("长动作和双行标题同屏时保留落点与名牌 %i × %i", async (width, height, x) => {
+    setup();
+    mocks.canInterrupt = true;
+    const { screen, canvas, handlers, paint } = await renderSurface("agent");
+    await using _screen = screen;
+    const host = canvas.parentElement!;
+    host.dataset.pmxReducedMotion = "1";
+    screen.container.style.width = width + "px";
+    screen.container.style.height = height + "px";
+    const bounds = canvas.getBoundingClientRect();
+    const pill = host.querySelector<HTMLElement>(".pmx-ego-control-pill")!;
+    pill.querySelector(".pmx-ego-task-title")!.textContent = "Prismux 指针动效校对 1228";
+    await act(() => {
+      handlers.onViewport({ width, height });
+      paint(width, height);
+    });
+    let sequence = 0;
+    for (const gap of [4, 33, 46, 64, 75, 76, 77, 85, 95, 105, 126, 127, 134, 154]) {
+      const y = height - gap;
+      if (y < 0) continue;
+      await act(() => handlers.onPointer?.({ phase: "move", x, y, sequence: ++sequence }));
+      const label = host.querySelector<HTMLElement>("[data-agent-cursor-label]")!;
+      label.textContent = "向左拖动地图查看规划行程的下一个地点";
+      const name = label.getBoundingClientRect();
+      const frame = pill.getBoundingClientRect();
+      expect.soft(name.right, "右侧 " + gap).toBeLessThanOrEqual(bounds.right);
+      expect.soft(name.left, "左侧 " + gap).toBeGreaterThanOrEqual(bounds.left);
+      expect
+        .soft(
+          name.bottom <= frame.top ||
+            name.top >= frame.bottom ||
+            name.right <= frame.left ||
+            name.left >= frame.right,
+          "名牌与操作条 " + gap,
+        )
+        .toBe(true);
+      expect
+        .soft(
+          y + bounds.top < frame.top ||
+            y + bounds.top > frame.bottom ||
+            x + bounds.left < frame.left ||
+            x + bounds.left > frame.right,
+          "实际落点 " + gap,
+        )
+        .toBe(true);
+      expect.soft(frame.top).toBeGreaterThanOrEqual(bounds.top);
+      expect.soft(frame.bottom).toBeLessThanOrEqual(bounds.bottom);
+    }
+  });
   it("底边操作时标签与落点避开接管条，移开后仍可原位接管", async () => {
     setup();
     const { screen, canvas, handlers } = await renderSurface("agent");

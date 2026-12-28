@@ -120,7 +120,7 @@ export function PreviewMoreMenu({
           <MenuItem onClick={actions.toggleNativePictureInPicture} disabled={disabled}>
             {nativePictureInPicture
               ? gt("Close separate preview window")
-              : gt("Open separate preview window")}
+              : gt("Open always-on-top browser window")}
           </MenuItem>
         ) : null}
         {move ? <MenuItem onClick={move.onMove}>{move.label}</MenuItem> : null}
