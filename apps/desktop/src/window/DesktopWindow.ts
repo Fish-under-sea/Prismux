@@ -38,6 +38,7 @@ import {
   TRACKPAD_SCROLL_BEGIN_CHANNEL,
   TRACKPAD_SCROLL_END_CHANNEL,
   WINDOW_FULLSCREEN_STATE_CHANNEL,
+  WINDOW_MAXIMIZED_STATE_CHANNEL,
 } from "../ipc/channels.ts";
 import {
   PASSKEY_BRIDGE_ARGUMENT,
@@ -1109,10 +1110,16 @@ export const make = Effect.gen(function* () {
     });
     window.on("maximize", () => {
       scheduleBoundsPersist();
+      if (!window.isDestroyed()) {
+        window.webContents.send(WINDOW_MAXIMIZED_STATE_CHANNEL, true);
+      }
       emitTransitionOcclusion("maximized");
     });
     window.on("unmaximize", () => {
       scheduleBoundsPersist();
+      if (!window.isDestroyed()) {
+        window.webContents.send(WINDOW_MAXIMIZED_STATE_CHANNEL, false);
+      }
       emitTransitionOcclusion("unmaximized");
     });
     let sessionEnding = false;
@@ -1216,9 +1223,15 @@ export const make = Effect.gen(function* () {
       });
     } else {
       window.on("enter-full-screen", () => {
+        if (!window.isDestroyed()) {
+          window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true);
+        }
         emitWindowOcclusion(computeWindowOccluded(), "enter-full-screen");
       });
       window.on("leave-full-screen", () => {
+        if (!window.isDestroyed()) {
+          window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, false);
+        }
         emitWindowOcclusion(computeWindowOccluded(), "leave-full-screen");
       });
     }
@@ -1279,6 +1292,10 @@ export const make = Effect.gen(function* () {
       clearDevelopmentLoadRetry();
       developmentLoadRetryIndex = 0;
       if (environment.platform === "darwin") syncMacosWindowButtons(window);
+      if (!window.isDestroyed()) {
+        window.webContents.send(WINDOW_MAXIMIZED_STATE_CHANNEL, window.isMaximized());
+        window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, window.isFullScreen());
+      }
       emitWindowOcclusion(computeWindowOccluded(), "did-finish-load");
     });
     window.webContents.on(

@@ -26,6 +26,10 @@ import {
 } from "~/hooks/useLocalStorage";
 import { resolveSidebarState, type ResponsiveSidebarState } from "./sidebarState";
 import {
+  DESKTOP_SIDEBAR_AUTO_COLLAPSE_QUERY,
+  resolveEffectiveDesktopSidebarOpen,
+} from "~/lib/desktopResponsiveLayout";
+import {
   planSidebarMotionTransition,
   resolveSidebarMotionVisualState,
   SIDEBAR_ICON_RAIL_WIDTH_PX,
@@ -49,6 +53,8 @@ type SidebarContextProps = {
   setMobileSheetMounted: (mounted: boolean) => void;
   setOpenMobile: (open: boolean) => void;
   isMobile: boolean;
+  /** 当窗口位于 768–1199px 自动让位区间且未手动临时展开时为 true。 */
+  isAutoCollapsed: boolean;
   toggleSidebar: () => void;
   /** Runs before the desktop sidebar collapses. */
   onCollapse: (listener: () => void) => () => void;
@@ -124,6 +130,12 @@ function isMobileViewport(): boolean {
   return typeof window !== "undefined" && window.matchMedia(SIDEBAR_MOBILE_QUERY).matches;
 }
 
+function isAutoCollapseViewport(): boolean {
+  return (
+    typeof window !== "undefined" && window.matchMedia(DESKTOP_SIDEBAR_AUTO_COLLAPSE_QUERY).matches
+  );
+}
+
 function readStoredSidebarOpen(storageKey: string | undefined): boolean | null {
   if (!storageKey) return null;
   try {
@@ -151,6 +163,8 @@ function moveFocusOutOfCollapsingSidebar() {
 interface SidebarOpenState {
   readonly open: boolean;
   readonly openMobile: boolean;
+  /** 仅在 768–1199px 自动折叠区间生效的临时手动覆盖态，离开该区间自动清零且不污染持久化偏好。 */
+  readonly autoCollapseOverride: boolean | null;
 }
 
 /** Per-provider open state, kept outside React so shortcuts can toggle it at event time. */
@@ -158,6 +172,7 @@ export function createSidebarOpenStore(defaultOpen: boolean, storageKey: string 
   let state: SidebarOpenState = {
     open: readStoredSidebarOpen(storageKey) ?? defaultOpen,
     openMobile: false,
+    autoCollapseOverride: null,
   };
   const listeners = new Set<() => void>();
   const collapseListeners = new Set<() => void>();
@@ -165,19 +180,43 @@ export function createSidebarOpenStore(defaultOpen: boolean, storageKey: string 
     state = next;
     for (const listener of listeners) listener();
   };
-  const setOpen = (open: boolean) => {
-    if (!open && state.open) {
+  const currentDesktopEffectiveOpen = (autoCollapse: boolean) =>
+    resolveEffectiveDesktopSidebarOpen({
+      preferredOpen: state.open,
+      autoCollapseViewport: autoCollapse,
+      manualOverrideInAutoCollapse: state.autoCollapseOverride,
+    });
+  const setOpen = (nextOpen: boolean) => {
+    const inAutoCollapse = isAutoCollapseViewport();
+    const wasEffectiveOpen = currentDesktopEffectiveOpen(inAutoCollapse);
+    if (!nextOpen && wasEffectiveOpen) {
       for (const listener of collapseListeners) listener();
       moveFocusOutOfCollapsingSidebar();
     }
-    if (open !== state.open) {
-      if (typeof document !== "undefined" && !isMobileViewport()) announceSidebarVisibility(open);
-      publish({ ...state, open });
+    if (inAutoCollapse) {
+      if (state.autoCollapseOverride !== nextOpen) {
+        if (typeof document !== "undefined" && !isMobileViewport()) {
+          announceSidebarVisibility(nextOpen);
+        }
+        publish({ ...state, autoCollapseOverride: nextOpen });
+      }
+      return;
     }
-    if (storageKey) writeLocalStorageValue(storageKey, open, defaultOpen, Schema.Boolean);
+    if (nextOpen !== state.open || state.autoCollapseOverride !== null) {
+      if (nextOpen !== state.open && typeof document !== "undefined" && !isMobileViewport()) {
+        announceSidebarVisibility(nextOpen);
+      }
+      publish({ ...state, open: nextOpen, autoCollapseOverride: null });
+    }
+    if (storageKey) writeLocalStorageValue(storageKey, nextOpen, defaultOpen, Schema.Boolean);
   };
   const setOpenMobile = (openMobile: boolean) => {
     if (openMobile !== state.openMobile) publish({ ...state, openMobile });
+  };
+  const clearAutoCollapseOverride = () => {
+    if (state.autoCollapseOverride !== null) {
+      publish({ ...state, autoCollapseOverride: null });
+    }
   };
   return {
     subscribe: (listener: () => void) => {
@@ -189,7 +228,15 @@ export function createSidebarOpenStore(defaultOpen: boolean, storageKey: string 
     getSnapshot: () => state,
     setOpen,
     setOpenMobile,
-    toggle: () => (isMobileViewport() ? setOpenMobile(!state.openMobile) : setOpen(!state.open)),
+    clearAutoCollapseOverride,
+    toggle: () => {
+      if (isMobileViewport()) {
+        setOpenMobile(!state.openMobile);
+        return;
+      }
+      const inAutoCollapse = isAutoCollapseViewport();
+      setOpen(!currentDesktopEffectiveOpen(inAutoCollapse));
+    },
     onCollapse: (listener: () => void) => {
       collapseListeners.add(listener);
       return () => {
@@ -211,12 +258,27 @@ function SidebarProvider({
   storageKey?: string;
 }) {
   const isMobile = useMediaQuery(SIDEBAR_MOBILE_QUERY);
+  const inAutoCollapseBand = useMediaQuery(DESKTOP_SIDEBAR_AUTO_COLLAPSE_QUERY);
   const [store] = React.useState(() => createSidebarOpenStore(defaultOpen, storageKey));
-  const { open, openMobile } = React.useSyncExternalStore(
-    store.subscribe,
-    store.getSnapshot,
-    store.getSnapshot,
-  );
+  const {
+    open: preferredOpen,
+    openMobile,
+    autoCollapseOverride,
+  } = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- clears transient narrow-viewport manual override once the window leaves the 768-1199px auto-collapse band
+  React.useEffect(() => {
+    if (!inAutoCollapseBand) {
+      store.clearAutoCollapseOverride();
+    }
+  }, [inAutoCollapseBand, store]);
+
+  const open = resolveEffectiveDesktopSidebarOpen({
+    preferredOpen,
+    autoCollapseViewport: inAutoCollapseBand,
+    manualOverrideInAutoCollapse: autoCollapseOverride,
+  });
+  const isAutoCollapsed = !isMobile && inAutoCollapseBand && !open;
+
   const [mobileSheetMounted, setMobileSheetMounted] = React.useState(false);
   if (openMobile && !mobileSheetMounted) {
     setMobileSheetMounted(true);
@@ -269,6 +331,7 @@ function SidebarProvider({
   const contextValue = React.useMemo<SidebarContextProps>(
     () => ({
       isMobile,
+      isAutoCollapsed,
       open,
       openMobile,
       mobileSheetMounted,
@@ -285,9 +348,11 @@ function SidebarProvider({
     }),
     [
       isMobile,
+      isAutoCollapsed,
       open,
       openMobile,
       mobileSheetMounted,
+      setMobileSheetMounted,
       store,
       state,
       visualMotion.phase,
@@ -305,6 +370,7 @@ function SidebarProvider({
           SIDEBAR_TITLEBAR_CONTROL_SIZE,
           className,
         )}
+        data-sidebar-auto-collapsed={isAutoCollapsed ? "true" : "false"}
         data-sidebar-motion-phase={visualMotion.phase}
         data-sidebar-state={state}
         data-slot="sidebar-wrapper"

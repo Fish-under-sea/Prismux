@@ -43,6 +43,8 @@ const PRELOAD_BOOTSTRAP_SYNC_CHANNELS = [
   IpcChannels.GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL,
   IpcChannels.GET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL,
   IpcChannels.GET_WINDOW_FULLSCREEN_STATE_CHANNEL,
+  IpcChannels.GET_WINDOW_MAXIMIZED_STATE_CHANNEL,
+  IpcChannels.GET_LINUX_TILING_WM_CHANNEL,
 ] as const;
 
 // Fetch all 8 preload bootstrap properties in a single synchronous IPC round trip.
@@ -167,11 +169,26 @@ ipcRenderer.on(IpcChannels.LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANGED_CHANNEL, () => {
 let cachedWindowFullscreenState =
   readBootstrapSyncChannel(IpcChannels.GET_WINDOW_FULLSCREEN_STATE_CHANNEL) === true;
 
+let cachedWindowMaximizedState =
+  readBootstrapSyncChannel(IpcChannels.GET_WINDOW_MAXIMIZED_STATE_CHANNEL) === true;
+
+const cachedLinuxTilingWindowManager =
+  readBootstrapSyncChannel(IpcChannels.GET_LINUX_TILING_WM_CHANNEL) === true;
+
 ipcRenderer.on(
   IpcChannels.WINDOW_FULLSCREEN_STATE_CHANNEL,
   (_event: Electron.IpcRendererEvent, fullscreen: unknown) => {
     if (typeof fullscreen === "boolean") {
       cachedWindowFullscreenState = fullscreen;
+    }
+  },
+);
+
+ipcRenderer.on(
+  IpcChannels.WINDOW_MAXIMIZED_STATE_CHANNEL,
+  (_event: Electron.IpcRendererEvent, maximized: unknown) => {
+    if (typeof maximized === "boolean") {
+      cachedWindowMaximizedState = maximized;
     }
   },
 );
@@ -480,6 +497,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     };
   },
   getWindowFullscreenState: () => cachedWindowFullscreenState,
+  getWindowMaximizedState: () => cachedWindowMaximizedState,
+  getLinuxTilingWindowManager: () => cachedLinuxTilingWindowManager,
   getWindowZoomFactor: () => webFrame.getZoomFactor(),
   onWindowFullscreenStateChange: (listener) => {
     const wrappedListener = (_event: Electron.IpcRendererEvent, fullscreen: unknown) => {
@@ -490,6 +509,17 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.on(IpcChannels.WINDOW_FULLSCREEN_STATE_CHANNEL, wrappedListener);
     return () => {
       ipcRenderer.removeListener(IpcChannels.WINDOW_FULLSCREEN_STATE_CHANNEL, wrappedListener);
+    };
+  },
+  onWindowMaximizedStateChange: (listener) => {
+    const wrappedListener = (_event: Electron.IpcRendererEvent, maximized: unknown) => {
+      if (typeof maximized !== "boolean") return;
+      listener(maximized);
+    };
+
+    ipcRenderer.on(IpcChannels.WINDOW_MAXIMIZED_STATE_CHANNEL, wrappedListener);
+    return () => {
+      ipcRenderer.removeListener(IpcChannels.WINDOW_MAXIMIZED_STATE_CHANNEL, wrappedListener);
     };
   },
   getUpdateState: () => ipcRenderer.invoke(IpcChannels.UPDATE_GET_STATE_CHANNEL),

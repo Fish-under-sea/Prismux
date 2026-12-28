@@ -406,6 +406,8 @@ export interface PrismuxTopbarControlsProps {
   readonly inlineRightPanelOwnsTitleBar?: boolean;
   readonly onToggleWallpaper?: () => void;
   readonly onOpenChiefSettings: () => void;
+  /** 紧凑分屏（<= 959px）下将壁纸与概览让位收纳进 `...` 更多菜单，顶栏仅保留主秘书状态图标。 */
+  readonly hideSecondaryToggles?: boolean;
   readonly className?: string;
 }
 
@@ -423,6 +425,7 @@ export const PrismuxTopbarControls = memo(function PrismuxTopbarControls({
   wallpaperAvailable = true,
   onToggleWallpaper,
   onOpenChiefSettings,
+  hideSecondaryToggles = false,
   className,
 }: PrismuxTopbarControlsProps) {
   const { appearance } = usePrismuxRuntime();
@@ -457,7 +460,7 @@ export const PrismuxTopbarControls = memo(function PrismuxTopbarControls({
         className="h-6.5 px-2 text-2xs"
       />
 
-      {onToggleWallpaper ? (
+      {!hideSecondaryToggles && onToggleWallpaper ? (
         <Tooltip>
           <TooltipTrigger render={<span className="flex shrink-0" />}>
             <Toggle
@@ -483,7 +486,7 @@ export const PrismuxTopbarControls = memo(function PrismuxTopbarControls({
         </Tooltip>
       ) : null}
 
-      {usesOverviewMode ? (
+      {!hideSecondaryToggles && usesOverviewMode ? (
         <Tooltip>
           <TooltipTrigger render={<span className="flex shrink-0" data-thread-panel-toggle="" />}>
             {overviewPresentation === "popover" && overviewPopoverHandle ? (

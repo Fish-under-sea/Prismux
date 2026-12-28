@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { MAIN_CONVERSATION_MIN_WIDTH } from "../lib/desktopResponsiveLayout";
 import { type ResizableWidthHandlers, useResizableWidth } from "./useResizableWidth";
 import { observeResize } from "../lib/observeResize";
 
@@ -13,8 +14,8 @@ export interface PreviewPanelInlineSize {
 const PREVIEW_PANEL_WIDTH_STORAGE_KEY = "prismux:preview-panel-width";
 const PREVIEW_PANEL_MIN_WIDTH = 360;
 const PREVIEW_PANEL_MAX_WIDTH_FRACTION = 0.7;
-/** Below this, the sibling chat column's composer overflows. */
-const SIBLING_COLUMN_MIN_WIDTH = 360;
+/** 主对话阅读列最小可读宽度，防止并排右侧面板把主列挤窄到 440px 以下。 */
+const SIBLING_COLUMN_MIN_WIDTH = MAIN_CONVERSATION_MIN_WIDTH;
 const PREVIEW_PANEL_DEFAULT_WIDTH = 540;
 
 export function usePreviewPanelInlineSize(

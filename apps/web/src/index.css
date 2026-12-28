@@ -187,9 +187,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(prismux-
    default stacks are mirrored in `appearanceFonts.ts`. */
 @theme {
   --font-sans:
-    -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
+    -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Inter Variable", "Inter", "Segoe UI",
+    "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", system-ui,
+    sans-serif;
   --font-mono:
-    ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+    "JetBrains Mono", "Cascadia Code", "SF Mono", "SFMono-Regular", "Fira Code", Menlo, Consolas,
+    "Noto Sans Mono CJK SC", "Liberation Mono", monospace;
 }
 
 @theme inline {
@@ -410,21 +413,36 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(prismux-
 
   /* Mandate fallbacks: no backdrop-filter support, reduced transparency, GPU-less
      rendering (where blur may silently not paint) and forced colours all fall
-     back to an opaque, high-contrast surface. */
+     back to an opaque, high-contrast surface with refined 1px Fresnel rim depth. */
   @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
     background: var(--background) !important;
+    --tw-inset-shadow: inset 0 1px 0 0 rgb(15 23 42 / 8%), inset 0 0 0 1px rgb(15 23 42 / 6%);
+    @variant dark {
+      --tw-inset-shadow:
+        inset 0 1px 0 0 rgb(255 255 255 / 12%), inset 0 0 0 1px rgb(255 255 255 / 7%);
+    }
   }
 
   @media (prefers-reduced-transparency: reduce) {
     background: var(--background) !important;
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
+    --tw-inset-shadow: inset 0 1px 0 0 rgb(15 23 42 / 8%), inset 0 0 0 1px rgb(15 23 42 / 6%);
+    @variant dark {
+      --tw-inset-shadow:
+        inset 0 1px 0 0 rgb(255 255 255 / 12%), inset 0 0 0 1px rgb(255 255 255 / 7%);
+    }
   }
 
   :where(html[data-prismux-gpu="0"], html[data-pmx-gpu="0"]) & {
     background: var(--background) !important;
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
+    --tw-inset-shadow: inset 0 1px 0 0 rgb(15 23 42 / 8%), inset 0 0 0 1px rgb(15 23 42 / 6%);
+    @variant dark {
+      --tw-inset-shadow:
+        inset 0 1px 0 0 rgb(255 255 255 / 12%), inset 0 0 0 1px rgb(255 255 255 / 7%);
+    }
   }
 
   @media (forced-colors: active) {
@@ -5730,4 +5748,83 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
     -webkit-background-clip: border-box;
     background-clip: border-box;
   }
+}
+
+/* ============================================================================
+ * 跨三端（macOS / Windows / Linux）桌面原生人体工学与响应式适配规则
+ * ========================================================================== */
+
+/* 1. macOS 非全屏下左侧栏折叠为 54px 图标轨时，顶栏左侧动态预留红绿灯溢出安全区，
+ *    避免第一个工作区标签页与系统原生红绿灯发生重叠（自动随 zoom 缩放）。 */
+@media (min-width: 768px) {
+  html.electron-macos:not([data-window-fullscreen="true"])
+    [data-slot="sidebar-wrapper"][data-sidebar-state="collapsed"]
+    [data-workspace-tabbar][data-edge-top="1"][data-edge-left="1"] {
+    padding-left: calc(
+      max(var(--desktop-window-controls-inset, 90px) - var(--sidebar-width-icon, 54px), 0px) +
+        0.5rem
+    );
+  }
+}
+
+/* 2. 三端窗口失焦（Inactive Window）原生层次反馈：柔和弱化顶栏与侧栏头部铬条权重，
+ *    让焦点窗口一目了然，同时保持主对话区正文对比度丝毫不减。 */
+[data-workspace-tabbar][data-edge-top="1"] [data-workspace-tabstrip-container],
+[data-workspace-tabbar][data-edge-top="1"] [data-workspace-split-controls],
+[data-sidebar-chrome-header="true"] > :not([data-sidebar-stage-backdrop]) {
+  transition: opacity 150ms ease-out;
+}
+
+html[data-pmx-window-blurred="1"]
+  :is(
+    [data-workspace-tabbar][data-edge-top="1"] [data-workspace-tabstrip-container],
+    [data-workspace-tabbar][data-edge-top="1"] [data-workspace-split-controls],
+    [data-sidebar-chrome-header="true"] > :not([data-sidebar-stage-backdrop])
+  ) {
+  opacity: 0.78;
+}
+
+html[data-platform="windows"][data-pmx-window-blurred="1"]
+  :is(
+    [data-workspace-tabbar][data-edge-top="1"] [data-workspace-tabstrip-container],
+    [data-workspace-tabbar][data-edge-top="1"] [data-workspace-split-controls]
+  ) {
+  opacity: 0.72;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-workspace-tabbar][data-edge-top="1"] [data-workspace-tabstrip-container],
+  [data-workspace-tabbar][data-edge-top="1"] [data-workspace-split-controls],
+  [data-sidebar-chrome-header="true"] > :not([data-sidebar-stage-backdrop]) {
+    transition: none;
+  }
+}
+
+/* 3. Windows 非整数 DPI（125% / 150% / 200%）防发虚细描边与干脆分屏响应 */
+@media (min-resolution: 1.25dppx) {
+  html[data-platform="windows"] :is([data-workspace-tabbar], [data-slot="sidebar-inner"]) {
+    text-rendering: optimizeLegibility;
+  }
+}
+
+/* 4. Linux 平铺窗口管理器（Hyprland / Sway / i3 / Niri）与最大化态消除外圆角/外阴影伪影 */
+html[data-platform="linux"]:is(
+    [data-window-maximized="true"],
+    [data-window-fullscreen="true"],
+    [data-linux-tiling="true"]
+  ),
+html[data-platform="linux"]:is(
+    [data-window-maximized="true"],
+    [data-window-fullscreen="true"],
+    [data-linux-tiling="true"]
+  )
+  body,
+html[data-platform="linux"]:is(
+    [data-window-maximized="true"],
+    [data-window-fullscreen="true"],
+    [data-linux-tiling="true"]
+  )
+  #root {
+  border-radius: 0px;
+  box-shadow: none;
 }

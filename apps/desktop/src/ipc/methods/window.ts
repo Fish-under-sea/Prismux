@@ -118,6 +118,34 @@ export const getPreferredSystemLanguages = DesktopIpc.makeSyncIpcMethod({
   }),
 });
 
+const LINUX_TILING_WM_TOKENS = new Set([
+  "hyprland",
+  "sway",
+  "i3",
+  "bspwm",
+  "awesome",
+  "dwm",
+  "niri",
+  "river",
+  "qtile",
+  "xmonad",
+  "herbstluftwm",
+  "leftwm",
+]);
+
+/**
+ * 识别当前 Linux 会话是否运行于平铺窗口管理器（仅信任 XDG 会话桌面名，避免残留环境变量误判）。
+ */
+export function isLinuxTilingWindowManagerEnv(
+  platform: NodeJS.Platform,
+  env: Readonly<Record<string, string | undefined>>,
+): boolean {
+  if (platform !== "linux") return false;
+  const raw = env.XDG_CURRENT_DESKTOP?.trim() || env.XDG_SESSION_DESKTOP?.trim() || "";
+  if (raw.length === 0) return false;
+  return raw.split(":").some((token) => LINUX_TILING_WM_TOKENS.has(token.trim().toLowerCase()));
+}
+
 export const getWindowFullscreenState = DesktopIpc.makeSyncIpcMethod({
   channel: IpcChannels.GET_WINDOW_FULLSCREEN_STATE_CHANNEL,
   result: Schema.Boolean,
@@ -125,6 +153,26 @@ export const getWindowFullscreenState = DesktopIpc.makeSyncIpcMethod({
     const electronWindow = yield* ElectronWindow.ElectronWindow;
     const window = yield* electronWindow.currentMainOrFirst;
     return Option.isSome(window) && window.value.isFullScreen();
+  }),
+});
+
+export const getWindowMaximizedState = DesktopIpc.makeSyncIpcMethod({
+  channel: IpcChannels.GET_WINDOW_MAXIMIZED_STATE_CHANNEL,
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.window.getWindowMaximizedState")(function* () {
+    const electronWindow = yield* ElectronWindow.ElectronWindow;
+    const window = yield* electronWindow.currentMainOrFirst;
+    return Option.isSome(window) && window.value.isMaximized();
+  }),
+});
+
+export const getLinuxTilingWindowManager = DesktopIpc.makeSyncIpcMethod({
+  channel: IpcChannels.GET_LINUX_TILING_WM_CHANNEL,
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.window.getLinuxTilingWindowManager")(function* () {
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    const hostEnv = yield* HostProcess.Environment;
+    return isLinuxTilingWindowManagerEnv(environment.platform, hostEnv);
   }),
 });
 
