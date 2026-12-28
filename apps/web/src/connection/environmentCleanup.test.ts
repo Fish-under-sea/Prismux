@@ -303,6 +303,7 @@ describe("environment owned data cleanup bus and store LRU governance", () => {
       projectExpandedById: {},
       projectOrder: [],
       hostOrder: [],
+      workspaceOrderByProjectKey: {},
       sidebarProjectScopeKeys: [],
       threadLastVisitedAtById: visited,
       threadChangedFilesExpandedById: {},

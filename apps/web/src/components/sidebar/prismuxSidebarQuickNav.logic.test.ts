@@ -303,6 +303,7 @@ describe("Orca-aligned Prismux sidebar quick-nav logic", () => {
       "SidebarProjectFolderHeader.tsx",
       "SidebarHostGroupCapsule.tsx",
       "SidebarWorkspaceCard.tsx",
+      "sidebarOrderDragMotion.tsx",
       "sidebarWorkspaceGrouping.ts",
       "SidebarThreadRow.tsx",
       "sidebarMicroIndicators.ts",

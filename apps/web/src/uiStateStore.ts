@@ -30,6 +30,7 @@ export interface PersistedUiState {
   projectExpandedById?: Record<string, boolean>;
   projectOrder?: string[];
   hostOrder?: string[];
+  workspaceOrderByProjectKey?: Record<string, string[]>;
   threadLastVisitedAtById?: Record<string, string>;
   collapsedProjectCwds?: string[];
   expandedProjectCwds?: string[];
@@ -47,6 +48,7 @@ export interface UiProjectState {
   projectExpandedById: Record<string, boolean>;
   projectOrder: string[];
   hostOrder: string[];
+  workspaceOrderByProjectKey: Record<string, string[]>;
   sidebarProjectScopeKeys: string[];
 }
 
@@ -71,6 +73,7 @@ const initialState: UiState = {
   projectExpandedById: {},
   projectOrder: [],
   hostOrder: [],
+  workspaceOrderByProjectKey: {},
   sidebarProjectScopeKeys: [],
   threadLastVisitedAtById: {},
   threadChangedFilesExpandedById: {},
@@ -96,6 +99,21 @@ function sanitizeStringArray(value: unknown): string[] {
       value.filter((entry): entry is string => typeof entry === "string" && entry.length > 0),
     ),
   ];
+}
+
+function sanitizeStringArrayRecord(value: unknown): Record<string, string[]> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return {};
+  }
+  const next: Record<string, string[]> = {};
+  for (const [key, list] of Object.entries(value)) {
+    if (!key) continue;
+    const sanitized = sanitizeStringArray(list);
+    if (sanitized.length > 0) {
+      next[key] = sanitized;
+    }
+  }
+  return next;
 }
 
 function sanitizeBooleanRecord(value: unknown): Record<string, boolean> {
@@ -154,11 +172,13 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
       ? sanitizeStringArray(parsed.projectOrderCwds).map(legacyProjectCwdPreferenceKey)
       : sanitizeStringArray(parsed.projectOrder);
   const hostOrder = sanitizeStringArray(parsed.hostOrder);
+  const workspaceOrderByProjectKey = sanitizeStringArrayRecord(parsed.workspaceOrderByProjectKey);
 
   return {
     projectExpandedById,
     projectOrder,
     hostOrder,
+    workspaceOrderByProjectKey,
     threadLastVisitedAtById: sanitizeTimestampRecord(parsed.threadLastVisitedAtById),
     threadChangedFilesExpandedById:
       parsed.threadChangedFilesExpansionVersion === THREAD_CHANGED_FILES_EXPANSION_VERSION
@@ -273,6 +293,7 @@ function serializeUiState(state: UiState): string {
     projectExpandedById: state.projectExpandedById,
     projectOrder: state.projectOrder,
     hostOrder: state.hostOrder,
+    workspaceOrderByProjectKey: state.workspaceOrderByProjectKey,
     threadLastVisitedAtById: prunedVisited,
     defaultAdvertisedEndpointKey: state.defaultAdvertisedEndpointKey,
     sidebarProjectScopeKeys: state.sidebarProjectScopeKeys,
@@ -605,6 +626,100 @@ export function resetHostOrder(state: UiState): UiState {
   };
 }
 
+export function reorderWorkspaces(
+  state: UiState,
+  projectKey: string,
+  currentWorkspaceOrder: readonly string[],
+  draggedWorkspaceKey: string,
+  targetWorkspaceKey: string,
+  placement: SidebarOrderPlacement = "before",
+  knownWorkspaceKeys?: readonly string[],
+): UiState {
+  if (
+    !projectKey ||
+    !draggedWorkspaceKey ||
+    !targetWorkspaceKey ||
+    draggedWorkspaceKey === targetWorkspaceKey
+  ) {
+    return state;
+  }
+
+  const existing = state.workspaceOrderByProjectKey[projectKey] ?? [];
+  const visible = sanitizeStringArray(currentWorkspaceOrder);
+  const knownSet = knownWorkspaceKeys ? new Set(sanitizeStringArray(knownWorkspaceKeys)) : null;
+
+  const base: string[] = [];
+  const seen = new Set<string>();
+  const pushUnique = (key: string) => {
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    base.push(key);
+  };
+
+  if (existing.length > 0) {
+    const visibleSet = new Set(visible);
+    for (const key of existing) {
+      // Retain temporarily hidden/filtered keys in their original slots; prune only keys
+      // confirmed absent from knownWorkspaceKeys when supplied.
+      if (visibleSet.has(key) || knownSet === null || knownSet.has(key)) {
+        pushUnique(key);
+      }
+    }
+    for (const key of visible) {
+      pushUnique(key);
+    }
+  } else {
+    for (const key of visible) {
+      pushUnique(key);
+    }
+  }
+
+  const draggedIndex = base.indexOf(draggedWorkspaceKey);
+  const originalTargetIndex = base.indexOf(targetWorkspaceKey);
+  if (draggedIndex < 0 || originalTargetIndex < 0) {
+    return state;
+  }
+
+  const [moved] = base.splice(draggedIndex, 1);
+  if (!moved) {
+    return state;
+  }
+  const nextTargetIndex = base.indexOf(targetWorkspaceKey);
+  const insertIndex =
+    placement === "after"
+      ? nextTargetIndex >= 0
+        ? nextTargetIndex + 1
+        : base.length
+      : nextTargetIndex >= 0
+        ? nextTargetIndex
+        : 0;
+  base.splice(insertIndex, 0, moved);
+
+  if (existing.length === base.length && existing.every((entry, index) => entry === base[index])) {
+    return state;
+  }
+
+  return {
+    ...state,
+    workspaceOrderByProjectKey: {
+      ...state.workspaceOrderByProjectKey,
+      [projectKey]: base,
+    },
+  };
+}
+
+export function resetWorkspaceOrder(state: UiState, projectKey: string): UiState {
+  if (!projectKey || !(projectKey in state.workspaceOrderByProjectKey)) {
+    return state;
+  }
+  const next = { ...state.workspaceOrderByProjectKey };
+  delete next[projectKey];
+  return {
+    ...state,
+    workspaceOrderByProjectKey: next,
+  };
+}
+
 function clearEnvironmentFromUiState(state: UiState, environmentId: EnvironmentId): UiState {
   const filterByEnv = <T>(record: Record<string, T>): Record<string, T> => {
     let changed = false;
@@ -624,6 +739,28 @@ function clearEnvironmentFromUiState(state: UiState, environmentId: EnvironmentI
     (key) => !scopedKeyBelongsToEnvironment(key, environmentId),
   );
   const hostOrder = state.hostOrder.filter((hostId) => hostId !== environmentId);
+  let workspaceOrderChanged = false;
+  const nextWorkspaceOrderByProjectKey: Record<string, string[]> = {};
+  for (const [projectKey, order] of Object.entries(state.workspaceOrderByProjectKey)) {
+    if (scopedKeyBelongsToEnvironment(projectKey, environmentId)) {
+      workspaceOrderChanged = true;
+      continue;
+    }
+    const filteredOrder = order.filter(
+      (workspaceKey) => !scopedKeyBelongsToEnvironment(workspaceKey, environmentId),
+    );
+    if (filteredOrder.length !== order.length) {
+      workspaceOrderChanged = true;
+      if (filteredOrder.length > 0) {
+        nextWorkspaceOrderByProjectKey[projectKey] = filteredOrder;
+      }
+      continue;
+    }
+    nextWorkspaceOrderByProjectKey[projectKey] = order;
+  }
+  const workspaceOrderByProjectKey = workspaceOrderChanged
+    ? nextWorkspaceOrderByProjectKey
+    : state.workspaceOrderByProjectKey;
   const sidebarProjectScopeKeys = state.sidebarProjectScopeKeys.filter(
     (key) => !scopedKeyBelongsToEnvironment(key, environmentId),
   );
@@ -635,6 +772,7 @@ function clearEnvironmentFromUiState(state: UiState, environmentId: EnvironmentI
     projectExpandedById === state.projectExpandedById &&
     projectOrder.length === state.projectOrder.length &&
     hostOrder.length === state.hostOrder.length &&
+    workspaceOrderByProjectKey === state.workspaceOrderByProjectKey &&
     sidebarProjectScopeKeys.length === state.sidebarProjectScopeKeys.length &&
     threadLastVisitedAtById === state.threadLastVisitedAtById &&
     threadChangedFilesExpandedById === state.threadChangedFilesExpandedById &&
@@ -648,6 +786,7 @@ function clearEnvironmentFromUiState(state: UiState, environmentId: EnvironmentI
     projectExpandedById,
     projectOrder,
     hostOrder,
+    workspaceOrderByProjectKey,
     sidebarProjectScopeKeys,
     threadLastVisitedAtById,
     threadChangedFilesExpandedById,
@@ -677,6 +816,15 @@ interface UiStateStore extends UiState {
     placement?: SidebarOrderPlacement,
   ) => void;
   resetHostOrder: () => void;
+  reorderWorkspaces: (
+    projectKey: string,
+    currentWorkspaceOrder: readonly string[],
+    draggedWorkspaceKey: string,
+    targetWorkspaceKey: string,
+    placement?: SidebarOrderPlacement,
+    knownWorkspaceKeys?: readonly string[],
+  ) => void;
+  resetWorkspaceOrder: (projectKey: string) => void;
   clearEnvironment: (environmentId: EnvironmentId) => void;
 }
 
@@ -706,6 +854,26 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
   reorderHosts: (currentHostOrder, draggedHostId, targetHostId, placement) =>
     set((state) => reorderHosts(state, currentHostOrder, draggedHostId, targetHostId, placement)),
   resetHostOrder: () => set((state) => resetHostOrder(state)),
+  reorderWorkspaces: (
+    projectKey,
+    currentWorkspaceOrder,
+    draggedWorkspaceKey,
+    targetWorkspaceKey,
+    placement,
+    knownWorkspaceKeys,
+  ) =>
+    set((state) =>
+      reorderWorkspaces(
+        state,
+        projectKey,
+        currentWorkspaceOrder,
+        draggedWorkspaceKey,
+        targetWorkspaceKey,
+        placement,
+        knownWorkspaceKeys,
+      ),
+    ),
+  resetWorkspaceOrder: (projectKey) => set((state) => resetWorkspaceOrder(state, projectKey)),
   clearEnvironment: (environmentId) => {
     set((state) => clearEnvironmentFromUiState(state, environmentId));
     uiStateDebouncedStorage.flush();
