@@ -46,14 +46,24 @@ after(() => {
 describe("桌面打包依赖安全回归", () => {
   it("锁文件中所有直接和传递依赖均满足修复版本下限", () => {
     const lock = NodeFS.readFileSync(NodePath.join(REPO_ROOT, "pnpm-lock.yaml"), "utf8");
-    const floors = { tar: ">=8.0.2", plist: ">=5.0.1", semver: "<7.0.0 || >=7.8.6" };
+    const floors = {
+      tar: ">=8.0.2",
+      plist: ">=5.0.1",
+      semver: "<7.0.0 || >=7.8.6",
+      hono: ">=4.13.28",
+    };
     const unsafe: string[] = [];
-    const entries = [...lock.matchAll(/^  (tar|plist|semver)@([\d.]+):\r?$/gm)];
+    const matchedPackages = new Set<string>();
+    const entries = [...lock.matchAll(/^  (tar|plist|semver|hono)@([\d.]+):\r?$/gm)];
     assert.ok(entries.length > 0);
     for (const [, name, version] of entries) {
+      matchedPackages.add(name!);
       if (!satisfiesSemverRange(version!, floors[name as keyof typeof floors])) {
         unsafe.push(`${name}@${version}`);
       }
+    }
+    for (const name of Object.keys(floors)) {
+      assert.ok(matchedPackages.has(name), `pnpm-lock.yaml 中未检测到 ${name} 条目`);
     }
     assert.deepEqual(unsafe, []);
   });

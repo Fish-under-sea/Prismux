@@ -149,6 +149,8 @@ overrides:
   "minimatch@^11": 11.0.10
   katex: 0.19.1
   xml2js: 0.6.2
+  # 锁定 Hono v4 最新安全维护版，修复 GHSA-fchq-xxfc-3c5m（Dependabot #42）及后续 v4 安全公告。
+  "hono@^4": 4.13.28
 
 packageExtensions:
   # Our patch makes @effect/vitest import vite-plus/test.
