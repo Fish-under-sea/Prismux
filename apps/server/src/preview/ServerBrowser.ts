@@ -3501,9 +3501,22 @@ const make = Effect.gen(function* () {
     const confirmDesktop =
       input.canOperate && input.desktopWindow && tab.desktop && !!desktopChannel.confirmedViewers;
     let takeWhenConfirmed = false;
+    // 只有同一宿主内连续的人工操作可以续接。交还、普通观看者接管均使旧代次失效。
+    const advanceWindowGeneration = (previous: number) => {
+      const generation = tab.control.generation;
+      if (generation === previous) return;
+      for (const other of tab.viewers) {
+        // 尚未确认的窗口仍须通过自己的单次核验，更新代次不授予权限。
+        if (other.desktopWindow?.generation === previous)
+          other.desktopWindow.generation = generation;
+      }
+    };
     const takeControl = async () => {
+      const previous = tab.control.generation;
       const taking = tab.control.take(viewer.id);
       if (tab.control.controller === viewer.id) {
+        if (viewer.desktopWindow?.confirmed && viewer.desktopWindow.generation === previous)
+          advanceWindowGeneration(previous);
         tab.agentControlling = false;
         broadcastControl(tab);
         runFork(
@@ -3522,13 +3535,7 @@ const make = Effect.gen(function* () {
       const previous = tab.control.generation;
       const moving = tab.control.transfer(from, to, afterDrain);
       const generation = tab.control.generation;
-      // 仅在同一宿主的人工窗口间延续本次交接。未确认的窗口仍须通过自己的单次核验。
-      if (tab.control.controller === to && generation !== previous) {
-        for (const other of tab.viewers) {
-          if (other.desktopWindow?.generation === previous)
-            other.desktopWindow.generation = generation;
-        }
-      }
+      if (tab.control.controller === to) advanceWindowGeneration(previous);
       const isCurrent = () =>
         !tab.closing && tab.control.generation === generation && tab.control.controller === to;
       await moving;

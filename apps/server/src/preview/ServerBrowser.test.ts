@@ -728,6 +728,76 @@ it.effect.each(["before", "after", "release", "immediate"] as const)(
     }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
+const connectDesktopWindow = (tabId: string) =>
+  Effect.gen(function* () {
+    const browser = yield* ServerBrowser.ServerBrowser;
+    const threadId = scope.thread.threadId;
+    const life = yield* Scope.make();
+    yield* Effect.addFinalizer(() => Scope.close(life, Exit.void));
+    const viewer = yield* browser
+      .attachViewer({ ...viewerInput(tabId, true), desktopWindow: true })
+      .pipe(Effect.provideService(Scope.Scope, life));
+    const offer = (yield* Queue.clear(viewer.output)).find(
+      (item) => item._tag === "confirmViewer",
+    )!;
+    const confirm = Effect.gen(function* () {
+      // 清除其他窗口附加、切换时的旧广播，直接等待本次核验回执。
+      for (const msg of yield* Queue.clear(viewer.output)) {
+        if (msg._tag === "frame") yield* msg.ack;
+      }
+      desktopDetaches.emit("confirmViewer", {
+        type: "confirmViewer",
+        threadId,
+        tabId,
+        challenge: offer.challenge,
+      });
+    });
+    return {
+      viewer,
+      confirm,
+      state: nextOperableControl(viewer),
+      close: Scope.close(life, Exit.void),
+    };
+  });
+
+it.effect.each([true, false])(
+  "从代理接管后关闭置顶窗，另一已确认的同宿主窗口继续持有人工控制，确认前接管 %s",
+  (early) =>
+    Effect.gen(function* () {
+      desktopRendersNext = true;
+      const { tabId, broker } = yield* ready;
+      const first = yield* connectDesktopWindow(tabId);
+      const second = yield* connectDesktopWindow(tabId);
+      yield* second.confirm;
+      expect((yield* second.state).controller).toBe("agent");
+      if (early) yield* first.viewer.input({ type: "takeControl" });
+      yield* first.confirm;
+      if (!early) {
+        expect((yield* first.state).controller).toBe("agent");
+        expect((yield* second.state).controller).toBe("agent");
+        yield* first.viewer.input({ type: "takeControl" });
+      }
+      expect(yield* first.state).toMatchObject({ controller: "you", generation: 1 });
+      expect(yield* second.state).toMatchObject({ controller: "another-viewer", generation: 1 });
+      yield* first.close;
+      expect(yield* second.state).toMatchObject({ controller: "you", generation: 2 });
+      yield* second.viewer.input({ type: "text", text: "接续操作" });
+      expect(desktopConnections[0]!.context.sessions.at(-1)!.send).toHaveBeenCalledWith(
+        "Input.insertText",
+        { text: "接续操作" },
+      );
+      const denied = yield* broker
+        .invoke<string>({
+          scope,
+          tabId,
+          operation: "evaluate",
+          input: { expression: "document.title" },
+        })
+        .pipe(Effect.flip);
+      expect(denied).toMatchObject({ reason: "humanControl" });
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
 it.effect.each([
   { overlap: false, early: true },
   { overlap: false, early: false },
@@ -738,33 +808,11 @@ it.effect.each([
   ({ overlap, early }) =>
     Effect.gen(function* () {
       desktopRendersNext = true;
-      const { browser, tabId, broker } = yield* ready;
+      const { tabId, broker } = yield* ready;
       const threadId = scope.thread.threadId;
       const manager = yield* Manager.PreviewManager;
       yield* manager.adjust({ threadId, tabId, controlOwner: "human" });
-      const connect = Effect.gen(function* () {
-        const life = yield* Scope.make();
-        yield* Effect.addFinalizer(() => Scope.close(life, Exit.void));
-        const viewer = yield* browser
-          .attachViewer({ ...viewerInput(tabId, true), desktopWindow: true })
-          .pipe(Effect.provideService(Scope.Scope, life));
-        const offer = (yield* Queue.clear(viewer.output)).find(
-          (item) => item._tag === "confirmViewer",
-        )!;
-        const confirm = Effect.gen(function* () {
-          // 清除其他窗口附加、切换时的旧广播，直接等待本次核验回执。
-          for (const msg of yield* Queue.clear(viewer.output)) {
-            if (msg._tag === "frame") yield* msg.ack;
-          }
-          desktopDetaches.emit("confirmViewer", {
-            type: "confirmViewer",
-            threadId,
-            tabId,
-            challenge: offer.challenge,
-          });
-        });
-        return { confirm, state: nextOperableControl(viewer), close: Scope.close(life, Exit.void) };
-      });
+      const connect = connectDesktopWindow(tabId);
       const first = yield* connect;
       const pending = overlap ? yield* connect : null;
       yield* first.confirm;

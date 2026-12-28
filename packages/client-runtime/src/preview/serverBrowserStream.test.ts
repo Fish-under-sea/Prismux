@@ -149,9 +149,18 @@ describe("preview stream control", () => {
     expect(onControl).toHaveBeenLastCalledWith(owned);
     expect(client.send({ type: "dialog", accept: true, promptText: "answer" })).toBe(true);
     expect(client.send({ type: "releaseControl" })).toBe(true);
+    expect(client.send({ type: "text", text: "交还等待中" })).toBe(false);
+    expect(client.send({ type: "releaseControl" })).toBe(false);
+    expect(onControl).toHaveBeenLastCalledWith({ ...owned, canOperate: false, dialog: null });
+    socket.control(owned);
+    expect(client.send({ type: "text", text: "旧回执" })).toBe(false);
+    expect(onControl).toHaveBeenCalledTimes(2);
     socket.control({ ...agent, generation: 2 });
     expect(client.send({ type: "text", text: "late input" })).toBe(false);
     expect(client.send({ type: "dialog", accept: false })).toBe(false);
+    expect(client.send({ type: "takeControl" })).toBe(true);
+    socket.control({ ...owned, generation: 3, dialog: null });
+    expect(client.send({ type: "text", text: "重新接管" })).toBe(true);
     client.stop();
   });
 

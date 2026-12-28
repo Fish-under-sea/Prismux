@@ -214,6 +214,7 @@ export function createPreviewStreamClient(
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let failures = 0;
   let control: PreviewStreamControl | null = null;
+  let releasedGeneration: number | null = null;
   let fileChooser: string | null = null;
 
   // The server re-offers a picker still open, under a new id, when this viewer reattaches.
@@ -284,6 +285,7 @@ export function createPreviewStreamClient(
         typeof multiple === "boolean" &&
         typeof accept === "string"
       ) {
+        if (releasedGeneration !== null) return;
         fileChooser = id;
         events.onFileChooser?.({
           multiple,
@@ -338,6 +340,9 @@ export function createPreviewStreamClient(
         typeof generation === "number" &&
         isPreviewStreamDialog(dialog)
       ) {
+        // 交还前发出的同代次状态可能仍在传输中，不能据此重新开放输入。
+        if (controller === "you" && generation === releasedGeneration) return;
+        releasedGeneration = null;
         const nextControl: PreviewStreamControl = {
           canOperate,
           controller,
@@ -352,6 +357,7 @@ export function createPreviewStreamClient(
       if (socket !== ws) return;
       socket = null;
       control = null;
+      releasedGeneration = null;
       withdrawFileChooser();
       if (opened) events.onConnectedChange(false);
       if (stopped) return;
@@ -385,6 +391,12 @@ export function createPreviewStreamClient(
       const layout = input.type === "resize" && control.controller === "agent";
       if (!layout && input.type !== "takeControl" && control.controller !== "you") return false;
       socket.send(JSON.stringify(input));
+      if (input.type === "releaseControl") {
+        releasedGeneration = control.generation;
+        control = { ...control, canOperate: false, dialog: null };
+        withdrawFileChooser();
+        events.onControl?.(control);
+      }
       return true;
     },
     stop: () => {
