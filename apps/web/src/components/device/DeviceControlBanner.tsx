@@ -3,7 +3,7 @@ import type {
   DeviceControlState,
   DeviceSessionActivity,
 } from "@prismux/core-contracts";
-import { Hand, RotateCcw } from "lucide-react";
+import { Equal, Hand, MousePointerClick, Square } from "lucide-react";
 import { useGT } from "gt-react";
 
 import { Button } from "~/components/ui/button";
@@ -27,6 +27,8 @@ export function DeviceControlBanner(props: {
   readonly owner?: DeviceControlOwner | undefined;
   readonly agentName?: string | undefined;
   readonly lastAction?: string | undefined;
+  readonly taskTitle?: string | undefined;
+  readonly onEndTask?: (() => void) | undefined;
   readonly controlState?: DeviceControlState | undefined;
   readonly sessionActivity?: DeviceSessionActivity | undefined;
   readonly canToggle: boolean;
@@ -50,75 +52,74 @@ export function DeviceControlBanner(props: {
     props.lastAction ?? props.controlState?.lastAction ?? props.sessionActivity?.lastAction;
   const statusText = isHuman
     ? gt("Human control")
-    : lastAction
-      ? agentName
-        ? `${agentName} · ${lastAction}`
-        : lastAction
-      : agentName
-        ? gt("{agent} is controlling", { agent: agentName })
-        : gt("Agent controlling");
-
+    : agentName
+      ? gt("{agent} is controlling", { agent: agentName })
+      : gt("Agent controlling");
+  const title = props.taskTitle || lastAction || agentName || statusText;
+  const toggle = isHuman ? gt("Return to agent") : gt("Take over");
   return (
     <div
       data-device-control-banner={owner}
       aria-busy={props.pending}
       data-device-ego-control-pill="1"
+      data-compact={props.compact ? "1" : undefined}
       className={cn(
-        "pmx-ego-control-pill flex max-w-full min-w-0 items-center gap-2 rounded-full transition-opacity motion-reduce:transition-none",
-        props.compact ? "px-2.5 py-1 text-2xs" : "px-3 py-1.5 text-xs",
+        "pmx-ego-control-pill flex max-w-full min-w-0 items-center",
         props.nudged && "pmx-ego-pill-nudge",
         props.className,
       )}
     >
-      {props.pending ? (
-        <Spinner size="sm" />
-      ) : isHuman ? (
-        <Hand className="size-3.5 shrink-0 opacity-80" />
-      ) : (
-        <span className="pmx-ego-spinner-svg shrink-0" aria-hidden="true">
+      <Equal aria-hidden="true" className="pmx-ego-grip size-3.5 shrink-0 rotate-90 opacity-35" />
+      <span className="pmx-ego-spinner-svg shrink-0" aria-hidden="true">
+        {props.pending ? (
           <Spinner size="md" />
-        </span>
-      )}
-      <Tooltip disabled={props.pending || isHuman || !lastAction}>
+        ) : isHuman ? (
+          <Hand className="size-5" />
+        ) : (
+          <MousePointerClick className="size-5" />
+        )}
+      </span>
+      <Tooltip disabled={props.pending}>
         <TooltipTrigger
           render={<span dir="auto" />}
-          className={cn(
-            "min-w-0 flex-1 truncate font-medium select-none",
-            !isHuman && "pmx-ego-shimmer-text",
-          )}
+          className="pmx-ego-task flex min-w-0 flex-1 flex-col"
         >
-          {props.pending ? (
-            gt("Working")
-          ) : !isHuman && agentName && lastAction ? (
-            <>
-              {agentName}
-              <span className="pmx-ego-action-detail">{` · ${lastAction}`}</span>
-            </>
-          ) : (
-            statusText
-          )}
+          <span className="pmx-ego-shimmer-text truncate font-medium">
+            <span className="pmx-ego-task-title">{title}</span>
+            <span className="pmx-ego-task-owner">{agentName || statusText}</span>
+          </span>
+          <span className="pmx-ego-action-detail truncate font-semibold" role="status">
+            {props.pending ? gt("Working") : statusText}
+          </span>
         </TooltipTrigger>
-        <TooltipPopup side="top">{statusText}</TooltipPopup>
+        <TooltipPopup side="top">
+          {title}
+          {lastAction && lastAction !== title ? ` · ${lastAction}` : ""}
+        </TooltipPopup>
       </Tooltip>
       {props.canToggle ? (
         <Button
-          size="sm-pill"
-          variant={isHuman ? "secondary" : "default"}
+          size="sm"
+          variant="ghost"
           className="shrink-0"
           disabled={props.pending}
           onClick={isHuman ? props.onReturnToAgent : props.onTakeOver}
         >
-          {isHuman ? (
-            <>
-              <RotateCcw className="size-2.5" />
-              <span>{gt("Return to agent")}</span>
-            </>
-          ) : (
-            <>
-              <Hand className="size-2.5" />
-              <span>{gt("Take over")}</span>
-            </>
-          )}
+          {toggle}
+        </Button>
+      ) : null}
+      {!isHuman && props.onEndTask ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="shrink-0"
+          data-agent-end-task=""
+          aria-label={gt("End task")}
+          disabled={props.pending}
+          onClick={props.onEndTask}
+        >
+          <span>{gt("End task")}</span>
+          <Square aria-hidden="true" className="size-3 fill-current" />
         </Button>
       ) : null}
     </div>

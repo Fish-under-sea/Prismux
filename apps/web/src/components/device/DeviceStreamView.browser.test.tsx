@@ -303,6 +303,28 @@ it.each([
   if (width >= 180) expect.soft(rect.bottom).toBeLessThan(label.getBoundingClientRect().top);
 });
 
+it("手机复用浏览器的指针、动作名牌和光带，接管时立即撤下", async () => {
+  using input = setup();
+  await using screen = await render(input.view("agent"), options);
+  await act(() => input.configure());
+  await showFrame(screen.container);
+  using _timers = fakeTimers();
+  const at = "2026-12-20T04:00:00.000Z";
+  vi.setSystemTime(new Date(at));
+  const touch = { at, x: 120, y: 280, gesture: "tap" as const };
+  await screen.rerender(input.view("agent", touch));
+  const glyph = screen.container.querySelector<HTMLElement>("[data-agent-pointer-glyph]");
+  expect(glyph).not.toBeNull();
+  expect(glyph!.querySelector(".pmx-ego-pointer-arrow")).not.toBeNull();
+  expect(glyph!.querySelector("[data-agent-cursor-label]")?.textContent).toBeTruthy();
+  const halo = screen.container.querySelector("[data-agent-control-halo]")!;
+  expect(getComputedStyle(halo, "::before").animationDuration).toBe("3.5s");
+  await screen.rerender(input.view("human", touch));
+  expect(screen.container.querySelector("[data-agent-pointer-glyph]")).toBeNull();
+  expect(screen.container.querySelector("[data-agent-control-halo]")).toBeNull();
+  expect(input.touches).toEqual([]);
+});
+
 it("四边手势波纹向内展开，触点和轨迹末端仍精确落在原位", async () => {
   using input = setup();
   await using screen = await render(input.view("agent"), options);
@@ -331,7 +353,9 @@ it("四边手势波纹向内展开，触点和轨迹末端仍精确落在原位"
     );
     const ripple = screen.container.querySelector<HTMLElement>("[data-device-ai-touch-ripple]")!;
     const area = ripple.getBoundingClientRect();
-    expect.soft(getComputedStyle(ripple, "::before").display).toBe("none");
+    expect
+      .soft(getComputedStyle(ripple.querySelector(".pmx-ego-pointer-grid")!, "::before").display)
+      .toBe("none");
     const ring = ripple.querySelector(".pmx-ego-touch-ring")!.getBoundingClientRect();
     const core = ripple.querySelector(".pmx-ego-touch-core")!.getBoundingClientRect();
     expect.soft(core.x + core.width / 2).toBeCloseTo(area.left + (area.width * x) / 400, 0);
@@ -376,8 +400,12 @@ it("滑动起点与落点按横屏视口映射，快速重复触控重启动画�
   await screen.rerender(input.view("agent", swipe));
   const ripple = screen.container.querySelector<HTMLElement>("[data-device-ai-touch-ripple]");
   expect(ripple?.dataset.gesture).toBe("swipe");
-  expect(getComputedStyle(ripple!, "::after").animationName).toContain("pmx-ego-swipe");
-  expect(getComputedStyle(ripple!, "::before").pointerEvents).toBe("none");
+  expect(
+    getComputedStyle(ripple!.querySelector(".pmx-ego-pointer-grid")!, "::after").animationName,
+  ).toContain("pmx-ego-swipe");
+  expect(
+    getComputedStyle(ripple!.querySelector(".pmx-ego-pointer-grid")!, "::before").pointerEvents,
+  ).toBe("none");
   expect(ripple?.style.getPropertyValue("--pmx-touch-duration")).toBe("550ms");
   const path = ripple?.querySelector("line");
   expect(path?.getAttribute("x1")).toBe("25%");

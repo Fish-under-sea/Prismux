@@ -15,10 +15,11 @@ import {
   type PreviewStreamViewport,
   previewStreamHostSetupMessage,
 } from "@prismux/client-runtime/preview/server-browser-stream";
-import type {
-  EnvironmentId,
-  PreviewStreamHostSetup,
-  PreviewViewportSetting,
+import {
+  type EnvironmentId,
+  type PreviewStreamHostSetup,
+  type PreviewViewportSetting,
+  ThreadId,
 } from "@prismux/core-contracts";
 import {
   type ClipboardEvent,
@@ -38,6 +39,7 @@ import { msg, T, useGT, useMessages } from "gt-react";
 
 import { AgentControlOverlay } from "~/components/AgentControlOverlay";
 import { AgentCursorMark } from "~/components/preview/AgentBrowserCursor";
+import { agentBrowserCursorLabel } from "~/components/preview/agentBrowserCursorLogic";
 import { CommandBlock } from "~/components/CommandBlock";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
@@ -937,6 +939,7 @@ export function ServerBrowserSurface(props: {
         />
         {isAgentControlled ? (
           <AgentControlOverlay
+            threadRef={{ environmentId, threadId: ThreadId.make(threadId) }}
             owner="agent"
             agentName={controlAgentName}
             lastAction={controlAction}
@@ -951,7 +954,7 @@ export function ServerBrowserSurface(props: {
                 <AgentCursorMark
                   {...agentCursor}
                   controller="agent"
-                  label={controlAgentName ?? controlAction}
+                  label={agentBrowserCursorLabel(controlAction, controlAgentName)}
                 />
               </div>
             ) : null}

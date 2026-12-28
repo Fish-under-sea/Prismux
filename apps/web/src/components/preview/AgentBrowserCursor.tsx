@@ -2,9 +2,36 @@ import { MousePointer2 } from "lucide-react";
 import { useEffect, useState, type CSSProperties } from "react";
 
 import { useBrowserPointerStore } from "~/browser/browserPointerStore";
-import { agentBrowserCursorOpacity, type BrowserController } from "./agentBrowserCursorLogic";
+import type { BrowserController } from "./agentBrowserCursorLogic";
 
 const CURSOR_ACTIVE_MS = 900;
+
+/** 网页和设备使用同一个图形和标签。外层始终保留实际命中坐标，浮动只作用于图形。 */
+export function AgentPointerGlyph(props: {
+  readonly label?: string | undefined;
+  readonly press?: number | string | undefined;
+}) {
+  return (
+    <span data-agent-pointer-glyph="" className="pmx-ego-pointer-glyph">
+      <MousePointer2
+        key={props.press ?? "move"}
+        data-pressed={props.press !== undefined ? "1" : undefined}
+        className="pmx-ego-pointer-arrow"
+        strokeWidth={1.8}
+      />
+      {props.label ? (
+        <span
+          key={`label-${props.press ?? "move"}`}
+          className="pmx-ego-pointer-label"
+          data-agent-cursor-label=""
+          dir="auto"
+        >
+          {props.label}
+        </span>
+      ) : null}
+    </span>
+  );
+}
 
 export function AgentBrowserCursor(props: {
   readonly tabId: string;
@@ -42,11 +69,12 @@ export function AgentCursorMark(props: {
   const active = inactiveSequence !== sequence;
   const transform = `translate3d(${left}px, ${top}px, 0)`;
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 每个事件只启动一次淡出计时，逐帧插值由合成器负责
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 定时收起点击反馈，指针和动作名牌在交还前持续可见
   useEffect(() => {
+    if (phase !== "click") return;
     const timeout = window.setTimeout(() => setInactiveSequence(sequence), CURSOR_ACTIVE_MS);
     return () => window.clearTimeout(timeout);
-  }, [sequence]);
+  }, [phase, sequence]);
 
   if (controller !== "agent" || !Number.isFinite(left) || !Number.isFinite(top)) return null;
   return (
@@ -62,6 +90,7 @@ export function AgentCursorMark(props: {
         } as CSSProperties
       }
     >
+      <span className="pmx-ego-pointer-grid" />
       {/* 落点不跟随箭头补间，连续单击同一位置也会重新触发。 */}
       {phase === "click" && active ? (
         <div key={sequence} className="absolute left-0 top-0" style={{ transform }}>
@@ -70,20 +99,10 @@ export function AgentCursorMark(props: {
       ) : null}
       <div
         className="pmx-ego-pointer absolute left-0 top-0"
-        style={{ opacity: agentBrowserCursorOpacity(active, controller), transform }}
+        style={{ transform }}
         data-agent-browser-cursor=""
       >
-        {/* 只让新的点击重启按压反馈。移动和重新投影沿用当前箭头及位置过渡。 */}
-        <MousePointer2
-          key={phase === "click" ? sequence : "move"}
-          className="pmx-ego-pointer-arrow"
-          strokeWidth={1.7}
-        />
-        {label ? (
-          <span className="pmx-ego-pointer-label" data-agent-cursor-label="" dir="auto">
-            {label}
-          </span>
-        ) : null}
+        <AgentPointerGlyph label={label} press={phase === "click" ? sequence : undefined} />
       </div>
     </div>
   );
