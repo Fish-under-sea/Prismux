@@ -1,3 +1,4 @@
+import * as NodeSqliteClient from "@prismux/core-shared/nodeSqliteClient";
 import {
   ProjectId,
   TaskFolder,
@@ -106,7 +107,10 @@ const make = Effect.gen(function* () {
     const candidates = [
       ...new Set([...ancestors(named), ...ancestors(yield* realLocation(named))]),
     ];
-    const rows = yield* findRows(candidates).pipe(Effect.mapError(failed));
+    const rows = yield* findRows(candidates).pipe(
+      NodeSqliteClient.readOnly,
+      Effect.mapError(failed),
+    );
     return rows[0] ?? null;
   });
 
@@ -135,7 +139,7 @@ const make = Effect.gen(function* () {
 
   return TaskFolderStore.of({
     findContaining,
-    list: listRows(undefined).pipe(Effect.mapError(failed)),
+    list: listRows(undefined).pipe(NodeSqliteClient.readOnly, Effect.mapError(failed)),
     put,
     remove: Effect.fn("TaskFolderStore.remove")(function* (root) {
       yield* sql`DELETE FROM task_folders WHERE root = ${root}`.pipe(Effect.mapError(failed));

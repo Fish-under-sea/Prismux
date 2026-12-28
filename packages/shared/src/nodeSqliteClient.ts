@@ -688,6 +688,7 @@ const check = (force) => {
   if (db === undefined) {
     db = new DatabaseSync(workerData.filename);
     db.exec("PRAGMA busy_timeout = 5000;");
+    if (process.platform === "win32") db.exec("PRAGMA mmap_size = 0;");
     // macOS requires F_FULLFSYNC to flush the drive cache.
     db.exec("PRAGMA checkpoint_fullfsync = ON;");
     frames = db.prepare("PRAGMA wal_checkpoint(NOOP)");
@@ -715,7 +716,12 @@ const run = (force) => {
     parentPort.postMessage({ type: "failed", message: String(error && error.message ? error.message : error) });
   }
 };
-parentPort.on("message", () => run(false));
+parentPort.on("message", (request) => {
+  if (request?.type !== "close") return run(false);
+  clearTimeout(idle);
+  db?.close();
+  parentPort.close();
+});
 `;
 
 const sqliteVersion = () => {
@@ -767,9 +773,20 @@ const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
   worker.on("error", (cause) => stop(cause.message));
   worker.on("exit", (code) => stop(`exited with code ${code}`));
   yield* Effect.addFinalizer(() =>
-    Effect.promise(() => {
+    Effect.gen(function* () {
+      if (stopped) return;
       stopped = true;
-      return worker.terminate();
+      const closed = yield* Effect.callback<void>((resume) => {
+        worker.ref();
+        const done = () => resume(Effect.void);
+        worker.once("exit", done);
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node 工作线程无需指定来源。
+        worker.postMessage({ type: "close" });
+        return Effect.sync(() => {
+          worker.off("exit", done);
+        });
+      }).pipe(Effect.interruptible, Effect.timeoutOption(5500));
+      if (Option.isNone(closed)) yield* Effect.promise(() => worker.terminate());
     }),
   );
   let scheduled = false;

@@ -1,4 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import * as NodeTimersPromises from "node:timers/promises";
+import { ServerConfig } from "../config.ts";
+import * as Option from "effect/Option";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
@@ -114,6 +117,7 @@ interface StatCacheEntry {
 interface NonGitCheckpointOpsOptions {
   /** Override base storage directory (defaults to `~/.prismux/checkpoints/non-git`). */
   readonly storageRoot?: string;
+  readonly baseDir?: string;
   /** Override workspace blob quota in bytes (defaults to 256 MiB). */
   readonly quotaBytes?: number;
   /** Override manifest retention window in ms (defaults to 14 days). */
@@ -122,8 +126,8 @@ interface NonGitCheckpointOpsOptions {
   readonly now?: () => number;
 }
 
-function defaultStorageRoot(): string {
-  return NodePath.join(NodeOS.homedir(), ".prismux", "checkpoints", "non-git");
+export function nonGitStorageRoot(baseDir = NodePath.join(NodeOS.homedir(), ".prismux")): string {
+  return NodePath.join(baseDir, "checkpoints", "non-git");
 }
 
 function normalizeWorkspaceRoot(cwd: string): string {
@@ -131,7 +135,7 @@ function normalizeWorkspaceRoot(cwd: string): string {
   return isWindows ? resolved.toLowerCase() : resolved;
 }
 
-function workspaceStorageDir(storageRoot: string, cwd: string): string {
+export function workspaceStorageDir(storageRoot: string, cwd: string): string {
   const hash = NodeCrypto.createHash("sha256")
     .update(normalizeWorkspaceRoot(cwd))
     .digest("hex")
@@ -224,6 +228,7 @@ async function stageFile(target: string, data: string | Buffer, mode = 0o600): P
     try {
       await file.writeFile(data);
       if (!isWindows && mode !== 0o600) await file.chmod(mode);
+      await file.sync();
     } finally {
       await file.close();
     }
@@ -237,7 +242,20 @@ async function stageFile(target: string, data: string | Buffer, mode = 0o600): P
 async function writeFileAtomic(filePath: string, content: string | Buffer): Promise<void> {
   const tempPath = await stageFile(filePath, content);
   try {
-    await NodeFSP.rename(tempPath, filePath);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await NodeFSP.rename(tempPath, filePath);
+        break;
+      } catch (error) {
+        if (
+          !isWindows ||
+          attempt >= 5 ||
+          !["EBUSY", "EACCES", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")
+        )
+          throw error;
+        await NodeTimersPromises.setTimeout(25 * 2 ** attempt);
+      }
+    }
   } catch (cause) {
     await NodeFSP.rm(tempPath, { force: true }).catch(() => undefined);
     throw cause;
@@ -821,7 +839,39 @@ export async function isEligibleNonGitDirectory(cwd: string): Promise<boolean> {
 export function makeNonGitCheckpointOps(
   options: NonGitCheckpointOpsOptions = {},
 ): VcsCheckpointOps {
-  const storageRoot = options.storageRoot ?? defaultStorageRoot();
+  // 工厂在服务创建时同步调用，执行操作时才可读取当前服务的数据目录。
+  if (options.storageRoot === undefined && options.baseDir === undefined) {
+    const ops = Effect.map(Effect.serviceOption(ServerConfig), (config) =>
+      makeNonGitCheckpointOps(
+        Option.isSome(config)
+          ? { ...options, baseDir: config.value.baseDir }
+          : { ...options, storageRoot: nonGitStorageRoot() },
+      ),
+    );
+    return {
+      captureCheckpoint: (input) => Effect.flatMap(ops, (x) => x.captureCheckpoint(input)),
+      resolveCleanHead: (cwd) => Effect.flatMap(ops, (x) => x.resolveCleanHead(cwd)),
+      captureHeadCheckpoint: (input) => Effect.flatMap(ops, (x) => x.captureHeadCheckpoint(input)),
+      hasCheckpointRef: (input) => Effect.flatMap(ops, (x) => x.hasCheckpointRef(input)),
+      restoreCheckpoint: (input) => Effect.flatMap(ops, (x) => x.restoreCheckpoint(input)),
+      diffCheckpoints: (input) => Effect.flatMap(ops, (x) => x.diffCheckpoints(input)),
+      listAuthoredPaths: (input) => Effect.flatMap(ops, (x) => x.listAuthoredPaths(input)),
+      deleteCheckpointRefs: (input) => Effect.flatMap(ops, (x) => x.deleteCheckpointRefs(input)),
+    };
+  }
+  const storageRoot = options.storageRoot ?? nonGitStorageRoot(options.baseDir);
+  const roots =
+    options.storageRoot === undefined
+      ? new Set([storageRoot, nonGitStorageRoot()])
+      : new Set([storageRoot]);
+  const locate = async (cwd: string, ref: string) => {
+    for (const root of roots) {
+      const dir = workspaceStorageDir(root, cwd);
+      const manifest = await readManifest(dir, ref);
+      if (manifest) return { dir, manifest };
+    }
+    return { dir: workspaceStorageDir(storageRoot, cwd), manifest: undefined };
+  };
   const quotaBytes = options.quotaBytes ?? NON_GIT_WORKSPACE_QUOTA_BYTES;
   const retentionMs = options.retentionMs ?? NON_GIT_RETENTION_MS;
   const currentTime = options.now ? Effect.sync(options.now) : Clock.currentTimeMillis;
@@ -867,8 +917,7 @@ export function makeNonGitCheckpointOps(
   ): Effect.Effect<boolean, VcsError> =>
     Effect.tryPromise({
       try: async () => {
-        const wsDir = workspaceStorageDir(storageRoot, input.cwd);
-        const manifest = await readManifest(wsDir, String(input.checkpointRef));
+        const { manifest } = await locate(input.cwd, String(input.checkpointRef));
         return manifest !== undefined;
       },
       catch: (cause) => toVcsError("hasCheckpointRef", input.cwd, cause),
@@ -878,9 +927,8 @@ export function makeNonGitCheckpointOps(
     Effect.flatMap(currentTime, (nowMs) =>
       Effect.tryPromise({
         try: async () => {
-          const wsDir = workspaceStorageDir(storageRoot, input.cwd);
           const targetRef = String(input.checkpointRef);
-          const targetManifest = await readManifest(wsDir, targetRef);
+          const { dir: wsDir, manifest: targetManifest } = await locate(input.cwd, targetRef);
           if (targetManifest === undefined) {
             return false;
           }
@@ -890,7 +938,7 @@ export function makeNonGitCheckpointOps(
           const safetyRef = `pre-rewind:${nowMs}:${NodeCrypto.randomUUID()}`;
           const before = await scanAndCaptureWorkspace({
             cwd: input.cwd,
-            wsDir,
+            wsDir: workspaceStorageDir(storageRoot, input.cwd),
             ref: safetyRef,
             beforeRestore: true,
             excludes,
@@ -910,9 +958,14 @@ export function makeNonGitCheckpointOps(
         if (input.filePaths !== undefined && input.filePaths.length === 0) {
           return "";
         }
-        const wsDir = workspaceStorageDir(storageRoot, input.cwd);
-        const fromManifest = await readManifest(wsDir, String(input.fromCheckpointRef));
-        const toManifest = await readManifest(wsDir, String(input.toCheckpointRef));
+        const { dir: fromDir, manifest: fromManifest } = await locate(
+          input.cwd,
+          String(input.fromCheckpointRef),
+        );
+        const { dir: toDir, manifest: toManifest } = await locate(
+          input.cwd,
+          String(input.toCheckpointRef),
+        );
         if (fromManifest === undefined && toManifest === undefined) {
           return "";
         }
@@ -942,11 +995,13 @@ export function makeNonGitCheckpointOps(
           const fromBuf =
             fromEntry === undefined
               ? null
-              : await NodeFSP.readFile(blobPathForHash(wsDir, fromEntry.sha256)).catch(() => null);
+              : await NodeFSP.readFile(blobPathForHash(fromDir, fromEntry.sha256)).catch(
+                  () => null,
+                );
           const toBuf =
             toEntry === undefined
               ? null
-              : await NodeFSP.readFile(blobPathForHash(wsDir, toEntry.sha256)).catch(() => null);
+              : await NodeFSP.readFile(blobPathForHash(toDir, toEntry.sha256)).catch(() => null);
 
           const isBinary =
             isBinaryFilename(relPath) ||
@@ -988,9 +1043,8 @@ export function makeNonGitCheckpointOps(
   ): Effect.Effect<ReadonlySet<string> | null, VcsError> =>
     Effect.tryPromise({
       try: async () => {
-        const wsDir = workspaceStorageDir(storageRoot, input.cwd);
-        const fromManifest = await readManifest(wsDir, String(input.fromCheckpointRef));
-        const toManifest = await readManifest(wsDir, String(input.toCheckpointRef));
+        const { manifest: fromManifest } = await locate(input.cwd, String(input.fromCheckpointRef));
+        const { manifest: toManifest } = await locate(input.cwd, String(input.toCheckpointRef));
         if (fromManifest === undefined || toManifest === undefined) {
           return null;
         }
@@ -1015,18 +1069,21 @@ export function makeNonGitCheckpointOps(
     Effect.flatMap(currentTime, (nowMs) =>
       Effect.tryPromise({
         try: async () => {
-          const wsDir = workspaceStorageDir(storageRoot, input.cwd);
-          for (const ref of input.checkpointRefs) {
-            await NodeFSP.rm(manifestPathForRef(wsDir, String(ref)), { force: true }).catch(
-              () => undefined,
-            );
+          for (const root of roots) {
+            const wsDir = workspaceStorageDir(root, input.cwd);
+            if (!(await NodeFSP.stat(wsDir).catch(() => undefined))?.isDirectory()) continue;
+            for (const ref of input.checkpointRefs) {
+              await NodeFSP.rm(manifestPathForRef(wsDir, String(ref)), { force: true }).catch(
+                () => undefined,
+              );
+            }
+            await runWorkspaceGarbageCollection({
+              wsDir,
+              quotaBytes,
+              retentionMs,
+              nowMs,
+            });
           }
-          await runWorkspaceGarbageCollection({
-            wsDir,
-            quotaBytes,
-            retentionMs,
-            nowMs,
-          });
         },
         catch: (cause) => toVcsError("deleteCheckpointRefs", input.cwd, cause),
       }),

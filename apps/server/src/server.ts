@@ -210,6 +210,7 @@ import { closeNonPrivateNetworkConnections } from "./startupAccess.ts";
 import * as OrchestrationHttp from "./orchestration-v2/http.ts";
 import * as ProjectHttp from "./project/http.ts";
 import * as ChiefCompletionBridge from "./chief/ChiefCompletionBridge.ts";
+import * as InternalStorageHttp from "./storage/internalStorageHttp.ts";
 import * as ChiefHttp from "./chief/chiefHttp.ts";
 import * as NetService from "@prismux/core-shared/Net";
 import * as ServerActivation from "./serverActivation.ts";
@@ -785,6 +786,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
     ChiefHttp.layer,
+    InternalStorageHttp.layer,
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
