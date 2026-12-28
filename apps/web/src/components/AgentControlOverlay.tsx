@@ -88,6 +88,11 @@ export function AgentControlOverlay(props: {
       {showPill ? (
         <div
           className="pmx-ego-pill-dock pointer-events-none absolute inset-x-3 bottom-3 z-30 flex justify-center"
+          onPointerEnter={({ currentTarget }) => {
+            // 用户瞄准接管按钮后锁住当前位置，避免下一次自动操作把按钮移开。
+            currentTarget.style.bottom = getComputedStyle(currentTarget).bottom;
+          }}
+          onPointerLeave={({ currentTarget }) => currentTarget.style.removeProperty("bottom")}
           onPointerDown={(event) => event.stopPropagation()}
         >
           <DeviceControlBanner

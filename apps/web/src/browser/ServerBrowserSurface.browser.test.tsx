@@ -345,6 +345,70 @@ describe("流式浏览器的 AI 控制反馈", () => {
 });
 
 describe("流式指针的边缘和动效偏好", () => {
+  it("底边操作时标签与落点避开接管条，移开后仍可原位接管", async () => {
+    setup();
+    const { screen, canvas, handlers } = await renderSurface("agent");
+    await using _screen = screen;
+    const host = canvas.parentElement!;
+    host.dataset.pmxReducedMotion = "1";
+    const pill = host.querySelector<HTMLElement>(".pmx-ego-control-pill")!;
+    const expectToggleHit = () => {
+      const button = screen.container.querySelector("button")!;
+      const box = button.getBoundingClientRect();
+      expect
+        .soft(
+          button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)),
+        )
+        .toBe(true);
+    };
+    const originalTop = pill.getBoundingClientRect().top;
+    expectToggleHit();
+    const bounds = canvas.getBoundingClientRect();
+    let sequence = 0;
+    for (const y of [298, 272, 248, 230, 204, 87]) {
+      await act(() => handlers.onPointer?.({ phase: "click", x: 200, y, sequence: ++sequence }));
+      const frame = pill.getBoundingClientRect();
+      const label = host.querySelector("[data-agent-cursor-label]")!.getBoundingClientRect();
+      expect.soft(label.bottom < frame.top || frame.bottom < label.top).toBe(true);
+      expect.soft(y + bounds.top < frame.top || y + bounds.top > frame.bottom).toBe(true);
+      expect.soft(frame.top).toBeGreaterThanOrEqual(bounds.top);
+      expect.soft(frame.bottom).toBeLessThanOrEqual(bounds.bottom);
+    }
+    expect(pill.getBoundingClientRect().top).toBeCloseTo(originalTop);
+    // 用户已经指向按钮时，Agent 的下一个动作不能把入口移走。
+    const button = pill.querySelector("button")!;
+    await userEvent.hover(button);
+    await act(() => handlers.onPointer?.({ phase: "move", x: 200, y: 280, sequence: ++sequence }));
+    expect.soft(pill.getBoundingClientRect().top).toBeCloseTo(originalTop);
+    expectToggleHit();
+    await userEvent.unhover(button);
+    expect.soft(pill.getBoundingClientRect().bottom).toBeLessThan(bounds.top + 280);
+    await act(() =>
+      handlers.onControl?.({ canOperate: true, controller: "you", generation: 2, dialog: null }),
+    );
+    expectToggleHit();
+  });
+
+  it("纯黑强调色仍保留无色偏的外晕，指针本体保持纯黑", async () => {
+    setup();
+    const { screen, canvas, handlers } = await renderSurface("agent");
+    await using _screen = screen;
+    const host = canvas.parentElement!;
+    host.style.setProperty("--pmx-accent", "#000");
+    await act(() => handlers.onPointer?.({ phase: "move", x: 200, y: 80, sequence: 1 }));
+    const arrow = host.querySelector(".pmx-ego-pointer-arrow")!;
+    expect(getComputedStyle(arrow).fill).toBe("rgb(0, 0, 0)");
+    const probe = host.querySelector<HTMLElement>("[data-agent-control-halo]")!;
+    probe.style.color = "var(--pmx-ego-glow)";
+    const context = document.createElement("canvas").getContext("2d")!;
+    context.fillStyle = getComputedStyle(probe).color;
+    context.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
+    expect.soft(a).toBeGreaterThan(0);
+    expect.soft(r).toBeGreaterThan(48);
+    expect.soft(Math.max(r!, g!, b!) - Math.min(r!, g!, b!)).toBeLessThan(3);
+  });
+
   it("标签避让边缘时不提前翻转箭头，主题热切换不重启动画或改变点击落点", async () => {
     setup();
     const { screen, canvas, handlers } = await renderSurface("agent");

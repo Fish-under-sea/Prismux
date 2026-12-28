@@ -87,7 +87,16 @@ export function DeviceControlBanner(props: {
             !isHuman && "pmx-ego-shimmer-text",
           )}
         >
-          {props.pending ? gt("Working") : statusText}
+          {props.pending ? (
+            gt("Working")
+          ) : !isHuman && agentName && lastAction ? (
+            <>
+              {agentName}
+              <span className="pmx-ego-action-detail">{` · ${lastAction}`}</span>
+            </>
+          ) : (
+            statusText
+          )}
         </TooltipTrigger>
         <TooltipPopup side="top">{statusText}</TooltipPopup>
       </Tooltip>

@@ -12,6 +12,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { AgentControlOverlay } from "~/components/AgentControlOverlay";
+import { AgentCursorMark } from "~/components/preview/AgentBrowserCursor";
 
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 
@@ -259,6 +260,47 @@ it("窄屏优先显示完整动作与足够大的接管入口，保留长文悬�
   expect.soft(status.scrollHeight).toBeLessThanOrEqual(status.clientHeight + 1);
   expect.soft(button.getBoundingClientRect().height).toBeGreaterThanOrEqual(26);
   expect.soft(pill.scrollWidth).toBeLessThanOrEqual(pill.clientWidth + 1);
+});
+
+it.each([
+  [212, 184],
+  [192, 144],
+  [168, 100],
+])("小窗 %i × %i 保留操控者名称和接管入口，底边落点可见", async (width, height) => {
+  await using screen = await render(
+    <AgentControlOverlay
+      owner="agent"
+      agentName="Codex"
+      lastAction="正在核对湖畔步道的行程和随身物品"
+      canToggle
+      compact
+      style={{ width, height }}
+      onTakeOver={() => {}}
+      onReturnToAgent={() => {}}
+    >
+      <AgentCursorMark
+        controller="agent"
+        phase="move"
+        sequence={1}
+        left={width / 2}
+        top={height - 2}
+        label="Codex"
+      />
+    </AgentControlOverlay>,
+    options,
+  );
+  screen.container.dataset.pmxReducedMotion = "1";
+  const pill = screen.container.querySelector<HTMLElement>(".pmx-ego-control-pill")!;
+  const status = pill.querySelector<HTMLElement>(".pmx-ego-shimmer-text")!;
+  const label = screen.container.querySelector<HTMLElement>("[data-agent-cursor-label]")!;
+  const arrow = screen.container.querySelector(".pmx-ego-pointer-arrow")!;
+  const rect = pill.getBoundingClientRect();
+  expect.soft(status.innerText).toBe("Codex");
+  expect.soft(status.scrollWidth).toBeLessThanOrEqual(status.clientWidth + 1);
+  expect.soft(pill.scrollWidth).toBeLessThanOrEqual(pill.clientWidth + 1);
+  expect.soft(rect.top).toBeGreaterThanOrEqual(screen.container.getBoundingClientRect().top);
+  expect.soft(rect.bottom).toBeLessThan(arrow.getBoundingClientRect().top);
+  if (width >= 180) expect.soft(rect.bottom).toBeLessThan(label.getBoundingClientRect().top);
 });
 
 it("四边手势波纹向内展开，触点和轨迹末端仍精确落在原位", async () => {

@@ -5517,7 +5517,8 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
   --pmx-ego-warm: oklch(
     from var(--pmx-ego-accent) clamp(0.47, l + 0.06, 0.88) calc(c * 0.92) calc(h + 29)
   );
-  --pmx-ego-glow: color-mix(in oklab, var(--pmx-ego-accent) 30%, transparent);
+  /* 纯黑无法在黑色画布上投光。仅限制光的明度，箭头和标签保留原始配色。 */
+  --pmx-ego-glow: oklch(from var(--pmx-ego-accent) clamp(0.52, l, 0.9) c h / 30%);
   --pmx-ego-rim: color-mix(
     in oklab,
     var(--pmx-ego-accent) 54%,
@@ -5537,6 +5538,7 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
 
 .pmx-ego-control-surface {
   container-type: size;
+  anchor-scope: --pmx-agent-target;
 }
 .pmx-ego-control-surface > :is([data-agent-control-lock-shield], [data-device-ai-touch-ripple]),
 .pmx-ego-pointer-plane {
@@ -5682,7 +5684,7 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
 .pmx-ego-pointer {
   /* 标签先避让，箭头仅在自身即将出界时翻转。热点从不跟随回弹。 */
   --pmx-flip-x: max(0, sign(var(--pmx-pointer-x) - max(50cqw, 100cqw - 142px)));
-  --pmx-flip-y: max(0, sign(var(--pmx-pointer-y) - max(50cqh, 100cqh - 102px)));
+  --pmx-flip-y: max(0, sign(var(--pmx-pointer-y) - max(50cqh, 100cqh - 112px)));
   transition:
     transform 122ms var(--pmx-ease-continuity),
     opacity 200ms var(--pmx-ease-out);
@@ -5800,11 +5802,21 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
   }
 }
 
-@container (width < 180px) or (height < 105px) {
+@container (height < 168px) {
+  .pmx-ego-pointer-label {
+    top: clamp(16px - var(--pmx-pointer-y), 0px, 100cqh - var(--pmx-pointer-y) - 16px);
+    left: 23px;
+    max-width: min(114px, 50cqw - 27px);
+    translate: calc((-100% - 46px) * var(--pmx-flip-x)) -50%;
+  }
+}
+
+@container (width < 180px) or (height < 128px) {
   .pmx-ego-pointer-label {
     display: none;
   }
   .pmx-ego-pill-dock {
+    --pmx-dock-gap: 4px;
     inset-inline: 4px;
     bottom: 4px;
   }
@@ -5852,7 +5864,30 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
 }
 
 .pmx-ego-pill-dock {
-  transition: opacity var(--pmx-dur-fast) var(--pmx-ease-out);
+  transition:
+    opacity var(--pmx-dur-fast) var(--pmx-ease-out),
+    bottom var(--pmx-dur-base) var(--pmx-ease-continuity);
+}
+
+/* 锚点沿用真实落点。底部操作时给标签与波纹留空，接管条只移动所需的距离。 */
+@supports (anchor-scope: --pmx-agent-target) and (bottom: anchor(top)) {
+  .pmx-ego-pointer-plane[data-active="1"] .pmx-ego-pointer,
+  .pmx-ego-touch-contact {
+    anchor-name: --pmx-agent-target;
+  }
+  .pmx-ego-control-surface:has(.pmx-ego-pointer-plane[data-active="1"], .pmx-ego-touch-contact)
+    > .pmx-ego-pill-dock {
+    position-anchor: --pmx-agent-target;
+    /* 动作结束和人工接管会移除锚点，控制条必须保持可见、可点击。 */
+    position-visibility: always;
+    --pmx-anchor-gap: anchor(top, 100cqh);
+    --pmx-lift-dock: max(0, sign(min(66px, 50cqh) - var(--pmx-anchor-gap)));
+    bottom: clamp(
+      4px,
+      var(--pmx-dock-gap, 12px) + (44px + var(--pmx-anchor-gap)) * var(--pmx-lift-dock),
+      100cqh - 52px
+    );
+  }
 }
 
 .pmx-ego-control-pill {
@@ -5906,6 +5941,18 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
   .pmx-ego-control-pill {
     padding-inline: 6px;
     gap: 4px;
+  }
+  .pmx-ego-action-detail {
+    display: none;
+  }
+  .pmx-ego-control-pill button {
+    padding-inline: 7px;
+    font-size: 12px;
+  }
+}
+@container (width < 190px) {
+  .pmx-ego-control-pill > .pmx-ego-spinner-svg {
+    display: none;
   }
 }
 
