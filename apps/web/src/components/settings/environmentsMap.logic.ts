@@ -2,7 +2,6 @@ import type {
   ConnectionRouteKind,
   EnvironmentConnectionPhase,
 } from "@prismux/client-runtime/connection";
-import { linkBackOffer } from "@prismux/client-runtime/link-batch";
 import { peerLinkHealth, type PeerLinkHealth } from "@prismux/client-runtime/state/peerLinks";
 import {
   AuthMcpClientAccess,
@@ -27,7 +26,7 @@ export type FleetOutgoingLinks =
 export interface FleetRouteInput {
   readonly id: string;
   readonly kind: ConnectionRouteKind;
-  /** The route's own label when it says more than its kind, such as "Tailscale HTTPS". */
+  /** The route's own label when it says more than its kind, such as "WSL (Ubuntu)" or "SSH". */
   readonly label?: string;
 }
 
@@ -46,7 +45,7 @@ export interface FleetEnvironmentInput {
   readonly outgoing: FleetOutgoingLinks;
   /** Linked environments is supported and switched on there. */
   readonly offersLinks: boolean;
-  /** This client's session there may create links from it and pairing codes on it. */
+  /** This client's session there may manage links from it. */
   readonly canWriteAccess: boolean;
   /** An address another machine can reach it at, so a link to it needs no typed address. */
   readonly hasLinkAddress: boolean;
@@ -93,8 +92,6 @@ export type FleetNode =
       readonly outgoing: FleetOutgoingLinks["state"];
       readonly outgoingError: string | null;
       readonly linking: FleetLinking;
-      /** The client can mint a pairing code there itself, so linking to it asks for none. */
-      readonly mintable: boolean;
       readonly canWriteAccess: boolean;
       readonly hasLinkAddress: boolean;
     }
@@ -206,10 +203,6 @@ export function buildFleetGraph(input: {
       outgoing: environment.outgoing.state,
       outgoingError: environment.outgoing.state === "error" ? environment.outgoing.message : null,
       linking: linking(environment),
-      mintable:
-        environment.phase === "connected" &&
-        environment.canWriteAccess &&
-        environment.hasLinkAddress,
       canWriteAccess: environment.canWriteAccess,
       hasLinkAddress: environment.hasLinkAddress,
     });
@@ -322,69 +315,6 @@ export const linkTroubleRank = (health: PeerLinkHealth) =>
         : health.expiresInDays === null
           ? 4
           : 3;
-
-/** The health a two-way link's one label wears: that of the direction in more trouble. */
-export const worseLinkHealth = (left: PeerLinkHealth, right: PeerLinkHealth) =>
-  linkTroubleRank(right) < linkTroubleRank(left) ? right : left;
-
-/**
- * Whether the map offers to link a one-way link's target back to its source: the same rule
- * the link dialogs use, read from what the map knows of the two machines.
- */
-export function fleetLinkBackOffered(graph: FleetGraph, edge: FleetLinkEdge): boolean {
-  const source = graph.nodes.find((node) => node.id === edge.from);
-  const target = graph.nodes.find((node) => node.id === edge.to);
-  if (source?.kind !== "environment" || target?.kind !== "environment") return false;
-  const offer = linkBackOffer({
-    source: {
-      environmentId: source.environmentId,
-      connected: source.phase === "connected",
-      writable: source.canWriteAccess,
-      urls: source.hasLinkAddress ? [""] : [],
-    },
-    target: {
-      connected: target.phase === "connected",
-      offersLinks: target.linking !== "off",
-      writable: target.canWriteAccess,
-      links:
-        target.outgoing === "loaded"
-          ? graph.edges
-              .filter(isLinkEdge)
-              .filter((other) => other.from === target.id)
-              .map((other) => other.link)
-          : null,
-    },
-  });
-  return offer.kind === "offered";
-}
-
-/**
- * The setup in two numbers. `links` is null when the total is not known: a list still loading,
- * none read, or one failed among several. A failed or unread list is not "no links".
- */
-export function fleetSummary(graph: FleetGraph): {
-  readonly machines: number;
-  readonly links: number | null;
-  readonly loading: boolean;
-} {
-  const connected = graph.nodes.filter(
-    (node) => node.kind === "environment" && node.phase === "connected",
-  ) as FleetEnvironmentNode[];
-  const loading = connected.some((node) => node.outgoing === "loading");
-  const known =
-    !loading &&
-    connected.some((node) => node.outgoing === "loaded") &&
-    !connected.some((node) => node.outgoing === "error");
-  return {
-    machines: graph.nodes.length - 1,
-    links: known ? graph.edges.filter(isLinkEdge).length : null,
-    loading,
-  };
-}
-
-/** Whether a link wants the user's attention: anything but reachable with time left. */
-export const linkNeedsAttention = (health: PeerLinkHealth) =>
-  health.kind !== "reachable" || health.expiresInDays !== null;
 
 const ACCESS_ORDER = AuthMcpClientAccess.literals;
 /**
@@ -593,108 +523,6 @@ export function fleetNeighborhood(
     nodes.add(focus.id);
   }
   return { nodes, edges };
-}
-
-/** What linking `sourceId` to `targetId` would take, or why the map does not offer it. */
-export type FleetLinkOffer =
-  | {
-      readonly kind: "unavailable";
-      readonly reason:
-        | "not-an-environment"
-        | "same-machine"
-        | "source-disconnected"
-        | "source-off"
-        | "source-forbidden";
-    }
-  | {
-      readonly kind: "link";
-      readonly sourceEnvironmentId: EnvironmentId;
-      /**
-       * `code-less`: the client mints the pairing code on the target with its own session there.
-       * `pairing-code`: the user brings one from the target.
-       * `through-link`: a machine that links to the target at full access gets the code there.
-       */
-      readonly path: "code-less" | "pairing-code" | "through-link";
-      /** The pair is already linked, so linking again renews it. */
-      readonly renews: boolean;
-      readonly target:
-        | { readonly kind: "machine"; readonly environmentId: EnvironmentId }
-        /** A machine the client has no entry for: only an address another host uses. */
-        | {
-            readonly kind: "address";
-            readonly address: string | null;
-            /** The linked machine itself, and the one that can get a pairing code from it. */
-            readonly through?: {
-              readonly viaEnvironmentId: EnvironmentId;
-              readonly environmentId: EnvironmentId;
-              readonly label: string;
-            };
-          };
-    };
-
-export function fleetLinkOffer(
-  graph: FleetGraph,
-  sourceId: string,
-  targetId: string,
-): FleetLinkOffer {
-  const source = graph.nodes.find((node) => node.id === sourceId);
-  const target = graph.nodes.find((node) => node.id === targetId);
-  if (source?.kind !== "environment" || target === undefined || target.kind === "client") {
-    return { kind: "unavailable", reason: "not-an-environment" };
-  }
-  if (source.id === target.id) return { kind: "unavailable", reason: "same-machine" };
-  if (source.linking !== "ready") {
-    return { kind: "unavailable", reason: `source-${source.linking}` as const };
-  }
-  const renews = graph.edges.some(
-    (edge) =>
-      edge.kind === "link" &&
-      edge.from === source.id &&
-      edge.to === target.id &&
-      edge.health.kind !== "expired",
-  );
-  const base = { kind: "link", sourceEnvironmentId: source.environmentId, renews } as const;
-  if (target.kind === "target") {
-    // Only a full-access link may mint a code there, and only a session that manages access on
-    // the machine holding that link may ask it to.
-    const via = graph.edges.find(
-      (edge): edge is FleetLinkEdge =>
-        edge.kind === "link" &&
-        edge.to === target.id &&
-        edge.from !== source.id &&
-        edge.link.access === "full-access" &&
-        edge.health.kind === "reachable" &&
-        graph.nodes.some(
-          (node) =>
-            node.id === edge.from &&
-            node.kind === "environment" &&
-            node.phase === "connected" &&
-            node.canWriteAccess,
-        ),
-    );
-    return {
-      ...base,
-      path: via === undefined ? "pairing-code" : "through-link",
-      target: {
-        kind: "address",
-        address: target.address,
-        ...(via === undefined
-          ? {}
-          : {
-              through: {
-                viaEnvironmentId: via.sourceEnvironmentId,
-                environmentId: target.environmentId,
-                label: target.label,
-              },
-            }),
-      },
-    };
-  }
-  return {
-    ...base,
-    path: target.kind === "environment" && target.mintable ? "code-less" : "pairing-code",
-    target: { kind: "machine", environmentId: target.environmentId },
-  };
 }
 
 /** Some of a stack's linked machines do not answer: its card grows a line to say how many do. */
@@ -1709,95 +1537,6 @@ export function fleetFocusRects(layout: FleetLayout): ReadonlyMap<string, FleetR
     if (geometry.more !== null) rects.set(fleetMoreNodeId(id), geometry.more);
   }
   return rects;
-}
-
-/** The machines drawn on their own that a selection box touches. */
-export function fleetNodesInBox(layout: FleetLayout, box: FleetRect): string[] {
-  const inside: string[] = [];
-  for (const [id, rect] of layout.nodes) {
-    if (
-      id !== FLEET_CLIENT_NODE_ID &&
-      rect.x < box.x + box.width &&
-      box.x < rect.x + rect.width &&
-      rect.y < box.y + box.height &&
-      box.y < rect.y + rect.height
-    ) {
-      inside.push(id);
-    }
-  }
-  return inside;
-}
-
-/** What pressing or dropping an environment's link handle starts. */
-export type FleetLinkAction =
-  /** The batch flow, opened on these machines. Which of them it can link is its own to say. */
-  | {
-      readonly kind: "batch";
-      readonly sourceEnvironmentId: EnvironmentId;
-      readonly environmentIds: ReadonlyArray<EnvironmentId>;
-    }
-  /**
-   * None of the machines dropped on can be linked from here in one go: this client has no
-   * session on any of them, so each needs a pairing code. `machineIds` are the map's nodes.
-   */
-  | {
-      readonly kind: "code-only";
-      readonly sourceId: string;
-      readonly sourceEnvironmentId: EnvironmentId;
-      readonly machineIds: ReadonlyArray<string>;
-    }
-  /** The single link flow; `offer` is null when no machine was named. */
-  | {
-      readonly kind: "single";
-      readonly sourceEnvironmentId: EnvironmentId;
-      readonly offer: Extract<FleetLinkOffer, { kind: "link" }> | null;
-    };
-
-/**
- * A drop on a stack links to its machines; a drop on a selected machine, or a press of the
- * handle while others are selected, links to the selection. Anything else is one link.
- */
-export function fleetLinkAction(
-  graph: FleetGraph,
-  stacks: ReadonlyArray<FleetStack>,
-  selected: ReadonlySet<string>,
-  sourceId: string,
-  targetId: string | null,
-): FleetLinkAction | null {
-  const byId = new Map(graph.nodes.map((node) => [node.id, node]));
-  const source = byId.get(sourceId);
-  if (source?.kind !== "environment" || source.linking !== "ready") return null;
-  const sourceEnvironmentId = source.environmentId;
-  const batch = (picked: Iterable<string>): FleetLinkAction | null => {
-    const environmentIds = new Set<EnvironmentId>();
-    const machineIds: string[] = [];
-    let known = false;
-    for (const id of picked) {
-      const node = byId.get(id);
-      if (node === undefined || node.kind === "client" || node.id === source.id) continue;
-      if (!environmentIds.has(node.environmentId)) machineIds.push(node.id);
-      environmentIds.add(node.environmentId);
-      known ||= node.kind !== "target";
-    }
-    if (environmentIds.size === 0) return null;
-    if (known) return { kind: "batch", sourceEnvironmentId, environmentIds: [...environmentIds] };
-    const [only, ...rest] = machineIds;
-    if (rest.length > 0 || only === undefined) {
-      return { kind: "code-only", sourceId: source.id, sourceEnvironmentId, machineIds };
-    }
-    // One such machine is the single flow's, which asks for its code.
-    const offer = fleetLinkOffer(graph, sourceId, only);
-    return offer.kind === "link" ? { kind: "single", sourceEnvironmentId, offer } : null;
-  };
-  const stack = targetId === null ? undefined : stacks.find((entry) => entry.id === targetId);
-  if (stack !== undefined) return batch(stack.memberIds);
-  if (targetId === null || selected.has(targetId)) {
-    const picked = batch(selected);
-    if (picked !== null) return picked;
-  }
-  if (targetId === null) return { kind: "single", sourceEnvironmentId, offer: null };
-  const offer = fleetLinkOffer(graph, sourceId, targetId);
-  return offer.kind === "link" ? { kind: "single", sourceEnvironmentId, offer } : null;
 }
 
 /** Machines whose name holds the query, drawn or folded, in name order. */

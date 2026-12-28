@@ -17,18 +17,12 @@ import {
   FLEET_STACK_SHOWN_MAX,
   fleetFocusRects,
   fleetDrawnLinkId,
-  fleetLinkAction,
-  fleetLinkBackOffered,
-  fleetLinkOffer,
   fleetMoreNodeId,
   fleetNeighborhood,
-  fleetNodesInBox,
   fleetSearch,
   fleetShapeKey,
   fleetStacks,
-  fleetSummary,
   fleetTwoWayLinks,
-  isLinkEdge,
   isRouteEdge,
   layoutFleetGraph,
   nextFleetNode,
@@ -333,29 +327,6 @@ describe("buildFleetGraph", () => {
   });
 });
 
-describe("fleetSummary", () => {
-  it("counts links only when every connected environment's list was read", () => {
-    const summary = (...environments: FleetEnvironmentInput[]) => fleetSummary(build(environments));
-    expect(summary(environment("a", [link("x")]), environment("b"))).toEqual({
-      machines: 3,
-      links: 1,
-      loading: false,
-    });
-    expect(summary(environment("a"), environment("b"))).toMatchObject({ links: 0 });
-    // One failed list among several leaves the total unknown, not zero.
-    expect(summary(environment("a"), environment("b", "error"))).toMatchObject({ links: null });
-    expect(summary(environment("a", "unknown"))).toMatchObject({ links: null });
-    expect(summary(environment("a"), environment("b", "loading"))).toMatchObject({
-      links: null,
-      loading: true,
-    });
-    // A machine that is not connected says nothing either way.
-    expect(
-      summary(environment("a", [link("x")]), environment("b", "unknown", { phase: "offline" })),
-    ).toMatchObject({ links: 1 });
-  });
-});
-
 describe("fleetStacks", () => {
   it("collapses many machines under one host and one access level, and nothing smaller", () => {
     const graph = build([
@@ -455,162 +426,6 @@ describe("fleetStacks", () => {
   });
 });
 
-describe("fleetLinkOffer", () => {
-  const graph = build(
-    [
-      environment("cups", [link("vm"), link("old", { status: "expired" }), link("nucbox")]),
-      environment("nucbox"),
-      environment("guest", [], { canWriteAccess: false }),
-      environment("nolabs", "off", { offersLinks: false }),
-      environment("ssh-only", [], { hasLinkAddress: false }),
-      environment("asleep", "unknown", { phase: "offline" }),
-    ],
-    [connectMachine("gpu")],
-  );
-  const offer = (source: string, target: string) =>
-    fleetLinkOffer(graph, node(source), target === "client" ? FLEET_CLIENT_NODE_ID : node(target));
-
-  it("links without a code only where the client can mint one on the target", () => {
-    expect(offer("nucbox", "cups")).toEqual({
-      kind: "link",
-      sourceEnvironmentId: id("nucbox"),
-      path: "code-less",
-      renews: false,
-      target: { kind: "machine", environmentId: id("cups") },
-    });
-    expect(offer("cups", "nucbox")).toMatchObject({ path: "code-less", renews: true });
-    for (const target of ["guest", "ssh-only", "asleep", "gpu"]) {
-      expect(offer("cups", target), target).toMatchObject({
-        path: "pairing-code",
-        target: { kind: "machine", environmentId: id(target) },
-      });
-    }
-  });
-
-  it("links to a machine known only through a link by its address, with a code", () => {
-    expect(offer("nucbox", "vm")).toMatchObject({
-      path: "pairing-code",
-      renews: false,
-      target: { kind: "address", address: "https://vm.example.ts.net" },
-    });
-    expect(offer("cups", "vm")).toMatchObject({ renews: true });
-    expect(offer("cups", "old")).toMatchObject({ renews: false });
-  });
-
-  it("links through a machine that holds a full-access link there and whose access the client manages", () => {
-    const through = (hosts: ReadonlyArray<FleetEnvironmentInput>) => {
-      const result = fleetLinkOffer(build(hosts), node("mbp"), node("vm"));
-      return result.kind === "link" ? [result.path, result.target] : result.kind;
-    };
-    const full = link("vm", { access: "full-access" });
-    expect(through([environment("mbp"), environment("nucbox", [full])])).toEqual([
-      "through-link",
-      {
-        kind: "address",
-        address: "https://vm.example.ts.net",
-        through: { viaEnvironmentId: id("nucbox"), environmentId: id("vm"), label: "vm" },
-      },
-    ]);
-    for (const [why, nucbox] of [
-      ["a lower link", environment("nucbox", [link("vm")])],
-      ["an expired link", environment("nucbox", [{ ...full, status: "expired" }])],
-      ["a link that does not answer", environment("nucbox", [{ ...full, status: "unreachable" }])],
-      ["no access management", environment("nucbox", [full], { canWriteAccess: false })],
-    ] as const) {
-      expect(through([environment("mbp"), nucbox]), why).toMatchObject(["pairing-code", {}]);
-    }
-    // Its own link is not a way to a new one.
-    expect(through([environment("mbp", [full])])).toMatchObject(["pairing-code", {}]);
-  });
-
-  it("offers nothing from a machine that cannot link, or to itself or the client", () => {
-    const reason = (source: string, target: string) => {
-      const result = offer(source, target);
-      return result.kind === "unavailable" ? result.reason : result.kind;
-    };
-    expect(reason("cups", "cups")).toBe("same-machine");
-    expect(reason("cups", "client")).toBe("not-an-environment");
-    expect(reason("gpu", "cups")).toBe("not-an-environment");
-    expect(reason("vm", "cups")).toBe("not-an-environment");
-    expect(reason("asleep", "cups")).toBe("source-disconnected");
-    expect(reason("nolabs", "cups")).toBe("source-off");
-    expect(reason("guest", "cups")).toBe("source-forbidden");
-  });
-});
-
-describe("fleetLinkAction", () => {
-  const graph = build([
-    environment("nucbox", [...vms(6, "fs")]),
-    environment("cups"),
-    environment("mbp", "unknown", { phase: "offline" }),
-    environment("vps", [], { canWriteAccess: false }),
-  ]);
-  const stacks = fleetStacks(graph, new Set());
-  const batch = (environmentIds: ReadonlyArray<string>) => ({
-    kind: "batch",
-    sourceEnvironmentId: id("nucbox"),
-    environmentIds: environmentIds.map(id),
-  });
-
-  it("links to the selection when the drop lands on it, or the handle is pressed with one", () => {
-    const selected = new Set([node("cups"), node("mbp"), node("nucbox"), FLEET_CLIENT_NODE_ID]);
-    // The source and the client are never among the machines to link.
-    expect(fleetLinkAction(graph, stacks, selected, node("nucbox"), node("cups"))).toEqual(
-      batch(["cups", "mbp"]),
-    );
-    expect(fleetLinkAction(graph, stacks, selected, node("nucbox"), null)).toEqual(
-      batch(["cups", "mbp"]),
-    );
-  });
-
-  it("links one machine when the drop lands outside the selection, or nothing is selected", () => {
-    const selected = new Set([node("mbp")]);
-    expect(fleetLinkAction(graph, stacks, selected, node("nucbox"), node("cups"))).toMatchObject({
-      kind: "single",
-      offer: { path: "code-less", target: { environmentId: id("cups") } },
-    });
-    expect(fleetLinkAction(graph, stacks, new Set(), node("nucbox"), null)).toEqual({
-      kind: "single",
-      sourceEnvironmentId: id("nucbox"),
-      offer: null,
-    });
-    // A selection of only the source is no batch.
-    expect(
-      fleetLinkAction(graph, stacks, new Set([node("nucbox")]), node("nucbox"), null),
-    ).toMatchObject({ kind: "single" });
-  });
-
-  it("opens no batch for machines the client has no session on, and offers nothing from a host that cannot link", () => {
-    const members = ["fs-1", "fs-2", "fs-3", "fs-4", "fs-5", "fs-6"].map(node);
-    // A stack of machines known only through links: each needs a code, so no batch can link one.
-    expect(fleetLinkAction(graph, stacks, new Set(), node("cups"), stacks[0]!.id)).toEqual({
-      kind: "code-only",
-      sourceId: node("cups"),
-      sourceEnvironmentId: id("cups"),
-      machineIds: members,
-    });
-    // One such machine alone, ticked and dropped on, is asked for its code like any other.
-    expect(
-      fleetLinkAction(graph, stacks, new Set([node("fs-1")]), node("cups"), node("fs-1")),
-    ).toMatchObject({
-      kind: "single",
-      sourceEnvironmentId: id("cups"),
-      offer: { path: "pairing-code", target: { kind: "address" } },
-    });
-    // One the client is connected to among them makes it a batch, which says why for the rest.
-    const mixed = new Set([node("fs-1"), node("fs-2"), node("mbp")]);
-    expect(fleetLinkAction(graph, stacks, mixed, node("cups"), node("mbp"))).toEqual({
-      ...batch(["fs-1", "fs-2", "mbp"]),
-      sourceEnvironmentId: id("cups"),
-    });
-    for (const source of ["mbp", "vps"]) {
-      expect(fleetLinkAction(graph, stacks, new Set(), node(source), stacks[0]!.id)).toBeNull();
-      expect(fleetLinkAction(graph, stacks, new Set(), node(source), null)).toBeNull();
-    }
-    expect(fleetLinkAction(graph, stacks, new Set(), node("nucbox"), node("nucbox"))).toBeNull();
-  });
-});
-
 describe("fleetTwoWayLinks", () => {
   const graph = build([
     environment("a", [link("b"), link("c", { access: "full-access" }), link("d")]),
@@ -631,11 +446,10 @@ describe("fleetTwoWayLinks", () => {
     expect(fleetDrawnLinkId(pairs, edge("a", "d"))).toBe(edge("a", "d"));
   });
 
-  it("keeps each direction's own health, and counts both links", () => {
+  it("keeps each direction's own health", () => {
     const pair = pairs.get(edge("a", "b"))!;
     expect(pair.forward.health.kind).toBe("reachable");
     expect(pair.back.health.kind).toBe("unreachable");
-    expect(fleetSummary(graph).links).toBe(5);
   });
 
   it("lights both links and both machines' routes from either one", () => {
@@ -645,46 +459,9 @@ describe("fleetTwoWayLinks", () => {
     expect(lit.edges.has(`route:${node("b")}:tailnet`)).toBe(true);
     expect(lit.edges.has(edge("a", "d"))).toBe(false);
   });
-
-  it("offers the link back on a one-way link only where the client can make it", () => {
-    const linkEdge = (from: ReturnType<typeof build>, source: string, target: string) =>
-      from.edges.filter(isLinkEdge).find((entry) => entry.id === edge(source, target))!;
-    expect(fleetLinkBackOffered(graph, linkEdge(graph, "a", "d"))).toBe(true);
-    // Already linked back, at whatever access.
-    expect(fleetLinkBackOffered(graph, linkEdge(graph, "a", "c"))).toBe(false);
-    for (const target of [
-      environment("d", "unknown", { phase: "offline" }),
-      environment("d", "off", { offersLinks: false }),
-      environment("d", [], { canWriteAccess: false }),
-      environment("d", "loading"),
-    ]) {
-      const other = build([environment("a", [link("d")]), target]);
-      expect(fleetLinkBackOffered(other, linkEdge(other, "a", "d"))).toBe(false);
-    }
-    for (const source of [{ canWriteAccess: false }, { hasLinkAddress: false }]) {
-      const other = build([environment("a", [link("d")], source), environment("d")]);
-      expect(fleetLinkBackOffered(other, linkEdge(other, "a", "d"))).toBe(false);
-    }
-    // A machine known only through the link is not one the client can link from.
-    const unknown = build([environment("a", [link("x")])]);
-    expect(fleetLinkBackOffered(unknown, linkEdge(unknown, "a", "x"))).toBe(false);
-  });
 });
 
-describe("selecting and finding machines", () => {
-  it("selects the machines a box touches, and never the client or a stack", () => {
-    const graph = largeSetup();
-    const layout = layoutFleetGraph(graph, fleetStacks(graph, new Set()));
-    const everything = { x: 0, y: 0, width: layout.width, height: layout.height };
-    expect(fleetNodesInBox(layout, everything).toSorted()).toEqual(
-      [...layout.nodes.keys()].filter((key) => key !== FLEET_CLIENT_NODE_ID).toSorted(),
-    );
-    const cups = layout.nodes.get(node("cups"))!;
-    expect(fleetNodesInBox(layout, { x: cups.x + 4, y: cups.y + 4, width: 2, height: 2 })).toEqual([
-      node("cups"),
-    ]);
-  });
-
+describe("finding machines", () => {
   it("finds machines by name wherever they are drawn, in name order", () => {
     const graph = largeSetup();
     expect(fleetSearch(graph, " FS-1 ").slice(0, 3)).toEqual(["fs-1", "fs-10", "fs-11"].map(node));
