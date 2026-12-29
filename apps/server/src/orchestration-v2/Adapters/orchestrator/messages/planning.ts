@@ -747,7 +747,7 @@ export function makeMessagePlanner(
   return { planMessage, planMessageStart };
 }
 
-export type MessagePlanner = ReturnType<typeof makeMessagePlanner>;
+type MessagePlanner = ReturnType<typeof makeMessagePlanner>;
 
 export type MessagePlan = NonNullable<Effect.Success<ReturnType<MessagePlanner["planMessage"]>>>;
 

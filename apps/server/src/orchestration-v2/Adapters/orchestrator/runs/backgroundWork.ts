@@ -15,6 +15,7 @@ import {
   endOrphanedNativeSubagent,
   endRunlessRootTurns,
 } from "@prismux/provider-core/server/subagentProjection";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -155,8 +156,12 @@ export function makeBackgroundWork(
       }
       return yield* session.value
         .hasPendingBackgroundWorkForThread(providerThread)
-        // 探测失败不能证明工作已结束。
-        .pipe(Effect.catchCause(() => Effect.succeed(true)));
+        // 探测失败不能证明工作已结束；仅放行外部取消中断。
+        .pipe(
+          Effect.catchCause((cause) =>
+            Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.succeed(true),
+          ),
+        );
     });
     for (const item of pendingBackgroundTurnItems({
       turnItems: input.projection.turnItems,

@@ -10,6 +10,7 @@ import {
   type OrchestrationV2DomainEvent,
 } from "@prismux/core-contracts";
 import type * as ProviderAdapter from "@prismux/provider-core/server/ProviderAdapter";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -157,8 +158,15 @@ export const makeProviderAccess = Effect.fnUntraced(function* (
               : [],
           );
     for (const probe of probes) {
-      // 探测失败不能证明工作已结束。
-      if (yield* probe.pipe(Effect.catchCause(() => Effect.succeed(true)))) return true;
+      // 探测失败不能证明工作已结束；仅放行外部取消中断。
+      if (
+        yield* probe.pipe(
+          Effect.catchCause((cause) =>
+            Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.succeed(true),
+          ),
+        )
+      )
+        return true;
     }
     return false;
   });

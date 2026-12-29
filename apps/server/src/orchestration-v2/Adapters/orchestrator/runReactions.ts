@@ -9,6 +9,7 @@ import {
 import * as KeyedLock from "@prismux/core-shared/KeyedLock";
 import { backgroundWorkHoldsCompletion } from "@prismux/core-shared/orchestrationV2PendingBackgroundWork";
 import { resolveProjectSettings } from "@prismux/core-shared/projectSettings";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FiberSet from "effect/FiberSet";
 import * as Stream from "effect/Stream";
@@ -84,24 +85,28 @@ export const startRunReactions = Effect.fnUntraced(function* ({
     };
     yield* syncDelegatedParentTask(childThreadId, { syncRunId, retry: false }).pipe(
       Effect.catchCause((cause) =>
-        Effect.logWarning("Retrying a delegated task update for its parent", {
-          ...context,
-          cause,
-        }).pipe(
-          Effect.andThen(
-            syncDelegatedParentTask(childThreadId, { syncRunId, retry: true }).pipe(
-              Effect.retry({ schedule: parentTaskSyncRetry }),
-              Effect.delay("1 second"),
-              Effect.catchCause((cause) =>
-                Effect.logWarning("Failed to update a delegated task for its parent", {
-                  ...context,
-                  cause,
-                }),
+        Cause.hasInterrupts(cause)
+          ? Effect.interrupt
+          : Effect.logWarning("Retrying a delegated task update for its parent", {
+              ...context,
+              cause,
+            }).pipe(
+              Effect.andThen(
+                syncDelegatedParentTask(childThreadId, { syncRunId, retry: true }).pipe(
+                  Effect.retry({ schedule: parentTaskSyncRetry }),
+                  Effect.delay("1 second"),
+                  Effect.catchCause((retryCause) =>
+                    Cause.hasInterrupts(retryCause)
+                      ? Effect.interrupt
+                      : Effect.logWarning("Failed to update a delegated task for its parent", {
+                          ...context,
+                          cause: retryCause,
+                        }),
+                  ),
+                  FiberSet.run(parentTaskSyncRetries),
+                ),
               ),
-              FiberSet.run(parentTaskSyncRetries),
             ),
-          ),
-        ),
       ),
     );
   });
@@ -228,11 +233,13 @@ export const startRunReactions = Effect.fnUntraced(function* ({
         if (run.status === "failed" && run.restartContinuationOfRunId !== undefined) {
           yield* threadDispatch.withLock(threadId, retryContinuationStart(threadId, run.id)).pipe(
             Effect.catchCause((cause) =>
-              Effect.logWarning("Failed to schedule a restart continuation retry", {
-                threadId,
-                runId: run.id,
-                cause,
-              }),
+              Cause.hasInterrupts(cause)
+                ? Effect.interrupt
+                : Effect.logWarning("Failed to schedule a restart continuation retry", {
+                    threadId,
+                    runId: run.id,
+                    cause,
+                  }),
             ),
           );
         }
@@ -240,11 +247,13 @@ export const startRunReactions = Effect.fnUntraced(function* ({
           .withLock(threadId, finalizeDelegatedCompletionDelivery(threadId, run.id))
           .pipe(
             Effect.catchCause((cause) =>
-              Effect.logWarning("Failed to settle a delegated completion delivery", {
-                threadId,
-                runId: run.id,
-                cause,
-              }),
+              Cause.hasInterrupts(cause)
+                ? Effect.interrupt
+                : Effect.logWarning("Failed to settle a delegated completion delivery", {
+                    threadId,
+                    runId: run.id,
+                    cause,
+                  }),
             ),
           );
         yield* threadDispatch
@@ -257,7 +266,9 @@ export const startRunReactions = Effect.fnUntraced(function* ({
               Effect.andThen(
                 requeueUnreadSteers(threadId, [run.id]).pipe(
                   Effect.catchCause((cause) =>
-                    Effect.logWarning("Failed to read unread steers", { threadId, cause }),
+                    Cause.hasInterrupts(cause)
+                      ? Effect.interrupt
+                      : Effect.logWarning("Failed to read unread steers", { threadId, cause }),
                   ),
                 ),
               ),
@@ -271,14 +282,16 @@ export const startRunReactions = Effect.fnUntraced(function* ({
                 run.status === "completed"
                   ? scheduleAutoThreadTitleRegeneration(threadId, run).pipe(
                       Effect.catchCause((cause) =>
-                        Effect.logWarning(
-                          "Failed to schedule automatic thread title regeneration",
-                          {
-                            threadId,
-                            runId: run.id,
-                            cause,
-                          },
-                        ),
+                        Cause.hasInterrupts(cause)
+                          ? Effect.interrupt
+                          : Effect.logWarning(
+                              "Failed to schedule automatic thread title regeneration",
+                              {
+                                threadId,
+                                runId: run.id,
+                                cause,
+                              },
+                            ),
                       ),
                     )
                   : Effect.void,
@@ -287,7 +300,9 @@ export const startRunReactions = Effect.fnUntraced(function* ({
           )
           .pipe(
             Effect.catchCause((cause) =>
-              Effect.logWarning("Failed to start the next queued V2 run", { threadId, cause }),
+              Cause.hasInterrupts(cause)
+                ? Effect.interrupt
+                : Effect.logWarning("Failed to start the next queued V2 run", { threadId, cause }),
             ),
           );
       }
@@ -296,11 +311,13 @@ export const startRunReactions = Effect.fnUntraced(function* ({
     (effect, stored) =>
       effect.pipe(
         Effect.catchCause((cause) =>
-          Effect.logWarning("Failed to react to V2 run update", {
-            threadId: stored.event.threadId,
-            sequence: stored.sequence,
-            cause,
-          }),
+          Cause.hasInterrupts(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Failed to react to V2 run update", {
+                threadId: stored.event.threadId,
+                sequence: stored.sequence,
+                cause,
+              }),
         ),
       ),
   );
@@ -379,18 +396,22 @@ export const startRunReactions = Effect.fnUntraced(function* ({
                 targetRunId: run.id,
               }).pipe(
                 Effect.catchCause((cause) =>
-                  Effect.logWarning("Failed to deliver a deferred steer", {
-                    threadId,
-                    runId: queued.id,
-                    cause,
-                  }),
+                  Cause.hasInterrupts(cause)
+                    ? Effect.interrupt
+                    : Effect.logWarning("Failed to deliver a deferred steer", {
+                        threadId,
+                        runId: queued.id,
+                        cause,
+                      }),
                 ),
               );
             }
           },
           (effect, stored) => threadDispatch.withLock(stored.event.threadId, effect),
           Effect.catchCause((cause) =>
-            Effect.logWarning("Failed to deliver deferred steering", { cause }),
+            Cause.hasInterrupts(cause)
+              ? Effect.interrupt
+              : Effect.logWarning("Failed to deliver deferred steering", { cause }),
           ),
           (effect, stored) => threadReactions.run(stored.event.threadId, effect),
         ),

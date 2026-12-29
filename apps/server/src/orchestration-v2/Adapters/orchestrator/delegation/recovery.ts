@@ -5,6 +5,7 @@ import {
   isOrchestrationV2WorkActive,
 } from "@prismux/core-contracts";
 import { delegatedTaskProgress } from "@prismux/provider-core/server/subagentProjection";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import {
@@ -77,19 +78,23 @@ export function makeDelegateRecovery({
                 );
               }).pipe(
                 Effect.catchCause((cause) =>
-                  Effect.logWarning("Failed to recover terminal app-owned subagent", {
-                    childThreadId: threadId,
-                    cause,
-                  }),
+                  Cause.hasInterrupts(cause)
+                    ? Effect.interrupt
+                    : Effect.logWarning("Failed to recover terminal app-owned subagent", {
+                        childThreadId: threadId,
+                        cause,
+                      }),
                 ),
               ),
             { concurrency: 8, discard: true },
           ),
         ),
         Effect.catchCause((cause) =>
-          Effect.logWarning("Failed to inspect app-owned subagents during recovery", {
-            cause,
-          }),
+          Cause.hasInterrupts(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Failed to inspect app-owned subagents during recovery", {
+                cause,
+              }),
         ),
       );
       yield* flushWarmDelegateReleasesNow;
@@ -140,19 +145,23 @@ export function makeDelegateRecovery({
                 )
                 .pipe(
                   Effect.catchCause((cause) =>
-                    Effect.logWarning("Failed to recover delegated completion delivery", {
-                      threadId,
-                      cause,
-                    }),
+                    Cause.hasInterrupts(cause)
+                      ? Effect.interrupt
+                      : Effect.logWarning("Failed to recover delegated completion delivery", {
+                          threadId,
+                          cause,
+                        }),
                   ),
                 ),
             { concurrency: 8, discard: true },
           ),
         ),
         Effect.catchCause((cause) =>
-          Effect.logWarning("Failed to inspect delegated completion delivery during recovery", {
-            cause,
-          }),
+          Cause.hasInterrupts(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Failed to inspect delegated completion delivery during recovery", {
+                cause,
+              }),
         ),
       );
       // 恢复后提供方未读的引导消息仍待处理，之后不会再有运行更新来触发处理。
@@ -163,17 +172,21 @@ export function makeDelegateRecovery({
             (threadId) =>
               threadDispatch.withLock(threadId, requeueUnreadSteers(threadId)).pipe(
                 Effect.catchCause((cause) =>
-                  Effect.logWarning("Failed to requeue an unread steer during recovery", {
-                    threadId,
-                    cause,
-                  }),
+                  Cause.hasInterrupts(cause)
+                    ? Effect.interrupt
+                    : Effect.logWarning("Failed to requeue an unread steer during recovery", {
+                        threadId,
+                        cause,
+                      }),
                 ),
               ),
             { discard: true },
           ),
         ),
         Effect.catchCause((cause) =>
-          Effect.logWarning("Failed to inspect unread steers during recovery", { cause }),
+          Cause.hasInterrupts(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Failed to inspect unread steers during recovery", { cause }),
         ),
       );
       yield* flushWarmDelegateReleasesNow;

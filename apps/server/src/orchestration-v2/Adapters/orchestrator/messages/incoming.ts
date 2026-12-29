@@ -378,7 +378,7 @@ export function makeMessageReader(
   return { readIncomingMessage };
 }
 
-export type MessageReader = ReturnType<typeof makeMessageReader>;
+type MessageReader = ReturnType<typeof makeMessageReader>;
 
 export type IncomingMessage = NonNullable<
   Effect.Success<ReturnType<MessageReader["readIncomingMessage"]>>

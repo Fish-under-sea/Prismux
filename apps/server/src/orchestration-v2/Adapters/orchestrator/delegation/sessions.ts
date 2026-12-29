@@ -7,9 +7,7 @@ import {
 } from "@prismux/core-contracts";
 import { delegatedTaskProgress } from "@prismux/provider-core/server/subagentProjection";
 import * as Cause from "effect/Cause";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import type { CommandReads } from "../commandReads.ts";
 import type { CommandReceipts } from "../commandReceipts.ts";
 import type { ProviderAccess } from "../providerAccess.ts";
@@ -33,9 +31,8 @@ export function makeDelegateSessions(
   const {
     isRecoveringDelegates,
     cancelWarmDelegateRelease,
-    nextReleaseGeneration,
-    warmDelegateReleases,
-    warmDelegateReleaseScope,
+    scheduleWarmDelegateRelease,
+    flushWarmDelegateReleases,
   } = delegateTimers;
   const { dispatchWithReceiptEffect } = receipts;
 
@@ -84,7 +81,9 @@ export function makeDelegateSessions(
       );
     },
     Effect.catchCause((cause) =>
-      Effect.logWarning("Failed to release a finished delegate's provider session", { cause }),
+      Cause.hasInterrupts(cause)
+        ? Effect.interrupt
+        : Effect.logWarning("Failed to release a finished delegate's provider session", { cause }),
     ),
   );
 
@@ -114,49 +113,28 @@ export function makeDelegateSessions(
         );
         return;
       }
-      const generation = nextReleaseGeneration();
-      const fiber = yield* Effect.sleep(Duration.millis(ttlMs)).pipe(
-        Effect.andThen(
-          Effect.suspend(() => {
-            if (warmDelegateReleases.get(childThreadId)?.generation !== generation) {
-              return Effect.void;
-            }
-            warmDelegateReleases.delete(childThreadId);
-            return detachFinishedDelegateSessionsNow(
-              childThreadId,
-              resultRunId,
-              taskId,
-              "Delegated task warm session TTL expired.",
-            );
-          }),
+      yield* scheduleWarmDelegateRelease(
+        childThreadId,
+        ttlMs,
+        { resultRunId, taskId },
+        detachFinishedDelegateSessionsNow(
+          childThreadId,
+          resultRunId,
+          taskId,
+          "Delegated task warm session TTL expired.",
         ),
-        Effect.catchCause((cause) =>
-          Cause.hasInterruptsOnly(cause)
-            ? Effect.void
-            : Effect.logWarning("Failed to release expired warm delegate session", {
-                childThreadId,
-                cause,
-              }),
-        ),
-        Effect.forkIn(warmDelegateReleaseScope),
       );
-      warmDelegateReleases.set(childThreadId, { generation, fiber, resultRunId, taskId });
     },
   );
 
-  const flushWarmDelegateReleasesNow = Effect.gen(function* () {
-    const entries = [...warmDelegateReleases.entries()];
-    for (const [childThreadId, entry] of entries) {
-      warmDelegateReleases.delete(childThreadId);
-      yield* Fiber.interrupt(entry.fiber).pipe(Effect.ignore);
-      yield* detachFinishedDelegateSessionsNow(
-        childThreadId,
-        entry.resultRunId,
-        entry.taskId,
-        "Delegated task finished.",
-      );
-    }
-  });
+  const flushWarmDelegateReleasesNow = flushWarmDelegateReleases((childThreadId, entry) =>
+    detachFinishedDelegateSessionsNow(
+      childThreadId,
+      entry.resultRunId,
+      entry.taskId,
+      "Delegated task finished.",
+    ),
+  );
 
   const readAllDelegatedChildControls = (childThreadId: ThreadId) =>
     projectionStore.getThreadRecords(
