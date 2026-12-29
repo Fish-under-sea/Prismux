@@ -100,7 +100,7 @@ function recordPendingClaudeRequest(
   state.pendingRequestStartedAtMs = timestampMs;
   if (requestId === null || requestId.length === 0) return;
   const next: Record<string, number> = {
-    ...(state.pendingRequestIds ?? {}),
+    ...state.pendingRequestIds,
     [requestId]: timestampMs,
   };
   const keys = Object.keys(next);
