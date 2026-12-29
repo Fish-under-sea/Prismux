@@ -42,11 +42,76 @@ interface GitDiffSnapshot {
   diffStats: DispatchArtifactDiffStats;
 }
 
+const TASKKILL_TIMEOUT_MS = 5_000;
+
+function buildGitInspectionEnv(): Record<string, string> {
+  return {
+    ...sanitizeChildEnv(NodeProcess.env),
+    GIT_TERMINAL_PROMPT: "0",
+    GCM_INTERACTIVE: "never",
+  };
+}
+
+function killGitProcessTreeBestEffort(child: NodeChildProcess.ChildProcess): void {
+  const pid = child.pid;
+  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) {
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // Process already exited.
+    }
+    return;
+  }
+  if (NodeProcess.platform === "win32") {
+    try {
+      const killer = NodeChildProcess.execFile(
+        "taskkill",
+        ["/pid", String(pid), "/T", "/F"],
+        {
+          windowsHide: true,
+          timeout: TASKKILL_TIMEOUT_MS,
+          env: sanitizeChildEnv(NodeProcess.env),
+        },
+        (err) => {
+          if (err || (child.exitCode === null && child.signalCode === null)) {
+            try {
+              child.kill("SIGKILL");
+            } catch {
+              // Process already exited.
+            }
+          }
+        },
+      );
+      killer.unref?.();
+    } catch {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // Process already exited.
+      }
+    }
+    return;
+  }
+  if (pid > 1 && pid !== NodeProcess.pid) {
+    try {
+      NodeProcess.kill(-pid, "SIGKILL");
+      return;
+    } catch {
+      // Process group may already have exited; fall back to direct pid.
+    }
+  }
+  try {
+    child.kill("SIGKILL");
+  } catch {
+    // Process already exited.
+  }
+}
+
 function runGitSafe(cwd: string, args: string[]): string | null {
   try {
     return NodeChildProcess.execFileSync("git", args, {
       cwd,
-      env: sanitizeChildEnv(NodeProcess.env),
+      env: buildGitInspectionEnv(),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
@@ -60,25 +125,79 @@ function runGitSafe(cwd: string, args: string[]): string | null {
 
 function runGitSafeAsync(cwd: string, args: string[]): Promise<string | null> {
   return new Promise((resolve) => {
-    NodeChildProcess.execFile(
-      "git",
-      args,
-      {
+    let settled = false;
+    let timedOut = false;
+    let overflowed = false;
+    const finish = (value: string | null) => {
+      if (!settled) {
+        settled = true;
+        resolve(value);
+      }
+    };
+
+    let child: ReturnType<typeof NodeChildProcess.spawn>;
+    try {
+      child = NodeChildProcess.spawn("git", args, {
         cwd,
-        env: sanitizeChildEnv(NodeProcess.env),
-        encoding: "utf8",
+        env: buildGitInspectionEnv(),
+        stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
-        timeout: GIT_INSPECTION_TIMEOUT_MS,
-        maxBuffer: GIT_INSPECTION_MAX_BUFFER_BYTES,
-      },
-      (error, stdout) => {
-        if (error) {
-          resolve(null);
-          return;
-        }
-        resolve(typeof stdout === "string" ? stdout : String(stdout));
-      },
-    );
+        detached: NodeProcess.platform !== "win32",
+      });
+    } catch {
+      finish(null);
+      return;
+    }
+
+    const stdoutChunks: Buffer[] = [];
+    let stdoutBytes = 0;
+
+    child.stdout?.on("data", (chunk: Buffer | string) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, "utf8");
+      stdoutBytes += buf.length;
+      if (stdoutBytes > GIT_INSPECTION_MAX_BUFFER_BYTES) {
+        overflowed = true;
+        killGitProcessTreeBestEffort(child);
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        return;
+      }
+      stdoutChunks.push(buf);
+    });
+    child.stdout?.on("error", () => {
+      // Ignore pipe teardown errors.
+    });
+    child.stderr?.resume();
+    child.stderr?.on("error", () => {
+      // Ignore pipe teardown errors.
+    });
+
+    const timeoutGuard = setTimeout(() => {
+      timedOut = true;
+      killGitProcessTreeBestEffort(child);
+      try {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      } catch {
+        // Ignore stream destroy failures.
+      }
+      finish(null);
+    }, GIT_INSPECTION_TIMEOUT_MS);
+    timeoutGuard.unref?.();
+
+    child.once("error", () => {
+      clearTimeout(timeoutGuard);
+      finish(null);
+    });
+
+    child.once("close", (code) => {
+      clearTimeout(timeoutGuard);
+      if (timedOut || overflowed || code !== 0) {
+        finish(null);
+        return;
+      }
+      finish(Buffer.concat(stdoutChunks).toString("utf8"));
+    });
   });
 }
 
@@ -314,6 +433,9 @@ export class ArtifactResultBackdoor {
     this.now = options.now ?? (() => Date.now());
   }
 
+  /**
+   * @deprecated Use {@link extractArtifactAsync} instead. Retained solely for legacy synchronous unit tests.
+   */
   extractArtifact(input: ArtifactExtractionInput): DispatchTaskArtifact {
     const explicitFiles = resolveExplicitFiles(input.modifiedFiles);
     const gitSnapshot = shouldInspectGit(input, explicitFiles)

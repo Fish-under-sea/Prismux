@@ -225,7 +225,7 @@ export const systemRoutes: RouteHandler = async (ctx, req, res, method, requestU
     }
     writeJsonResponse(res, 200, {
       ok: true,
-      config: ctx.storageQuotaService.getAutoCleanupConfig(),
+      config: await ctx.storageQuotaService.getAutoCleanupConfig(),
     });
     return true;
   }
@@ -268,7 +268,7 @@ export const systemRoutes: RouteHandler = async (ctx, req, res, method, requestU
         ? { autoCleanDisposableOverQuota: rawBody["autoCleanDisposableOverQuota"] }
         : {}),
     };
-    const config = ctx.storageQuotaService.updateAutoCleanupConfig(patch);
+    const config = await ctx.storageQuotaService.updateAutoCleanupConfig(patch);
     writeJsonResponse(res, 200, { ok: true, config });
     return true;
   }

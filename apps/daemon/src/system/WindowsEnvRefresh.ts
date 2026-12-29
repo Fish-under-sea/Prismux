@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import process from "node:process";
 import { promisify } from "node:util";
@@ -436,6 +437,20 @@ function isFileSafe(filePath: string): boolean {
   }
 }
 
+async function isFileSafeAsync(filePath: string): Promise<boolean> {
+  try {
+    return (await stat(filePath)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+export interface FindExecutableOnPathOptions {
+  env?: Record<string, string | undefined>;
+  platform?: NodeJS.Platform;
+  extraDirs?: readonly string[];
+}
+
 /**
  * Locates an executable on `PATH` (plus optional fallback directories).
  * On Windows, bare names strictly match `.exe -> .cmd -> .bat -> .com` and
@@ -443,11 +458,7 @@ function isFileSafe(filePath: string): boolean {
  */
 export function findExecutableOnPath(
   commandNames: readonly string[],
-  options: {
-    env?: Record<string, string | undefined>;
-    platform?: NodeJS.Platform;
-    extraDirs?: readonly string[];
-  } = {},
+  options: FindExecutableOnPathOptions = {},
 ): string | null {
   const platform = options.platform ?? process.platform;
   const env = options.env ?? process.env;
@@ -495,6 +506,92 @@ export function findExecutableOnPath(
       for (const variant of variants) {
         const candidate = join(dir, variant);
         if (isFileSafe(candidate)) {
+          return candidate;
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
+function isReadonlyStringArray(value: unknown): value is readonly string[] {
+  return Array.isArray(value);
+}
+
+/**
+ * Asynchronous non-blocking counterpart to `findExecutableOnPath` using `fs/promises.stat`.
+ * Mirrors `findExecutableOnPath` resolution order and Windows `.exe -> .cmd -> .bat -> .com`
+ * semantics identically without blocking the daemon event loop.
+ */
+export async function findExecutableOnPathAsync(
+  command: string,
+  extraDirs?: readonly string[],
+  env?: NodeJS.ProcessEnv | Record<string, string | undefined>,
+): Promise<string | null>;
+export async function findExecutableOnPathAsync(
+  commandNames: string | readonly string[],
+  options?: FindExecutableOnPathOptions,
+): Promise<string | null>;
+export async function findExecutableOnPathAsync(
+  commandOrNames: string | readonly string[],
+  optionsOrExtraDirs?: FindExecutableOnPathOptions | readonly string[],
+  maybeEnv?: NodeJS.ProcessEnv | Record<string, string | undefined>,
+): Promise<string | null> {
+  const commandNames = typeof commandOrNames === "string" ? [commandOrNames] : commandOrNames;
+  const options: FindExecutableOnPathOptions = isReadonlyStringArray(optionsOrExtraDirs)
+    ? {
+        extraDirs: optionsOrExtraDirs,
+        ...(maybeEnv !== undefined ? { env: maybeEnv } : {}),
+      }
+    : (optionsOrExtraDirs ?? (maybeEnv !== undefined ? { env: maybeEnv } : {}));
+
+  const platform = options.platform ?? process.platform;
+  const env = options.env ?? process.env;
+  const sep = platform === "win32" ? ";" : ":";
+  const pathEnv = getEnvValueCaseInsensitive(env, "PATH") ?? "";
+  const pathext = getEnvValueCaseInsensitive(env, "PATHEXT");
+  const exts = resolveExecutableExtensions(platform, pathext);
+
+  // If a command already contains path separators, resolve it directly first.
+  for (const cmd of commandNames) {
+    if (cmd.includes("/") || cmd.includes("\\")) {
+      const hasWinExeExt = platform === "win32" && WIN32_EXPLICIT_EXECUTABLE_EXT_RE.test(cmd);
+      const variants =
+        platform !== "win32" || hasWinExeExt ? [cmd] : exts.map((ext) => `${cmd}${ext}`);
+      for (const candidate of variants) {
+        if (await isFileSafeAsync(candidate)) {
+          return candidate;
+        }
+      }
+    }
+  }
+
+  const rawDirs = [...pathEnv.split(sep), ...(options.extraDirs ?? [])];
+  const seenDirs = new Set<string>();
+
+  for (const rawDir of rawDirs) {
+    const dir = rawDir.trim().replace(/^"|"$/g, "");
+    if (!dir) {
+      continue;
+    }
+    const dedupKey = platform === "win32" ? normalizeWinPathEntryKey(dir) : dir;
+    if (seenDirs.has(dedupKey)) {
+      continue;
+    }
+    seenDirs.add(dedupKey);
+
+    for (const cmd of commandNames) {
+      if (cmd.includes("/") || cmd.includes("\\")) {
+        continue;
+      }
+      const hasExplicitExt =
+        platform === "win32" ? WIN32_EXPLICIT_EXECUTABLE_EXT_RE.test(cmd) : false;
+      const variants = hasExplicitExt ? [cmd] : exts.map((ext) => `${cmd}${ext}`);
+
+      for (const variant of variants) {
+        const candidate = join(dir, variant);
+        if (await isFileSafeAsync(candidate)) {
           return candidate;
         }
       }

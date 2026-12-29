@@ -1,4 +1,5 @@
 import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
@@ -238,6 +239,16 @@ function readJsonRecordSafe(filePath: string): Record<string, unknown> | null {
   }
 }
 
+async function readJsonRecordSafeAsync(filePath: string): Promise<Record<string, unknown> | null> {
+  try {
+    const raw = await NodeFSP.readFile(filePath, "utf8");
+    const parsed = JSON.parse(raw) as unknown;
+    return isPlainRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 function stripTomlInlineComment(raw: string): string {
   let inSingle = false;
   let inDouble = false;
@@ -337,20 +348,26 @@ function readCodexCliDefaultModel(options: {
   }
 }
 
-/**
- * Reads ONLY non-secret default model fields (`model`, `env.ANTHROPIC_DEFAULT_*_MODEL`,
- * `env.ANTHROPIC_MODEL`) from Claude Code `settings.json`. Never reads `.credentials.json` or keys.
- */
-function readClaudeCliDefaultModel(options: {
+async function readCodexCliDefaultModelAsync(options: {
   homeDir: string;
   env: Record<string, string | undefined>;
   platform: NodeJS.Platform;
-  taskCategory: DispatchTaskCategory;
-}): string | undefined {
-  const claudeConfigDir =
-    getEnvValue(options.env, "CLAUDE_CONFIG_DIR", options.platform) ??
-    NodePath.join(options.homeDir, ".claude");
-  const settings = readJsonRecordSafe(NodePath.join(claudeConfigDir, "settings.json"));
+}): Promise<string | undefined> {
+  const codexHome =
+    getEnvValue(options.env, "CODEX_HOME", options.platform) ??
+    NodePath.join(options.homeDir, ".codex");
+  const configPath = NodePath.join(codexHome, "config.toml");
+  try {
+    return parseCodexDefaultModelFromToml(await NodeFSP.readFile(configPath, "utf8"));
+  } catch {
+    return undefined;
+  }
+}
+
+function extractClaudeDefaultModelFromSettings(
+  settings: Record<string, unknown> | null,
+  taskCategory: DispatchTaskCategory,
+): string | undefined {
   if (!settings) {
     return undefined;
   }
@@ -394,7 +411,7 @@ function readClaudeCliDefaultModel(options: {
     }
   }
 
-  if (options.taskCategory === "backend_hard" || options.taskCategory === "planning") {
+  if (taskCategory === "backend_hard" || taskCategory === "planning") {
     return (
       readSettingModel("ANTHROPIC_DEFAULT_OPUS_MODEL") ??
       readSettingModel("ANTHROPIC_MODEL") ??
@@ -407,6 +424,36 @@ function readClaudeCliDefaultModel(options: {
     readSettingModel("ANTHROPIC_MODEL") ??
     readSettingModel("ANTHROPIC_DEFAULT_OPUS_MODEL")
   );
+}
+
+/**
+ * Reads ONLY non-secret default model fields (`model`, `env.ANTHROPIC_DEFAULT_*_MODEL`,
+ * `env.ANTHROPIC_MODEL`) from Claude Code `settings.json`. Never reads `.credentials.json` or keys.
+ */
+function readClaudeCliDefaultModel(options: {
+  homeDir: string;
+  env: Record<string, string | undefined>;
+  platform: NodeJS.Platform;
+  taskCategory: DispatchTaskCategory;
+}): string | undefined {
+  const claudeConfigDir =
+    getEnvValue(options.env, "CLAUDE_CONFIG_DIR", options.platform) ??
+    NodePath.join(options.homeDir, ".claude");
+  const settings = readJsonRecordSafe(NodePath.join(claudeConfigDir, "settings.json"));
+  return extractClaudeDefaultModelFromSettings(settings, options.taskCategory);
+}
+
+async function readClaudeCliDefaultModelAsync(options: {
+  homeDir: string;
+  env: Record<string, string | undefined>;
+  platform: NodeJS.Platform;
+  taskCategory: DispatchTaskCategory;
+}): Promise<string | undefined> {
+  const claudeConfigDir =
+    getEnvValue(options.env, "CLAUDE_CONFIG_DIR", options.platform) ??
+    NodePath.join(options.homeDir, ".claude");
+  const settings = await readJsonRecordSafeAsync(NodePath.join(claudeConfigDir, "settings.json"));
+  return extractClaudeDefaultModelFromSettings(settings, options.taskCategory);
 }
 
 function doesInstanceMatchCanonicalProvider(
@@ -466,11 +513,10 @@ function findProviderInstanceConfig(
   return null;
 }
 
-function extractModelFromServerSettingsFile(
-  filePath: string,
+function extractModelFromServerSettingsRecord(
+  parsed: Record<string, unknown> | null,
   canonicalProvider: string,
 ): string | undefined {
-  const parsed = readJsonRecordSafe(filePath);
   if (!parsed) {
     return undefined;
   }
@@ -502,6 +548,23 @@ function extractModelFromServerSettingsFile(
   return undefined;
 }
 
+function extractModelFromServerSettingsFile(
+  filePath: string,
+  canonicalProvider: string,
+): string | undefined {
+  return extractModelFromServerSettingsRecord(readJsonRecordSafe(filePath), canonicalProvider);
+}
+
+async function extractModelFromServerSettingsFileAsync(
+  filePath: string,
+  canonicalProvider: string,
+): Promise<string | undefined> {
+  return extractModelFromServerSettingsRecord(
+    await readJsonRecordSafeAsync(filePath),
+    canonicalProvider,
+  );
+}
+
 function resolveFromPrismuxSettings(
   dataDir: string | undefined,
   canonicalProvider: string,
@@ -519,6 +582,45 @@ function resolveFromPrismuxSettings(
       canonicalProvider,
     )
   );
+}
+
+async function resolveFromPrismuxSettingsAsync(
+  dataDir: string | undefined,
+  canonicalProvider: string,
+): Promise<string | undefined> {
+  if (!dataDir) {
+    return undefined;
+  }
+  const [userdataModel, devModel] = await Promise.all([
+    extractModelFromServerSettingsFileAsync(
+      NodePath.join(dataDir, "userdata", "settings.json"),
+      canonicalProvider,
+    ),
+    extractModelFromServerSettingsFileAsync(
+      NodePath.join(dataDir, "dev", "settings.json"),
+      canonicalProvider,
+    ),
+  ]);
+  return userdataModel ?? devModel;
+}
+
+function resolveFromChiefSlotHint(
+  slot: ChiefSlotModelHint | null | undefined,
+  canonicalProvider: string,
+): string | undefined {
+  if (!slot?.activeProvider || !slot.model) {
+    return undefined;
+  }
+  const slotProvider = canonicalizeProviderId(slot.activeProvider);
+  const slotModel = slot.model.trim();
+  if (
+    slotProvider === canonicalProvider &&
+    slotModel.length > 0 &&
+    !isSyntheticPlaceholderModel(slotModel)
+  ) {
+    return slotModel;
+  }
+  return undefined;
 }
 
 function resolveFromChiefSlot(
@@ -544,19 +646,35 @@ function resolveFromChiefSlot(
       };
     }
   }
-  if (!slot?.activeProvider || !slot.model) {
-    return undefined;
+  return resolveFromChiefSlotHint(slot, canonicalProvider);
+}
+
+async function resolveFromChiefSlotAsync(
+  options: DynamicDefaultModelResolverOptions,
+  canonicalProvider: string,
+): Promise<string | undefined> {
+  const slotAccessor = options.getChiefSlot ?? options.chiefSlotProvider;
+  let slot: ChiefSlotModelHint | null | undefined;
+  if (slotAccessor) {
+    try {
+      slot = slotAccessor();
+    } catch {
+      slot = undefined;
+    }
   }
-  const slotProvider = canonicalizeProviderId(slot.activeProvider);
-  const slotModel = slot.model.trim();
-  if (
-    slotProvider === canonicalProvider &&
-    slotModel.length > 0 &&
-    !isSyntheticPlaceholderModel(slotModel)
-  ) {
-    return slotModel;
+  if (!slot && options.dataDir) {
+    const diskSlot = await readJsonRecordSafeAsync(
+      NodePath.join(options.dataDir, "chief-slot.json"),
+    );
+    if (diskSlot) {
+      slot = {
+        activeProvider:
+          typeof diskSlot["activeProvider"] === "string" ? diskSlot["activeProvider"] : undefined,
+        model: typeof diskSlot["model"] === "string" ? diskSlot["model"] : undefined,
+      };
+    }
   }
-  return undefined;
+  return resolveFromChiefSlotHint(slot, canonicalProvider);
 }
 
 function scoreModelTier(slug: string): number {
@@ -756,6 +874,66 @@ function resolveFromDiskProviderCaches(
   return undefined;
 }
 
+async function resolveFromDiskProviderCachesAsync(
+  dataDir: string | undefined,
+  canonicalProvider: string,
+  taskCategory: DispatchTaskCategory,
+): Promise<string | undefined> {
+  if (!dataDir) {
+    return undefined;
+  }
+  const cachesDir = NodePath.join(dataDir, "caches");
+
+  let entries;
+  try {
+    entries = await NodeFSP.readdir(cachesDir, { withFileTypes: true });
+  } catch {
+    return undefined;
+  }
+
+  const jsonFileNames = entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
+    .map((entry) => entry.name);
+
+  const loaded = await Promise.all(
+    jsonFileNames.map(async (fileName) => {
+      const parsed = await readJsonRecordSafeAsync(NodePath.join(cachesDir, fileName));
+      return { fileName, parsed };
+    }),
+  );
+
+  const matches: Array<{
+    readonly rank: number;
+    readonly fileName: string;
+    readonly models: readonly RegisteredCatalogModel[];
+  }> = [];
+
+  for (const { fileName, parsed } of loaded) {
+    if (!parsed || !Array.isArray(parsed["models"])) {
+      continue;
+    }
+    const fileStem = fileName.slice(0, -".json".length);
+    const rank = matchProviderCacheRank(parsed, fileStem, canonicalProvider);
+    if (rank === null) {
+      continue;
+    }
+    const models = extractModelsFromProviderCacheRecord(parsed);
+    if (models.length === 0) {
+      continue;
+    }
+    matches.push({ rank, fileName, models });
+  }
+
+  matches.sort((a, b) => a.rank - b.rank || a.fileName.localeCompare(b.fileName));
+  for (const match of matches) {
+    const selected = selectBestCatalogModel(match.models, taskCategory);
+    if (selected) {
+      return selected;
+    }
+  }
+  return undefined;
+}
+
 function resolveFromGetProbeModelsHook(
   options: DynamicDefaultModelResolverOptions,
   canonicalProvider: string,
@@ -928,6 +1106,92 @@ export function resolveDefaultModelForProvider(
 }
 
 /**
+ * Asynchronously resolves a provider's default model ID without touching secrets or blocking the event loop.
+ * Mirrors `resolveDefaultModelForProvider` priority identically using `node:fs/promises` + `Promise.all`.
+ */
+export async function resolveDefaultModelForProviderAsync(
+  input: {
+    readonly provider: DispatchTargetProvider;
+    readonly taskCategory?: DispatchTaskCategory;
+    readonly explicitModelId?: string | null | undefined;
+  },
+  options: DynamicDefaultModelResolverOptions = {},
+): Promise<string> {
+  const canonicalProvider = canonicalizeProviderId(input.provider);
+  const taskCategory: DispatchTaskCategory = input.taskCategory ?? "backend_standard";
+
+  // (1) Explicit `request.modelId` when non-empty and not synthetic `"default"`
+  const explicitTrimmed =
+    typeof input.explicitModelId === "string" ? input.explicitModelId.trim() : "";
+  if (explicitTrimmed.length > 0 && explicitTrimmed.toLowerCase() !== "default") {
+    return explicitTrimmed;
+  }
+
+  // (2) Injected DI resolver hook
+  if (options.resolveDefaultModel) {
+    const resolvedByHook = options.resolveDefaultModel(canonicalProvider, taskCategory)?.trim();
+    if (resolvedByHook && resolvedByHook.length > 0 && resolvedByHook.toLowerCase() !== "default") {
+      return resolvedByHook;
+    }
+  }
+
+  // (3) User-configured default model for that provider (read in parallel, prioritized strictly)
+  const env = options.env ?? NodeProcess.env;
+  const homeDir = options.homeDir ?? NodeOS.homedir();
+  const platform = options.platform ?? NodeProcess.platform;
+
+  const [fromSettings, fromChiefSlot, fromCliConfig] = await Promise.all([
+    resolveFromPrismuxSettingsAsync(options.dataDir, canonicalProvider),
+    resolveFromChiefSlotAsync(options, canonicalProvider),
+    canonicalProvider === "codex"
+      ? readCodexCliDefaultModelAsync({ homeDir, env, platform })
+      : canonicalProvider === "claudeAgent"
+        ? readClaudeCliDefaultModelAsync({ homeDir, env, platform, taskCategory })
+        : Promise.resolve(undefined),
+  ]);
+
+  if (fromSettings) {
+    return fromSettings;
+  }
+  if (fromChiefSlot) {
+    return fromChiefSlot;
+  }
+  if (fromCliConfig) {
+    return fromCliConfig;
+  }
+
+  // (4) Live registered provider catalog models (`getProbeModels`, disk `caches/`, probe service)
+  const fromProbeHook = resolveFromGetProbeModelsHook(options, canonicalProvider, taskCategory);
+  if (fromProbeHook) {
+    return fromProbeHook;
+  }
+
+  const fromDiskCache = await resolveFromDiskProviderCachesAsync(
+    options.dataDir,
+    canonicalProvider,
+    taskCategory,
+  );
+  if (fromDiskCache) {
+    return fromDiskCache;
+  }
+
+  const fromProbeService = resolveFromProbeServiceCache(options, canonicalProvider, taskCategory);
+  if (fromProbeService) {
+    return fromProbeService;
+  }
+
+  // (5) Clean dynamic fallback sentinel (zero fabricated version-pinned IDs)
+  if (canonicalProvider === "antigravity") {
+    const customCommander = options.antigravityCommanderModelId?.trim();
+    if (customCommander && customCommander.length > 0) {
+      return customCommander;
+    }
+    return "antigravity-default";
+  }
+  return "default";
+}
+
+/**
  * Creates a reusable synchronous default-model resolver bound to the given options.
  */
 export function createDynamicDefaultModelResolver(
@@ -942,6 +1206,31 @@ export function createDynamicDefaultModelResolver(
 }
 
 /**
+ * Creates a reusable asynchronous default-model resolver bound to the given options.
+ */
+export function createDynamicDefaultModelResolverAsync(
+  options: DynamicDefaultModelResolverOptions = {},
+): (
+  provider: DispatchTargetProvider,
+  taskCategory?: DispatchTaskCategory,
+  explicitModelId?: string | null,
+) => Promise<string> {
+  return (provider, taskCategory = "backend_standard", explicitModelId) =>
+    resolveDefaultModelForProviderAsync({ provider, taskCategory, explicitModelId }, options);
+}
+
+type RouteRequestSubset = Pick<
+  DispatchThreadRequest,
+  | "prompt"
+  | "callerKind"
+  | "taskCategory"
+  | "provider"
+  | "modelId"
+  | "reasoningEffort"
+  | "explicitAntigravityRequested"
+>;
+
+/**
  * Parameter Backdoor & Difficulty Router:
  * Emits structured `{ provider, modelId, reasoningEffort }` bypassing GUI dropdown manipulation.
  */
@@ -949,11 +1238,15 @@ export class TaskDispatchRouter {
   private readonly defaultRemoteAutomatedProvider: "codex" | "claudeAgent" | "opencode";
   private readonly resolverOptions: DynamicDefaultModelResolverOptions;
   private readonly resolveModelDynamic: ReturnType<typeof createDynamicDefaultModelResolver>;
+  private readonly resolveModelDynamicAsync: ReturnType<
+    typeof createDynamicDefaultModelResolverAsync
+  >;
 
   constructor(options: TaskDispatchRouterOptions = {}) {
     this.defaultRemoteAutomatedProvider = options.defaultRemoteAutomatedProvider ?? "codex";
     this.resolverOptions = options;
     this.resolveModelDynamic = createDynamicDefaultModelResolver(this.resolverOptions);
+    this.resolveModelDynamicAsync = createDynamicDefaultModelResolverAsync(this.resolverOptions);
   }
 
   inferCategory(prompt: string): DispatchTaskCategory {
@@ -977,18 +1270,20 @@ export class TaskDispatchRouter {
     return this.resolveModelDynamic(provider, taskCategory, explicitModelId);
   }
 
-  route(
-    request: Pick<
-      DispatchThreadRequest,
-      | "prompt"
-      | "callerKind"
-      | "taskCategory"
-      | "provider"
-      | "modelId"
-      | "reasoningEffort"
-      | "explicitAntigravityRequested"
-    >,
-  ): RoutedDispatchTarget {
+  resolveDefaultModelForAsync(
+    provider: DispatchTargetProvider,
+    taskCategory: DispatchTaskCategory = "backend_standard",
+    explicitModelId?: string | null,
+  ): Promise<string> {
+    return this.resolveModelDynamicAsync(provider, taskCategory, explicitModelId);
+  }
+
+  private resolveRoutePlan(request: RouteRequestSubset): {
+    readonly provider: string;
+    readonly taskCategory: DispatchTaskCategory;
+    readonly explicitAntigravityRequested: boolean;
+    readonly routeKind: "explicit" | "explicit_agy" | "difficulty" | "human_agy" | "automated";
+  } {
     const taskCategory: DispatchTaskCategory =
       request.taskCategory && request.taskCategory !== "general"
         ? request.taskCategory
@@ -1024,31 +1319,54 @@ export class TaskDispatchRouter {
       routeKind = "automated";
     }
 
-    const modelId = this.resolveModelDynamic(provider, taskCategory, request.modelId);
+    return { provider, taskCategory, explicitAntigravityRequested, routeKind };
+  }
+
+  private buildRoutedTarget(
+    plan: ReturnType<TaskDispatchRouter["resolveRoutePlan"]>,
+    modelId: string,
+    request: RouteRequestSubset,
+  ): RoutedDispatchTarget {
     const reasoningEffort =
-      request.reasoningEffort ?? defaultReasoningEffortFor(provider, taskCategory);
+      request.reasoningEffort ?? defaultReasoningEffortFor(plan.provider, plan.taskCategory);
 
     let routeReason: string;
-    if (routeKind === "explicit") {
-      routeReason = `Explicit provider override (${provider}/${modelId}, effort=${reasoningEffort}).`;
-    } else if (routeKind === "explicit_agy") {
+    if (plan.routeKind === "explicit") {
+      routeReason = `Explicit provider override (${plan.provider}/${modelId}, effort=${reasoningEffort}).`;
+    } else if (plan.routeKind === "explicit_agy") {
       routeReason = `Caller explicitly requested personal Antigravity (${modelId}); forwarded to AntigravityPolicyGuard.`;
-    } else if (routeKind === "difficulty") {
-      routeReason = `Difficulty router: ${taskCategory} -> ${provider} / ${modelId} / ${reasoningEffort}.`;
-    } else if (routeKind === "human_agy") {
-      routeReason = `Difficulty router: ${taskCategory} from human_desktop -> antigravity / ${modelId}.`;
+    } else if (plan.routeKind === "difficulty") {
+      routeReason = `Difficulty router: ${plan.taskCategory} -> ${plan.provider} / ${modelId} / ${reasoningEffort}.`;
+    } else if (plan.routeKind === "human_agy") {
+      routeReason = `Difficulty router: ${plan.taskCategory} from human_desktop -> antigravity / ${modelId}.`;
     } else {
-      routeReason = `Difficulty router: ${taskCategory} from non-desktop caller "${request.callerKind}" routed cleanly to automated worker ${provider}/${modelId} without touching personal AGY.`;
+      routeReason = `Difficulty router: ${plan.taskCategory} from non-desktop caller "${request.callerKind}" routed cleanly to automated worker ${plan.provider}/${modelId} without touching personal AGY.`;
     }
 
     return {
-      provider,
+      provider: plan.provider,
       modelId,
       reasoningEffort,
-      taskCategory,
-      explicitAntigravityRequested,
+      taskCategory: plan.taskCategory,
+      explicitAntigravityRequested: plan.explicitAntigravityRequested,
       routeReason,
     };
+  }
+
+  route(request: RouteRequestSubset): RoutedDispatchTarget {
+    const plan = this.resolveRoutePlan(request);
+    const modelId = this.resolveModelDynamic(plan.provider, plan.taskCategory, request.modelId);
+    return this.buildRoutedTarget(plan, modelId, request);
+  }
+
+  async routeAsync(request: RouteRequestSubset): Promise<RoutedDispatchTarget> {
+    const plan = this.resolveRoutePlan(request);
+    const modelId = await this.resolveModelDynamicAsync(
+      plan.provider,
+      plan.taskCategory,
+      request.modelId,
+    );
+    return this.buildRoutedTarget(plan, modelId, request);
   }
 
   private resolveAutomatedFallbackProvider(
