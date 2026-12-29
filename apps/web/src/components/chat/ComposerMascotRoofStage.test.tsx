@@ -125,6 +125,29 @@ const ALL_12_CATALOG_ENTRIES: ReadonlyArray<MascotCatalogEntry> = [
 ];
 
 describe("ComposerMascotRoofStage native seasonal pixel engine", () => {
+  it("聊天和设置两个入口均不会静态加载伴宠绘制、图集和状态机", () => {
+    const composer = NodeFS.readFileSync(
+      NodePath.join(import.meta.dirname, "ChatComposer.tsx"),
+      "utf8",
+    );
+    const settings = NodeFS.readFileSync(
+      NodePath.resolve(
+        import.meta.dirname,
+        "../../prismux/settings/ComposerMascotSettingsCard.tsx",
+      ),
+      "utf8",
+    );
+    for (const entry of [composer, settings]) {
+      expect(
+        entry.match(
+          /from "[^"]*\/(?:ComposerMascotRoofStage|composerMascotFsm|composerMascotHarness)"/g,
+        ) ?? [],
+      ).toEqual([]);
+    }
+    expect(composer).toContain('import("./ComposerMascotRoofStage")');
+    expect(settings).toContain('import("./ComposerMascotSettingsContent")');
+  });
+
   it("permanently deletes PetSeasonalAccessoryOverlay and contains zero DOM overlay references", () => {
     const overlayPath = NodePath.resolve(
       import.meta.dirname,

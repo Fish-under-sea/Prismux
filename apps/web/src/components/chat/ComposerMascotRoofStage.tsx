@@ -1,12 +1,20 @@
 import type { OrchestrationV2RunStatus, ServerProvider } from "@prismux/core-contracts";
 import { useGT, useLocale } from "gt-react";
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 
 import { getActiveLocale } from "../../i18n/messages";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
-import { resolveAgentBrandId, type AgentBrandId } from "../../prismux/agentBrand";
-import { useOptionalPrismuxRuntime } from "../../prismux/PrismuxRuntimeProvider";
+import {
+  readMascotPluginConfig,
+  patchMascotPluginConfig,
+  readLocalOverrideHarnessId,
+  writeLocalOverrideHarnessId,
+  COMPOSER_MASCOT_ACTION_EVENT,
+  type ComposerMascotActionType,
+} from "./composerMascotConfig";
+import { usePrismuxOccluded } from "../../prismux/PrismuxRuntimeProvider";
 import {
   PRISMUX_SEASONAL_BRIDGE_API,
   getSeasonalBridgeState,
@@ -14,7 +22,11 @@ import {
   requestOpenExtensionsSidebar,
   subscribeSeasonalBridge,
 } from "../../prismux/seasonal/seasonalSceneBridge";
-import { PRISMUX_PLUGINS_CHANGED_EVENT } from "../../prismux/settings/plugins/SettingsPluginSidebarFooter";
+import {
+  COMPOSER_MASCOTS_PLUGIN_ID,
+  type ActiveComposerMascotPlugin,
+  useComposerMascotPlugin,
+} from "./useComposerMascotPlugin";
 import {
   clampMascotPositionRatio,
   computeMascotPropVisitRatio,
@@ -23,7 +35,6 @@ import {
   MASCOT_ATLAS_FRAME_PX,
   MASCOT_ATLAS_ROWS,
   MASCOT_CELEBRATE_DURATION_MS,
-  MASCOT_DEFAULT_POSITION_RATIO,
   MASCOT_ERROR_DURATION_MS,
   MASCOT_HARNESS_BADGE_MS,
   MASCOT_PET_DURATION_MS,
@@ -36,14 +47,12 @@ import {
   resolveSeasonalAtlasActivityRow,
   shouldSuspendMascotAnimation,
   type MascotAtlasPack,
-  type MascotDisplayMode,
   type MascotFsmState,
   type MascotRenderSpec,
 } from "./composerMascotFsm";
 import {
   MASCOT_EASTER_EGG_COOLDOWN_MS,
   MASCOT_EASTER_EGG_URL,
-  normalizeMascotOverrideHarnessId,
   recordMascotEasterTap,
   resolveComposerMascotHarness,
   resolveEffectiveMascotSelection,
@@ -52,21 +61,23 @@ import {
   type MascotCatalogEntry,
 } from "./composerMascotHarness";
 
-export const COMPOSER_MASCOTS_PLUGIN_ID = "composer-mascots";
-export const COMPOSER_MASCOT_CONFIG_CHANGED_EVENT = "prismux:composer-mascot-config-changed";
-export const COMPOSER_MASCOT_ACTION_EVENT = "prismux:composer-mascot-action";
+export {
+  COMPOSER_MASCOT_ACTION_EVENT,
+  type ComposerMascotActionType,
+  resolveMascotBrandId,
+  normalizeMascotConfig,
+  dispatchComposerMascotAction,
+  readLocalOverrideHarnessId,
+  writeLocalOverrideHarnessId,
+  DEFAULT_MASCOT_PLUGIN_CONFIG,
+  type MascotPluginConfig,
+} from "./composerMascotConfig";
+export {
+  COMPOSER_MASCOTS_PLUGIN_ID,
+  COMPOSER_MASCOT_CONFIG_CHANGED_EVENT,
+} from "./useComposerMascotPlugin";
 
-export type ComposerMascotActionType = "play-prop" | "reset-position" | "rest";
-
-export function dispatchComposerMascotAction(action: ComposerMascotActionType): void {
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent(COMPOSER_MASCOT_ACTION_EVENT, { detail: { action } }));
-}
-
-const LOCAL_OVERRIDE_STORAGE_KEY = "prismux:composer-mascot:override-harness";
 const MASCOT_PET_BUBBLE_DURATION_MS = 4_200;
-const VALID_MASCOT_SIZES = [48, 64, 80] as const;
-type MascotPixelSize = (typeof VALID_MASCOT_SIZES)[number];
 type MascotFacingDirection = "right" | "left";
 type SeasonalActivityPhase =
   | "none"
@@ -75,25 +86,6 @@ type SeasonalActivityPhase =
   | "walk_home"
   | "idle_showcase";
 
-export interface MascotPluginConfig {
-  readonly enabled: boolean;
-  readonly mode: MascotDisplayMode;
-  readonly sizePx: MascotPixelSize;
-  readonly positionXRatio: number;
-  /** Optional secondary user pin; `null` follows the active Harness automatically. */
-  readonly overrideHarnessId: string | null;
-  /** Allow pet to play native seasonal/festival pixel animations & visit roof props. */
-  readonly seasonalInteractionEnabled: boolean;
-}
-
-interface MascotPluginManifestResponse {
-  readonly ok?: boolean;
-  readonly pluginVersion?: string;
-  readonly defaultHarnessId?: string;
-  readonly mascots?: ReadonlyArray<MascotCatalogEntry>;
-  readonly config?: Partial<MascotPluginConfig>;
-}
-
 interface MascotAtlasResponse {
   readonly ok?: boolean;
   readonly harnessId?: string;
@@ -101,18 +93,8 @@ interface MascotAtlasResponse {
   readonly dataUrl?: string;
 }
 
-interface InstalledPluginsResponse {
-  readonly plugins?: ReadonlyArray<{
-    readonly enabled?: boolean;
-    readonly mounted?: boolean;
-    readonly manifest?: {
-      readonly id?: string;
-      readonly version?: string;
-    };
-  }>;
-}
-
 export interface ComposerMascotRoofStageProps {
+  readonly plugin?: ActiveComposerMascotPlugin;
   /** Active model slug/name in the Composer; drives automatic mascot switching. */
   readonly selectedModel?: string | null;
   /** Authoritative provider snapshot used only as fallback when model family is unrecognized. */
@@ -131,57 +113,6 @@ export interface ComposerMascotRoofStageProps {
   readonly promptActive: boolean;
   readonly hidden: boolean;
   readonly onOpenExtensionsSidebar?: (() => void) | undefined;
-}
-
-export const DEFAULT_MASCOT_PLUGIN_CONFIG: MascotPluginConfig = {
-  enabled: true,
-  mode: "peek-first",
-  sizePx: 64,
-  positionXRatio: MASCOT_DEFAULT_POSITION_RATIO,
-  overrideHarnessId: null,
-  seasonalInteractionEnabled: true,
-};
-const DEFAULT_PLUGIN_CONFIG = DEFAULT_MASCOT_PLUGIN_CONFIG;
-
-let memoryOverrideState: { hasValue: boolean; value: string | null } = {
-  hasValue: false,
-  value: null,
-};
-let localConfigRevision = 0;
-
-export function bumpLocalMascotConfigRevision(): void {
-  localConfigRevision += 1;
-}
-
-export function readLocalOverrideHarnessId(): string | null {
-  if (memoryOverrideState.hasValue) {
-    return memoryOverrideState.value;
-  }
-  if (typeof window === "undefined") return null;
-  try {
-    const resolved = normalizeMascotOverrideHarnessId(
-      window.localStorage.getItem(LOCAL_OVERRIDE_STORAGE_KEY),
-    );
-    memoryOverrideState = { hasValue: true, value: resolved };
-    return resolved;
-  } catch {
-    return null;
-  }
-}
-
-export function writeLocalOverrideHarnessId(value: string | null): void {
-  const normalized = normalizeMascotOverrideHarnessId(value);
-  memoryOverrideState = { hasValue: true, value: normalized };
-  if (typeof window === "undefined") return;
-  try {
-    if (normalized === null) {
-      window.localStorage.removeItem(LOCAL_OVERRIDE_STORAGE_KEY);
-    } else {
-      window.localStorage.setItem(LOCAL_OVERRIDE_STORAGE_KEY, normalized);
-    }
-  } catch {
-    // Ignore restricted storage environments.
-  }
 }
 
 const atlasImageCache = new Map<string, HTMLImageElement>();
@@ -365,12 +296,16 @@ export function drawMascotCanvasFrame(
   ctx.restore();
 }
 
-/**
- * Mounts an imperative 2D Canvas discrete sprite-frame interval loop.
- * Extracted to module scope so primitive track changes never trigger React ref mutations.
- */
+interface MascotFrame {
+  readonly image: HTMLImageElement;
+  readonly row: number;
+  index: number;
+}
+
+// 保留画布最后一帧。恢复可见性不应回到第一帧，换角色、图集或动作时才重新起步。
 function mountMascotCanvasLoop(input: {
   readonly canvas: HTMLCanvasElement;
+  readonly cursor: { current: MascotFrame | null };
   readonly baseImage: HTMLImageElement;
   readonly seasonalImage: HTMLImageElement | null;
   readonly atlasPack: MascotAtlasPack;
@@ -401,8 +336,13 @@ function mountMascotCanvasLoop(input: {
     facingDirection: input.facingDirection,
   });
 
-  let frameIndex = 0;
-  drawMascotCanvasFrame(ctx, drawPlan, 0);
+  const previous = input.cursor.current;
+  const frame =
+    previous?.image === drawPlan.image && previous.row === drawPlan.row
+      ? previous
+      : { image: drawPlan.image, row: drawPlan.row, index: 0 };
+  input.cursor.current = frame;
+  drawMascotCanvasFrame(ctx, drawPlan, frame.index);
 
   if (input.animationSuspended || input.fps <= 0) {
     return () => {};
@@ -410,12 +350,52 @@ function mountMascotCanvasLoop(input: {
 
   const intervalMs = Math.max(80, Math.round(1000 / input.fps));
   const timer = window.setInterval(() => {
-    frameIndex = (frameIndex + 1) % drawPlan.frameCount;
-    drawMascotCanvasFrame(ctx, drawPlan, frameIndex);
+    frame.index = (frame.index + 1) % drawPlan.frameCount;
+    drawMascotCanvasFrame(ctx, drawPlan, frame.index);
   }, intervalMs);
 
   return () => {
     window.clearInterval(timer);
+  };
+}
+
+// 一次互动包含走近、玩耍和返回。暂停时保留各步骤的剩余时长，避免唤醒后集中触发。
+function createSeasonalTimers() {
+  interface Step {
+    readonly run: () => void;
+    remaining: number;
+    started: number;
+    timer?: number;
+  }
+  const steps = new Set<Step>();
+  let paused = false;
+  const start = (step: Step) => {
+    step.started = performance.now();
+    step.timer = window.setTimeout(() => {
+      steps.delete(step);
+      step.run();
+    }, step.remaining);
+  };
+  return {
+    schedule(run: () => void, delay: number) {
+      const step = { run, remaining: delay, started: 0 };
+      steps.add(step);
+      if (!paused) start(step);
+    },
+    setPaused(next: boolean) {
+      if (next === paused) return;
+      paused = next;
+      if (!paused) return steps.forEach(start);
+      const now = performance.now();
+      for (const step of steps) {
+        window.clearTimeout(step.timer);
+        step.remaining = Math.max(0, step.remaining - (now - step.started));
+      }
+    },
+    clear() {
+      for (const step of steps) window.clearTimeout(step.timer);
+      steps.clear();
+    },
   };
 }
 
@@ -520,17 +500,6 @@ function getReducedMotionSnapshot(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
-function subscribeDocumentHidden(onStoreChange: () => void): () => void {
-  if (typeof document === "undefined") return () => undefined;
-  document.addEventListener("visibilitychange", onStoreChange);
-  return () => document.removeEventListener("visibilitychange", onStoreChange);
-}
-
-function getDocumentHiddenSnapshot(): boolean {
-  if (typeof document === "undefined") return false;
-  return document.hidden;
-}
-
 function subscribeWindowFocused(onStoreChange: () => void): () => void {
   if (typeof window === "undefined") return () => undefined;
   window.addEventListener("focus", onStoreChange);
@@ -546,43 +515,6 @@ function getWindowFocusedSnapshot(): boolean {
   return document.hasFocus();
 }
 
-export function normalizeMascotConfig(
-  raw?: Partial<MascotPluginConfig> | null,
-  fallbackOverrideHarnessId: string | null = null,
-): MascotPluginConfig {
-  const sizeCandidate = raw?.sizePx;
-  const sizePx: MascotPixelSize =
-    sizeCandidate === 48 || sizeCandidate === 64 || sizeCandidate === 80
-      ? sizeCandidate
-      : DEFAULT_PLUGIN_CONFIG.sizePx;
-  const mode: MascotDisplayMode = raw?.mode === "full" ? "full" : "peek-first";
-  const enabled = typeof raw?.enabled === "boolean" ? raw.enabled : DEFAULT_PLUGIN_CONFIG.enabled;
-  const positionXRatio = clampMascotPositionRatio(
-    typeof raw?.positionXRatio === "number"
-      ? raw.positionXRatio
-      : DEFAULT_PLUGIN_CONFIG.positionXRatio,
-  );
-  const hasExplicitOverride =
-    raw !== null &&
-    raw !== undefined &&
-    Object.prototype.hasOwnProperty.call(raw, "overrideHarnessId");
-  const overrideHarnessId = hasExplicitOverride
-    ? normalizeMascotOverrideHarnessId(raw.overrideHarnessId)
-    : normalizeMascotOverrideHarnessId(fallbackOverrideHarnessId);
-  const seasonalInteractionEnabled =
-    typeof raw?.seasonalInteractionEnabled === "boolean"
-      ? raw.seasonalInteractionEnabled
-      : DEFAULT_PLUGIN_CONFIG.seasonalInteractionEnabled;
-  return {
-    enabled,
-    mode,
-    sizePx,
-    positionXRatio,
-    overrideHarnessId,
-    seasonalInteractionEnabled,
-  };
-}
-
 function decodeDataUrlToImage(dataUrl: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
     const img = new Image();
@@ -594,7 +526,7 @@ function decodeDataUrlToImage(dataUrl: string): Promise<HTMLImageElement | null>
 }
 
 async function loadPluginAtlasImage(
-  daemon: NonNullable<ReturnType<typeof useOptionalPrismuxRuntime>>["daemon"],
+  daemon: ActiveComposerMascotPlugin["daemon"],
   pluginVersion: string,
   harnessId: string,
   pack: MascotAtlasPack = "base",
@@ -670,33 +602,24 @@ function getStatusLabel(state: MascotFsmState, gt: ReturnType<typeof useGT>): st
   }
 }
 
-/** Map a mascot harness ID to the canonical vendor logo in `agentBrand.ts`. */
-export function resolveMascotBrandId(harnessId: string | null | undefined): AgentBrandId {
-  const normalized = (harnessId ?? "").trim().toLowerCase();
-  switch (normalized) {
-    case "claude":
-      return "claude-code";
-    case "gpt":
-    case "openai":
-      return "codex";
-    case "deepseek":
-      return "dsh";
-    case "gemini":
-    case "glm":
-    case "qwen":
-    case "grok":
-    case "minimax":
-    case "kimi":
-    case "hunyuan":
-    case "muse":
-    case "mimo":
-      return normalized;
-    default:
-      return resolveAgentBrandId(normalized);
-  }
+// 聊天入口已完成插件检查，独立挂载时仍可按原接口使用共享清单。
+export function ComposerMascotRoofStage(props: ComposerMascotRoofStageProps) {
+  return props.plugin ? (
+    <MountedMascotStage {...props} plugin={props.plugin} />
+  ) : (
+    <StandaloneMascotStage {...props} />
+  );
 }
 
-export function ComposerMascotRoofStage({
+function StandaloneMascotStage(props: ComposerMascotRoofStageProps) {
+  const plugin = useComposerMascotPlugin(props.hidden);
+  return plugin && plugin.manifest.config?.enabled !== false ? (
+    <MountedMascotStage {...props} plugin={plugin} />
+  ) : null;
+}
+
+function MountedMascotStage({
+  plugin,
   selectedModel,
   providerStatus,
   driverKind,
@@ -710,21 +633,18 @@ export function ComposerMascotRoofStage({
   promptActive,
   hidden,
   onOpenExtensionsSidebar,
-}: ComposerMascotRoofStageProps) {
+}: ComposerMascotRoofStageProps & { readonly plugin: ActiveComposerMascotPlugin }) {
   const gt = useGT();
   const locale = useLocale();
   const isZh = (locale ?? getActiveLocale() ?? "en").toLowerCase().startsWith("zh");
-  const runtime = useOptionalPrismuxRuntime();
-  const daemon = runtime?.daemon ?? null;
+  const { daemon, version: pluginVersion, manifest } = plugin;
+  const { mascots: catalog, defaultHarnessId = "claude" } = manifest;
+  const config = readMascotPluginConfig(plugin);
+  const documentHidden = usePrismuxOccluded();
 
   const reducedMotion = useSyncExternalStore(
     subscribeReducedMotion,
     getReducedMotionSnapshot,
-    () => false,
-  );
-  const documentHidden = useSyncExternalStore(
-    subscribeDocumentHidden,
-    getDocumentHiddenSnapshot,
     () => false,
   );
   const windowFocused = useSyncExternalStore(
@@ -733,13 +653,6 @@ export function ComposerMascotRoofStage({
     () => true,
   );
 
-  const [pluginActive, setPluginActive] = useState(false);
-  const [pluginVersion, setPluginVersion] = useState("0");
-  const [defaultHarnessId, setDefaultHarnessId] = useState("claude");
-  const [catalog, setCatalog] = useState<ReadonlyArray<MascotCatalogEntry>>([]);
-  const [config, setConfig] = useState<MascotPluginConfig>(() =>
-    normalizeMascotConfig(DEFAULT_PLUGIN_CONFIG, readLocalOverrideHarnessId()),
-  );
   const [loadedAtlas, setLoadedAtlas] = useState<{
     readonly harnessId: string;
     readonly image: HTMLImageElement;
@@ -780,6 +693,7 @@ export function ComposerMascotRoofStage({
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const frameCursor = useRef<MascotFrame | null>(null);
   const previousPromptLengthRef = useRef(promptLength);
   const previousWorkingRef = useRef(isWorking);
   const previousHarnessIdRef = useRef<string | null>(null);
@@ -789,9 +703,9 @@ export function ComposerMascotRoofStage({
   const petTimerRef = useRef<number | null>(null);
   const petBubbleTimerRef = useRef<number | null>(null);
   const easterTimerRef = useRef<number | null>(null);
-  const seasonalTimersRef = useRef<number[]>([]);
-  const homePositionRatioRef = useRef(config.positionXRatio);
-  const seasonalVisitRatioRef = useRef(seasonalVisitRatio);
+  const [seasonalTimers] = useState(createSeasonalTimers);
+  const { schedule: scheduleSeasonalTimer, clear: clearSeasonalTimers } = seasonalTimers;
+  const readHomePosition = useStableCallback(() => config.positionXRatio);
   const activeHarnessIdRef = useRef<string>("claude");
   const latestInteractionSeqRef = useRef<number>(seasonalBridge.lastInteraction?.seq ?? 0);
   const easterTapTimestampsRef = useRef<readonly number[]>([]);
@@ -803,33 +717,17 @@ export function ComposerMascotRoofStage({
     moved: boolean;
   } | null>(null);
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- keeps latest home & visit X ratios readable from seasonal choreography timers without restarting intervals
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 按宿主可见性暂停或恢复屋檐互动的原生定时器。
   useEffect(() => {
-    homePositionRatioRef.current = config.positionXRatio;
-    seasonalVisitRatioRef.current = seasonalVisitRatio;
-  }, [config.positionXRatio, seasonalVisitRatio]);
+    seasonalTimers.setPaused(documentHidden);
+  }, [documentHidden, seasonalTimers]);
 
-  const clearSeasonalTimers = useCallback(() => {
-    for (const id of seasonalTimersRef.current) {
-      window.clearTimeout(id);
-    }
-    seasonalTimersRef.current = [];
-  }, []);
-
-  const scheduleSeasonalTimer = useCallback((callback: () => void, delayMs: number) => {
-    const id = window.setTimeout(() => {
-      seasonalTimersRef.current = seasonalTimersRef.current.filter((item) => item !== id);
-      callback();
-    }, delayMs);
-    seasonalTimersRef.current.push(id);
-  }, []);
-
-  const cancelSeasonalActivity = useCallback(() => {
+  const cancelSeasonalActivity = useStableCallback(() => {
     clearSeasonalTimers();
     setSeasonalPhase("none");
     setSeasonalVisitRatio(null);
     setFacingDirection("right");
-  }, [clearSeasonalTimers]);
+  });
 
   // Follow the active Composer model first, falling back to Harness metadata when unrecognized.
   const harnessResolution = resolveComposerMascotHarness({
@@ -856,93 +754,7 @@ export function ComposerMascotRoofStage({
   const targetAtlasEntry = resolveMascotAtlasTarget(activeHarnessId, catalog, defaultHarnessId);
   const targetAtlasHarnessId = targetAtlasEntry?.harnessId ?? null;
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- subscribes to daemon plugin lifecycle and hot-reloads manifest when installed, toggled, or uninstalled
-  useEffect(() => {
-    if (hidden || !daemon) return;
-
-    let disposed = false;
-
-    const refreshPluginState = async () => {
-      const fetchRevision = localConfigRevision;
-      try {
-        const installedRes =
-          await daemon.requestJson<InstalledPluginsResponse>("/v1/plugins/installed");
-        if (disposed) return;
-
-        const match = (installedRes.plugins ?? []).find(
-          (item) => item.manifest?.id === COMPOSER_MASCOTS_PLUGIN_ID,
-        );
-        if (!match || match.enabled !== true || match.mounted !== true) {
-          setPluginActive(false);
-          setCatalog([]);
-          setLoadedAtlas(null);
-          setLoadedSeasonalAtlas(null);
-          return;
-        }
-
-        const manifestRes = await daemon.requestJson<MascotPluginManifestResponse>(
-          `/v1/plugins/runtime/${COMPOSER_MASCOTS_PLUGIN_ID}/manifest`,
-        );
-        if (disposed) return;
-
-        if (!manifestRes?.ok || !Array.isArray(manifestRes.mascots)) {
-          setPluginActive(false);
-          return;
-        }
-
-        setPluginVersion(manifestRes.pluginVersion ?? match.manifest?.version ?? "0");
-        setDefaultHarnessId(manifestRes.defaultHarnessId ?? "claude");
-        setCatalog(manifestRes.mascots);
-        const staleAgainstLocalMutation = fetchRevision !== localConfigRevision;
-        const manifestHasExplicitOverride =
-          manifestRes.config !== undefined &&
-          manifestRes.config !== null &&
-          Object.prototype.hasOwnProperty.call(manifestRes.config, "overrideHarnessId");
-        const fallbackOverride = readLocalOverrideHarnessId();
-        const normalizedConfig = staleAgainstLocalMutation
-          ? normalizeMascotConfig(
-              { ...manifestRes.config, overrideHarnessId: fallbackOverride },
-              fallbackOverride,
-            )
-          : normalizeMascotConfig(manifestRes.config, fallbackOverride);
-        if (!staleAgainstLocalMutation && manifestHasExplicitOverride) {
-          writeLocalOverrideHarnessId(normalizedConfig.overrideHarnessId);
-        }
-        setConfig(normalizedConfig);
-        setPluginActive(true);
-      } catch {
-        if (!disposed) {
-          setPluginActive(false);
-        }
-      }
-    };
-
-    void refreshPluginState();
-    const onPluginsChanged = () => {
-      void refreshPluginState();
-    };
-    const onConfigChanged = (event: Event) => {
-      const customEvent = event as CustomEvent<
-        { readonly config?: MascotPluginConfig } | undefined
-      >;
-      const syncedConfig = customEvent.detail?.config;
-      if (syncedConfig) {
-        setConfig(normalizeMascotConfig(syncedConfig, readLocalOverrideHarnessId()));
-        return;
-      }
-      void refreshPluginState();
-    };
-    window.addEventListener(PRISMUX_PLUGINS_CHANGED_EVENT, onPluginsChanged);
-    window.addEventListener(COMPOSER_MASCOT_CONFIG_CHANGED_EVENT, onConfigChanged);
-    return () => {
-      disposed = true;
-      window.removeEventListener(PRISMUX_PLUGINS_CHANGED_EVENT, onPluginsChanged);
-      window.removeEventListener(COMPOSER_MASCOT_CONFIG_CHANGED_EVENT, onConfigChanged);
-    };
-  }, [daemon, hidden]);
-
-  const stageEnabled =
-    !hidden && Boolean(daemon) && pluginActive && config.enabled && targetAtlasHarnessId !== null;
+  const stageEnabled = !hidden && config.enabled && targetAtlasHarnessId !== null;
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- loads cached or daemon-served base PNG atlas for the active Harness
   useEffect(() => {
@@ -1133,7 +945,6 @@ export function ComposerMascotRoofStage({
   const loadedAtlasImage = loadedAtlas?.image ?? null;
   const animationSuspended =
     hostGpuDisabled ||
-    Boolean(runtime?.occluded) ||
     shouldSuspendMascotAnimation({
       documentHidden,
       windowFocused,
@@ -1149,12 +960,23 @@ export function ComposerMascotRoofStage({
     loadedAtlasImage !== null &&
     config.seasonalInteractionEnabled &&
     !hasTopDrawerOverlap;
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- keeps refs aligned with current pet & bridge seq so async choreography callbacks never emit stale-pet lines
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 同步当前角色、持久指定和互动序号，防止异步动作沿用旧角色。
   useEffect(() => {
     activeHarnessIdRef.current = activeHarnessId;
+    if (
+      manifest.config?.overrideHarnessId !== undefined &&
+      readLocalOverrideHarnessId() !== config.overrideHarnessId
+    ) {
+      writeLocalOverrideHarnessId(config.overrideHarnessId);
+    }
     latestInteractionSeqRef.current =
       seasonalBridge.lastInteraction?.seq ?? latestInteractionSeqRef.current;
-  }, [activeHarnessId, seasonalBridge.lastInteraction?.seq]);
+  }, [
+    activeHarnessId,
+    config.overrideHarnessId,
+    manifest.config?.overrideHarnessId,
+    seasonalBridge.lastInteraction?.seq,
+  ]);
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- syncs active mascot mount status and pet ID to external seasonal bridge registry
   useEffect(() => {
     registerActiveComposerMascot(canOwnSeasonalBubble, mascotInstanceKey, activeHarnessId);
@@ -1163,17 +985,20 @@ export function ComposerMascotRoofStage({
     };
   }, [activeHarnessId, canOwnSeasonalBubble, mascotInstanceKey]);
 
-  const clearPetBubble = useCallback(() => {
+  const clearPetBubble = useStableCallback(() => {
     if (petBubbleTimerRef.current !== null) {
       window.clearTimeout(petBubbleTimerRef.current);
       petBubbleTimerRef.current = null;
     }
     setPetBubble(null);
-  }, []);
+  });
 
-  // Immediately clear stale speech bubbles & in-flight seasonal choreography when switching pets or solar terms.
+  const sceneOwner = activeHarnessId + ":" + seasonalSceneKey;
+  const previousSceneOwner = useRef(sceneOwner);
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- cancels previous pet's seasonal walk timers and speech bubble on pet/scene change
   useEffect(() => {
+    if (sceneOwner === previousSceneOwner.current) return;
+    previousSceneOwner.current = sceneOwner;
     lastHandledInteractionSeqRef.current = Math.max(
       lastHandledInteractionSeqRef.current,
       latestInteractionSeqRef.current,
@@ -1183,9 +1008,9 @@ export function ComposerMascotRoofStage({
       cancelSeasonalActivity();
     }, 0);
     return () => window.clearTimeout(id);
-  }, [activeHarnessId, cancelSeasonalActivity, clearPetBubble, seasonalSceneKey]);
+  }, [cancelSeasonalActivity, clearPetBubble, sceneOwner]);
 
-  const showPetBubbleMessage = useCallback(
+  const showPetBubbleMessage = useStableCallback(
     (input: {
       readonly seq: number;
       readonly harnessId: string;
@@ -1204,7 +1029,6 @@ export function ComposerMascotRoofStage({
         setPetBubble((prev) => (prev?.seq === input.seq ? null : prev));
       }, MASCOT_PET_BUBBLE_DURATION_MS);
     },
-    [],
   );
 
   // Reset active seasonal choreography if seasonal interaction is disabled or work/error interrupts.
@@ -1238,13 +1062,13 @@ export function ComposerMascotRoofStage({
   ]);
 
   // Native pixel walk -> play -> walk-home choreography with exact zero-overlap prop left-edge alignment.
-  const triggerSeasonalPlayWithProp = useCallback(
+  const triggerSeasonalPlayWithProp = useStableCallback(
     (action: "manual-play" | "drag-play" | "autonomous-play" | "user-summon") => {
       const prop = seasonalBridge.registeredProp;
       if (!config.seasonalInteractionEnabled || !seasonalBridge.snapshot.active || !prop) {
         return;
       }
-      const startX = seasonalVisitRatioRef.current ?? homePositionRatioRef.current;
+      const startX = seasonalVisitRatio ?? config.positionXRatio;
       const stageWidthPx = stageRef.current?.clientWidth || prop.stageWidthPx || 640;
       const visitX = computeMascotPropVisitRatio({
         propAnchorXRatio: prop.anchorXRatio,
@@ -1257,7 +1081,7 @@ export function ComposerMascotRoofStage({
       setIsSleeping(false);
 
       const startWalkHome = () => {
-        const homeX = homePositionRatioRef.current;
+        const homeX = readHomePosition();
         if (reducedMotion || Math.abs(homeX - visitX) < 0.02) {
           setSeasonalVisitRatio(null);
           setSeasonalPhase("none");
@@ -1306,15 +1130,6 @@ export function ComposerMascotRoofStage({
       setSeasonalVisitRatio(visitX);
       scheduleSeasonalTimer(startPlayAtProp, MASCOT_SEASONAL_WALK_MS);
     },
-    [
-      clearSeasonalTimers,
-      config.seasonalInteractionEnabled,
-      config.sizePx,
-      reducedMotion,
-      scheduleSeasonalTimer,
-      seasonalBridge.registeredProp,
-      seasonalBridge.snapshot.active,
-    ],
   );
 
   // Bidirectional prop-pet summoning + pet-owned speech bubble sync on seasonal bridge events.
@@ -1471,11 +1286,12 @@ export function ComposerMascotRoofStage({
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- drives imperative 2D Canvas blitting via primitive track fields so typing/bridge updates never reset frame index
   useEffect(() => {
-    if (!stageEnabled || !loadedAtlasImage) return;
+    if (documentHidden || !stageEnabled || !loadedAtlasImage) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     return mountMascotCanvasLoop({
       canvas,
+      cursor: frameCursor,
       baseImage: loadedAtlasImage,
       seasonalImage: activeSeasonalImage,
       atlasPack: renderAtlasPack,
@@ -1489,6 +1305,7 @@ export function ComposerMascotRoofStage({
   }, [
     activeSeasonalImage,
     animationSuspended,
+    documentHidden,
     facingDirection,
     fsmState,
     loadedAtlasImage,
@@ -1498,30 +1315,6 @@ export function ComposerMascotRoofStage({
     renderRow,
     stageEnabled,
   ]);
-
-  const persistConfigPatch = async (patch: Partial<MascotPluginConfig>) => {
-    localConfigRevision += 1;
-    const nextConfig = normalizeMascotConfig({ ...config, ...patch }, config.overrideHarnessId);
-    if (Object.prototype.hasOwnProperty.call(patch, "overrideHarnessId")) {
-      writeLocalOverrideHarnessId(nextConfig.overrideHarnessId);
-    }
-    setConfig(nextConfig);
-    window.dispatchEvent(
-      new CustomEvent(COMPOSER_MASCOT_CONFIG_CHANGED_EVENT, {
-        detail: { config: nextConfig },
-      }),
-    );
-    if (!daemon) return;
-    try {
-      await daemon.requestJson(`/v1/plugins/runtime/${COMPOSER_MASCOTS_PLUGIN_ID}/config`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(patch),
-      });
-    } catch {
-      // Keep local optimistic state even if daemon write temporarily fails.
-    }
-  };
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- handles remote mascot actions dispatched from Extensions sidebar & settings panels
   useEffect(() => {
@@ -1658,7 +1451,7 @@ export function ComposerMascotRoofStage({
     if (drag.moved) {
       const committed = clampMascotPositionRatio(dragRatio ?? drag.startRatio);
       setDragRatio(null);
-      void persistConfigPatch({ positionXRatio: committed });
+      patchMascotPluginConfig(plugin, { positionXRatio: committed });
       const activeProp = seasonalBridge.registeredProp;
       const stageW = stageRef.current?.clientWidth || activeProp?.stageWidthPx || 640;
       const petCenterRatio = committed + displaySizePx / (2 * Math.max(240, stageW));
@@ -1752,9 +1545,7 @@ export function ComposerMascotRoofStage({
             )}
           >
             {easterEggActive
-              ? isZh
-                ? "✨ 嘀！正在打开「FX 简单!」…"
-                : "✨ Boop! Opening FX Simple…"
+              ? gt("✨ Boop! Opening FX Simple…")
               : `${activeHarnessLabel} · ${statusLabel}`}
           </div>
         ) : null}
