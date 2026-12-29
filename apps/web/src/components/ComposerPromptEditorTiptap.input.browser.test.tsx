@@ -1299,3 +1299,62 @@ it("forwards Shift+Enter inside a code block and non-Enter custom shortcuts to o
     expect(serializeEditorDoc(editor.state.doc).value).toBe("```ts\nconst a = 1\nconst b = 2\n```"),
   );
 });
+
+it("reuses the mounted ProseMirror DOM across draftKey switches while isolating per-thread undo history", async () => {
+  const editorRef = createRef<ComposerPromptEditorHandle>();
+  function DraftSwitcher({
+    draftKey,
+    value,
+    onUpdate,
+  }: {
+    draftKey: string;
+    value: string;
+    onUpdate: (next: string) => void;
+  }) {
+    return (
+      <ComposerPromptEditor
+        draftKey={draftKey}
+        editorRef={editorRef}
+        value={value}
+        cursor={value.length}
+        richTextEnabled
+        contextRecords={new Map()}
+        skills={[]}
+        disabled={false}
+        placeholder=""
+        onChange={(next) => onUpdate(next)}
+        onPaste={() => {}}
+      />
+    );
+  }
+
+  let draftA = "";
+  let draftB = "";
+  await using screen = await render(
+    <DraftSwitcher draftKey="env:thread-a" value={draftA} onUpdate={(v) => (draftA = v)} />,
+  );
+  const initialDom = screen.container.querySelector(".ProseMirror") as HTMLElement | null;
+  expect(initialDom).not.toBeNull();
+
+  // Type into thread-a so its undo stack is non-empty.
+  await act(async () => editorRef.current?.focus());
+  await userEvent.keyboard("alpha");
+  await vi.waitFor(() => expect(draftA).toBe("alpha"));
+  const editorA = (initialDom as { editor?: Editor }).editor!;
+  expect(undoDepth(editorA.state)).toBeGreaterThan(0);
+
+  // Switch to thread-b: DOM node stays mounted, value resets to thread-b's draft, undo stack is isolated.
+  await screen.rerender(
+    <DraftSwitcher draftKey="env:thread-b" value={draftB} onUpdate={(v) => (draftB = v)} />,
+  );
+  const afterSwitchDom = screen.container.querySelector(".ProseMirror") as HTMLElement | null;
+  expect(afterSwitchDom).toBe(initialDom);
+  expect(undoDepth(editorA.state)).toBe(0);
+  expect(redoDepth(editorA.state)).toBe(0);
+  expect(serializeEditorDoc(editorA.state.doc).value).toBe("");
+
+  // Switching between two clean empty drafts reuses DOM and stays clean.
+  await screen.rerender(<DraftSwitcher draftKey="env:thread-c" value="" onUpdate={() => {}} />);
+  expect(screen.container.querySelector(".ProseMirror")).toBe(initialDom);
+  expect(undoDepth(editorA.state)).toBe(0);
+});

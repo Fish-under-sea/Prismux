@@ -18,9 +18,9 @@ import { Paragraph } from "@tiptap/extension-paragraph";
 import StarterKit from "@tiptap/starter-kit";
 import { useGT } from "gt-react";
 import { newlineInCode, splitBlockKeepMarks } from "@tiptap/pm/commands";
-import { isHistoryTransaction } from "@tiptap/pm/history";
+import { isHistoryTransaction, redoDepth, undoDepth } from "@tiptap/pm/history";
 import {
-  type EditorState,
+  EditorState,
   NodeSelection,
   Plugin,
   PluginKey,
@@ -877,6 +877,7 @@ export function ComposerPromptEditorTiptap(props: ComposerPromptEditorProps) {
   const restoreFocusRef = useRef(false);
   const { onChange: onPromptChange } = props;
   const [selection, setSelection] = useState<{
+    draftKey?: string;
     value: string;
     cursor: number;
     expandedCursor: number;
@@ -887,18 +888,25 @@ export function ComposerPromptEditorTiptap(props: ComposerPromptEditorProps) {
     expandedCursor,
     ...rest
   ) => {
-    setSelection({ value, cursor, expandedCursor });
+    setSelection({
+      ...(props.draftKey !== undefined ? { draftKey: props.draftKey } : {}),
+      value,
+      cursor,
+      expandedCursor,
+    });
     onPromptChange(value, cursor, expandedCursor, ...rest);
   };
-  // Changing text mode remounts the editor. Its collapsed cursor cannot represent
-  // a caret inside unknown `$name` text, so retain the exact Markdown offset here.
+  // Only changing text mode remounts the editor; thread switches reset ProseMirror EditorState
+  // in place so per-thread undo/redo stays isolated without tearing down and rebuilding EditorView.
   return (
     <ComposerPromptEditorTiptapInner
-      key={`${props.draftKey ?? ""}:${props.literalText ? "literal" : props.richTextEnabled ? "rich" : "plain"}`}
+      key={props.literalText ? "literal" : props.richTextEnabled ? "rich" : "plain"}
       {...props}
       restoreFocusRef={restoreFocusRef}
       initialExpandedCursor={
-        selection?.value === props.value && selection.cursor === props.cursor
+        selection?.draftKey === props.draftKey &&
+        selection?.value === props.value &&
+        selection.cursor === props.cursor
           ? selection.expandedCursor
           : expandCollapsedComposerCursor(props.value, props.cursor, props.literalText)
       }
@@ -1043,6 +1051,7 @@ function ComposerPromptEditorTiptapInner(
   },
 ) {
   const {
+    draftKey,
     value,
     cursor,
     richTextEnabled,
@@ -1085,6 +1094,7 @@ function ComposerPromptEditorTiptapInner(
     literalText ? position : expandCollapsedComposerCursor(text, position);
 
   const latestValueRef = useRef(value);
+  const previousDraftKeyRef = useRef(draftKey);
   // The editor config is built once, so its handlers reach the current callbacks through here.
   const readCallbacks = useStableCallback(() => ({
     onChange,
@@ -1764,10 +1774,15 @@ function ComposerPromptEditorTiptapInner(
     if (!editor || !view) return;
     const initialSelection = !hasAppliedControlledSelectionRef.current;
     hasAppliedControlledSelectionRef.current = true;
+    const draftKeyChanged = previousDraftKeyRef.current !== draftKey;
+    if (draftKeyChanged) {
+      previousDraftKeyRef.current = draftKey;
+    }
     const normalizedCursor = clampEditorCursor(value, cursor);
     const previousSnapshot = snapshotRef.current;
     if (
       !initialSelection &&
+      !draftKeyChanged &&
       previousSnapshot.value === value &&
       previousSnapshot.cursor === normalizedCursor
     ) {
@@ -1787,14 +1802,47 @@ function ComposerPromptEditorTiptapInner(
       end: normalizedExpandedCursor,
     };
     setIsEmpty(value.length === 0);
+    if (draftKeyChanged) {
+      const undoGroupingStorage = Reflect.get(editor.storage, "composer-undo-grouping") as
+        | { previous?: ComposerChangeKind | null }
+        | undefined;
+      if (undoGroupingStorage && "previous" in undoGroupingStorage) {
+        undoGroupingStorage.previous = null;
+      }
+      setOpenCitation(null);
+      const isCleanEmptyDoc =
+        previousSnapshot.value.length === 0 &&
+        value.length === 0 &&
+        editor.state.doc.childCount === 1 &&
+        editor.state.doc.firstChild?.type.name === "paragraph" &&
+        editor.state.doc.firstChild.content.size === 0 &&
+        undoDepth(editor.state) === 0 &&
+        redoDepth(editor.state) === 0;
+      if (!initialSelection && isCleanEmptyDoc) {
+        citationRequestRef.current = null;
+        return;
+      }
+    }
     const rootElement = view.dom;
     const isFocused = Boolean(rootElement && document.activeElement === rootElement);
-    if (!initialSelection && previousSnapshot.value === value && !isFocused) return;
+    if (!initialSelection && !draftKeyChanged && previousSnapshot.value === value && !isFocused)
+      return;
 
     isApplyingControlledUpdateRef.current = true;
     const pendingCitation =
       citationRequestRef.current?.value === value ? citationRequestRef.current : null;
-    if (previousSnapshot.value !== value) {
+    if (draftKeyChanged) {
+      saveCitationDraft(editor, previousSnapshot.value);
+      const nextDoc = editor.state.schema.nodeFromJSON(
+        buildDocJson(value, skillLabelFor, { styling: richText, literalText, isKnownModel }),
+      );
+      const freshState = EditorState.create({
+        schema: editor.state.schema,
+        doc: nextDoc,
+        plugins: editor.state.plugins,
+      });
+      view.updateState(freshState);
+    } else if (previousSnapshot.value !== value) {
       saveCitationDraft(editor, previousSnapshot.value);
       editor.commands.setContent(
         buildDocJson(value, skillLabelFor, { styling: richText, literalText, isKnownModel }),
@@ -1838,6 +1886,7 @@ function ComposerPromptEditorTiptapInner(
   }, [
     clampEditorCursor,
     cursor,
+    draftKey,
     editor,
     expandEditorCursor,
     initialExpandedCursor,
