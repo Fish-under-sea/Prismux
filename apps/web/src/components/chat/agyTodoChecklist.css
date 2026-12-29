@@ -95,16 +95,13 @@
   animation: pmx-todo-check-draw 260ms cubic-bezier(0.32, 0.72, 0, 1) 40ms both;
 }
 
-/* ── Smooth Preview Snippet Transition inside Toggle Pill (zero frame-0 width snap) ── */
+/* 摘要宽度随布局一次确定，避免动画逐帧重新截断文字。 */
 .pmx-todo-preview-snippet {
   display: inline-block;
   vertical-align: middle;
   overflow: hidden;
   white-space: nowrap;
-  transition:
-    max-width 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    margin-left 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 150ms ease-out;
 }
 
 .pmx-todo-preview-snippet[data-visible="true"] {
@@ -120,8 +117,8 @@
   pointer-events: none;
 }
 
-/* ── Continuous Expand / Collapse Container & Synchronized Inner Card Motion ── */
-.pmx-todo-disclosure {
+/* 历史消息内的清单仍随正文展开。 */
+[data-agy-todo-checklist="inline"] .pmx-todo-disclosure {
   display: grid;
   contain: layout style;
   transition:
@@ -129,12 +126,12 @@
     visibility 0s linear 0s;
 }
 
-.pmx-todo-disclosure[data-disclosure-panel="open"] {
+[data-agy-todo-checklist="inline"] .pmx-todo-disclosure[data-disclosure-panel="open"] {
   grid-template-rows: 1fr;
   visibility: visible;
 }
 
-.pmx-todo-disclosure[data-disclosure-panel="closed"] {
+[data-agy-todo-checklist="inline"] .pmx-todo-disclosure[data-disclosure-panel="closed"] {
   grid-template-rows: 0fr;
   visibility: hidden;
   pointer-events: none;
@@ -143,9 +140,74 @@
     visibility 0s linear 190ms;
 }
 
-/* Pause descendant infinite spin animations completely while collapsed */
-.pmx-todo-disclosure[data-disclosure-panel="closed"] .pmx-todo-rgb-ring-svg,
-.pmx-todo-disclosure[data-disclosure-panel="closed"] .pmx-todo-autocollapse-fill {
+/* 输入区一次切换到目标高度。标题随外层移动，卡片反向等距平移，底边始终贴住原位。 */
+[data-agy-todo-checklist="dock"] {
+  --pmx-todo-header-height: 1.5rem;
+  --pmx-todo-motion: 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+[data-agy-todo-checklist="dock"] [data-agy-todo-viewport] {
+  flex: none;
+  overflow: clip;
+}
+
+[data-agy-todo-checklist="dock"] [data-agy-todo-slide] {
+  transition: transform var(--pmx-todo-motion);
+}
+
+[data-agy-todo-checklist="dock"] .pmx-todo-disclosure {
+  overflow: clip;
+}
+
+[data-agy-todo-checklist="dock"] .pmx-todo-disclosure-inner {
+  transition:
+    transform var(--pmx-todo-motion),
+    opacity 150ms ease-out;
+}
+
+[data-agy-todo-checklist="dock"][data-agy-todo-expanded="false"] {
+  height: var(--pmx-todo-header-height);
+}
+
+[data-agy-todo-checklist="dock"][data-agy-todo-expanded="false"] [data-agy-todo-viewport] {
+  pointer-events: none;
+}
+
+[data-agy-todo-checklist="dock"][data-agy-todo-expanded="false"] [data-agy-todo-slide] {
+  transform: translateY(calc(100% - var(--pmx-todo-header-height)));
+}
+
+[data-agy-todo-checklist="dock"] [data-agy-todo-header] {
+  height: var(--pmx-todo-header-height);
+  pointer-events: auto;
+}
+
+[data-agy-todo-checklist="dock"] [data-disclosure-panel="closed"] {
+  visibility: hidden;
+  transition: visibility 0s linear 180ms;
+}
+
+[data-agy-todo-checklist="dock"] [data-disclosure-panel="closed"] .pmx-todo-disclosure-inner {
+  transform: translateY(-100%);
+  opacity: 0;
+}
+
+/* 只避让输入框上沿的堆积层。按最大厚度留几像素余量，不随道具、粒子或读条变化。 */
+[data-agy-todo-checklist="dock"]:has(+ div [data-pmx-composer-seasonal-overlap="normal"]) {
+  margin-bottom: 24px;
+}
+
+[data-agy-todo-checklist="dock"]:has(
+  + div [data-pmx-composer-seasonal-overlap="normal"][data-pmx-composer-seasonal-roof="winter-snow"]
+) {
+  margin-bottom: 20px;
+}
+
+.pmx-todo-disclosure[data-disclosure-panel="closed"] .pmx-todo-rgb-ring-svg {
   animation-play-state: paused;
   will-change: auto;
 }
@@ -154,19 +216,16 @@
   min-height: 0;
   overflow: hidden;
   contain: layout style;
+}
+
+[data-agy-todo-checklist="inline"] .pmx-todo-disclosure-inner {
   transform-origin: top center;
-  will-change: transform, opacity;
   transition:
     opacity 240ms cubic-bezier(0.22, 1, 0.36, 1),
     transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.pmx-todo-disclosure[data-disclosure-panel="open"] .pmx-todo-disclosure-inner {
-  opacity: 1;
-  transform: translate3d(0, 0, 0) scale(1);
-}
-
-.pmx-todo-disclosure[data-disclosure-panel="closed"] .pmx-todo-disclosure-inner {
+[data-agy-todo-checklist="inline"] [data-disclosure-panel="closed"] .pmx-todo-disclosure-inner {
   opacity: 0;
   transform: translate3d(0, -4px, 0) scale(0.992);
   transition:
@@ -181,9 +240,11 @@
 
 /* Auto-collapse hairline indicator along bottom of card */
 .pmx-todo-autocollapse-track {
-  position: relative;
+  position: absolute;
+  inset-inline: 0.5rem;
+  bottom: 1px;
   height: 2px;
-  width: 100%;
+  pointer-events: none;
   overflow: hidden;
   background: color-mix(in srgb, var(--foreground, #888) 8%, transparent);
 }
@@ -204,24 +265,17 @@
 
 /* Smooth dock shell exit transition on auto-dismiss completion */
 .pmx-todo-dock-shell {
-  transition:
-    opacity 220ms cubic-bezier(0.32, 0.72, 0, 1),
-    transform 240ms cubic-bezier(0.32, 0.72, 0, 1);
+  transition: opacity 220ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .pmx-todo-dock-shell[data-dock-exiting="true"] {
   opacity: 0;
-  transform: translate3d(0, 6px, 0) scale(0.985);
   pointer-events: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .pmx-todo-dock-shell {
     transition: opacity 150ms ease;
-  }
-
-  .pmx-todo-dock-shell[data-dock-exiting="true"] {
-    transform: none;
   }
 
   .pmx-todo-rgb-ring-svg,
@@ -235,23 +289,15 @@
     transition: none;
   }
 
-  .pmx-todo-disclosure {
-    transition: none;
-  }
-
+  [data-agy-todo-slide],
+  .pmx-todo-disclosure,
   .pmx-todo-disclosure-inner {
-    transition: opacity 150ms ease;
-    transform: none !important;
-    will-change: auto;
+    transition: none !important;
   }
 }
 
 :root[data-pmx-reduced-motion="1"] .pmx-todo-dock-shell {
   transition: opacity 150ms ease;
-}
-
-:root[data-pmx-reduced-motion="1"] .pmx-todo-dock-shell[data-dock-exiting="true"] {
-  transform: none;
 }
 
 :root[data-pmx-reduced-motion="1"] .pmx-todo-rgb-ring-svg,
@@ -265,12 +311,8 @@
   transition: none;
 }
 
-:root[data-pmx-reduced-motion="1"] .pmx-todo-disclosure {
-  transition: none;
-}
-
+:root[data-pmx-reduced-motion="1"] [data-agy-todo-slide],
+:root[data-pmx-reduced-motion="1"] .pmx-todo-disclosure,
 :root[data-pmx-reduced-motion="1"] .pmx-todo-disclosure-inner {
-  transition: opacity 150ms ease;
-  transform: none !important;
-  will-change: auto;
+  transition: none !important;
 }

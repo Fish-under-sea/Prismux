@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { memo, useEffect, useId, useRef, useState } from "react";
 import type { OrchestrationV2PlanArtifact } from "@prismux/core-contracts";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import type { WorkLogEntry } from "../../session-logic";
@@ -270,6 +271,7 @@ export interface AgyTodoChecklistProps {
   readonly turnStartedAtMs?: number | null | undefined;
   readonly isTurnWorking?: boolean | undefined;
   readonly threadKey?: string | null | undefined;
+  readonly readingHistory?: boolean | undefined;
   readonly defaultOpen?: boolean | undefined;
   readonly className?: string | undefined;
 }
@@ -287,12 +289,21 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
   turnStartedAtMs,
   isTurnWorking,
   threadKey,
+  readingHistory = false,
   defaultOpen,
   className,
 }: AgyTodoChecklistProps) {
   const listId = useId();
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  const [disclosureRev, setDisclosureRev] = useState(0);
+  const [disclosure, setDisclosure] = useState<{
+    readonly scopeKey: string;
+    readonly record: AgyTodoDisclosureRecord;
+  } | null>(null);
+  const saveDisclosure = useStableCallback((scopeKey: string, record: AgyTodoDisclosureRecord) => {
+    writeTodoDisclosureRecord(scopeKey, record);
+    setDisclosure({ scopeKey, record });
+  });
+  const [openedInHistory, setOpenedInHistory] = useState<string | null>(null);
   const [isPointerHovering, setIsPointerHovering] = useState(false);
   const [autoCollapseState, setAutoCollapseState] = useState<{
     readonly scopeKey: string;
@@ -348,13 +359,21 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
     };
   }, [shouldTick, turnStartedAtMs]);
 
-  const scopeKey = buildTodoDisclosureScopeKey(variant, threadKey, snapshot?.planId);
+  const scopeKey = buildTodoDisclosureScopeKey(
+    variant,
+    threadKey,
+    snapshot?.planId,
+    snapshot?.runId,
+  );
+  if (openedInHistory !== null && (!readingHistory || openedInHistory !== scopeKey)) {
+    setOpenedInHistory(null);
+  }
   const statusSignature = snapshot ? computeTodoStatusSignature(snapshot) : "";
-  // Read persisted disclosure state (keyed by thread + plan, survives navigation to Tasks/Settings/Board).
-  void disclosureRev;
-  const persistedRecord: AgyTodoDisclosureRecord | null = snapshot
-    ? readTodoDisclosureRecord(scopeKey)
-    : null;
+  const persistedRecord = !snapshot
+    ? null
+    : disclosure?.scopeKey === scopeKey
+      ? disclosure.record
+      : readTodoDisclosureRecord(scopeKey);
 
   // Detect live transition from active work -> completed/idle while mounted so we can gently auto-collapse
   // instead of snapping shut abruptly or staying open forever.
@@ -375,19 +394,20 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
       })
     : false;
 
-  const baseExpanded = snapshot
-    ? resolveTodoExpandedState({
-        variant,
-        defaultOpen,
-        snapshot,
-        persisted: persistedRecord,
-      })
-    : false;
-
   const autoCollapseActive =
     autoCollapseState !== null &&
     autoCollapseState.scopeKey === scopeKey &&
     autoCollapseState.signature === statusSignature;
+
+  const wouldExpand = snapshot
+    ? resolveTodoExpandedState({
+        variant,
+        // 倒计时只延续先前的默认展开态，显式折叠始终优先。
+        defaultOpen: autoCollapseActive && autoCollapseState.holdExpanded ? true : defaultOpen,
+        snapshot,
+        persisted: persistedRecord,
+      })
+    : false;
 
   const isExiting =
     exitingScope !== null &&
@@ -400,14 +420,16 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
     persistedRecord.open === true &&
     persistedRecord.statusSignature === statusSignature;
 
-  // Hold the panel open during collapse countdown, or keep its natural state during dismiss countdown.
-  const expanded = autoCollapseActive && autoCollapseState.holdExpanded ? true : baseExpanded;
+  // 阅读历史只临时覆盖展开态，不写入用户的折叠偏好。此时仍可主动点开清单。
+  const scrollFolded =
+    variant === "dock" && readingHistory && openedInHistory !== scopeKey && wouldExpand;
+  const expanded = wouldExpand && !scrollFolded;
 
   // Track live transitions AND catch completed/stale dock panels reliably (even across planId changes,
   // intermediate non-working frames, or tab switches) so completed checklists always auto-close cleanly.
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- schedules graceful auto-dismiss/auto-collapse without abrupt snapping
   useEffect(() => {
-    if (!snapshot || variant !== "dock" || isDismissed) {
+    if (!snapshot || variant !== "dock" || isDismissed || isExiting) {
       prevSnapshotRef.current = null;
       return;
     }
@@ -447,7 +469,7 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
           signature: statusSignature,
           durationMs: AGY_TODO_AUTO_DISMISS_COMPLETED_MS,
           mode: "dismiss",
-          holdExpanded: prev?.wasExpanded === true,
+          holdExpanded: prev?.scopeKey === scopeKey && prev.wasExpanded,
         };
       });
       return;
@@ -475,6 +497,7 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
   }, [
     expanded,
     isDismissed,
+    isExiting,
     isTurnWorking,
     scopeKey,
     snapshot,
@@ -483,50 +506,61 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
     variant,
   ]);
 
-  // Execute auto-collapse or auto-dismiss timer (paused cleanly whenever pointer hovers over the card).
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- schedules auto-collapse/auto-dismiss timer with hover pause
+  const pausedCountdown = useRef<{
+    readonly countdown: NonNullable<typeof autoCollapseState>;
+    readonly remainingMs: number;
+  } | null>(null);
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 悬停暂停读条，移开后对同一次倒计时只等待剩余时长
   useEffect(() => {
     if (!autoCollapseActive || !autoCollapseState || isPointerHovering || isExiting) return;
+    const remainingMs =
+      pausedCountdown.current?.countdown === autoCollapseState
+        ? pausedCountdown.current.remainingMs
+        : autoCollapseState.durationMs;
+    const startedAt = performance.now();
     const timer = window.setTimeout(() => {
       if (autoCollapseState.mode === "dismiss") {
         setExitingScope({
           scopeKey: autoCollapseState.scopeKey,
           signature: autoCollapseState.signature,
         });
-        setAutoCollapseState(null);
+        // 保留展开高度直到淡出结束，避免标题在回收前跳到输入框边缘。
         return;
       }
-      writeTodoDisclosureRecord(autoCollapseState.scopeKey, {
+      saveDisclosure(autoCollapseState.scopeKey, {
         open: false,
         reason: "auto-collapse",
         statusSignature: autoCollapseState.signature,
       });
       setAutoCollapseState(null);
-      setDisclosureRev((n) => n + 1);
-    }, autoCollapseState.durationMs);
+    }, remainingMs);
     return () => {
       window.clearTimeout(timer);
+      pausedCountdown.current = {
+        countdown: autoCollapseState,
+        remainingMs: Math.max(0, remainingMs - (performance.now() - startedAt)),
+      };
     };
-  }, [autoCollapseActive, autoCollapseState, isExiting, isPointerHovering]);
+  }, [autoCollapseActive, autoCollapseState, isExiting, isPointerHovering, saveDisclosure]);
 
   // Commit dismissal after the smooth fade/collapse exit animation completes.
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- finalizes dismissal after continuous exit transition
   useEffect(() => {
     if (!isExiting || !exitingScope) return;
     const timer = window.setTimeout(() => {
-      writeTodoDisclosureRecord(exitingScope.scopeKey, {
+      saveDisclosure(exitingScope.scopeKey, {
         open: false,
         dismissed: true,
         reason: "auto-dismiss",
         statusSignature: exitingScope.signature,
       });
+      setAutoCollapseState(null);
       setExitingScope(null);
-      setDisclosureRev((n) => n + 1);
     }, AGY_TODO_DISMISS_ANIMATION_MS);
     return () => {
       window.clearTimeout(timer);
     };
-  }, [exitingScope, isExiting]);
+  }, [exitingScope, isExiting, saveDisclosure]);
 
   if (!snapshot || snapshot.steps.length === 0 || isDismissed) {
     return null;
@@ -539,27 +573,26 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
   const handleToggle = (event: React.MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
     const nextOpen = !expanded;
+    setOpenedInHistory(readingHistory && nextOpen ? scopeKey : null);
     setAutoCollapseState(null);
     setExitingScope(null);
-    writeTodoDisclosureRecord(scopeKey, {
+    saveDisclosure(scopeKey, {
       open: nextOpen,
       reason: "user",
       statusSignature,
     });
-    setDisclosureRev((n) => n + 1);
   };
 
   const handleDismiss = (event: React.MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
     setAutoCollapseState(null);
     setExitingScope(null);
-    writeTodoDisclosureRecord(scopeKey, {
+    saveDisclosure(scopeKey, {
       open: false,
       dismissed: true,
       reason: "user",
       statusSignature,
     });
-    setDisclosureRev((n) => n + 1);
   };
 
   const autoDismissActive = autoCollapseActive && autoCollapseState?.mode === "dismiss";
@@ -568,6 +601,7 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
     <section
       aria-label={AGY_TODO_COPY_ZH.regionName}
       data-agy-todo-checklist={variant}
+      data-agy-todo-expanded={expanded}
       data-agy-todo-state={
         snapshot.allCompleted
           ? "completed"
@@ -580,6 +614,7 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
       data-agy-todo-autocollapsing={autoCollapseActive ? "true" : "false"}
       data-agy-todo-autodismissing={autoDismissActive ? "true" : "false"}
       data-dock-exiting={isExiting ? "true" : "false"}
+      inert={isExiting}
       onMouseEnter={() => setIsPointerHovering(true)}
       onMouseLeave={() => setIsPointerHovering(false)}
       className={cn(
@@ -588,142 +623,135 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
         className,
       )}
     >
-      {/* AGY Header Toggle Pill: 已进行 2m > ◔ 4/7 步 */}
-      <div className="flex min-w-0 items-center justify-between gap-2">
-        <button
-          type="button"
-          aria-expanded={expanded}
-          aria-controls={listId}
-          data-agy-todo-toggle="true"
-          onClick={handleToggle}
-          className={cn(
-            "group/agy-pill inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-left transition-colors duration-150 motion-reduce:transition-none",
-            "hover:bg-muted/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
-            "[[data-pmx-glass='1']_&]:hover:bg-card/55",
-          )}
-        >
-          <span
-            data-agy-todo-elapsed="true"
-            className={cn(
-              "shrink-0 text-xs font-medium",
-              snapshot.hasActiveWork
-                ? "text-primary"
-                : snapshot.allCompleted
-                  ? "text-success-foreground"
-                  : snapshot.isStale
-                    ? "text-warning-foreground/85"
-                    : "text-muted-foreground",
-            )}
-          >
-            {snapshot.elapsedLabelZh}
-          </span>
-          <ChevronRightIcon
-            aria-hidden="true"
-            className={cn(
-              "size-3.5 shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
-              snapshot.hasActiveWork ? "text-primary" : "text-muted-foreground/75",
-              expanded && "rotate-90",
-            )}
-          />
-          <AgyProgressRing
-            progressRatio={snapshot.progressRatio}
-            allCompleted={snapshot.allCompleted}
-            hasFailed={snapshot.failedCount > 0}
-            isStale={snapshot.isStale}
-          />
-          <span
-            data-agy-todo-counter="true"
-            className={cn(
-              "shrink-0 text-xs font-medium tabular-nums",
-              snapshot.isStale ? "text-muted-foreground" : "text-foreground",
-            )}
-          >
-            {snapshot.stepCountLabelZh}
-          </span>
-          {activePreviewStep ? (
-            <span
-              aria-hidden={expanded}
-              data-agy-todo-preview="true"
-              data-visible={!expanded ? "true" : "false"}
-              className="pmx-todo-preview-snippet min-w-0 truncate text-2xs text-muted-foreground/85"
+      <div data-agy-todo-viewport="">
+        <div data-agy-todo-slide="">
+          <div data-agy-todo-header="" className="flex min-w-0 items-center justify-between gap-2">
+            <button
+              type="button"
+              aria-expanded={expanded}
+              aria-controls={listId}
+              data-agy-todo-toggle="true"
+              onClick={handleToggle}
+              className={cn(
+                "group/agy-pill inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-left transition-colors duration-150 motion-reduce:transition-none",
+                "hover:bg-muted/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
+                "[[data-pmx-glass='1']_&]:hover:bg-card/55",
+              )}
             >
-              · {activePreviewStep.title}
-            </span>
-          ) : null}
-        </button>
-        {variant === "dock" && !snapshot.hasActiveWork ? (
-          <button
-            type="button"
-            aria-label={AGY_TODO_COPY_ZH.dismissLabel}
-            data-agy-todo-dismiss="true"
-            onClick={handleDismiss}
-            className={cn(
-              "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground/75 transition-colors duration-150 motion-reduce:transition-none",
-              "hover:bg-muted/55 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
-              "[[data-pmx-glass='1']_&]:hover:bg-card/60",
-            )}
-          >
-            <XIcon aria-hidden="true" className="size-3.5" />
-          </button>
-        ) : null}
-      </div>
+              <span
+                data-agy-todo-elapsed="true"
+                className={cn(
+                  "shrink-0 text-xs font-medium",
+                  snapshot.hasActiveWork
+                    ? "text-primary"
+                    : snapshot.allCompleted
+                      ? "text-success-foreground"
+                      : snapshot.isStale
+                        ? "text-warning-foreground/85"
+                        : "text-muted-foreground",
+                )}
+              >
+                {snapshot.elapsedLabelZh}
+              </span>
+              <ChevronRightIcon
+                aria-hidden="true"
+                className={cn(
+                  "size-3.5 shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+                  snapshot.hasActiveWork ? "text-primary" : "text-muted-foreground/75",
+                  expanded && "rotate-90",
+                )}
+              />
+              <AgyProgressRing
+                progressRatio={snapshot.progressRatio}
+                allCompleted={snapshot.allCompleted}
+                hasFailed={snapshot.failedCount > 0}
+                isStale={snapshot.isStale}
+              />
+              <span
+                data-agy-todo-counter="true"
+                className={cn(
+                  "shrink-0 text-xs font-medium tabular-nums",
+                  snapshot.isStale ? "text-muted-foreground" : "text-foreground",
+                )}
+              >
+                {snapshot.stepCountLabelZh}
+              </span>
+              {activePreviewStep ? (
+                <span
+                  aria-hidden={expanded}
+                  data-agy-todo-preview="true"
+                  data-visible={!expanded ? "true" : "false"}
+                  className="pmx-todo-preview-snippet min-w-0 truncate text-2xs text-muted-foreground/85"
+                >
+                  · {activePreviewStep.title}
+                </span>
+              ) : null}
+            </button>
+            {variant === "dock" && !snapshot.hasActiveWork ? (
+              <button
+                type="button"
+                aria-label={AGY_TODO_COPY_ZH.dismissLabel}
+                data-agy-todo-dismiss="true"
+                onClick={handleDismiss}
+                className={cn(
+                  "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground/75 transition-colors duration-150 motion-reduce:transition-none",
+                  "hover:bg-muted/55 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
+                  "[[data-pmx-glass='1']_&]:hover:bg-card/60",
+                )}
+              >
+                <XIcon aria-hidden="true" className="size-3.5" />
+              </button>
+            ) : null}
+          </div>
 
-      {autoDismissActive && !expanded && autoCollapseState ? (
-        <div aria-hidden="true" className="pmx-todo-autocollapse-track mt-1.5 rounded-full">
           <div
-            key={`pill-${autoCollapseState.signature}`}
+            id={listId}
+            data-agy-todo-scroll-folded={scrollFolded || undefined}
+            data-disclosure-panel={expanded ? "open" : "closed"}
+            aria-hidden={!expanded}
+            inert={!expanded}
+            className="pmx-todo-disclosure"
+          >
+            <div className="pmx-todo-disclosure-inner">
+              <div className="pt-1.5">
+                <div
+                  data-agy-todo-card="true"
+                  className={cn(AGY_CARD_SURFACE_CLASS, "overflow-hidden")}
+                >
+                  {snapshot.isStale ? (
+                    <div
+                      data-agy-todo-stale-notice="true"
+                      className="border-b border-border/45 bg-muted/35 px-3.5 py-1.5 text-2xs text-muted-foreground [[data-pmx-glass='1']_&]:border-foreground/12 [[data-pmx-glass='1']_&]:bg-foreground/[0.04]"
+                    >
+                      {AGY_TODO_COPY_ZH.staleNotice}
+                    </div>
+                  ) : null}
+                  {snapshot.explanation ? (
+                    <div className="border-b border-border/45 bg-muted/30 px-3.5 py-1.5 text-2xs text-muted-foreground [[data-pmx-glass='1']_&]:border-foreground/12 [[data-pmx-glass='1']_&]:bg-foreground/[0.04]">
+                      {snapshot.explanation}
+                    </div>
+                  ) : null}
+                  <ul role="list" className="max-h-52 space-y-0.5 overflow-y-auto px-2.5 py-2">
+                    {snapshot.steps.map((step) => (
+                      <AgyStepRow key={step.id} step={step} isStale={snapshot.isStale} />
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      {autoCollapseActive && autoCollapseState && (expanded || autoDismissActive) ? (
+        <div aria-hidden="true" className="pmx-todo-autocollapse-track rounded-full">
+          <div
+            key={autoCollapseState.signature}
             data-paused={isPointerHovering ? "true" : "false"}
             className="pmx-todo-autocollapse-fill"
             style={{ animationDuration: `${autoCollapseState.durationMs}ms` }}
           />
         </div>
       ) : null}
-
-      {/* Collapsible Frosted Glass Checklist Card with synchronized smooth disclosure motion */}
-      <div
-        id={listId}
-        data-disclosure-panel={expanded ? "open" : "closed"}
-        aria-hidden={!expanded}
-        className="pmx-todo-disclosure"
-      >
-        <div className="pmx-todo-disclosure-inner">
-          <div className="pt-1.5">
-            <div
-              data-agy-todo-card="true"
-              className={cn(AGY_CARD_SURFACE_CLASS, "overflow-hidden")}
-            >
-              {snapshot.isStale ? (
-                <div
-                  data-agy-todo-stale-notice="true"
-                  className="border-b border-border/45 bg-muted/35 px-3.5 py-1.5 text-2xs text-muted-foreground [[data-pmx-glass='1']_&]:border-foreground/12 [[data-pmx-glass='1']_&]:bg-foreground/[0.04]"
-                >
-                  {AGY_TODO_COPY_ZH.staleNotice}
-                </div>
-              ) : null}
-              {snapshot.explanation ? (
-                <div className="border-b border-border/45 bg-muted/30 px-3.5 py-1.5 text-2xs text-muted-foreground [[data-pmx-glass='1']_&]:border-foreground/12 [[data-pmx-glass='1']_&]:bg-foreground/[0.04]">
-                  {snapshot.explanation}
-                </div>
-              ) : null}
-              <ul role="list" className="max-h-52 space-y-0.5 overflow-y-auto px-2.5 py-2">
-                {snapshot.steps.map((step) => (
-                  <AgyStepRow key={step.id} step={step} isStale={snapshot.isStale} />
-                ))}
-              </ul>
-              {autoCollapseActive && autoCollapseState ? (
-                <div aria-hidden="true" className="pmx-todo-autocollapse-track">
-                  <div
-                    key={autoCollapseState.signature}
-                    data-paused={isPointerHovering ? "true" : "false"}
-                    className="pmx-todo-autocollapse-fill"
-                    style={{ animationDuration: `${autoCollapseState.durationMs}ms` }}
-                  />
-                </div>
-              ) : null}
-            </div>
-          </div>
-        </div>
-      </div>
     </section>
   );
 });

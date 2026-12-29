@@ -369,6 +369,7 @@ export default function ChatView(props: ChatViewProps) {
     scrollToEndClearance,
     showScrollToBottom,
     showScrollToTurnStart,
+    timelineReadingHistory,
     scrollToCurrentTurnStart,
     scrollToEnd,
     attachFollowComposerOverlay,
@@ -1027,6 +1028,7 @@ export default function ChatView(props: ChatViewProps) {
                 {!isDraftHeroState && !embedded ? (
                   <AgyTodoChecklist
                     variant="dock"
+                    readingHistory={timelineReadingHistory}
                     plans={serverProjection?.plans}
                     turnItems={serverProjection?.turnItems}
                     runs={serverProjection?.runs}

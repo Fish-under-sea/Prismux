@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { shallow } from "zustand/vanilla/shallow";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
-import { resolveScrollToEndClearance } from "./composerFooterLayout";
+import { resolveComposerTimelineInset, resolveScrollToEndClearance } from "./composerFooterLayout";
 import { resolveFloatingOverviewComposerHeight } from "./overview/sessionOverview.logic";
 
 interface ComposerLayoutInput {
@@ -75,7 +75,7 @@ export function useChatComposerLayout({
           })
         : overlayHeight;
 
-    if (overlayHeight > 0) setComposerTimelineInset(overlayHeight);
+    if (overlayHeight > 0) setComposerTimelineInset(resolveComposerTimelineInset(height, stack));
     setLayout((current) => {
       const next = {
         composerReservedHeight: overlayHeight > 0 ? reserved : current.composerReservedHeight,
