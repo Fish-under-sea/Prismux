@@ -1,0 +1,28 @@
+/* 20px 状态栏保留原有半像素字号和不同明暗背景下的指示色。 */
+[data-prismux-status-bar="true"] {
+  font-size: 10.5px;
+  --pmx-status-critical: var(--color-red-700);
+  --pmx-status-warning: var(--color-amber-700);
+  --pmx-status-awake-icon: var(--color-amber-600);
+  --pmx-status-awake-dot: var(--color-amber-500);
+  --pmx-status-ports: var(--color-emerald-600);
+}
+
+.dark [data-prismux-status-bar="true"] {
+  --pmx-status-critical: var(--color-red-300);
+  --pmx-status-warning: var(--color-amber-300);
+  --pmx-status-awake-icon: var(--color-amber-400);
+  --pmx-status-awake-dot: var(--color-amber-400);
+  --pmx-status-ports: var(--color-emerald-400);
+}
+
+[data-pmx-awake-indicator="active"] {
+  box-shadow: 0 0 6px rgb(245 158 11 / 85%);
+}
+
+@media (forced-colors: active) {
+  [data-prismux-status-bar="true"] {
+    background-color: Canvas;
+    color: CanvasText;
+  }
+}

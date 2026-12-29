@@ -1,10 +1,15 @@
 import "~/index.css";
 
+import { RegistryContext } from "@effect/atom-react";
 import {
+  EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ThreadId,
   type ServerProvider,
 } from "@prismux/core-contracts";
+import { AtomRegistry } from "effect/reactivity";
+import { GTProvider } from "gt-react";
 import { useState } from "react";
 import {
   createMemoryHistory,
@@ -17,8 +22,11 @@ import {
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { act, fakeTimers, render } from "../../../test/render";
+import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
+import { useUpdatePrimarySettings } from "../../hooks/useSettings";
+import zhCatalog from "../../i18n/translations/zh.json";
 import { getRouter } from "../../router";
+import { runningThreadKeepAliveAtom } from "../../state/threads";
 import {
   prismuxDaemonClient,
   type DaemonOfficialQuotaSummaryResponse,
@@ -40,6 +48,7 @@ import {
 } from "./quotaStatus.logic";
 import { QuotaStatusPopover } from "./QuotaStatusPopover";
 import { ResourcesStatusPopover } from "./ResourcesStatusPopover";
+import { KEEP_AWAKE_MODE_STORAGE_KEY, loadKeepAwakeMode } from "./statusBarKeepAwake";
 import type { StatusBarUsageSummary } from "./statusBarUsage";
 import { STATUS_BAR_VISIBILITY_STORAGE_KEY } from "./statusBarVisibility";
 import { UsageStatusPopover } from "./UsageStatusPopover";
@@ -49,6 +58,7 @@ import { useUsage } from "../../state/usage";
 
 vi.mock("../usePrismuxTraySync", { spy: true });
 vi.mock("../../state/usage", { spy: true });
+vi.mock("../../hooks/useSettings", { spy: true });
 
 function renderStatusBarInRouter(initialDaemonQuota?: DaemonOfficialQuotaSummaryResponse | null) {
   const rootRoute = createRootRoute({
@@ -58,7 +68,14 @@ function renderStatusBarInRouter(initialDaemonQuota?: DaemonOfficialQuotaSummary
     routeTree: rootRoute,
     history: createMemoryHistory({ initialEntries: ["/"] }),
   });
-  return render(<RouterProvider router={router} />);
+  const translations = { zh: zhCatalog } as unknown as NonNullable<
+    Parameters<typeof GTProvider>[0]["translations"]
+  >;
+  return render(
+    <GTProvider locale="zh" translations={translations}>
+      <RouterProvider router={router} />
+    </GTProvider>,
+  );
 }
 
 describe("PrismuxStatusBar (browser)", () => {
@@ -130,6 +147,71 @@ describe("PrismuxStatusBar (browser)", () => {
     expect(usePrismuxTraySync).toHaveBeenCalledTimes(renders);
   });
 
+  it("线程表重建时按运行数去重，只在防休眠弹层打开后订阅主环境设置", async () => {
+    window.localStorage.removeItem(STATUS_BAR_VISIBILITY_STORAGE_KEY);
+    const setKeepAwake = vi.fn(async (enabled: boolean) => ({
+      enabled,
+      active: enabled,
+      blockerId: enabled ? 1 : null,
+    }));
+    const setTrayRunningAgentsCount = vi.fn(async (count: number) => ({ ok: true, count }));
+    using _bridge = stubGlobal("desktopBridge", {
+      prismux: { setKeepAwake, setTrayRunningAgentsCount },
+      getLocalEnvironmentEnabled: () => false,
+      getLocalEnvironmentBootstraps: () => [],
+    });
+    const registry = AtomRegistry.make();
+    using _registry = { [Symbol.dispose]: () => registry.dispose() };
+    const previousMode = window.localStorage.getItem(KEEP_AWAKE_MODE_STORAGE_KEY);
+    window.localStorage.setItem(KEEP_AWAKE_MODE_STORAGE_KEY, "agent");
+    try {
+      vi.mocked(useUpdatePrimarySettings).mockClear();
+      vi.mocked(usePrismuxTraySync).mockClear();
+      await using screen = await render(
+        <RegistryContext.Provider value={registry}>
+          <PrismuxStatusBar />
+        </RegistryContext.Provider>,
+      );
+      const before = registry.get(runningThreadKeepAliveAtom);
+      const renders = vi.mocked(usePrismuxTraySync).mock.calls.length;
+      expect(renders).toBeGreaterThan(0);
+      await act(() => registry.refresh(runningThreadKeepAliveAtom));
+      const after = registry.get(runningThreadKeepAliveAtom);
+      expect(after).not.toBe(before);
+      expect(after).toEqual(before);
+      expect(usePrismuxTraySync).toHaveBeenCalledTimes(renders);
+      expect(useUpdatePrimarySettings).not.toHaveBeenCalled();
+
+      const trigger = screen.getByTestId("status-bar-keep-awake-trigger");
+      {
+        using _timers = fakeTimers();
+        const running = new Map([
+          [EnvironmentId.make("local"), new Set([ThreadId.make("running-thread")])],
+        ]);
+        await act(() => registry.ensureNode(runningThreadKeepAliveAtom).setInitialValue(running));
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(250);
+        });
+        expect(setTrayRunningAgentsCount.mock.calls).toEqual([[0], [1]]);
+        expect(setKeepAwake.mock.calls).toEqual([[false], [true]]);
+        expect(trigger.element()).toHaveAttribute("data-keep-awake-active", "true");
+        const dot = screen.getByTestId("status-bar-keep-awake-dot").element();
+        expect(getComputedStyle(dot).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+      }
+      await trigger.click();
+      const off = page.getByTestId("keep-awake-option-off");
+      await expect.element(off).toBeVisible();
+      expect(useUpdatePrimarySettings).toHaveBeenCalled();
+      await off.click();
+      await expect.element(trigger).toHaveAttribute("data-keep-awake-mode", "off");
+      expect(loadKeepAwakeMode()).toBe("off");
+      expect(setKeepAwake.mock.calls).toEqual([[false], [true], [false]]);
+    } finally {
+      if (previousMode === null) window.localStorage.removeItem(KEEP_AWAKE_MODE_STORAGE_KEY);
+      else window.localStorage.setItem(KEEP_AWAKE_MODE_STORAGE_KEY, previousMode);
+    }
+  });
+
   it("renders a single-line 20px shellFrame bar without redundant Ctx/Cache, persists right-click visibility toggles, and maps wheel deltaY to scrollLeft", async () => {
     window.localStorage.removeItem(STATUS_BAR_VISIBILITY_STORAGE_KEY);
     const fetchSpy = vi.spyOn(globalThis, "fetch");
@@ -140,6 +222,7 @@ describe("PrismuxStatusBar (browser)", () => {
 
     const barEl = bar.element() as HTMLElement;
     expect(Math.round(barEl.getBoundingClientRect().height)).toBe(20);
+    expect(getComputedStyle(barEl).fontSize).toBe("10.5px");
     expect(barEl.getAttribute("data-pmx-glass-zone")).toBe("shellFrame");
 
     // Streamlined capsules: Usage + Keep Awake + Ports + CPU/RAM; Quota hides completely when 0 authenticated providers have live quota.

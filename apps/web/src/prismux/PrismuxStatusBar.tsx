@@ -1,18 +1,19 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@prismux/client-runtime/environment";
+import type { EnvironmentPresentationWithProviders } from "@prismux/client-runtime/state/presentation";
 import { refreshUsageLimits } from "@prismux/client-runtime/state/usage";
 import {
   isListedThreadLineage,
+  type EnvironmentId,
   type PrismuxKeepAwakeState,
   type ProviderInstanceId,
   type ServerProvider,
 } from "@prismux/core-contracts";
 import { useRouterState } from "@tanstack/react-router";
+import { msg, useMessages } from "gt-react";
 import { CheckIcon, CoffeeIcon, CpuIcon, NetworkIcon, RefreshCwIcon } from "lucide-react";
 import {
-  useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -20,6 +21,7 @@ import {
 } from "react";
 
 import { Popover, PopoverTrigger } from "~/components/ui/popover";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import {
   getClientSettings,
   subscribeClientSettings,
@@ -47,9 +49,17 @@ import type {
   DaemonOfficialQuotaSummaryResponse,
   DaemonSystemResourcesResponse,
 } from "./daemonClient";
-import { useOptionalPrismuxRuntime } from "./PrismuxRuntimeProvider";
+import {
+  useOptionalPrismuxConnection,
+  useOptionalPrismuxPortsPopoverRequest,
+  useOptionalPrismuxUpdaterBadge,
+  usePrismuxOccluded,
+} from "./PrismuxRuntimeProvider";
 import { useOptionalPrismuxTelemetry } from "./PrismuxTelemetryContext";
-import { KeepAwakeStatusPopover } from "./statusBar/KeepAwakeStatusPopover";
+import {
+  KeepAwakeStatusPopover,
+  type KeepAwakeStatusPopoverProps,
+} from "./statusBar/KeepAwakeStatusPopover";
 import { INITIAL_PORTS_SCAN_STATE } from "./statusBar/portsPolling";
 import { PortsStatusPopover } from "./statusBar/PortsStatusPopover";
 import {
@@ -69,6 +79,7 @@ import {
   type AgyTurnTrackerMemory,
   type DaemonOfficialQuotaCreditsResponse,
   type QuotaPreferences,
+  type QuotaStatusSummary,
   type QuotaTone,
 } from "./statusBar/quotaStatus.logic";
 import { QuotaStatusPopover } from "./statusBar/QuotaStatusPopover";
@@ -105,17 +116,18 @@ import { StatusBarPopoverPopup } from "./statusBar/StatusBarPopoverPopup";
 import { UsageStatusSegment } from "./statusBar/UsageStatusSegment";
 import { useResetCountdownClock } from "./statusBar/useResetCountdownClock";
 import { usePrismuxTraySync } from "./usePrismuxTraySync";
+import "./statusBar/statusBar.css";
 
 export { STATUS_BAR_USAGE_AUTO_REFRESH_INTERVAL_MS };
 export const PRISMUX_STATUS_BAR_HEIGHT_PX = 20 as const;
 
-const SEGMENT_LABELS: Readonly<Record<StatusBarSegmentId, string>> = {
-  usage: "用量总览",
-  quota: "实时额度",
-  keepAwake: "防止电脑休眠",
-  ports: "监听端口胶囊",
-  resources: "CPU / RAM 归因",
-};
+const SEGMENT_LABELS = {
+  usage: msg("Usage overview"),
+  quota: msg("Live quota"),
+  keepAwake: msg("Prevent computer sleep"),
+  ports: msg("Listening ports indicator"),
+  resources: msg("CPU / RAM breakdown"),
+} satisfies Record<StatusBarSegmentId, ReturnType<typeof msg>>;
 
 interface WakeLockSentinelLike {
   readonly released?: boolean;
@@ -145,21 +157,220 @@ function quotaMiniBarColorClass(tone: QuotaTone): string {
   }
 }
 
+// 浏览器可能在失焦时释放唤醒锁，重新可见后按需申请，卸载后不再接收迟到的结果。
+function holdWebWakeLock(onChange: (active: boolean) => void) {
+  const wakeLock =
+    typeof navigator !== "undefined"
+      ? (navigator as unknown as NavigatorWithWakeLock).wakeLock
+      : undefined;
+  if (!wakeLock?.request) return;
+  const controller = new AbortController();
+  const { signal } = controller;
+  let current: WakeLockSentinelLike | undefined;
+  let pending = false;
+
+  const request = async () => {
+    if (
+      signal.aborted ||
+      document.visibilityState === "hidden" ||
+      pending ||
+      (current && !current.released)
+    )
+      return;
+    pending = true;
+    try {
+      const sentinel = await wakeLock.request("screen");
+      if (signal.aborted) {
+        void sentinel.release().catch(() => {});
+        return;
+      }
+      current = sentinel;
+      onChange(true);
+      sentinel.addEventListener?.("release", () => {
+        if (sentinel !== current) return;
+        current = undefined;
+        onChange(false);
+      });
+    } catch {
+      if (!signal.aborted) onChange(false);
+    } finally {
+      pending = false;
+    }
+  };
+
+  document.addEventListener("visibilitychange", request, { signal });
+  void request();
+  return () => {
+    controller.abort();
+    const sentinel = current;
+    current = undefined;
+    if (sentinel && !sentinel.released) void sentinel.release().catch(() => {});
+    onChange(false);
+  };
+}
+
+// Chromium 默认将 React 滚轮事件视作被动监听，横向滚动需要可取消的原生监听。
+function bindStatusBarWheel(el: HTMLDivElement | null) {
+  if (!el) return;
+  const handleWheel = (event: WheelEvent) => {
+    if (event.ctrlKey) return;
+    if (Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+    if (el.scrollWidth <= el.clientWidth + 1) return;
+    let delta = event.deltaY;
+    if (event.deltaMode === 1) delta *= 16;
+    if (event.deltaMode === 2) delta *= el.clientWidth;
+    const prevLeft = el.scrollLeft;
+    el.scrollLeft += delta;
+    if (el.scrollLeft !== prevLeft) {
+      event.preventDefault();
+    }
+  };
+  el.addEventListener("wheel", handleWheel, { passive: false });
+  return () => {
+    el.removeEventListener("wheel", handleWheel);
+  };
+}
+
+function collectStatusBarProviders(
+  presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>,
+) {
+  const providersList: ServerProvider[] = [];
+  const configuredEntries: ProviderInstanceEntry[] = [];
+  const mergedOrder: ProviderInstanceId[] = [];
+  const seenOrderIds = new Set<ProviderInstanceId>();
+  for (const presentation of presentations.values()) {
+    const config = presentation.serverConfig;
+    const providers = config?.providers;
+    const providerOrder = config?.settings?.providerOrder;
+    if (Array.isArray(providerOrder)) {
+      for (const id of providerOrder) {
+        if (!seenOrderIds.has(id)) {
+          seenOrderIds.add(id);
+          mergedOrder.push(id);
+        }
+      }
+    }
+    if (Array.isArray(providers)) {
+      providersList.push(...providers);
+      const derived = deriveProviderInstanceEntries(providers);
+      const branded = config?.settings
+        ? brandProviderInstanceEntries(derived, config.settings)
+        : derived;
+      const ordered = orderProviderInstanceEntries(branded, providerOrder);
+      configuredEntries.push(...disambiguateProviderInstanceDisplayNames(ordered));
+    }
+  }
+  return {
+    allProviders: providersList,
+    statusBarProviderDisplayOptions: {
+      entries: configuredEntries,
+      providerOrder: mergedOrder,
+    },
+  };
+}
+
+function collectQuotaResetTimes(
+  allProviders: readonly ServerProvider[],
+  daemonQuota: DaemonOfficialQuotaSummaryResponse | null,
+) {
+  const times: number[] = [];
+  const agyAllowed = isAntigravityQuotaAuthAllowed(allProviders);
+  const agySnapshot = daemonQuota?.antigravity;
+  const agyWindows =
+    agyAllowed && agySnapshot?.status === "ok" && agySnapshot.available
+      ? agySnapshot.windows
+      : undefined;
+  if (Array.isArray(agyWindows)) {
+    for (const win of agyWindows) {
+      if (typeof win.resetAtMs === "number" && Number.isFinite(win.resetAtMs)) {
+        times.push(win.resetAtMs);
+      } else if (typeof win.resetAtIso === "string" && win.resetAtIso.trim()) {
+        const parsed = Date.parse(win.resetAtIso);
+        if (Number.isFinite(parsed)) {
+          times.push(parsed);
+        }
+      }
+    }
+  }
+  for (const provider of allProviders) {
+    if (provider.driver === "antigravity" || !isUpstreamProviderQuotaEligible(provider)) {
+      continue;
+    }
+    const rawWindows = provider.usageLimits?.windows;
+    if (!Array.isArray(rawWindows)) continue;
+    for (const win of rawWindows) {
+      if (typeof win.resetsAt === "string" && win.resetsAt.trim()) {
+        const parsed = Date.parse(win.resetsAt);
+        if (Number.isFinite(parsed)) {
+          times.push(parsed);
+        }
+      }
+    }
+  }
+  return times;
+}
+
+function latestQuotaRefresh(quotaSummary: QuotaStatusSummary, quotaLastRefreshedAt: number | null) {
+  let latest: number | null = quotaSummary.fetchedAt;
+  for (const agent of quotaSummary.availableAgents) {
+    if (
+      agent.fetchedAt !== null &&
+      Number.isFinite(agent.fetchedAt) &&
+      (latest === null || agent.fetchedAt > latest)
+    ) {
+      latest = agent.fetchedAt;
+    }
+  }
+  if (quotaLastRefreshedAt !== null && (latest === null || quotaLastRefreshedAt > latest)) {
+    latest = quotaLastRefreshedAt;
+  }
+  return latest;
+}
+
+function latestResourceSnapshot(
+  liveResources: DaemonSystemResourcesResponse | null,
+  ctxRes: DaemonSystemResourcesResponse | null,
+) {
+  if (!liveResources) return ctxRes;
+  if (!ctxRes) return liveResources;
+  const liveTs = liveResources.collectedAt ?? liveResources.sampledAt ?? 0;
+  const ctxTs = ctxRes.collectedAt ?? ctxRes.sampledAt ?? 0;
+  return liveTs >= ctxTs ? liveResources : ctxRes;
+}
+
+// 仅弹层需要写入主环境设置，避免环境发现和权限变化触发整条状态栏重渲染。
+function KeepAwakeSettingsPopover({ onSelectMode, ...props }: KeepAwakeStatusPopoverProps) {
+  const updatePrimarySettings = useUpdatePrimarySettings();
+  function handleSelectMode(nextMode: KeepAwakeMode) {
+    onSelectMode(nextMode);
+    try {
+      updatePrimarySettings({ keepAwakeWhileAgentsWork: nextMode !== "off" });
+    } catch {
+      // 主环境不可用时保留本机已选的防休眠模式。
+    }
+  }
+  return <KeepAwakeStatusPopover {...props} onSelectMode={handleSelectMode} />;
+}
+
 export interface PrismuxStatusBarProps {
   /** Optional initial daemon quota snapshot (primarily for deterministic UI tests). */
   readonly initialDaemonQuota?: DaemonOfficialQuotaSummaryResponse | null | undefined;
 }
 
 export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBarProps = {}) {
+  const resolve = useMessages();
   usePrismuxTraySync();
-  const runtime = useOptionalPrismuxRuntime();
+  const connection = useOptionalPrismuxConnection();
+  const daemonReady = Boolean(connection?.daemonInfo.ready);
+  const daemonClient = connection?.daemon ?? null;
+  const occluded = usePrismuxOccluded();
+  const portsPopoverRequest = useOptionalPrismuxPortsPopoverRequest();
+  const installState = useOptionalPrismuxUpdaterBadge()?.installState;
   const telemetry = useOptionalPrismuxTelemetry();
   const setSystemResourcesSnapshot = telemetry?.setSystemResourcesSnapshot;
   const setPortsPopoverOpen = telemetry?.setPortsPopoverOpen;
-  const refreshSystemResourcesAction =
-    telemetry?.refreshSystemResources ?? runtime?.refreshSystemResources;
-  const refreshSystemPortsAction = telemetry?.refreshSystemPorts ?? runtime?.refreshSystemPorts;
-  const scrollStripRef = useRef<HTMLDivElement | null>(null);
+  const refreshSystemResourcesAction = telemetry?.refreshSystemResources;
+  const refreshSystemPortsAction = telemetry?.refreshSystemPorts;
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
 
   const [visibility, setVisibility] = useState<StatusBarVisibility>(() =>
@@ -170,7 +381,11 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
   const [quotaOpen, setQuotaOpen] = useState(false);
   const [quotaPopoverSession, setQuotaPopoverSession] = useState(0);
   const [keepAwakeOpen, setKeepAwakeOpen] = useState(false);
-  const [portsOpen, setPortsOpen] = useState(false);
+  const [manualPortsOpen, setManualPortsOpen] = useState(false);
+  const [dismissedPortsRequestId, setDismissedPortsRequestId] = useState<number>();
+  const externalPortsRequest =
+    portsPopoverRequest?.id !== dismissedPortsRequestId ? portsPopoverRequest : null;
+  const portsOpen = manualPortsOpen || externalPortsRequest !== null;
   const [resourcesOpen, setResourcesOpen] = useState(false);
   const [keepAwakeMode, setKeepAwakeMode] = useState<KeepAwakeMode>(() => loadKeepAwakeMode());
   const [keepAwakeNativeState, setKeepAwakeNativeState] = useState<PrismuxKeepAwakeState | null>(
@@ -178,12 +393,9 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
   );
   const [keepAwakeError, setKeepAwakeError] = useState<string | null>(null);
   const [webWakeLockActive, setWebWakeLockActive] = useState(false);
-  const lastSyncedKeepAwakeRef = useRef<boolean | null>(null);
-  const webWakeLockRef = useRef<WakeLockSentinelLike | null>(null);
   const [contextMenu, setContextMenu] = useState<{ readonly x: number; readonly y: number } | null>(
     null,
   );
-  const [overridePortsWorkspace, setOverridePortsWorkspace] = useState<string | null>(null);
   const [liveResources, setLiveResources] = useState<DaemonSystemResourcesResponse | null>(null);
   const [manualResourcesLoading, setManualResourcesLoading] = useState(false);
   const [liveResourcesError, setLiveResourcesError] = useState<string | null>(null);
@@ -220,7 +432,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
     },
     structuralSharing: true,
   });
-  const activeThreadRef = useMemo(() => resolveThreadRouteRef(routeParams), [routeParams]);
+  const activeThreadRef = resolveThreadRouteRef(routeParams);
   const serverThreadProjection = useQuietThreadProjection(activeThreadRef);
   const serverProjection = serverThreadProjection?.projection ?? null;
   const activeProjectRef =
@@ -229,7 +441,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
       : null;
   const activeProject = useProject(activeProjectRef);
   const activeWorkspaceRoot =
-    overridePortsWorkspace ??
+    externalPortsRequest?.workspace ??
     serverProjection?.thread.worktreePath ??
     activeProject?.workspaceRoot ??
     null;
@@ -239,92 +451,23 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
 
   // Collect providers & configured SSOT branding/order across connected environments.
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
-  const { allProviders, statusBarProviderDisplayOptions } = useMemo(() => {
-    const providersList: ServerProvider[] = [];
-    const configuredEntries: ProviderInstanceEntry[] = [];
-    const mergedOrder: ProviderInstanceId[] = [];
-    const seenOrderIds = new Set<ProviderInstanceId>();
-    for (const presentation of presentations.values()) {
-      const config = presentation.serverConfig;
-      const providers = config?.providers;
-      const providerOrder = config?.settings?.providerOrder;
-      if (Array.isArray(providerOrder)) {
-        for (const id of providerOrder) {
-          if (!seenOrderIds.has(id)) {
-            seenOrderIds.add(id);
-            mergedOrder.push(id);
-          }
-        }
-      }
-      if (Array.isArray(providers)) {
-        providersList.push(...providers);
-        const derived = deriveProviderInstanceEntries(providers);
-        const branded = config?.settings
-          ? brandProviderInstanceEntries(derived, config.settings)
-          : derived;
-        const ordered = orderProviderInstanceEntries(branded, providerOrder);
-        configuredEntries.push(...disambiguateProviderInstanceDisplayNames(ordered));
-      }
-    }
-    return {
-      allProviders: providersList,
-      statusBarProviderDisplayOptions: {
-        entries: configuredEntries,
-        providerOrder: mergedOrder,
-      },
-    };
-  }, [presentations]);
+  const { allProviders, statusBarProviderDisplayOptions } =
+    collectStatusBarProviders(presentations);
 
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
 
-  const quotaResetTimes = useMemo(() => {
-    const times: number[] = [];
-    const agyAllowed = isAntigravityQuotaAuthAllowed(allProviders);
-    const agySnapshot = daemonQuota?.antigravity;
-    const agyWindows =
-      agyAllowed && agySnapshot?.status === "ok" && agySnapshot.available
-        ? agySnapshot.windows
-        : undefined;
-    if (Array.isArray(agyWindows)) {
-      for (const win of agyWindows) {
-        if (typeof win.resetAtMs === "number" && Number.isFinite(win.resetAtMs)) {
-          times.push(win.resetAtMs);
-        } else if (typeof win.resetAtIso === "string" && win.resetAtIso.trim()) {
-          const parsed = Date.parse(win.resetAtIso);
-          if (Number.isFinite(parsed)) {
-            times.push(parsed);
-          }
-        }
-      }
-    }
-    for (const provider of allProviders) {
-      if (provider.driver === "antigravity" || !isUpstreamProviderQuotaEligible(provider)) {
-        continue;
-      }
-      const rawWindows = provider.usageLimits?.windows;
-      if (!Array.isArray(rawWindows)) continue;
-      for (const win of rawWindows) {
-        if (typeof win.resetsAt === "string" && win.resetsAt.trim()) {
-          const parsed = Date.parse(win.resetsAt);
-          if (Number.isFinite(parsed)) {
-            times.push(parsed);
-          }
-        }
-      }
-    }
-    return times;
-  }, [allProviders, daemonQuota]);
+  const quotaResetTimes = collectQuotaResetTimes(allProviders, daemonQuota);
 
   // Boundary-scheduled countdown clock (Orca `useResetCountdownClock`): ticks only at exact reset boundaries while popover is open.
   const resetClockNow = useResetCountdownClock(quotaOpen, quotaResetTimes);
   const quotaNow = Math.max(resetClockNow, quotaMinuteTick);
 
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 额度弹层开启时维护分钟时钟，关闭后释放定时器。
   useEffect(() => {
     quotaOpenRef.current = quotaOpen;
     if (!quotaOpen) return;
-    setQuotaMinuteTick(Date.now());
     const timer = setInterval(() => {
       setQuotaMinuteTick(Date.now());
     }, 60_000);
@@ -333,40 +476,15 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
     };
   }, [quotaOpen]);
 
-  const daemonReady = Boolean(runtime?.daemonInfo.ready);
-  const daemonClient = runtime?.daemon ?? null;
-
-  const quotaSummary = useMemo(
-    () =>
-      aggregateQuotaSummary(
-        daemonQuota,
-        allProviders,
-        quotaNow,
-        agyCredits,
-        statusBarProviderDisplayOptions,
-      ),
-    [agyCredits, allProviders, daemonQuota, quotaNow, statusBarProviderDisplayOptions],
+  const quotaSummary = aggregateQuotaSummary(
+    daemonQuota,
+    allProviders,
+    quotaNow,
+    agyCredits,
+    statusBarProviderDisplayOptions,
   );
-  const effectiveQuotaLastRefreshedAt = useMemo(() => {
-    let latest: number | null = quotaSummary.fetchedAt;
-    for (const agent of quotaSummary.availableAgents) {
-      if (
-        agent.fetchedAt !== null &&
-        Number.isFinite(agent.fetchedAt) &&
-        (latest === null || agent.fetchedAt > latest)
-      ) {
-        latest = agent.fetchedAt;
-      }
-    }
-    if (quotaLastRefreshedAt !== null && (latest === null || quotaLastRefreshedAt > latest)) {
-      latest = quotaLastRefreshedAt;
-    }
-    return latest;
-  }, [quotaLastRefreshedAt, quotaSummary]);
-  const quotaDisplay = useMemo(
-    () => buildQuotaStatusBarDisplay(quotaSummary, quotaPrefs),
-    [quotaPrefs, quotaSummary],
-  );
+  const effectiveQuotaLastRefreshedAt = latestQuotaRefresh(quotaSummary, quotaLastRefreshedAt);
+  const quotaDisplay = buildQuotaStatusBarDisplay(quotaSummary, quotaPrefs);
   const showQuotaCapsule =
     shouldShowStatusBarQuota(quotaSummary, visibility.quota) && quotaDisplay !== null;
 
@@ -376,185 +494,68 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
   }
 
   // Prefer whichever resources snapshot is newer between telemetry context and live status-bar sampling.
-  const effectiveResources = useMemo(() => {
-    const ctxRes = telemetry?.systemResources ?? runtime?.systemResources ?? null;
-    if (!liveResources) return ctxRes;
-    if (!ctxRes) return liveResources;
-    const liveTs = liveResources.collectedAt ?? liveResources.sampledAt ?? 0;
-    const ctxTs = ctxRes.collectedAt ?? ctxRes.sampledAt ?? 0;
-    return liveTs >= ctxTs ? liveResources : ctxRes;
-  }, [liveResources, runtime?.systemResources, telemetry?.systemResources]);
-
-  const resourcesSummary = useMemo(
-    () => normalizeResourcesSummary(effectiveResources),
-    [effectiveResources],
+  const effectiveResources = latestResourceSnapshot(
+    liveResources,
+    telemetry?.systemResources ?? null,
   );
+
+  const resourcesSummary = normalizeResourcesSummary(effectiveResources);
 
   // Track active coding agent / streaming threads across all connected environments + daemon busy state.
-  const keptRunningThreads = useAtomValue(runningThreadKeepAliveAtom);
-  const activeThreadCount = useMemo(
-    () => countActiveRunningThreads(keptRunningThreads),
-    [keptRunningThreads],
-  );
+  const activeThreadCount = useAtomValue(runningThreadKeepAliveAtom, countActiveRunningThreads);
   const clientLanguageSetting = useSyncExternalStore(
     subscribeClientSettings,
     () => getClientSettings().language,
     () => "zh",
   );
-  const keepAwakeLocale = useMemo(
-    () => resolveKeepAwakeLocale(clientLanguageSetting),
-    [clientLanguageSetting],
-  );
-  const daemonTaskBusy = useMemo(() => {
-    const installState = runtime?.updaterBadge.installState;
-    return (
-      installState === "downloading" ||
-      installState === "extracting" ||
-      installState === "verifying" ||
-      installState === "installing"
-    );
-  }, [runtime?.updaterBadge.installState]);
+  const keepAwakeLocale = resolveKeepAwakeLocale(clientLanguageSetting);
+  const daemonTaskBusy =
+    installState === "downloading" ||
+    installState === "extracting" ||
+    installState === "verifying" ||
+    installState === "installing";
   const hasDesktopKeepAwake =
     typeof window !== "undefined" &&
     typeof window.desktopBridge?.prismux?.setKeepAwake === "function";
 
-  const keepAwakeState = useMemo(
-    () =>
-      deriveKeepAwakeState({
-        mode: keepAwakeMode,
-        activeThreadCount,
-        activeAgentProcessCount: resourcesSummary.activeAgentCount,
-        daemonTaskBusy,
-        desktopBridgeAvailable: hasDesktopKeepAwake,
-        nativeActive: keepAwakeNativeState ? keepAwakeNativeState.active : null,
-        webWakeLockActive,
-        locale: keepAwakeLocale,
-      }),
-    [
-      activeThreadCount,
-      daemonTaskBusy,
-      hasDesktopKeepAwake,
-      keepAwakeLocale,
-      keepAwakeMode,
-      keepAwakeNativeState,
-      resourcesSummary.activeAgentCount,
-      webWakeLockActive,
-    ],
-  );
+  const keepAwakeState = deriveKeepAwakeState({
+    mode: keepAwakeMode,
+    activeThreadCount,
+    activeAgentProcessCount: resourcesSummary.activeAgentCount,
+    daemonTaskBusy,
+    desktopBridgeAvailable: hasDesktopKeepAwake,
+    nativeActive: keepAwakeNativeState ? keepAwakeNativeState.active : null,
+    webWakeLockActive,
+    locale: keepAwakeLocale,
+  });
 
-  // Synchronize desired keep-awake lock with Electron powerSaveBlocker (idempotent) or browser Wake Lock fallback.
+  const shouldPreventSleep = keepAwakeState.shouldPreventSleep;
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 将防休眠策略同步到 Electron 电源管理或浏览器屏幕唤醒锁。
   useEffect(() => {
-    const desired = keepAwakeState.shouldPreventSleep;
     const bridge = typeof window !== "undefined" ? window.desktopBridge?.prismux : undefined;
-
     if (bridge && typeof bridge.setKeepAwake === "function") {
-      if (lastSyncedKeepAwakeRef.current === desired) {
-        return;
-      }
-      let cancelled = false;
-      lastSyncedKeepAwakeRef.current = desired;
-      void bridge
-        .setKeepAwake(desired)
-        .then((nextState) => {
-          if (cancelled) return;
+      const controller = new AbortController();
+      void bridge.setKeepAwake(shouldPreventSleep).then(
+        (nextState) => {
+          if (controller.signal.aborted) return;
           setKeepAwakeNativeState(nextState);
           setKeepAwakeError(null);
-        })
-        .catch((err) => {
-          if (cancelled) return;
-          lastSyncedKeepAwakeRef.current = null;
+        },
+        (err: unknown) => {
+          if (controller.signal.aborted) return;
           setKeepAwakeError(err instanceof Error ? err.message : String(err));
-        });
-      return () => {
-        cancelled = true;
-      };
+        },
+      );
+      return () => controller.abort();
     }
+    if (shouldPreventSleep) return holdWebWakeLock(setWebWakeLockActive);
+  }, [shouldPreventSleep]);
 
-    // Non-Electron Web fallback: best-effort Screen Wake Lock API (never throws).
-    const releaseWebLock = () => {
-      const current = webWakeLockRef.current;
-      webWakeLockRef.current = null;
-      if (current && !current.released) {
-        void current.release().catch(() => {});
-      }
-      setWebWakeLockActive(false);
-    };
-
-    if (!desired) {
-      releaseWebLock();
-      return;
-    }
-
-    const nav =
-      typeof navigator !== "undefined" ? (navigator as unknown as NavigatorWithWakeLock) : null;
-    if (!nav?.wakeLock || typeof nav.wakeLock.request !== "function") {
-      setWebWakeLockActive(false);
-      return;
-    }
-
-    let cancelled = false;
-    const requestWebLock = async () => {
-      if (cancelled || (typeof document !== "undefined" && document.visibilityState === "hidden")) {
-        return;
-      }
-      if (webWakeLockRef.current && !webWakeLockRef.current.released) {
-        setWebWakeLockActive(true);
-        return;
-      }
-      try {
-        const sentinel = await nav.wakeLock!.request("screen");
-        if (cancelled) {
-          void sentinel.release().catch(() => {});
-          return;
-        }
-        webWakeLockRef.current = sentinel;
-        setWebWakeLockActive(true);
-        sentinel.addEventListener?.("release", () => {
-          if (webWakeLockRef.current === sentinel) {
-            webWakeLockRef.current = null;
-            setWebWakeLockActive(false);
-          }
-        });
-      } catch {
-        if (!cancelled) {
-          setWebWakeLockActive(false);
-        }
-      }
-    };
-
-    void requestWebLock();
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === "visible") {
-        void requestWebLock();
-      }
-    };
-    if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", handleVisibilityChange);
-    }
-
-    return () => {
-      cancelled = true;
-      if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", handleVisibilityChange);
-      }
-      releaseWebLock();
-    };
-  }, [keepAwakeState.shouldPreventSleep]);
-
-  const updatePrimarySettings = useUpdatePrimarySettings();
-  const handleSelectKeepAwakeMode = useCallback(
-    (nextMode: KeepAwakeMode) => {
-      setKeepAwakeMode(nextMode);
-      saveKeepAwakeMode(nextMode);
-      setKeepAwakeError(null);
-      try {
-        updatePrimarySettings({ keepAwakeWhileAgentsWork: nextMode !== "off" });
-      } catch {
-        // Best-effort sync when primary environment settings are unavailable.
-      }
-    },
-    [updatePrimarySettings],
-  );
+  function handleSelectKeepAwakeMode(nextMode: KeepAwakeMode) {
+    setKeepAwakeMode(nextMode);
+    saveKeepAwakeMode(nextMode);
+    setKeepAwakeError(null);
+  }
 
   // Stay in sync when `/settings/maintenance` toggles `keepAwakeWhileAgentsWork`.
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- cross-surface Keep-Awake single-source-of-truth listener
@@ -572,7 +573,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
     };
   }, []);
 
-  const handleKeepAwakeOpenChange = useCallback((open: boolean) => {
+  function handleKeepAwakeOpenChange(open: boolean) {
     setKeepAwakeOpen(open);
     if (!open) return;
     setUsageOpen(false);
@@ -587,9 +588,9 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
         })
         .catch(() => {});
     }
-  }, []);
+  }
 
-  const fetchLiveResources = useCallback(
+  const fetchLiveResources = useStableCallback(
     async (options: { forceRefresh: boolean; showSpinner: boolean }) => {
       if (!daemonReady) return;
       if (options.showSpinner) {
@@ -617,14 +618,14 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
         setManualResourcesLoading(false);
       }
     },
-    [daemonClient, daemonReady, refreshSystemResourcesAction, setSystemResourcesSnapshot],
   );
 
   // Silent live resource polling: ONLY runs when `visibility.resources` is enabled OR Resources popover is open
   // (3s while popover open, 15s while segment visible, completely stopped when hidden/disabled/occluded).
   const shouldPollResources = visibility.resources || resourcesOpen;
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 资源区可见时按弹层状态切换采样频率，切后台立即停止预热与轮询。
   useEffect(() => {
-    if (!runtime?.daemonInfo.ready || runtime.occluded || !shouldPollResources) return;
+    if (!daemonReady || occluded || !shouldPollResources) return;
     let cancelled = false;
 
     const silentPoll = () => {
@@ -644,36 +645,18 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
       clearTimeout(warmupTimer);
       clearInterval(pollTimer);
     };
-  }, [
-    fetchLiveResources,
-    resourcesOpen,
-    runtime?.daemonInfo.ready,
-    runtime?.occluded,
-    shouldPollResources,
-  ]);
+  }, [fetchLiveResources, resourcesOpen, daemonReady, occluded, shouldPollResources]);
 
-  // Sync Ports popover open state into PrismuxTelemetryProvider (5s active when open, 30s idle when closed).
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 端口弹层可见时提高守护进程扫描频率，侧栏的新请求额外扫描指定工作区。
   useEffect(() => {
-    setPortsPopoverOpen?.(portsOpen);
-    return () => {
-      setPortsPopoverOpen?.(false);
-    };
-  }, [portsOpen, setPortsPopoverOpen]);
+    if (!portsOpen) return;
+    setPortsPopoverOpen?.(true);
+    if (externalPortsRequest)
+      void refreshSystemPortsAction?.(externalPortsRequest.workspace ?? undefined);
+    return () => setPortsPopoverOpen?.(false);
+  }, [portsOpen, externalPortsRequest, refreshSystemPortsAction, setPortsPopoverOpen]);
 
-  // Respond to external requests from left sidebar port badges to open the Ports Popover.
-  const lastPortsRequestIdRef = useRef<number>(0);
-  const portsPopoverRequest = runtime?.portsPopoverRequest ?? null;
-  useEffect(() => {
-    if (!portsPopoverRequest || portsPopoverRequest.id === lastPortsRequestIdRef.current) {
-      return;
-    }
-    lastPortsRequestIdRef.current = portsPopoverRequest.id;
-    setOverridePortsWorkspace(portsPopoverRequest.workspace ?? null);
-    setPortsOpen(true);
-    void refreshSystemPortsAction?.(portsPopoverRequest.workspace ?? undefined);
-  }, [portsPopoverRequest, refreshSystemPortsAction]);
-
-  // Dismiss custom right-click menu on outside pointerdown or Escape.
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 右键菜单显示期间监听窗口外部点击和 Escape，关闭时退订。
   useEffect(() => {
     if (!contextMenu) return;
     const handlePointerDown = (event: PointerEvent) => {
@@ -691,33 +674,33 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
     };
   }, [contextMenu]);
 
-  const handleToggleSegment = useCallback((segment: StatusBarSegmentId) => {
+  function handleToggleSegment(segment: StatusBarSegmentId) {
     setVisibility((prev) => {
       const next = toggleStatusBarSegment(prev, segment);
       saveStatusBarVisibility(next);
       return next;
     });
-  }, []);
+  }
 
-  const handleResetVisibility = useCallback(() => {
+  function handleResetVisibility() {
     setVisibility({ ...DEFAULT_STATUS_BAR_VISIBILITY });
     saveStatusBarVisibility(DEFAULT_STATUS_BAR_VISIBILITY);
     setContextMenu(null);
-  }, []);
+  }
 
-  const handleQuotaPrefsChange = useCallback((next: QuotaPreferences) => {
+  function handleQuotaPrefsChange(next: QuotaPreferences) {
     setQuotaPrefs(next);
     saveQuotaPreferences(next);
-  }, []);
+  }
 
   const agyEnabledAndAuthenticated = isAntigravityEnabledAndAuthenticated(allProviders);
   const agyAuthAllowed = isAntigravityQuotaAuthAllowed(allProviders);
 
   // AGY-ONLY lazy `/v1/quota/summary` fetcher (never spawns `/credits`, never touches Codex/Claude).
   const fetchAntigravityQuotaSummary = useStableCallback(async (force: boolean = false) => {
-    if (!runtime?.daemonInfo.ready) return;
-    const hasFetchMethod = typeof runtime.daemon?.fetchQuotaSummary === "function";
-    const hasRequestJson = typeof runtime.daemon?.requestJson === "function";
+    if (!daemonReady || !daemonClient) return;
+    const hasFetchMethod = typeof daemonClient?.fetchQuotaSummary === "function";
+    const hasRequestJson = typeof daemonClient?.requestJson === "function";
     if (!hasFetchMethod && !hasRequestJson) return;
     if (agyQuotaInflightRef.current && !force) {
       await agyQuotaInflightRef.current;
@@ -736,10 +719,10 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
     // Use SWR fast-return when refreshing a previously populated non-forced snapshot so cached quota renders immediately.
     const requestPromise =
       !force && daemonQuotaRef.current !== null && hasRequestJson
-        ? runtime.daemon.requestJson<DaemonOfficialQuotaSummaryResponse>("/v1/quota/summary?swr=1")
+        ? daemonClient.requestJson<DaemonOfficialQuotaSummaryResponse>("/v1/quota/summary?swr=1")
         : hasFetchMethod
-          ? runtime.daemon.fetchQuotaSummary(force)
-          : runtime.daemon.requestJson<DaemonOfficialQuotaSummaryResponse>(
+          ? daemonClient.fetchQuotaSummary(force)
+          : daemonClient.requestJson<DaemonOfficialQuotaSummaryResponse>(
               force ? "/v1/quota/summary?force=1" : "/v1/quota/summary",
             );
     const run = requestPromise.then(
@@ -753,7 +736,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
             endpoint: "/v1/quota/summary",
             requestGen,
             getCurrentGen: () => agyQuotaRequestGenRef.current,
-            requestJson: (path) => runtime.daemon.requestJson(path),
+            requestJson: (path) => daemonClient.requestJson(path),
             onFresh: applySummarySnapshot,
           });
         }
@@ -772,8 +755,8 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
 
   // AGY-ONLY on-demand `/v1/quota/credits` fetcher (invoked ONLY when user opens QuotaStatusPopover or manually refreshes while open).
   const fetchAntigravityCredits = useStableCallback(async (force: boolean = false) => {
-    if (!runtime?.daemonInfo.ready) return;
-    if (typeof runtime.daemon?.requestJson !== "function") return;
+    if (!daemonReady || !daemonClient) return;
+    if (typeof daemonClient?.requestJson !== "function") return;
     if (agyCreditsInflightRef.current && !force) {
       await agyCreditsInflightRef.current;
       return;
@@ -794,7 +777,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
     };
     setAgyCreditsLoading(true);
     const suffix = force ? "?force=1" : agyCreditsRef.current !== null ? "?swr=1" : "";
-    const run = runtime.daemon
+    const run = daemonClient
       .requestJson<DaemonOfficialQuotaCreditsResponse>(`/v1/quota/credits${suffix}`)
       .then(
         (credits) => {
@@ -806,7 +789,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
             endpoint: "/v1/quota/credits",
             requestGen,
             getCurrentGen: () => agyCreditsRequestGenRef.current,
-            requestJson: (path) => runtime.daemon.requestJson(path),
+            requestJson: (path) => daemonClient.requestJson(path),
             onFresh: applyCreditsSnapshot,
           });
         },
@@ -854,8 +837,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
     setQuotaRefreshing(true);
     await Promise.resolve()
       .then(async () => {
-        const shouldRefreshAgy =
-          Boolean(runtime?.daemonInfo.ready) && shouldRefreshAntigravityOnManualClick(allProviders);
+        const shouldRefreshAgy = daemonReady && shouldRefreshAntigravityOnManualClick(allProviders);
         const tasks: Array<Promise<unknown>> = [refreshUpstreamProvidersQuota()];
         if (shouldRefreshAgy) {
           tasks.push(
@@ -903,12 +885,8 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
           setAgyCredits(null);
         }
       };
-      if (
-        prevAllowed === true &&
-        runtime?.daemonInfo.ready &&
-        typeof runtime.daemon?.requestJson === "function"
-      ) {
-        void runtime.daemon
+      if (prevAllowed === true && daemonReady && typeof daemonClient?.requestJson === "function") {
+        void daemonClient
           .requestJson("/v1/quota/invalidate", { method: "POST" })
           .catch(() => {})
           .finally(clearFrontendAgyCache);
@@ -925,7 +903,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
 
     if (
       shouldTriggerAntigravityColdStartFetch({
-        daemonReady: Boolean(runtime?.daemonInfo.ready),
+        daemonReady,
         hasTriggeredColdStart: agyColdStartFetchedRef.current,
         upstreamProviders: allProviders,
       })
@@ -934,12 +912,13 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
       void fetchAntigravityQuotaSummary(false);
     }
   }, [
+    prevAgyAuthAllowedRef,
     agyAuthAllowed,
     agyEnabledAndAuthenticated,
     allProviders,
     fetchAntigravityQuotaSummary,
-    runtime?.daemon,
-    runtime?.daemonInfo.ready,
+    daemonClient,
+    daemonReady,
   ]);
 
   // Trigger 2 (After Human AGY Turn Ends): detect interactive desktop AGY thread finishing a turn
@@ -965,18 +944,14 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
     );
     agyTurnMemoryRef.current = result.memory;
 
-    if (
-      result.shouldRefreshAntigravityQuota &&
-      agyEnabledAndAuthenticated &&
-      runtime?.daemonInfo.ready
-    ) {
+    if (result.shouldRefreshAntigravityQuota && agyEnabledAndAuthenticated && daemonReady) {
       void fetchAntigravityQuotaSummary(true);
     }
   }, [
     agyEnabledAndAuthenticated,
     allProviders,
     fetchAntigravityQuotaSummary,
-    runtime?.daemonInfo.ready,
+    daemonReady,
     threadShells,
   ]);
 
@@ -997,36 +972,12 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
     if (prevSignature === null || prevSignature === nonAgyProviderAuthSignature) {
       return;
     }
-    if (!runtime?.occluded) {
+    if (!occluded) {
       void refreshUpstreamProvidersQuota();
     }
-  }, [nonAgyProviderAuthSignature, refreshUpstreamProvidersQuota, runtime?.occluded]);
+  }, [nonAgyProviderAuthSignature, refreshUpstreamProvidersQuota, occluded]);
 
-  // Native non-passive wheel listener (modeled after Orca StatusBarSurface.tsx):
-  // Chromium treats React `onWheel` as passive, so `preventDefault()` requires `{ passive: false }`.
-  useEffect(() => {
-    const el = scrollStripRef.current;
-    if (!el) return;
-    const handleWheel = (event: WheelEvent) => {
-      if (event.ctrlKey) return;
-      if (Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
-      if (el.scrollWidth <= el.clientWidth + 1) return;
-      let delta = event.deltaY;
-      if (event.deltaMode === 1) delta *= 16;
-      if (event.deltaMode === 2) delta *= el.clientWidth;
-      const prevLeft = el.scrollLeft;
-      el.scrollLeft += delta;
-      if (el.scrollLeft !== prevLeft) {
-        event.preventDefault();
-      }
-    };
-    el.addEventListener("wheel", handleWheel, { passive: false });
-    return () => {
-      el.removeEventListener("wheel", handleWheel);
-    };
-  }, []);
-
-  const handleContextMenuCapture = useCallback((event: ReactMouseEvent<HTMLElement>) => {
+  function handleContextMenuCapture(event: ReactMouseEvent<HTMLElement>) {
     if (!shouldOpenStatusBarContextMenu(event.target)) {
       return;
     }
@@ -1038,7 +989,12 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
     const x = Math.max(8, Math.min(event.clientX, vw - menuWidth - 8));
     const y = Math.max(8, Math.min(event.clientY - menuHeight, vh - menuHeight - 8));
     setContextMenu({ x, y });
-  }, []);
+  }
+
+  function setPortsOpen(open: boolean) {
+    setManualPortsOpen(open);
+    if (!open) setDismissedPortsRequestId(portsPopoverRequest?.id);
+  }
 
   const handleUsageOpenChange = useStableCallback((open: boolean) => {
     setUsageOpen(open);
@@ -1073,7 +1029,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
         openedAt - existingCredits.fetchedAt < existingCredits.cacheTtlMs;
       if (
         !creditsStillFresh &&
-        runtime?.daemonInfo.ready &&
+        daemonReady &&
         shouldFetchAntigravityCreditsOnPopoverOpen(allProviders, daemonQuota)
       ) {
         void fetchAntigravityCredits(false);
@@ -1081,29 +1037,24 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
     }
   };
 
-  const handlePortsOpenChange = useCallback((open: boolean) => {
+  function handlePortsOpenChange(open: boolean) {
     setPortsOpen(open);
     if (open) {
       setUsageOpen(false);
       setQuotaOpen(false);
-    } else {
-      setOverridePortsWorkspace(null);
     }
-  }, []);
+  }
 
-  const handleResourcesOpenChange = useCallback(
-    (open: boolean) => {
-      setResourcesOpen(open);
-      if (open) {
-        setUsageOpen(false);
-        setQuotaOpen(false);
-        void fetchLiveResources({ forceRefresh: false, showSpinner: false });
-      }
-    },
-    [fetchLiveResources],
-  );
+  function handleResourcesOpenChange(open: boolean) {
+    setResourcesOpen(open);
+    if (open) {
+      setUsageOpen(false);
+      setQuotaOpen(false);
+      void fetchLiveResources({ forceRefresh: false, showSpinner: false });
+    }
+  }
 
-  const handleOpenPortUrl = useCallback((url: string) => {
+  function handleOpenPortUrl(url: string) {
     try {
       const api = ensureLocalApi();
       void api.shell.openExternal(url).catch(() => {
@@ -1112,34 +1063,31 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
     } catch {
       window.open(url, "_blank", "noopener,noreferrer");
     }
-  }, []);
+  }
 
-  const activePortsState = telemetry?.portsState ?? runtime?.portsState;
+  const activePortsState = telemetry?.portsState;
   const portsCount = activePortsState?.ports.length ?? 0;
 
-  const effectiveResourcesLoading =
-    manualResourcesLoading || Boolean(telemetry?.resourcesLoading ?? runtime?.resourcesLoading);
-  const effectiveResourcesError =
-    liveResourcesError ?? telemetry?.resourcesError ?? runtime?.resourcesError ?? null;
+  const effectiveResourcesLoading = manualResourcesLoading || Boolean(telemetry?.resourcesLoading);
+  const effectiveResourcesError = liveResourcesError ?? telemetry?.resourcesError ?? null;
 
   return (
     <footer
       role="contentinfo"
-      aria-label="Prismux 状态栏"
+      aria-label={resolve(msg("Prismux status bar"))}
       data-prismux-status-bar="true"
       data-pmx-glass-zone="shellFrame"
       onContextMenuCapture={handleContextMenuCapture}
       className={cn(
-        "relative z-[45] flex h-[var(--pmx-status-bar-height,20px)] w-full shrink-0 select-none items-center overflow-clip [overflow-clip-margin:12px] text-[10.5px] leading-none text-foreground",
+        "relative z-[45] flex h-[var(--pmx-status-bar-height,20px)] w-full shrink-0 select-none items-center overflow-clip [overflow-clip-margin:12px] leading-none text-foreground",
         // Monolithic shellFrame surface: solid bg-sidebar in non-glass modes, delegated to glass bridge in Liquid Glass mode.
         "bg-sidebar [[data-pmx-glass='1']_&]:bg-transparent",
         "[@media(prefers-reduced-transparency:reduce)]:bg-sidebar [@media(prefers-reduced-transparency:reduce)]:backdrop-blur-none",
         "[html[data-prismux-gpu='0']_&]:bg-sidebar [html[data-prismux-gpu='0']_&]:backdrop-blur-none",
-        "[@media(forced-colors:active)]:bg-[Canvas] [@media(forced-colors:active)]:text-[CanvasText]",
       )}
     >
       <div
-        ref={scrollStripRef}
+        ref={bindStatusBarWheel}
         data-testid="prismux-status-bar-strip"
         className="flex h-full min-w-0 flex-1 items-center justify-between gap-1.5 overflow-x-auto overflow-y-hidden px-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
@@ -1150,7 +1098,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
               allProviders={allProviders}
               statusBarProviderDisplayOptions={statusBarProviderDisplayOptions}
               daemonClient={daemonReady ? daemonClient : null}
-              occluded={Boolean(runtime?.occluded)}
+              occluded={occluded}
               quotaNow={quotaNow}
               usageOpen={usageOpen}
               onOpenChange={handleUsageOpenChange}
@@ -1163,86 +1111,98 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
               className="inline-flex h-4 min-w-0 max-w-full items-center overflow-hidden rounded-sm transition-colors hover:bg-accent/70"
             >
               <Popover open={quotaOpen} onOpenChange={handleQuotaOpenChange}>
-                <PopoverTrigger
-                  render={
-                    <button
-                      type="button"
-                      data-testid="status-bar-quota-trigger"
-                      data-quota-bar-mode={quotaPrefs.viewMode}
-                      data-quota-percent-mode={quotaPrefs.percentMode}
-                      title={quotaDisplay.fullText}
-                      aria-label={`打开实时额度详情：${quotaDisplay.fullText}`}
-                      className={cn(
-                        "inline-flex h-4 min-w-0 max-w-full cursor-pointer items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-l-sm pl-1.5 pr-1 font-medium tabular-nums active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
-                        quotaDisplay.tone === "critical"
-                          ? "text-red-700 dark:text-red-300"
-                          : quotaDisplay.tone === "warning"
-                            ? "text-amber-700 dark:text-amber-300"
-                            : "text-foreground",
-                      )}
-                    />
-                  }
-                >
-                  <span className="shrink-0 text-muted-foreground">{quotaDisplay.modePrefix}</span>
-                  <span className="inline-flex min-w-0 items-center gap-1.5 overflow-hidden">
-                    {quotaDisplay.segments.map((segment, segIndex) => (
-                      <span
-                        key={segment.agentId}
-                        data-testid={`status-bar-quota-segment-${segment.agentId}`}
-                        className="inline-flex min-w-0 items-center gap-1 whitespace-nowrap"
-                      >
-                        {segIndex > 0 ? (
-                          <span aria-hidden className="shrink-0 text-muted-foreground/50">
-                            |
-                          </span>
-                        ) : null}
-                        <AgentBrandLogo provider={segment.brandProvider} size={11} />
-                        {quotaDisplay.viewMode === "detailed" ? (
-                          <span
-                            aria-hidden
-                            data-testid={`status-bar-quota-minibar-${segment.agentId}`}
-                            className="inline-flex h-[5px] w-9 shrink-0 overflow-hidden rounded-full bg-black/[0.14] dark:bg-white/[0.16] [[data-pmx-glass='1']_&]:bg-white/20 [html:not(.dark)[data-pmx-glass='1']_&]:bg-black/15"
-                          >
-                            <span
-                              data-testid={`status-bar-quota-minibar-fill-${segment.agentId}`}
-                              className={cn(
-                                "block h-full rounded-full transition-[width] duration-200 motion-reduce:transition-none",
-                                quotaMiniBarColorClass(segment.tone),
-                              )}
-                              style={{ width: `${segment.barWidthPercent}%` }}
-                            />
-                          </span>
-                        ) : null}
-                        <span className="inline-flex min-w-0 items-center gap-1 overflow-hidden">
-                          {segment.windows.map((win, winIndex) => (
-                            <span
-                              key={win.id}
-                              data-testid={`status-bar-quota-window-${win.id}`}
-                              className="inline-flex shrink-0 items-center gap-1"
-                            >
-                              {winIndex > 0 ? (
-                                <span aria-hidden className="text-muted-foreground/60">
-                                  ·
-                                </span>
-                              ) : null}
-                              <span
-                                className={cn(
-                                  win.tone === "critical"
-                                    ? "text-red-700 dark:text-red-300"
-                                    : win.tone === "warning"
-                                      ? "text-amber-700 dark:text-amber-300"
-                                      : undefined,
-                                )}
-                              >
-                                {win.text}
-                              </span>
+                <Tooltip disabled={quotaOpen}>
+                  <PopoverTrigger
+                    render={
+                      <TooltipTrigger
+                        render={
+                          <button
+                            type="button"
+                            data-testid="status-bar-quota-trigger"
+                            data-quota-bar-mode={quotaPrefs.viewMode}
+                            data-quota-percent-mode={quotaPrefs.percentMode}
+                            aria-label={resolve(
+                              msg("Open live quota details: {quota}", {
+                                quota: quotaDisplay.fullText,
+                              }),
+                            )}
+                            className={cn(
+                              "inline-flex h-4 min-w-0 max-w-full cursor-pointer items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-l-sm pl-1.5 pr-1 font-medium tabular-nums active:translate-y-px focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+                              quotaDisplay.tone === "critical"
+                                ? "text-(--pmx-status-critical)"
+                                : quotaDisplay.tone === "warning"
+                                  ? "text-(--pmx-status-warning)"
+                                  : "text-foreground",
+                            )}
+                          />
+                        }
+                      />
+                    }
+                  >
+                    <span className="shrink-0 text-muted-foreground">
+                      {quotaDisplay.modePrefix}
+                    </span>
+                    <span className="inline-flex min-w-0 items-center gap-1.5 overflow-hidden">
+                      {quotaDisplay.segments.map((segment, segIndex) => (
+                        <span
+                          key={segment.agentId}
+                          data-testid={`status-bar-quota-segment-${segment.agentId}`}
+                          className="inline-flex min-w-0 items-center gap-1 whitespace-nowrap"
+                        >
+                          {segIndex > 0 ? (
+                            <span aria-hidden className="shrink-0 text-muted-foreground/50">
+                              |
                             </span>
-                          ))}
+                          ) : null}
+                          <AgentBrandLogo provider={segment.brandProvider} size={11} />
+                          {quotaDisplay.viewMode === "detailed" ? (
+                            <span
+                              aria-hidden
+                              data-testid={`status-bar-quota-minibar-${segment.agentId}`}
+                              className="inline-flex h-[5px] w-9 shrink-0 overflow-hidden rounded-full bg-black/[0.14] dark:bg-white/[0.16] [[data-pmx-glass='1']_&]:bg-white/20 [html:not(.dark)[data-pmx-glass='1']_&]:bg-black/15"
+                            >
+                              <span
+                                data-testid={`status-bar-quota-minibar-fill-${segment.agentId}`}
+                                className={cn(
+                                  "block h-full rounded-full transition-[width] duration-200 motion-reduce:transition-none",
+                                  quotaMiniBarColorClass(segment.tone),
+                                )}
+                                style={{ width: `${segment.barWidthPercent}%` }}
+                              />
+                            </span>
+                          ) : null}
+                          <span className="inline-flex min-w-0 items-center gap-1 overflow-hidden">
+                            {segment.windows.map((win, winIndex) => (
+                              <span
+                                key={win.id}
+                                data-testid={`status-bar-quota-window-${win.id}`}
+                                className="inline-flex shrink-0 items-center gap-1"
+                              >
+                                {winIndex > 0 ? (
+                                  <span aria-hidden className="text-muted-foreground/60">
+                                    ·
+                                  </span>
+                                ) : null}
+                                <span
+                                  className={cn(
+                                    win.tone === "critical"
+                                      ? "text-(--pmx-status-critical)"
+                                      : win.tone === "warning"
+                                        ? "text-(--pmx-status-warning)"
+                                        : undefined,
+                                  )}
+                                >
+                                  {win.text}
+                                </span>
+                              </span>
+                            ))}
+                          </span>
                         </span>
-                      </span>
-                    ))}
-                  </span>
-                </PopoverTrigger>
+                      ))}
+                    </span>
+                  </PopoverTrigger>
+                  <TooltipPopup>{quotaDisplay.fullText}</TooltipPopup>
+                </Tooltip>
                 <StatusBarPopoverPopup align="start">
                   <QuotaStatusPopover
                     key={quotaPopoverSession}
@@ -1259,23 +1219,29 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
                 </StatusBarPopoverPopup>
               </Popover>
 
-              <button
-                type="button"
-                data-testid="status-bar-quota-refresh"
-                aria-label="立即刷新实时额度"
-                title="立即刷新实时额度"
-                disabled={quotaRefreshing}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  void handleRefreshQuota(true);
-                }}
-                className="inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-r-sm text-muted-foreground transition-colors hover:text-foreground disabled:cursor-wait focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
-              >
-                <RefreshCwIcon
-                  aria-hidden
-                  className={cn("size-[11px] shrink-0", quotaRefreshing && "animate-spin")}
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      data-testid="status-bar-quota-refresh"
+                      aria-label={resolve(msg("Refresh live quota now"))}
+                      disabled={quotaRefreshing}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void handleRefreshQuota(true);
+                      }}
+                      className="inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-r-sm text-muted-foreground transition-colors hover:text-foreground disabled:cursor-wait focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                    >
+                      <RefreshCwIcon
+                        aria-hidden
+                        className={cn("size-[11px] shrink-0", quotaRefreshing && "animate-spin")}
+                      />
+                    </button>
+                  }
                 />
-              </button>
+                <TooltipPopup>{resolve(msg("Refresh live quota now"))}</TooltipPopup>
+              </Tooltip>
             </div>
           ) : null}
         </div>
@@ -1298,9 +1264,9 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
                     }
                     aria-label={keepAwakeState.ariaLabel}
                     className={cn(
-                      "inline-flex h-4 cursor-pointer items-center gap-1 rounded-sm px-1.5 font-medium transition-colors hover:bg-accent/70 active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
+                      "inline-flex h-4 cursor-pointer items-center gap-1 rounded-sm px-1.5 font-medium transition-colors hover:bg-accent/70 active:translate-y-px focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
                       keepAwakeState.visualTone === "active"
-                        ? "text-amber-700 dark:text-amber-300"
+                        ? "text-(--pmx-status-warning)"
                         : keepAwakeState.visualTone === "standby"
                           ? "text-foreground/85"
                           : "text-muted-foreground",
@@ -1313,7 +1279,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
                   className={cn(
                     "size-[11px] shrink-0 transition-colors",
                     keepAwakeState.visualTone === "active"
-                      ? "text-amber-600 dark:text-amber-400"
+                      ? "text-(--pmx-status-awake-icon)"
                       : keepAwakeState.visualTone === "standby"
                         ? "text-foreground/75"
                         : "text-muted-foreground",
@@ -1323,10 +1289,11 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
                 <span
                   aria-hidden
                   data-testid="status-bar-keep-awake-dot"
+                  data-pmx-awake-indicator={keepAwakeState.visualTone}
                   className={cn(
                     "size-1.5 shrink-0 rounded-full transition-all",
                     keepAwakeState.visualTone === "active"
-                      ? "bg-amber-500 shadow-[0_0_6px_rgba(245,158,11,0.85)] dark:bg-amber-400"
+                      ? "bg-(--pmx-status-awake-dot)"
                       : keepAwakeState.visualTone === "standby"
                         ? "bg-muted-foreground/60"
                         : "bg-muted-foreground/35",
@@ -1334,7 +1301,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
                 />
               </PopoverTrigger>
               <StatusBarPopoverPopup align="end">
-                <KeepAwakeStatusPopover
+                <KeepAwakeSettingsPopover
                   state={keepAwakeState}
                   onSelectMode={handleSelectKeepAwakeMode}
                   blockerId={keepAwakeNativeState?.blockerId ?? null}
@@ -1352,9 +1319,11 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
                   <button
                     type="button"
                     data-testid="status-bar-ports-trigger"
-                    aria-label={`本机监听端口，共 ${portsCount} 个`}
+                    aria-label={resolve(
+                      msg("Local listening ports: {count}", { count: portsCount }),
+                    )}
                     className={cn(
-                      "inline-flex h-4 cursor-pointer items-center gap-1 rounded-sm px-1.5 font-medium tabular-nums transition-colors hover:bg-accent/70 active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
+                      "inline-flex h-4 cursor-pointer items-center gap-1 rounded-sm px-1.5 font-medium tabular-nums transition-colors hover:bg-accent/70 active:translate-y-px focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
                       portsCount > 0 ? "text-foreground" : "text-muted-foreground",
                     )}
                   />
@@ -1364,24 +1333,24 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
                   aria-hidden
                   className={cn(
                     "size-[11px] shrink-0",
-                    portsCount > 0 && "text-emerald-600 dark:text-emerald-400",
+                    portsCount > 0 && "text-(--pmx-status-ports)",
                   )}
                 />
-                <span>Ports ({portsCount})</span>
+                <span>{resolve(msg("Ports ({count})", { count: portsCount }))}</span>
               </PopoverTrigger>
               <StatusBarPopoverPopup align="end">
                 <PortsStatusPopover
                   state={activePortsState ?? INITIAL_PORTS_SCAN_STATE}
                   activeWorkspaceRoot={activeWorkspaceRoot}
-                  daemonReady={Boolean(runtime?.daemonInfo.ready)}
+                  daemonReady={daemonReady}
                   onRefresh={() =>
-                    (telemetry ?? runtime)?.refreshSystemPorts(activeWorkspaceRoot ?? undefined) ??
+                    refreshSystemPortsAction?.(activeWorkspaceRoot ?? undefined) ??
                     Promise.resolve()
                   }
                   onKillPort={(pid) =>
-                    (telemetry ?? runtime)
-                      ? (telemetry ?? runtime)!.killSystemPort(pid)
-                      : Promise.resolve({ ok: false, error: "Daemon 未连接" })
+                    telemetry
+                      ? telemetry.killSystemPort(pid)
+                      : Promise.resolve({ ok: false, error: resolve(msg("Daemon not connected")) })
                   }
                   onOpenUrl={handleOpenPortUrl}
                   embeddedInPopover
@@ -1397,8 +1366,8 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
                   <button
                     type="button"
                     data-testid="status-bar-resources-trigger"
-                    aria-label="打开 CPU 与内存资源归因详情"
-                    className="inline-flex h-4 cursor-pointer items-center gap-1 rounded-sm px-1.5 font-medium text-foreground tabular-nums transition-colors hover:bg-accent/70 active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                    aria-label={resolve(msg("Open CPU and memory usage breakdown"))}
+                    className="inline-flex h-4 cursor-pointer items-center gap-1 rounded-sm px-1.5 font-medium text-foreground tabular-nums transition-colors hover:bg-accent/70 active:translate-y-px focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                   />
                 }
               >
@@ -1413,15 +1382,14 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
                   raw={effectiveResources}
                   loading={effectiveResourcesLoading}
                   error={effectiveResourcesError}
-                  daemonReady={Boolean(runtime?.daemonInfo.ready)}
+                  daemonReady={daemonReady}
                   configuredProviderEntries={statusBarProviderDisplayOptions.entries}
                   onRefresh={() => fetchLiveResources({ forceRefresh: true, showSpinner: true })}
                   onKillPty={async (sessionId) => {
-                    const target = telemetry ?? runtime;
-                    if (!target) {
-                      return { ok: false, sessionId, error: "Daemon 未连接" };
+                    if (!telemetry) {
+                      return { ok: false, sessionId, error: resolve(msg("Daemon not connected")) };
                     }
-                    const res = await target.killStalePty(sessionId);
+                    const res = await telemetry.killStalePty(sessionId);
                     void fetchLiveResources({ forceRefresh: false, showSpinner: false });
                     return res;
                   }}
@@ -1439,15 +1407,15 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
           ref={contextMenuRef}
           {...STATUS_BAR_CONTEXT_MENU_EXEMPT_PROPS}
           role="menu"
-          aria-label="状态栏分段显隐设置"
+          aria-label={resolve(msg("Status bar visibility settings"))}
           data-testid="prismux-status-bar-context-menu"
           data-pmx-glass-zone="overlays"
           data-pmx-status-popover="1"
           style={{ left: contextMenu.x, top: contextMenu.y }}
           className="fixed z-50 w-48 overflow-hidden rounded-xl border border-border bg-popover bg-clip-padding p-1 text-xs text-popover-foreground shadow-xl"
         >
-          <div className="px-2 py-1 text-[11px] font-semibold text-muted-foreground">
-            状态栏分段显隐
+          <div className="px-2 py-1 text-2xs font-semibold text-muted-foreground">
+            {resolve(msg("Status bar visibility"))}
           </div>
           {STATUS_BAR_SEGMENT_IDS.map((segmentId) => {
             const checked = visibility[segmentId];
@@ -1458,9 +1426,9 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
                 role="menuitemcheckbox"
                 aria-checked={checked}
                 onClick={() => handleToggleSegment(segmentId)}
-                className="flex w-full cursor-pointer items-center justify-between rounded-md px-2 py-1.5 text-left text-foreground transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                className="flex w-full cursor-pointer items-center justify-between rounded-md px-2 py-1.5 text-left text-foreground transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
               >
-                <span>{SEGMENT_LABELS[segmentId]}</span>
+                <span>{resolve(SEGMENT_LABELS[segmentId])}</span>
                 <span
                   aria-hidden
                   className={cn(
@@ -1480,9 +1448,9 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
             type="button"
             role="menuitem"
             onClick={handleResetVisibility}
-            className="flex w-full cursor-pointer items-center justify-center rounded-md px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+            className="flex w-full cursor-pointer items-center justify-center rounded-md px-2 py-1 text-2xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
           >
-            恢复全部显示
+            {resolve(msg("Show all segments"))}
           </button>
         </div>
       ) : null}

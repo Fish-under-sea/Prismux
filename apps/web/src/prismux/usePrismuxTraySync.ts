@@ -6,9 +6,11 @@ import {
 } from "@prismux/client-runtime/environment";
 import type { PrismuxTrayActionPayload, ScopedThreadRef } from "@prismux/core-contracts";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef } from "react";
+import { msg } from "gt-react";
+import { useEffect, useRef } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { m } from "~/i18n/messages";
 
 import {
   getAppModalReturnThreadTarget,
@@ -89,23 +91,11 @@ export function usePrismuxTraySync(): void {
   const telemetry = useOptionalPrismuxTelemetry();
   const navigate = useNavigate();
 
-  const keptRunningThreads = useAtomValue(runningThreadKeepAliveAtom);
-  const activeThreadCount = useMemo(
-    () => countActiveRunningThreads(keptRunningThreads),
-    [keptRunningThreads],
-  );
-  const activeAgentProcessCount = useMemo(
-    () => normalizeResourcesSummary(telemetry?.systemResources).activeAgentCount,
-    [telemetry?.systemResources],
-  );
-  const runningAgentsCount = useMemo(
-    () =>
-      resolveTrayRunningAgentsCount({
-        activeThreadCount,
-        activeAgentProcessCount,
-      }),
-    [activeAgentProcessCount, activeThreadCount],
-  );
+  const activeThreadCount = useAtomValue(runningThreadKeepAliveAtom, countActiveRunningThreads);
+  const runningAgentsCount = resolveTrayRunningAgentsCount({
+    activeThreadCount,
+    activeAgentProcessCount: normalizeResourcesSummary(telemetry?.systemResources).activeAgentCount,
+  });
 
   const routeSnapshot = useRouterState({
     select: (state) => {
@@ -128,6 +118,7 @@ export function usePrismuxTraySync(): void {
   const lastSentAtRef = useRef<number>(0);
   const throttleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 将运行数限频发送给原生托盘，卸载或数值变化时取消待发定时器。
   useEffect(() => {
     const prismuxBridge = typeof window !== "undefined" ? window.desktopBridge?.prismux : undefined;
     const syncTray = prismuxBridge?.setTrayRunningAgentsCount;
@@ -234,13 +225,17 @@ export function usePrismuxTraySync(): void {
       // 4. Prompt user to open any workspace thread before launching the real Android/iOS emulator panel.
       toastManager.add({
         type: "info",
-        title: "打开对话即可启动手机模拟器",
-        description:
-          "选择或新建任意工作区对话，点击右侧边栏「手机模拟」即可启动 Android/iOS 模拟器。",
+        title: m(msg("Open a conversation to launch the mobile simulator")),
+        description: m(
+          msg(
+            "Select or create a workspace conversation, then choose Mobile simulator in the right sidebar to launch the Android or iOS simulator.",
+          ),
+        ),
       });
     }
   });
 
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 监听桌面托盘菜单操作，卸载时解除原生 IPC 订阅。
   useEffect(() => {
     const onTrayAction =
       typeof window !== "undefined" ? window.desktopBridge?.prismux?.onTrayAction : undefined;
