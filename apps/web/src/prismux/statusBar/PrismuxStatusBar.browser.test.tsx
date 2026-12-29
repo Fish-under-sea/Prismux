@@ -1,5 +1,6 @@
 import "~/index.css";
 
+import { RegistryProvider } from "@effect/atom-react";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
@@ -45,10 +46,39 @@ import { STATUS_BAR_VISIBILITY_STORAGE_KEY } from "./statusBarVisibility";
 import { UsageStatusPopover } from "./UsageStatusPopover";
 import { UsageStatusSegment } from "./UsageStatusSegment";
 import { usePrismuxTraySync } from "../usePrismuxTraySync";
+import { environmentPresentations } from "../../state/presentation";
 import { useUsage } from "../../state/usage";
 
 vi.mock("../usePrismuxTraySync", { spy: true });
 vi.mock("../../state/usage", { spy: true });
+// 固定环境列表，避免后台发现请求在断言期间替换额度快照或触发额外渲染。
+vi.mock(import("../../connection/catalog"), async (original) => {
+  const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  return {
+    ...actual,
+    environmentCatalog: {
+      ...actual.environmentCatalog,
+      catalogValueAtom: Atom.make({ isReady: true, entries: new Map() }),
+    },
+  };
+});
+
+function makeProvider(driver: string, instanceId = driver): ServerProvider {
+  return {
+    instanceId: ProviderInstanceId.make(instanceId),
+    driver: ProviderDriverKind.make(driver),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-12-22T08:30:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+  };
+}
 
 function renderStatusBarInRouter(initialDaemonQuota?: DaemonOfficialQuotaSummaryResponse | null) {
   const rootRoute = createRootRoute({
@@ -76,19 +106,7 @@ describe("PrismuxStatusBar (browser)", () => {
     };
     const segment = (occluded: boolean, ...ids: string[]) => (
       <UsageStatusSegment
-        allProviders={ids.map((id, index): ServerProvider => ({
-          instanceId: ProviderInstanceId.make(id + index),
-          driver: ProviderDriverKind.make(id),
-          enabled: true,
-          installed: true,
-          version: null,
-          status: "ready",
-          auth: { status: "authenticated" },
-          checkedAt: "2026-12-22T08:30:00.000Z",
-          models: [],
-          slashCommands: [],
-          skills: [],
-        }))}
+        allProviders={ids.map((id, index) => makeProvider(id, id + index))}
         statusBarProviderDisplayOptions={{}}
         daemonClient={daemonClient}
         occluded={occluded}
@@ -370,6 +388,49 @@ describe("PrismuxStatusBar (browser)", () => {
       screen.getByTestId("prismux-quota-popover").element().getAttribute("data-quota-view"),
     ).toBe("compact");
   });
+
+  it.each([86, 96])(
+    "OpenCode 已用百分比为 %i 时仅告警对应额度，图标和正常窗口保留主题色",
+    async (usedPercent) => {
+      const providers = ["codex", "opencode"].map((driver): ServerProvider => {
+        const provider = makeProvider(driver);
+        return {
+          ...provider,
+          usageLimits: {
+            checkedAt: provider.checkedAt,
+            windows: [
+              {
+                id: "weekly",
+                kind: "weekly",
+                label: "Weekly",
+                usedPercent: driver === "codex" ? 30 : usedPercent,
+              },
+            ],
+          },
+        };
+      });
+      const presentations = new Map([["local", { serverConfig: { providers } }]]);
+      await using screen = await render(
+        <RegistryProvider
+          initialValues={[[environmentPresentations.presentationsWithProvidersAtom, presentations]]}
+        >
+          <PrismuxStatusBar />
+        </RegistryProvider>,
+      );
+
+      const foreground = getComputedStyle(screen.getByRole("contentinfo").element()).color;
+      for (const provider of providers) {
+        const segment = screen
+          .getByTestId(`status-bar-quota-segment-${provider.instanceId}`)
+          .element();
+        expect(getComputedStyle(segment.querySelector("svg")!).fill).toBe(foreground);
+      }
+      expect(getComputedStyle(screen.getByText("Weekly 30%").element()).color).toBe(foreground);
+      expect(getComputedStyle(screen.getByText(`Weekly ${usedPercent}%`).element()).color).not.toBe(
+        foreground,
+      );
+    },
+  );
 
   it("syncs bottom status bar quota windows and mini progress bar live with Detailed/Compact and Used/Remaining toggles", async () => {
     window.localStorage.removeItem(STATUS_BAR_VISIBILITY_STORAGE_KEY);

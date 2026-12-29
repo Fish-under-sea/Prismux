@@ -1172,14 +1172,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
                       data-quota-percent-mode={quotaPrefs.percentMode}
                       title={quotaDisplay.fullText}
                       aria-label={`打开实时额度详情：${quotaDisplay.fullText}`}
-                      className={cn(
-                        "inline-flex h-4 min-w-0 max-w-full cursor-pointer items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-l-sm pl-1.5 pr-1 font-medium tabular-nums active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
-                        quotaDisplay.tone === "critical"
-                          ? "text-red-700 dark:text-red-300"
-                          : quotaDisplay.tone === "warning"
-                            ? "text-amber-700 dark:text-amber-300"
-                            : "text-foreground",
-                      )}
+                      className="inline-flex h-4 min-w-0 max-w-full cursor-pointer items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-l-sm pl-1.5 pr-1 font-medium text-foreground tabular-nums active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
                     />
                   }
                 >
