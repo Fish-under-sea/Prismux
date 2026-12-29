@@ -109,6 +109,20 @@ function writeExecutable(path: string) {
   NodeFS.chmodSync(path, 0o755);
 }
 
+function writeWindowsCommandShim(path: string) {
+  NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
+  NodeFS.writeFileSync(path, "@echo off\r\n");
+}
+
+function writeWindowsNpmPackageTool(prefix: string) {
+  const shim = NodePath.join(prefix, "package-tool.cmd");
+  writeWindowsCommandShim(shim);
+  const packageDir = NodePath.join(prefix, "node_modules", "@example", "package-tool");
+  NodeFS.mkdirSync(packageDir, { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(packageDir, "package.json"), "{}");
+  return shim;
+}
+
 function linkIntoPackage(tempDir: string, name: string, packageSegments: ReadonlyArray<string>) {
   const target = NodePath.join(tempDir, ...packageSegments, "bin", `${name}.js`);
   writeExecutable(target);
@@ -1127,14 +1141,20 @@ it.layer(
           JSON.stringify({ shimMode }),
         );
       }
-      const shim = NodePath.join(vpHome, "bin", "package-tool");
-      writeExecutable(shim);
-      const otherInstall = linkIntoPackage(NodePath.join(tempDir, "npm"), "package-tool", [
-        "lib",
-        "node_modules",
-        "@example",
-        "package-tool",
-      ]);
+      // Windows 用同目录下的 npm 包清单证明归属，POSIX 则沿符号链接解析到安装目录。
+      const platform = windowsHost ? "win32" : "linux";
+      const shim = NodePath.join(vpHome, "bin", windowsHost ? "package-tool.cmd" : "package-tool");
+      if (windowsHost) writeWindowsCommandShim(shim);
+      else writeExecutable(shim);
+      const npmRoot = NodePath.join(tempDir, "npm");
+      const otherInstall = windowsHost
+        ? writeWindowsNpmPackageTool(npmRoot)
+        : linkIntoPackage(npmRoot, "package-tool", [
+            "lib",
+            "node_modules",
+            "@example",
+            "package-tool",
+          ]);
 
       const capabilities = yield* packageToolUpdate
         .resolve({
@@ -1143,17 +1163,20 @@ it.layer(
           realCommandPath: NodePath.join(vpHome, "current", "bin", "vp"),
           env: {
             ...(fixture.setVpHome ? { VP_HOME: vpHome } : {}),
-            PATH: [NodePath.dirname(shim), NodePath.dirname(otherInstall)].join(":"),
+            ...(windowsHost ? { PATHEXT: ".COM;.EXE;.BAT;.CMD" } : {}),
+            PATH: [NodePath.dirname(shim), NodePath.dirname(otherInstall)].join(NodePath.delimiter),
           },
-          platform: "linux",
+          platform,
         })
         .pipe(
-          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(HostProcess.Platform, platform),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
           Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         );
 
-      expect(capabilities.update?.lockKey === "vite-plus-global").toBe(fixture.vitePlus);
+      expect(capabilities.update?.lockKey).toBe(
+        fixture.vitePlus ? "vite-plus-global" : `npm-global:${normalizeCommandPath(npmRoot)}`,
+      );
     }),
   );
 
@@ -1230,16 +1253,7 @@ it.layer(
   it.effect("proves Windows npm ownership from the package manifest beside the shim", () =>
     Effect.gen(function* () {
       const tempDir = yield* makeTempDir("t3-npm-windows-capabilities");
-      const shim = NodePath.join(tempDir, "package-tool.cmd");
-      NodeFS.mkdirSync(tempDir, { recursive: true });
-      NodeFS.writeFileSync(shim, "@echo off\r\n");
-      NodeFS.mkdirSync(NodePath.join(tempDir, "node_modules", "@example", "package-tool"), {
-        recursive: true,
-      });
-      NodeFS.writeFileSync(
-        NodePath.join(tempDir, "node_modules", "@example", "package-tool", "package.json"),
-        "{}",
-      );
+      const shim = writeWindowsNpmPackageTool(tempDir);
 
       const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
         binaryPath: shim,
