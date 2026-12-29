@@ -904,6 +904,8 @@ export function shellFleetEvents(
       threadCreated(provider, childId, {
         title: `Subagent of settled thread ${index}`,
         createdBy: "agent",
+        // 预算覆盖可省略的闲置提供方子会话。宿主委派的子会话会随父行保留。
+        creationSource: "provider",
         lineage: {
           parentThreadId: threadId,
           relationshipToParent: "subagent",
