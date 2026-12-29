@@ -24,9 +24,9 @@ await host.unmountPlugin(record.manifest.id, { reason: "disable" });
 
 通过安装校验的官方插件按需使用额外能力，包括 QQ 的本地客户端管理、Atoll 的本机审批接口和伴宠的私有数据目录。插件 ID 本身不能获得这些能力。Worker 共享宿主进程，Node 权限、模块限制和堆上限无法提供操作系统级隔离，尤其要审查能启动子进程的官方插件。
 
-## 时限和故障处理
+## 时限、资源限制和故障处理
 
-可通过 `CordisPluginHostOptions.isolation` 设置以毫秒为单位的正整数时限。
+可通过 `CordisPluginHostOptions.isolation` 设置以毫秒为单位的正整数时限以及可选的 Worker 内存/栈上限 `resourceLimits`（默认 `maxOldGenerationSizeMb: 128`、`maxYoungGenerationSizeMb: 16`、`stackSizeMb: 4`）。
 
 | 选项                 | 默认值 | 适用范围                                                 |
 | -------------------- | -----: | -------------------------------------------------------- |
@@ -35,7 +35,8 @@ await host.unmountPlugin(record.manifest.id, { reason: "disable" });
 | `heartbeatTimeoutMs` | 10 000 | 检测无在途请求时的事件循环阻塞                           |
 | `disposeTimeoutMs`   |  3 000 | 同次卸载的插件清理回调共用。已校验的 QQ 默认 20 000      |
 
-超时、线程崩溃或心跳中断会终止本次挂载，拒绝在途调用，清除宿主注册项。排查时结合 `getActiveResourceCounts()`、`getDeclarativeRuntimeCounts()` 和宿主日志检查回收情况。
+- **单插件 Hook 故障隔离与上下文防篡改**：`dispatchHook` 为每个插件提供独立深度克隆且深度冻结的 `HookInvocationContext` 副本，防止原地篡改污染宿主或兄弟插件；单个插件抛错、违规返回或超时熔断时仅记录告警并按需终止该插件，绝不阻断后续兄弟插件执行。
+- **超时与 OOM 熔断回收**：超时、内存超限（OOM）、线程崩溃或心跳中断会终止本次挂载，拒绝在途调用，按 LIFO 逆序释放宿主注册项与作用域（`ReversibleEffectScope.disposeAll` 支持可选 `timeoutMs` 单步超时保护）。排查时结合 `getActiveResourceCounts()`、`getDeclarativeRuntimeCounts()` 和宿主日志检查回收情况。
 
 ## 本地验证
 

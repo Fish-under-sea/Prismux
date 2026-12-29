@@ -30,8 +30,13 @@ import {
 } from "./DeclarativeUi.js";
 import { migrateLegacyPluginDataDir, resolvePluginDataDir } from "./pluginDataStorage.js";
 import * as deferred from "./runtime/entry.js";
+import {
+  cloneAndFreezeValue,
+  invokeDisposableWithTimeout,
+  isSafePluginId,
+} from "./runtime/hookIsolation.js";
 import { runHostCallback } from "./runtime/hostCallback.js";
-import type { PluginIsolationOptions } from "./runtime/messages.js";
+import type { PluginIsolationOptions, PluginResourceLimits } from "./runtime/messages.js";
 import { containsPath } from "./runtime/paths.js";
 import { isolationLimits, PluginRuntime } from "./runtime/PluginRuntime.js";
 import type {
@@ -45,6 +50,7 @@ export type {
   CordisPluginModule,
   DeclarativePanelHandle,
   PluginIsolationOptions,
+  PluginResourceLimits,
 };
 
 export interface PluginResourceCounts {
@@ -165,6 +171,11 @@ export function assertPluginSelfUpdateAllowed(
   }
 }
 
+export interface DisposeScopeOptions {
+  /** 可选单步清理超时熔断（毫秒），单个挂起清理绝不阻断后续 LIFO 资源回收。 */
+  readonly timeoutMs?: number;
+}
+
 /**
  * LIFO disposable scope ensuring zero residual listeners, routes, panels, styles,
  * timers, or custom effects upon plugin unload or apply rollback.
@@ -197,9 +208,16 @@ export class ReversibleEffectScope {
     };
   }
 
-  async disposeAll(reason?: PluginUnmountReason): Promise<void> {
+  async disposeAll(reason?: PluginUnmountReason, options?: DisposeScopeOptions): Promise<void> {
     if (this.disposed) {
       return;
+    }
+    const timeoutMs = options?.timeoutMs;
+    if (
+      timeoutMs !== undefined &&
+      (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2_147_483_647)
+    ) {
+      throw new Error("Scope disposal timeoutMs must be a positive safe integer.");
     }
     this.disposed = true;
     const errors: unknown[] = [];
@@ -209,7 +227,7 @@ export class ReversibleEffectScope {
       if (dispose !== undefined) {
         this.disposables.delete(key);
         try {
-          await dispose(reason);
+          await invokeDisposableWithTimeout(dispose, reason, timeoutMs);
         } catch (error) {
           errors.push(error);
         }
@@ -259,6 +277,8 @@ export class CordisPluginHost {
   private readonly timers = new Map<string, { entry: RegisteredTimerEntry; cancel: () => void }>();
   private readonly customEffects = new Map<string, Set<string>>();
   private readonly pluginLocks = new Map<string, Promise<void>>();
+  private readonly pluginLoggers = new Map<string, PluginLogger>();
+  private readonly fatalCleanups = new Map<string, Promise<void>>();
 
   private seqCounter = 0;
 
@@ -422,13 +442,22 @@ export class CordisPluginHost {
     const cleanPayload =
       payload !== undefined ? assertJsonSafeProps(payload, "$.action.payload") : undefined;
     if (record.onAction) {
-      await record.onAction({
+      const invocation = cloneAndFreezeValue({
         panelId: record.panelId,
         pluginId: record.pluginId,
         actionId,
         ...(cleanPayload !== undefined ? { payload: cleanPayload } : {}),
         atomsSnapshot: record.atomStore.getSnapshot(),
       });
+      try {
+        await record.onAction(invocation);
+      } catch (error) {
+        const cleanup = this.fatalCleanups.get(record.pluginId);
+        if (cleanup !== undefined) {
+          await cleanup;
+        }
+        throw error;
+      }
     }
   }
 
@@ -461,9 +490,28 @@ export class CordisPluginHost {
     const matching = this.getHooks(context.event);
     const results: HookExecutionResult[] = [];
     for (const hook of matching) {
-      const outcome = await hook.handler(context);
-      if (outcome !== undefined) {
-        results.push(outcome);
+      if (!this.isMounted(hook.pluginId)) {
+        continue;
+      }
+      // 每个插件独占深度冻结的上下文副本，防止原地篡改污染宿主或兄弟插件。
+      const isolatedContext = cloneAndFreezeValue(context);
+      try {
+        const outcome = await hook.handler(isolatedContext);
+        if (outcome !== undefined) {
+          results.push(cloneAndFreezeValue(outcome));
+        }
+      } catch (error) {
+        const cleanup = this.fatalCleanups.get(hook.pluginId);
+        if (cleanup !== undefined) {
+          await cleanup;
+        }
+        const logger = this.pluginLoggers.get(hook.pluginId);
+        try {
+          const message = error instanceof Error ? error.message : String(error);
+          logger?.error(`Hook "${context.event}" failed in plugin "${hook.pluginId}": ${message}`);
+        } catch {
+          // 故障日志通道自身异常绝不能阻断后续兄弟插件执行。
+        }
       }
     }
     return results;
@@ -598,7 +646,7 @@ export class CordisPluginHost {
     const onFatal = (error: Error): void => {
       if (tripped || scope.isDisposed()) return;
       tripped = true;
-      void this.withPluginLock(pluginId, async () => {
+      const cleanup = this.withPluginLock(pluginId, async () => {
         if (this.scopes.get(pluginId) === scope)
           await this.unmountPluginLocked(pluginId, "disable");
       })
@@ -608,7 +656,13 @@ export class CordisPluginHost {
         )
         .catch(() => {
           // 报错通道自身失效时，插件已经卸载，不能再次触发宿主未处理异常。
+        })
+        .finally(() => {
+          if (this.fatalCleanups.get(pluginId) === cleanup) {
+            this.fatalCleanups.delete(pluginId);
+          }
         });
+      this.fatalCleanups.set(pluginId, cleanup);
     };
     const limits = isolationLimits(this.isolation);
     const assertActive = (): void => {
@@ -946,6 +1000,7 @@ export class CordisPluginHost {
     };
 
     this.customEffects.set(pluginId, pluginEffectSet);
+    this.pluginLoggers.set(pluginId, logger);
     this.records.set(pluginId, { ...record, enabled: true });
     this.scopes.set(pluginId, scope);
 
@@ -973,12 +1028,13 @@ export class CordisPluginHost {
       }
     } catch (error) {
       try {
-        await scope.disposeAll("reload");
+        await scope.disposeAll("reload", { timeoutMs: Math.max(limits.dispose, 1_000) });
       } catch {
         // Ensure original apply() failure is surfaced after full rollback attempt.
       } finally {
         this.scopes.delete(pluginId);
         this.customEffects.delete(pluginId);
+        this.pluginLoggers.delete(pluginId);
         this.records.set(pluginId, { ...record, enabled: false });
       }
       throw error;
@@ -994,13 +1050,15 @@ export class CordisPluginHost {
 
   private async unmountPluginLocked(pluginId: string, reason?: PluginUnmountReason): Promise<void> {
     const scope = this.scopes.get(pluginId);
+    const limits = isolationLimits(this.isolation);
     try {
       if (scope !== undefined) {
-        await scope.disposeAll(reason);
+        await scope.disposeAll(reason, { timeoutMs: Math.max(limits.dispose, 1_000) });
       }
     } finally {
       this.scopes.delete(pluginId);
       this.customEffects.delete(pluginId);
+      this.pluginLoggers.delete(pluginId);
       const existing = this.records.get(pluginId);
       if (existing !== undefined) {
         this.records.set(pluginId, { ...existing, enabled: false });
@@ -1022,12 +1080,7 @@ export class CordisPluginHost {
     if (typeof manifest !== "object" || manifest === null) {
       return false;
     }
-    if (
-      typeof manifest.id !== "string" ||
-      manifest.id.trim().length === 0 ||
-      manifest.id.includes("..") ||
-      !SAFE_ID_PATTERN.test(manifest.id)
-    ) {
+    if (!isSafePluginId(manifest.id)) {
       return false;
     }
     if (typeof manifest.version !== "string" || manifest.version.trim().length === 0) {

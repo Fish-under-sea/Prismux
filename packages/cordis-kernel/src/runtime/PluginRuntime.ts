@@ -13,7 +13,8 @@ import {
   type WorkerStart,
 } from "./messages.js";
 import type { CordisPluginContext } from "./types.js";
-import { isVerifiedOfficial, workerOptions } from "./workerOptions.js";
+import { isVerifiedOfficial, resolveWorkerResourceLimits, workerOptions } from "./workerOptions.js";
+import { cloneAndFreezeValue } from "./hookIsolation.js";
 
 interface Lifecycle {
   disposed(): boolean;
@@ -31,6 +32,7 @@ function bounded(value: number | undefined, fallback: number): number {
 }
 
 export function isolationLimits(options: PluginIsolationOptions, officialId?: string) {
+  const resourceLimits = resolveWorkerResourceLimits(options.resourceLimits);
   return {
     startup: bounded(options.startupTimeoutMs, 15_000),
     // Atoll 的交互式审批会等待用户回答。
@@ -38,6 +40,7 @@ export function isolationLimits(options: PluginIsolationOptions, officialId?: st
     // QQ 停服会等待其托管的客户端进程退出。
     dispose: bounded(options.disposeTimeoutMs, officialId === "qq" ? 20_000 : 3_000),
     heartbeat: bounded(options.heartbeatTimeoutMs, 10_000),
+    resourceLimits,
   };
 }
 
@@ -66,6 +69,7 @@ interface Pending {
 export class PluginRuntime {
   private readonly worker: NodeWorkerThreads.Worker;
   private readonly registrations: NodeWorkerThreads.MessagePort;
+  private readonly signal: Int32Array<SharedArrayBuffer>;
   private readonly bridge: PluginHostBridgePort;
   private readonly lifecycle: Lifecycle;
   private readonly limits: ReturnType<typeof isolationLimits>;
@@ -97,6 +101,7 @@ export class PluginRuntime {
     this.registrations = port1;
     const { manifest, distribution, realm, dataDir } = ctx;
     const signal = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+    this.signal = signal;
     const heartbeatMs = Math.max(10, Math.min(1_000, Math.floor(this.limits.heartbeat / 4)));
     const workerData: WorkerStart = {
       entry,
@@ -110,7 +115,7 @@ export class PluginRuntime {
     };
     try {
       this.worker = new NodeWorkerThreads.Worker(new URL("./worker.js", import.meta.url), {
-        ...workerOptions(entry, ctx, official),
+        ...workerOptions(entry, ctx, official, this.limits.resourceLimits),
         workerData,
         transferList: [port2],
       });
@@ -147,7 +152,11 @@ export class PluginRuntime {
         case "log":
           if (++this.logCount <= 100 && ["info", "warn", "error"].includes(message.level)) {
             try {
-              ctx.logger[message.level](String(message.message).slice(0, 4096), message.meta);
+              const safeMeta =
+                message.meta && typeof message.meta === "object" && !Array.isArray(message.meta)
+                  ? (cloneAndFreezeValue(message.meta) as Record<string, unknown>)
+                  : undefined;
+              ctx.logger[message.level](String(message.message).slice(0, 4096), safeMeta);
             } catch (error) {
               this.trip(new Error(failure(error).error));
             }
@@ -257,6 +266,8 @@ export class PluginRuntime {
   close(reason = new Error("插件运行时已关闭")): Promise<void> {
     if (this.termination) return this.termination;
     clearInterval(this.heartbeat);
+    Atomics.store(this.signal, 0, 1);
+    Atomics.notify(this.signal, 0);
     this.registrations.close();
     this.termination = this.worker.terminate().then(() => this.bridge.close());
     for (const call of this.pending.values()) call.settle(failure(reason));

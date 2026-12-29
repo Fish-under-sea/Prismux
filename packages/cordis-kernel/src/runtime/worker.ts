@@ -14,6 +14,13 @@ import type { CordisPluginContext, CordisPluginModule } from "./types.js";
 import { installWorkerPolicy } from "./workerPolicy.js";
 
 if (!NodeWorkerThreads.parentPort) throw new Error("插件运行时需要独立 Worker");
+// 在执行任何插件模块前固化宿主机原语引用，防止恶意插件覆写全局定时器绕过超时/心跳守卫。
+const nativeSetTimeout = globalThis.setTimeout.bind(globalThis);
+const nativeClearTimeout = globalThis.clearTimeout.bind(globalThis);
+const nativeSetInterval = globalThis.setInterval.bind(globalThis);
+const nativeClearInterval = globalThis.clearInterval.bind(globalThis);
+const NativeAbortController = globalThis.AbortController;
+
 const start: WorkerStart = NodeWorkerThreads.workerData;
 const { registrations, signal } = start;
 const send: (message: ToHost) => void = NodeWorkerThreads.parentPort.postMessage.bind(
@@ -35,7 +42,7 @@ function log(level: "info" | "warn" | "error", message: string, meta?: Record<st
 // 心跳只能发现事件循环阻塞，异步定时回调还需单独限制并发和等待时间。
 async function runTimer(fn: () => void): Promise<void> {
   if (++timerCalls > 128) return send({ type: "fatal", error: "插件并发定时回调过多" });
-  const timeout = setTimeout(
+  const timeout = nativeSetTimeout(
     () => send({ type: "fatal", error: "插件定时回调超时" }),
     start.callTimeoutMs,
   );
@@ -44,7 +51,7 @@ async function runTimer(fn: () => void): Promise<void> {
   } catch (error) {
     send({ type: "fatal", error: failure(error).error });
   } finally {
-    clearTimeout(timeout);
+    nativeClearTimeout(timeout);
     timerCalls--;
   }
 }
@@ -160,28 +167,28 @@ function createContext(): CordisPluginContext {
       };
     },
     setInterval(fn, delay) {
-      const handle = setInterval(() => void runTimer(fn), delay);
-      const callback = remember(() => clearInterval(handle));
+      const handle = nativeSetInterval(() => void runTimer(fn), delay);
+      const callback = remember(() => nativeClearInterval(handle));
       try {
         register({ op: "timer", kind: "interval", callback });
       } catch (error) {
-        clearInterval(handle);
+        nativeClearInterval(handle);
         callbacks.delete(callback);
         throw error;
       }
       return handle;
     },
     setTimeout(fn, delay) {
-      const handle = setTimeout(() => {
+      const handle = nativeSetTimeout(() => {
         callbacks.delete(callback);
         register({ op: "timerDone", callback });
         void runTimer(fn);
       }, delay);
-      const callback = remember(() => clearTimeout(handle));
+      const callback = remember(() => nativeClearTimeout(handle));
       try {
         register({ op: "timer", kind: "timeout", callback });
       } catch (error) {
-        clearTimeout(handle);
+        nativeClearTimeout(handle);
         callbacks.delete(callback);
         throw error;
       }
@@ -200,7 +207,7 @@ async function invoke(message: Extract<ToWorker, { type: "invoke" }>): Promise<v
   const { id, callback, args, aborted } = message;
   try {
     if (aborted !== undefined) {
-      const controller = new AbortController();
+      const controller = new NativeAbortController();
       aborts.set(id, controller);
       if (aborted) controller.abort();
       args[1] = { ...Object(args[1]), signal: controller.signal };
@@ -228,7 +235,7 @@ NodeWorkerThreads.parentPort.on("message", (message: ToWorker) => {
 
 async function mount(): Promise<void> {
   installWorkerPolicy(start);
-  setInterval(pulse, start.heartbeatMs).unref();
+  nativeSetInterval(pulse, start.heartbeatMs).unref();
   const loaded = (await import(NodeURL.pathToFileURL(start.entry.file).href)) as {
     default?: CordisPluginModule;
   } & Partial<CordisPluginModule>;

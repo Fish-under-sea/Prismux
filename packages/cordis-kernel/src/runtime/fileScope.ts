@@ -18,7 +18,14 @@ type Access = "read" | "write" | "rename" | "copy" | "mkdir";
 function checkPath(input: unknown, write: boolean, allowRoot = false): string {
   if (write ? !canWrite : !canRead) throw new Error("插件缺少文件读写权限");
   const value = input instanceof NodeURL.URL ? NodeURL.fileURLToPath(input) : input;
-  if (typeof value !== "string" || !value || value.includes("\0")) {
+  if (
+    typeof value !== "string" ||
+    !value ||
+    value.includes("\0") ||
+    value.startsWith("\\\\?\\") ||
+    value.startsWith("\\\\.\\") ||
+    value.startsWith("\\\\")
+  ) {
     throw new Error("插件文件操作需要明确的文件路径");
   }
   const path = resolve(value);

@@ -37,6 +37,7 @@ import {
   migrateLegacyPluginDataDir,
   resolvePluginDataDir,
 } from "./pluginDataStorage.js";
+import { isForbiddenProtoKey, isSafePluginId } from "./runtime/hookIsolation.js";
 
 const TAR_BLOCK_SIZE = 512;
 const DEFAULT_REGISTRY_URL = UPDATE_ENDPOINTS.npmRegistry;
@@ -46,6 +47,8 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_ARCHIVE_BYTES = 64 * 1024 * 1024;
 const DEFAULT_MAX_UNCOMPRESSED_BYTES = 128 * 1024 * 1024;
 const DEFAULT_MAX_ENTRY_BYTES = 32 * 1024 * 1024;
+const DEFAULT_MAX_TAR_ENTRIES = 10_000;
+const DEFAULT_MAX_TAR_METADATA_BYTES = 64 * 1024;
 // 同一目录可能由手动安装和后台更新的不同实例共享。
 const pluginWrites = new Map<string, Promise<void>>();
 async function serializePluginWrite<T>(path: string, task: () => Promise<T>): Promise<T> {
@@ -66,7 +69,6 @@ async function serializePluginWrite<T>(path: string, task: () => Promise<T>): Pr
 const INSTALL_METADATA_FILENAME = PLUGIN_INSTALL_METADATA_FILENAME;
 const SNAPSHOTS_DIR_NAME = ".snapshots";
 const MAX_PLUGIN_SNAPSHOTS = 3;
-const SAFE_PLUGIN_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const SHA1_HEX_RE = /^[0-9a-f]{40}$/;
 const BASE64_DIGEST_RE = /^[A-Za-z0-9+/]+=*$/;
@@ -408,13 +410,7 @@ function validateSafePluginId(pluginId: unknown): string {
   if (typeof pluginId !== "string" || pluginId.length === 0) {
     throw new Error('plugin.manifest.json field "id" must be a non-empty string.');
   }
-  if (
-    pluginId.includes("..") ||
-    pluginId.includes("/") ||
-    pluginId.includes("\\") ||
-    pluginId.includes("\0") ||
-    !SAFE_PLUGIN_ID_PATTERN.test(pluginId)
-  ) {
+  if (!isSafePluginId(pluginId)) {
     throw new Error(`Unsafe or invalid plugin ID: "${pluginId}".`);
   }
   return pluginId;
@@ -533,7 +529,7 @@ function parseOctalNumber(raw: string): number {
 }
 
 function parsePaxRecords(buf: Buffer): Record<string, string> {
-  const attrs: Record<string, string> = {};
+  const attrs: Record<string, string> = Object.create(null);
   let pos = 0;
   while (pos < buf.length) {
     const spaceIdx = buf.indexOf(0x20, pos);
@@ -551,7 +547,9 @@ function parsePaxRecords(buf: Buffer): Record<string, string> {
     if (eqIdx !== -1) {
       const key = record.slice(0, eqIdx);
       const value = record.slice(eqIdx + 1);
-      attrs[key] = value;
+      if (!isForbiddenProtoKey(key)) {
+        attrs[key] = value;
+      }
     }
     pos += recLen;
   }
@@ -630,19 +628,32 @@ interface ExtractedArchiveStats {
 async function extractSafeTarFromStream(
   tarInput: NodeStream.Readable,
   destDir: string,
-  options?: { maxEntryBytes?: number; gunzipMaxOutputBytes?: number },
+  options?: {
+    maxEntryBytes?: number;
+    maxUncompressedBytes?: number;
+    maxEntries?: number;
+    gunzipMaxOutputBytes?: number;
+  },
 ): Promise<ExtractedArchiveStats> {
   const maxEntryBytes = options?.maxEntryBytes ?? DEFAULT_MAX_ENTRY_BYTES;
+  const maxUncompressedBytes = options?.maxUncompressedBytes ?? DEFAULT_MAX_UNCOMPRESSED_BYTES;
+  const maxEntries = options?.maxEntries ?? DEFAULT_MAX_TAR_ENTRIES;
   const resolvedDest = NodePath.resolve(destDir);
   await NodeFSP.mkdir(resolvedDest, { recursive: true });
 
   const extractedFiles: string[] = [];
   const extractedDirs: string[] = [];
   const createdDirs = new Set<string>([resolvedDest]);
+  let totalTarBytes = 0;
+  let totalEntries = 0;
 
   const ensureDir = async (dirPath: string): Promise<void> => {
     if (createdDirs.has(dirPath)) {
       return;
+    }
+    const stat = NodeFS.lstatSync(dirPath, { throwIfNoEntry: false });
+    if (stat?.isSymbolicLink()) {
+      throw new TarSecurityError(`Staging directory path is a symlink: "${dirPath}".`);
     }
     await NodeFSP.mkdir(dirPath, { recursive: true });
     createdDirs.add(dirPath);
@@ -659,7 +670,7 @@ async function extractSafeTarFromStream(
   let metaChunks: Buffer[] = [];
   let currentFileChunks: Buffer[] = [];
 
-  let nextPaxAttrs: Record<string, string> = {};
+  let nextPaxAttrs: Record<string, string> = Object.create(null);
   const globalPaxAttrs: Record<string, string> = Object.create(null);
   let nextGnuLongName: string | null = null;
 
@@ -740,6 +751,26 @@ async function extractSafeTarFromStream(
             `Tar entry exceeds maximum allowed size (${effectiveSize} > ${maxEntryBytes}).`,
           );
         }
+        if (
+          (typeflag === "x" || typeflag === "g" || typeflag === "L") &&
+          effectiveSize > DEFAULT_MAX_TAR_METADATA_BYTES
+        ) {
+          throw new TarFormatError(
+            `Tar metadata entry exceeds maximum allowed size (${effectiveSize} > ${DEFAULT_MAX_TAR_METADATA_BYTES}).`,
+          );
+        }
+        totalEntries += 1;
+        if (totalEntries > maxEntries) {
+          throw new TarFormatError(
+            `Tar archive exceeds maximum allowed entry count (${maxEntries}).`,
+          );
+        }
+        totalTarBytes += TAR_BLOCK_SIZE + effectiveSize;
+        if (totalTarBytes > maxUncompressedBytes) {
+          throw new TarFormatError(
+            `Tar archive exceeds maximum allowed uncompressed size (${maxUncompressedBytes} bytes).`,
+          );
+        }
 
         const rawPath =
           nextGnuLongName ??
@@ -749,7 +780,7 @@ async function extractSafeTarFromStream(
         if (typeflag === "0" || typeflag === "5") {
           const normalized = normalizeAndValidateTarPath(rawPath, typeflag === "5");
           // Consume per-entry overrides only for real filesystem entries.
-          nextPaxAttrs = {};
+          nextPaxAttrs = Object.create(null);
           nextGnuLongName = null;
           currentPath = normalized;
 
@@ -786,6 +817,10 @@ async function extractSafeTarFromStream(
               throw new TarSecurityError(`File path escaped staging directory: "${currentPath}".`);
             }
             await ensureDir(NodePath.dirname(targetFile));
+            const existingTarget = NodeFS.lstatSync(targetFile, { throwIfNoEntry: false });
+            if (existingTarget?.isSymbolicLink()) {
+              throw new TarSecurityError(`Refusing to overwrite symlink target: "${currentPath}".`);
+            }
             await NodeFSP.writeFile(targetFile, Buffer.alloc(0));
             extractedFiles.push(currentPath);
           }
@@ -831,6 +866,10 @@ async function extractSafeTarFromStream(
               throw new TarSecurityError(`File path escaped staging directory: "${currentPath}".`);
             }
             await ensureDir(NodePath.dirname(targetFile));
+            const existingTarget = NodeFS.lstatSync(targetFile, { throwIfNoEntry: false });
+            if (existingTarget?.isSymbolicLink()) {
+              throw new TarSecurityError(`Refusing to overwrite symlink target: "${currentPath}".`);
+            }
             await NodeFSP.writeFile(targetFile, Buffer.concat(currentFileChunks));
             extractedFiles.push(currentPath);
           }
@@ -972,6 +1011,7 @@ async function streamArchiveToStaging(
 
     const rawReadable = NodeStream.Readable.from(generateRawChunks());
     const stats = await extractSafeTarFromStream(rawReadable, stagingDir, {
+      maxUncompressedBytes: options.maxUncompressedBytes,
       gunzipMaxOutputBytes: isGzip ? options.maxUncompressedBytes : undefined,
     });
 

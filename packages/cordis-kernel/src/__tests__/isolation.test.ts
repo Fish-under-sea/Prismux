@@ -815,7 +815,7 @@ NodeTest.test("插件数据目录和迁移目标中的联接不能把旧配置�
 });
 
 NodeTest.test("只有订阅权限的插件不能拦截工具，具备授权时可返回修改结果", async (t) => {
-  const { host, record, credentials } = fixture(
+  const { host, record, credentials, failure } = fixture(
     t,
     `
     export function apply(ctx) {
@@ -833,7 +833,8 @@ NodeTest.test("只有订阅权限的插件不能拦截工具，具备授权时�
       timestamp: 1,
     });
   await host.mountInstalledPlugin(record, credentials);
-  await NodeAssert.rejects(dispatch(), /没有拦截/);
+  NodeAssert.deepEqual(await dispatch(), []);
+  NodeAssert.match(await failure, /没有拦截/);
   await host.mountInstalledPlugin(
     {
       ...record,

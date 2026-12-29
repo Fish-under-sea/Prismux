@@ -9,7 +9,45 @@ import {
   type OfficialPluginCatalog,
 } from "@prismux/protocol";
 import type { PluginEntry } from "./entry.js";
+import type { PluginResourceLimits } from "./messages.js";
 import type { CordisPluginContext } from "./types.js";
+
+const DEFAULT_MAX_OLD_GEN_MB = 128;
+const DEFAULT_MAX_YOUNG_GEN_MB = 16;
+const DEFAULT_STACK_SIZE_MB = 4;
+
+function boundedMb(
+  value: number | undefined,
+  fallback: number,
+  maxCap: number,
+  label: string,
+): number {
+  if (value === undefined) return fallback;
+  if (!Number.isFinite(value) || value <= 0 || value > maxCap) {
+    throw new Error(`插件资源限制 ${label} 必须为 (0, ${maxCap}] 范围内的有限正数 (MiB)`);
+  }
+  return value;
+}
+
+export function resolveWorkerResourceLimits(
+  limits?: PluginResourceLimits,
+): Required<PluginResourceLimits> {
+  return {
+    maxOldGenerationSizeMb: boundedMb(
+      limits?.maxOldGenerationSizeMb,
+      DEFAULT_MAX_OLD_GEN_MB,
+      1024,
+      "maxOldGenerationSizeMb",
+    ),
+    maxYoungGenerationSizeMb: boundedMb(
+      limits?.maxYoungGenerationSizeMb,
+      DEFAULT_MAX_YOUNG_GEN_MB,
+      256,
+      "maxYoungGenerationSizeMb",
+    ),
+    stackSizeMb: boundedMb(limits?.stackSizeMb, DEFAULT_STACK_SIZE_MB, 32, "stackSizeMb"),
+  };
+}
 
 const runtimeDir = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 
@@ -53,7 +91,12 @@ export function isVerifiedOfficial(record: InstalledPluginRecord): boolean {
   return false;
 }
 
-export function workerOptions(entry: PluginEntry, ctx: CordisPluginContext, official: boolean) {
+export function workerOptions(
+  entry: PluginEntry,
+  ctx: CordisPluginContext,
+  official: boolean,
+  resourceLimits?: PluginResourceLimits,
+) {
   const { id, permissions } = ctx.manifest;
   const env: Record<string, string> = {};
   const execArgv = [
@@ -106,6 +149,6 @@ export function workerOptions(entry: PluginEntry, ctx: CordisPluginContext, offi
     execArgv,
     stdout: true,
     stderr: true,
-    resourceLimits: { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 16, stackSizeMb: 4 },
+    resourceLimits: resolveWorkerResourceLimits(resourceLimits),
   };
 }

@@ -12,6 +12,12 @@ import type {
 import type { PluginEntry } from "./entry.js";
 import type { CordisPluginContext } from "./types.js";
 
+export interface PluginResourceLimits {
+  readonly maxOldGenerationSizeMb?: number;
+  readonly maxYoungGenerationSizeMb?: number;
+  readonly stackSizeMb?: number;
+}
+
 export interface PluginIsolationOptions {
   /** 包括模块导入和 apply 在内的启动时限。 */
   startupTimeoutMs?: number;
@@ -21,6 +27,8 @@ export interface PluginIsolationOptions {
   disposeTimeoutMs?: number;
   /** 无正在等待的调用时也能发现阻塞的后台任务。 */
   heartbeatTimeoutMs?: number;
+  /** 可选 Worker 内存与栈上限，默认 128 MiB / 16 MiB / 4 MiB。 */
+  resourceLimits?: PluginResourceLimits;
 }
 
 export type QqStatus = ReturnType<NonNullable<PluginQqOutboundHandlers["getStatus"]>>;

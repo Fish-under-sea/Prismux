@@ -1,9 +1,9 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import { isSafePluginId } from "./runtime/hookIsolation.js";
+import { containsPath } from "./runtime/paths.js";
 
 export const PLUGIN_DATA_DIR_NAME = "plugin-data" as const;
-
-const SAFE_PLUGIN_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
 
 /**
  * Top-level entries belonging to the installed plugin package bundle itself.
@@ -59,16 +59,15 @@ export interface LegacyPluginDataMigrationResult {
 }
 
 function assertSafePluginIdSegment(pluginId: string): string {
-  const trimmed = pluginId.trim();
-  if (trimmed.length === 0 || !SAFE_PLUGIN_ID_PATTERN.test(trimmed) || trimmed.includes("..")) {
+  const trimmed = typeof pluginId === "string" ? pluginId.trim() : "";
+  if (!isSafePluginId(trimmed)) {
     throw new Error(`Invalid plugin id for data directory resolution: "${pluginId}".`);
   }
   return trimmed;
 }
 
 function isWithinParentDir(parentDir: string, candidatePath: string): boolean {
-  const rel = NodePath.relative(NodePath.resolve(parentDir), NodePath.resolve(candidatePath));
-  return rel !== "" && !rel.startsWith("..") && !NodePath.isAbsolute(rel);
+  return containsPath(NodePath.resolve(parentDir), NodePath.resolve(candidatePath), false);
 }
 
 /**
@@ -140,6 +139,7 @@ function copyMissingTree(
   destPath: string,
   relPrefix: string,
   migratedFiles: string[],
+  sourceRealRoot: string,
 ): void {
   let stat;
   try {
@@ -151,6 +151,14 @@ function copyMissingTree(
     stat.isSymbolicLink() ||
     NodeFS.lstatSync(destPath, { throwIfNoEntry: false })?.isSymbolicLink()
   ) {
+    return;
+  }
+  try {
+    const srcReal = NodeFS.realpathSync(srcPath);
+    if (!containsPath(sourceRealRoot, srcReal, true)) {
+      return;
+    }
+  } catch {
     return;
   }
 
@@ -171,6 +179,7 @@ function copyMissingTree(
         NodePath.join(destPath, child.name),
         childRel,
         migratedFiles,
+        sourceRealRoot,
       );
     }
     return;
@@ -256,8 +265,10 @@ export function migrateLegacyPluginDataDir(
   for (const sourceDir of candidateSources) {
     sourcesChecked.push(sourceDir);
     let entries;
+    let sourceRealRoot: string;
     try {
       if (!NodeFS.lstatSync(sourceDir).isDirectory()) continue;
+      sourceRealRoot = NodeFS.realpathSync(sourceDir);
       entries = NodeFS.readdirSync(sourceDir, { withFileTypes: true });
     } catch {
       continue;
@@ -273,7 +284,7 @@ export function migrateLegacyPluginDataDir(
         continue;
       }
       try {
-        copyMissingTree(srcEntry, destEntry, entry.name, migratedFiles);
+        copyMissingTree(srcEntry, destEntry, entry.name, migratedFiles, sourceRealRoot);
       } catch {
         // Best-effort migration should never abort plugin mount or upgrade.
       }
