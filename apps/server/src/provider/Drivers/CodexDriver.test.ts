@@ -5,6 +5,7 @@ import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import { expect, it } from "@effect/vitest";
 import {
@@ -14,6 +15,7 @@ import {
   ThreadId,
 } from "@prismux/core-contracts";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
+import { symlinksSupported } from "@prismux/core-shared/testing/symlinks";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
@@ -108,6 +110,16 @@ const layerTest = ProviderHostLive.layer.pipe(Layer.provideMerge(layerDeps));
 
 // The `#!/bin/sh` stub below cannot be resolved as an executable on Windows.
 const windowsHost = HostProcess.Platform.defaultValue() === "win32";
+
+// 这两组空白主目录只会链接共享子目录。Windows 缺少创建符号链接的权限时，以目录联接实测同一路径。
+const withShadowHomeLinks = Effect.updateService(FileSystem.FileSystem, (fs) =>
+  windowsHost && !symlinksSupported
+    ? FileSystem.FileSystem.of({
+        ...fs,
+        symlink: (target, link) => Effect.promise(() => NodeFSP.symlink(target, link, "junction")),
+      })
+    : fs,
+);
 
 const noSpawn = ChildProcessSpawner.make(() =>
   Effect.die("Disabled Codex must not spawn a process"),
@@ -340,7 +352,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
           ),
         ),
       );
-    }).pipe(Effect.scoped);
+    }).pipe(withShadowHomeLinks, Effect.scoped);
   // regression: a sign-in that replaces the account mid-probe must not label the old
   // account's catalog with the new identity.
   it.effect.each(["unchanged", "during-probe"] as const)(
@@ -449,7 +461,11 @@ it.layer(layerTest)("CodexDriver", (it) => {
         "-c",
         "model_auto_compact_token_limit=250000",
       ]);
-    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn), Effect.scoped),
+    }).pipe(
+      withShadowHomeLinks,
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
+      Effect.scoped,
+    ),
   );
 
   it.effect.skipIf(windowsHost)(

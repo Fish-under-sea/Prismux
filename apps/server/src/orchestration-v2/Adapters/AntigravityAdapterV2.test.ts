@@ -1,3 +1,5 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect 的 FileSystem.symlink 无法指定 Windows 目录联接。
+import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -12,6 +14,7 @@ import {
   RunId,
   ThreadId,
 } from "@prismux/core-contracts";
+import * as HostProcess from "@prismux/core-shared/HostProcess";
 import { resolveSelfInvocation } from "@prismux/core-shared/nodeRuntime";
 import { htmlRenderFromToolItem } from "@prismux/core-shared/toolOutput";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -504,15 +507,23 @@ describe("AntigravityAdapterV2 client file system", () => {
         context("fs/read_text_file"),
       ).pipe(Effect.exit);
       assert.isTrue(Exit.isFailure(outsideRead));
-      const linkPath = path.join(workspace, "linked-secret.txt");
-      yield* fileSystem.symlink(outsideFile, linkPath);
+      // Windows 创建文件符号链接需要额外权限。目录联接同样会让真实路径跨越工作区边界。
+      const linkFile = Effect.fnUntraced(function* (target: string, name: string) {
+        const link = path.join(workspace, name);
+        if (yield* HostProcess.isWindows) {
+          yield* Effect.promise(() => NodeFSP.symlink(path.dirname(target), link, "junction"));
+          return path.join(link, path.basename(target));
+        }
+        yield* fileSystem.symlink(target, link);
+        return link;
+      });
+      const linkPath = yield* linkFile(outsideFile, "linked-secret.txt");
       const linkedRead = yield* readTextFile(
         { sessionId: "mock-session-1", path: linkPath },
         context("fs/read_text_file"),
       ).pipe(Effect.exit);
       assert.isTrue(Exit.isFailure(linkedRead), "a read through an escaping symlink is denied");
-      const insideLink = path.join(workspace, "inside-link.ts");
-      yield* fileSystem.symlink(insidePath, insideLink);
+      const insideLink = yield* linkFile(insidePath, "inside-link.ts");
       const viaInsideLink = yield* readTextFile(
         { sessionId: "mock-session-1", path: insideLink },
         context("fs/read_text_file"),
@@ -2331,7 +2342,8 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
               command: process.execPath,
               args: [mockAgentPath],
               cwd: input.cwd,
-              env: { PRISMUX_ACP_ANTIGRAVITY: "1" },
+              // 模拟器只接受三种权限模式。直接恢复已处于 Plan 的会话，验证退出时的权限。
+              env: { PRISMUX_ACP_ANTIGRAVITY: "1", PRISMUX_ACP_INITIAL_MODE: "plan" },
             },
           }).pipe(
             Effect.provideService(SecureRandom.SecureRandom, crypto),
@@ -2367,6 +2379,7 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
         modelSelection,
         runtimePolicy: planPolicy,
       });
+      assert.equal((yield* runtime!.getModeState)?.currentModeId, "plan");
       const supervisedPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "approval-required",
         interactionMode: "default",

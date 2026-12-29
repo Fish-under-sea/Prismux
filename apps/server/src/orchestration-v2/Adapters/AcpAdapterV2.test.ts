@@ -8384,6 +8384,11 @@ describe("AcpAdapterV2", () => {
         flavor: {
           driver: ACP_TEST_DRIVER,
           capabilities: AcpProviderCapabilitiesV2,
+          // 模拟原生适配器将重复的空 Bash 成功回报识别为中间进度，终态仍由回合收尾生成。
+          normalizeToolCall: (tool) =>
+            tool.toolCallId === "tool-call-empty-success-1"
+              ? { ...tool, status: "inProgress" }
+              : tool,
           makeRuntime: makeMockRuntime({
             childProcessSpawner,
             mockAgentPath,
