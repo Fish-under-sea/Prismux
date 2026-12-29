@@ -384,13 +384,20 @@ describe("ComposerCommandMenu rendering & grouping", () => {
     const chatDir = NodePath.dirname(
       new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"),
     );
-    const source = NodeFS.readFileSync(NodePath.join(chatDir, "ChatComposer.tsx"), "utf8");
-    expect(source).toContain(
+    const composer = NodeFS.readFileSync(NodePath.join(chatDir, "ChatComposer.tsx"), "utf8");
+    const editor = NodeFS.readFileSync(NodePath.join(chatDir, "useComposerEditorState.ts"), "utf8");
+    const actions = NodeFS.readFileSync(
+      NodePath.join(chatDir, "useComposerPromptActions.ts"),
+      "utf8",
+    );
+    expect(composer).toContain("useComposerEditorState(");
+    expect(composer).toContain("useComposerPromptActions(");
+    expect(editor).toContain(
       "const [slashSkillsExpanded, setSlashSkillsExpanded] = useState(false)",
     );
-    expect(source).toContain('composerTriggerKind !== "slash-command" && slashSkillsExpanded');
-    expect(source).toContain("slashSkillsExpanded,");
-    expect(source).toContain('if (item.type === "skill-group-toggle")');
+    expect(editor).toContain('composerTriggerKind !== "slash-command" && slashSkillsExpanded');
+    expect(editor).toContain("slashSkillsExpanded,");
+    expect(actions).toContain('if (item.type === "skill-group-toggle")');
 
     const pickerSource = NodeFS.readFileSync(
       NodePath.join(chatDir, "ModelPickerContent.tsx"),

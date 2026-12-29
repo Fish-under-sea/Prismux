@@ -1461,7 +1461,8 @@ describe("@prismux/wallpaper — Store, Filtering, Module Reset, Virtual Window 
     const stageSrc = await readFile(join(pkgRoot, "src", "WallpaperStage.tsx"), "utf8");
     assert.match(stageSrc, /addEventListener\("loadedmetadata",\s*handleLoadedMetadata\)/);
     assert.match(stageSrc, /addEventListener\("volumechange",\s*handleVolumeChange\)/);
-    assert.match(stageSrc, /isDisposed\?:\s*\(\)\s*=>\s*boolean/);
+    assert.match(stageSrc, /inactive:\s*\(\)\s*=>\s*boolean/);
+    assert.match(stageSrc, /disposed \|\| source !== video \|\| stateRef\.current\.paused/);
     assert.match(stageSrc, /data\.type === "prismuxWeBridgeReady"/);
     assert.match(stageSrc, /data\.type === "prismuxWebReady"/);
     assert.match(stageSrc, /setRenderReadyCanonical\(canonicalSrc\);[\s\S]*?2500/);

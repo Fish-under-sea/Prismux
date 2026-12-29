@@ -88,16 +88,7 @@ export function applyAppearanceFontVariables(
     }
   }
 
-  const markerWidth = probeWidth(
-    appearanceFontStack(preferences.sans, DEFAULT_SANS_FONT_STACK),
-    LIST_MARKER_PROBE_TEXT,
-  );
-  if (markerWidth === null) {
-    root.style.removeProperty("--list-marker-sans");
-  } else {
-    root.style.setProperty("--list-marker-sans", `${(markerWidth / PROBE_FONT_SIZE).toFixed(3)}em`);
-  }
-
+  applyListMarkerWidth(root, preferences.sans);
   root.style.fontSize = `${clampInterfaceFontSize(preferences.sizeInterface)}px`;
   root.style.setProperty(
     "--font-size-prompt",
@@ -142,13 +133,39 @@ const LIST_MARKER_PROBE_TEXT = "0. ";
 const PROBE_FONT_SIZE = 16;
 let fontProbeContext: CanvasRenderingContext2D | null | undefined;
 
-function probeWidth(fontList: string, text = FONT_PROBE_TEXT): number | null {
+export function applyListMarkerWidth(root: HTMLElement, sans: string): void {
+  const markerWidth = probeWidth(
+    appearanceFontStack(sans, DEFAULT_SANS_FONT_STACK),
+    LIST_MARKER_PROBE_TEXT,
+  );
+  if (markerWidth === null) {
+    root.style.removeProperty("--list-marker-sans");
+  } else {
+    root.style.setProperty("--list-marker-sans", `${(markerWidth / PROBE_FONT_SIZE).toFixed(3)}em`);
+  }
+}
+
+function getFontProbeContext(): CanvasRenderingContext2D | null {
   if (fontProbeContext === undefined) {
     fontProbeContext = document.createElement("canvas").getContext("2d");
   }
-  if (fontProbeContext === null) return null;
-  fontProbeContext.font = `${PROBE_FONT_SIZE}px ${fontList}`;
-  return fontProbeContext.measureText(text).width;
+  // 离屏画布不继承页面语言。Windows 下相同的通用字体会按语言选择不同的字形。
+  if (fontProbeContext) {
+    const { canvas } = fontProbeContext;
+    const language = document.documentElement.lang;
+    if (canvas.lang !== language) {
+      if (language) canvas.lang = language;
+      else canvas.removeAttribute("lang");
+    }
+  }
+  return fontProbeContext;
+}
+
+function probeWidth(fontList: string, text = FONT_PROBE_TEXT): number | null {
+  const context = getFontProbeContext();
+  if (context === null) return null;
+  context.font = `${PROBE_FONT_SIZE}px ${fontList}`;
+  return context.measureText(text).width;
 }
 
 /** Probes canvas metrics because document.fonts.check() accepts uninstalled families. */
@@ -189,11 +206,8 @@ export function isMonospaceFamily(family: string): boolean {
   const families = cssFontFamilies(family);
   if (families === null) return true;
   try {
-    if (fontProbeContext === undefined) {
-      fontProbeContext = document.createElement("canvas").getContext("2d");
-    }
-    if (fontProbeContext === null) return true;
-    const context = fontProbeContext;
+    const context = getFontProbeContext();
+    if (context === null) return true;
     for (const variant of MONOSPACE_PROBE_VARIANTS) {
       context.font = `${variant} 32px ${families}, monospace`;
       const advances = MONOSPACE_PROBE_GLYPHS.map((glyph) => context.measureText(glyph).width);

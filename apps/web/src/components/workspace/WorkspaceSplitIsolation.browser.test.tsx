@@ -1,4 +1,12 @@
 import "../../index.css";
+import {
+  DEFAULT_INNER_STAGE_RADIUS_PX,
+  DEFAULT_SHELL_CUTOUT_INSET_PX,
+  applyPrismuxAppearanceToDocument,
+  clearPrismuxAppearanceFromDocument,
+  installPrismuxShellCutout,
+  normalizeAppearanceConfig,
+} from "@prismux/appearance";
 import { scopeThreadRef, scopedThreadKey } from "@prismux/client-runtime/environment";
 import {
   EnvironmentId,
@@ -133,7 +141,19 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
   };
 });
 
-import { render } from "../../../test/render";
+vi.mock(import("../../state/server"), async (original) => {
+  const { DEFAULT_RESOLVED_KEYBINDINGS } = await import("@prismux/core-shared/keybindings");
+  return {
+    ...(await original()),
+    primaryServerKeybindingsAtom: Atom.make(DEFAULT_RESOLVED_KEYBINDINGS),
+  };
+});
+
+vi.mock("../../prismux/PrismuxWallpaperQuickPanel", () => ({
+  PrismuxWallpaperQuickPanel: () => null,
+}));
+
+import { act, render } from "../../../test/render";
 import { AgentBrandLogo } from "../../prismux/agentBrand";
 import {
   selectPaneOverviewOpen,
@@ -146,6 +166,8 @@ import {
   resolveSplitRouteOwnership,
 } from "./splitPaneIsolation.logic";
 import { WorkspaceTabBar } from "./WorkspaceTabBar";
+import { WorkspaceSplitRightPanelDock } from "./WorkspaceSplitRightPanelDock";
+import { PrismuxStageFrame } from "./WorkspaceTopbarPortalContext";
 import { DEFAULT_PRIMARY_PANE_ID, useWorkspaceTabsStore } from "./workspaceTabsStore";
 
 function seedSplitScenario() {
@@ -589,6 +611,69 @@ function SplitWorkspaceHarness() {
 }
 
 describe("WorkspaceSplitIsolation browser verification", () => {
+  it.each(["wallpaper", "fallback"])(
+    "分屏 %s 右栏最大化后仅保留舞台圆角，恢复后重新独立采样",
+    async (kind) => {
+      await page.viewport(1440, 900);
+      const original = useRightPanelStore.getState();
+      const cutout = installPrismuxShellCutout(document);
+      using _cleanup = {
+        [Symbol.dispose]() {
+          cutout.dispose();
+          clearPrismuxAppearanceFromDocument(document);
+          useRightPanelStore.setState(original, true);
+        },
+      };
+      applyPrismuxAppearanceToDocument(
+        normalizeAppearanceConfig({
+          themeMode: "glass",
+          glassZones: { rightSidebar: { mode: "solid" } },
+        }),
+        { gpuAvailable: true },
+      );
+      useRightPanelStore.setState({
+        splitDockOpen: true,
+        splitGlobalWallpaperOpen: kind === "wallpaper",
+        splitDockMaximized: true,
+      });
+      const focusedContext = resolveFocusedSplitRightPanelContext({
+        layout: { type: "leaf", paneId: DEFAULT_PRIMARY_PANE_ID },
+        panes: {},
+        tabs: {},
+        focusedPaneId: DEFAULT_PRIMARY_PANE_ID,
+        primaryPaneId: DEFAULT_PRIMARY_PANE_ID,
+      });
+      function Workspace() {
+        const maximized = useRightPanelStore((state) => state.splitDockMaximized);
+        return (
+          <div className="flex h-[720px] w-[1200px]">
+            {!maximized && <PrismuxStageFrame rightPanelOpen>{null}</PrismuxStageFrame>}
+            <WorkspaceSplitRightPanelDock
+              focusedContext={focusedContext}
+              workspaceLayoutElement={null}
+              topbarSlotElement={null}
+              dockTopbarSlotRef={null}
+              dockOwnsTopRightSlot={false}
+              onOpenChiefSettings={() => {}}
+            />
+          </div>
+        );
+      }
+      await using screen = await render(<Workspace />);
+      expect(
+        screen.container.querySelector(`[data-split-right-panel-dock="${kind}"]`),
+      ).not.toBeNull();
+      const maximized = cutout.syncNow();
+      expect(maximized.stageHoles).toHaveLength(1);
+      expect(maximized.stageHoles[0]?.rx).toBe(
+        DEFAULT_INNER_STAGE_RADIUS_PX - DEFAULT_SHELL_CUTOUT_INSET_PX,
+      );
+      expect(maximized.rightSidebarHoles).toHaveLength(0);
+      await act(() => useRightPanelStore.getState().setSplitDockMaximized(false));
+      await vi.waitFor(() => expect(cutout.getGeometry().rightSidebarHoles).toHaveLength(1));
+    },
+  );
+
   it("isolates DSH top pane & Codex bottom pane, renders per-pane independent overviews, and syncs one right sidebar dock", async () => {
     seedSplitScenario();
     const hadDark = document.documentElement.classList.contains("dark");

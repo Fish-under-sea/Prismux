@@ -1,4 +1,4 @@
-import { memo, useCallback, useState, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { ChevronRightIcon, ImageIcon } from "lucide-react";
@@ -15,10 +15,9 @@ import {
   ThinkingIndicatorCard,
   TypographyCard,
   type ActiveColorPickerSlot,
-  type AppearanceConfig,
   type ColorPickerOpenRequest,
 } from "@prismux/appearance";
-import { useWallpaperStore } from "@prismux/wallpaper";
+import { useWallpaperStore, type WallpaperStore } from "@prismux/wallpaper";
 
 import {
   PRTS_NEURON_ICON_DATA_URL,
@@ -32,8 +31,8 @@ import {
   type SettingsSegmentedTabItem,
 } from "../../components/settings/SettingsSegmentedTabs";
 import { TypographySection } from "../../components/settings/TypographySettings";
-import { showPrismuxBootSplashPreview } from "../PrismuxBootSplash";
-import { usePrismuxRuntime } from "../PrismuxRuntimeProvider";
+import { showPrismuxBootSplashPreview } from "../boot/splashLifecycle";
+import { usePrismuxAppearanceRuntime } from "../PrismuxRuntimeProvider";
 import { useSeasonalAtmosphereLiveBridge } from "../seasonal/useSeasonalAtmosphereLiveBridge";
 import { ComposerMascotSettingsCard } from "./ComposerMascotSettingsCard";
 
@@ -95,10 +94,13 @@ const MemoizedSeasonalAtmosphereCard = memo(SeasonalAtmosphereCard);
 const MemoizedComposerMascotSettingsCard = memo(ComposerMascotSettingsCard);
 const MemoizedBootSplashCard = memo(BootSplashCard);
 
-const WallpaperStatusStrip = memo(function WallpaperStatusStrip() {
+const WallpaperStatusStrip = memo(function WallpaperStatusStrip({
+  wallpaperStore,
+}: {
+  readonly wallpaperStore: WallpaperStore;
+}) {
   const gt = useGT();
   const navigate = useNavigate();
-  const { wallpaperStore } = usePrismuxRuntime();
   const wallpaperSnap = useWallpaperStore(wallpaperStore);
   const selectedId = wallpaperSnap.settings.selectedId;
   const activeWallpaper = selectedId
@@ -140,25 +142,24 @@ export function PrismuxAppearanceIntegration({
 } = {}) {
   const gt = useGT();
   const navigate = useNavigate();
-  const { appearance, setAppearance, thinkingGifUrls, uploadThinkingGif, resetThinkingGif } =
-    usePrismuxRuntime();
+  const {
+    appearance,
+    setAppearance,
+    wallpaperStore,
+    thinkingGifUrls,
+    uploadThinkingGif,
+    resetThinkingGif,
+  } = usePrismuxAppearanceRuntime();
   const seasonalLiveBridge = useSeasonalAtmosphereLiveBridge();
   const [pickerReq, setPickerReq] = useState<ColorPickerOpenRequest | null>(null);
 
-  const handleOpenPluginCenter = useCallback(() => {
+  const handleOpenPluginCenter = () => {
     void navigate({ to: "/settings/plugins" });
-  }, [navigate]);
+  };
 
-  const handleAppearanceChange = useCallback(
-    (next: AppearanceConfig) => {
-      setAppearance(next);
-    },
-    [setAppearance],
-  );
-
-  const handleOpenColorPicker = useCallback((req: ColorPickerOpenRequest) => {
+  const handleOpenColorPicker = (req: ColorPickerOpenRequest) => {
     setPickerReq((prev) => (prev && isSamePickerSlot(prev.slot, req.slot) ? null : req));
-  }, []);
+  };
 
   const applySlotColor = (slot: ActiveColorPickerSlot, hex: string) => {
     setAppearance((prev) => {
@@ -244,19 +245,19 @@ export function PrismuxAppearanceIntegration({
     });
   };
 
-  const handlePreviewBootSplash = useCallback((mode?: "minimal" | "cinematic") => {
+  const handlePreviewBootSplash = (mode?: "minimal" | "cinematic") => {
     showPrismuxBootSplashPreview(mode === "cinematic" ? 5000 : undefined, mode);
-  }, []);
+  };
 
-  const handleSnapshotFeedback = useCallback(
-    (feedback: { readonly tone: "ok" | "error"; readonly message: string }) => {
-      toastManager.add({
-        type: feedback.tone === "error" ? "error" : "success",
-        title: feedback.message,
-      });
-    },
-    [],
-  );
+  const handleSnapshotFeedback = (feedback: {
+    readonly tone: "ok" | "error";
+    readonly message: string;
+  }) => {
+    toastManager.add({
+      type: feedback.tone === "error" ? "error" : "success",
+      title: feedback.message,
+    });
+  };
 
   const tabs: ReadonlyArray<SettingsSegmentedTabItem> = [
     {
@@ -265,13 +266,13 @@ export function PrismuxAppearanceIntegration({
       hashAnchors: APPEARANCE_TAB_HASH_ANCHORS.theme,
       content: (
         <div id="prismux-appearance" className="flex flex-col gap-5">
-          <MemoizedThemeHeroCard config={appearance} onChange={handleAppearanceChange}>
-            <WallpaperStatusStrip />
+          <MemoizedThemeHeroCard config={appearance} onChange={setAppearance}>
+            <WallpaperStatusStrip wallpaperStore={wallpaperStore} />
           </MemoizedThemeHeroCard>
 
           <MemoizedThemePaletteCard
             config={appearance}
-            onChange={handleAppearanceChange}
+            onChange={setAppearance}
             activeSlot={pickerReq?.slot ?? null}
             onOpenColorPicker={handleOpenColorPicker}
           />
@@ -279,7 +280,7 @@ export function PrismuxAppearanceIntegration({
           <div id="boot-splash">
             <MemoizedBootSplashCard
               config={appearance}
-              onChange={handleAppearanceChange}
+              onChange={setAppearance}
               onPreviewBootSplash={handlePreviewBootSplash}
             />
           </div>
@@ -296,7 +297,7 @@ export function PrismuxAppearanceIntegration({
         <div id="liquid-glass" className="flex flex-col gap-5">
           <LiquidGlassCard
             config={appearance}
-            onChange={handleAppearanceChange}
+            onChange={setAppearance}
             activeSlot={pickerReq?.slot ?? null}
             onOpenColorPicker={handleOpenColorPicker}
             alwaysShow
@@ -305,7 +306,7 @@ export function PrismuxAppearanceIntegration({
           />
 
           <div id="sidebar-corners">
-            <SidebarCornersCard config={appearance} onChange={handleAppearanceChange} />
+            <SidebarCornersCard config={appearance} onChange={setAppearance} />
           </div>
         </div>
       ),
@@ -319,7 +320,7 @@ export function PrismuxAppearanceIntegration({
           <div id="typography-colors">
             <TypographyCard
               config={appearance}
-              onChange={handleAppearanceChange}
+              onChange={setAppearance}
               activeSlot={pickerReq?.slot ?? null}
               onOpenColorPicker={handleOpenColorPicker}
               showFontFamilySelectors={false}
@@ -344,7 +345,7 @@ export function PrismuxAppearanceIntegration({
           <div id="seasonal-atmosphere">
             <MemoizedSeasonalAtmosphereCard
               config={appearance}
-              onChange={handleAppearanceChange}
+              onChange={setAppearance}
               liveBridge={seasonalLiveBridge}
             />
           </div>
@@ -357,7 +358,7 @@ export function PrismuxAppearanceIntegration({
           <div id="thinking-indicator">
             <MemoizedThinkingIndicatorCard
               config={appearance}
-              onChange={handleAppearanceChange}
+              onChange={setAppearance}
               thinkingGifUrls={thinkingGifUrls}
               defaultThinkingIconSrc={PRTS_NEURON_ICON_DATA_URL}
               defaultThinkingStaticSrc={PRTS_NEURON_STATIC_DATA_URL}
@@ -367,7 +368,7 @@ export function PrismuxAppearanceIntegration({
           </div>
 
           <div id="reasoning-slider">
-            <MemoizedReasoningSliderCard config={appearance} onChange={handleAppearanceChange} />
+            <MemoizedReasoningSliderCard config={appearance} onChange={setAppearance} />
           </div>
         </div>
       ),
@@ -386,7 +387,7 @@ export function PrismuxAppearanceIntegration({
         trailingAction={
           <ThemeSnapshotActions
             config={appearance}
-            onChange={handleAppearanceChange}
+            onChange={setAppearance}
             themeName="Prismux Liquid Glass"
             onFeedback={handleSnapshotFeedback}
           />

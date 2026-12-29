@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { injectBootTheme } from "../vite/bootTheme";
 import indexHtml from "../index.html?raw";
 import {
   CUSTOM_THEMES_STORAGE_KEY,
@@ -24,7 +25,7 @@ const THEME_STORAGE_KEY = "prismux:theme";
 const DEFAULT_DARK_CHROME = getDefaultThemeColors("dark").chrome;
 
 const bootScript = (() => {
-  const match = indexHtml.match(/<script>([\s\S]*?)<\/script>/);
+  const match = injectBootTheme(indexHtml).match(/<script>([\s\S]*?)<\/script>/);
   if (!match?.[1]) throw new Error("Could not find the inline boot script in index.html");
   return match[1];
 })();
@@ -41,6 +42,7 @@ type BootResult = {
 function runBootScript(options: {
   storage?: Record<string, string>;
   storageThrows?: boolean;
+  reads?: string[];
   prefersDark: boolean;
 }): BootResult {
   const classes = new Set<string>();
@@ -77,6 +79,7 @@ function runBootScript(options: {
   const fakeWindow = {
     localStorage: {
       getItem: (key: string): string | null => {
+        options.reads?.push(key);
         if (options.storageThrows) throw new Error("storage blocked");
         return options.storage?.[key] ?? null;
       },
@@ -254,6 +257,60 @@ describe("index.html boot script", () => {
   it.each(parityCases)("matches the runtime appearance: $name", ({ storage, prefersDark }) => {
     const boot = runBootScript({ storage, prefersDark });
     expect(boot.isDark).toBe(runtimeResolvedAppearance(storage, prefersDark) === "dark");
+  });
+
+  it("区分无偏好的暗色默认值和明确跟随浅色系统的首次启动", () => {
+    expect(runBootScript({ prefersDark: false }).isDark).toBe(true);
+    for (const storage of [
+      { [THEME_STORAGE_KEY]: "system" },
+      { [THEME_APPEARANCE_MODE_STORAGE_KEY]: "system", [THEME_STORAGE_KEY]: "dark" },
+      { [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "true" },
+    ]) {
+      expect(runBootScript({ storage, prefersDark: false }).isDark).toBe(false);
+      expect(runBootScript({ storage, prefersDark: true }).isDark).toBe(true);
+    }
+  });
+
+  it.each([
+    { themeMode: "dark", glassBasePolarity: "light", mode: "dark" },
+    { themeMode: "light", glassBasePolarity: "dark", mode: "light" },
+    { themeMode: "glass", glassBasePolarity: "light", mode: "light" },
+    { themeMode: "glass", glassBasePolarity: "dark", mode: "dark" },
+  ] as const)(
+    "外观与旧偏好冲突时按 $themeMode、$glassBasePolarity 同步选色和标题栏",
+    ({ themeMode, glassBasePolarity, mode }) => {
+      const boot = runBootScript({
+        storage: {
+          [THEME_STORAGE_KEY]: GROVE_THEME.id,
+          [THEME_APPEARANCE_MODE_STORAGE_KEY]: mode === "dark" ? "light" : "dark",
+          "prismux.appearance.v1": JSON.stringify({ themeMode, glassBasePolarity }),
+        },
+        prefersDark: mode === "light",
+      });
+      const colors = getThemeColorsForMode(GROVE_THEME, mode)!;
+      expect(boot.isDark).toBe(mode === "dark");
+      expect(boot.bootVariables["--boot-background"]).toBe(colors.canvas);
+      expect(boot.bootVariables["--boot-accent"]).toBe(colors.accent);
+      expect(boot.backgroundColor).toBe(colors.chrome);
+      expect(boot.metaContent).toBe(colors.chrome);
+    },
+  );
+
+  it("首帧只读取实际需要的色板，默认和内置主题跳过自定义主题库", () => {
+    for (const storage of [{}, { [THEME_STORAGE_KEY]: "grove" }, { [THEME_STORAGE_KEY]: "dark" }]) {
+      const reads: string[] = [];
+      runBootScript({ storage, reads, prefersDark: false });
+      expect(reads).not.toContain(CUSTOM_THEMES_STORAGE_KEY);
+      expect(reads).not.toContain(ENVIRONMENT_THEMES_STORAGE_KEY);
+    }
+  });
+
+  it("只在构建时投影共享色板，页面源码不维护第二份颜色", () => {
+    expect(indexHtml).not.toContain(getDefaultThemeColors("light").canvas);
+    expect(indexHtml).not.toContain(getDefaultThemeColors("dark").accent);
+    expect(indexHtml).not.toContain("BUILT_IN_THEME_PALETTES");
+    expect(bootScript).toContain(getDefaultThemeColors("light").canvas);
+    expect(bootScript.length).toBeLessThan(12500);
   });
 
   it("accepts exponent-form OKLCH before the runtime mounts", () => {

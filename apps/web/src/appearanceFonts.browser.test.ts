@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import "~/index.css";
-import { applyAppearanceFontVariables } from "./appearanceFonts";
+import { applyAppearanceFontVariables, applyListMarkerWidth } from "./appearanceFonts";
 
 function renderedFontSize(style: (probe: HTMLElement) => void): string {
   const probe = document.createElement("div");
@@ -56,20 +56,11 @@ describe("applyAppearanceFontVariables", () => {
   it("widens the numbered-list gutter only when the interface font's marker would clip", () => {
     const root = document.documentElement;
     const style = root.getAttribute("style");
-    const gutter = (sans: string) => {
-      applyAppearanceFontVariables(root, {
-        sans,
-        code: "",
-        composer: "",
-        sizeInterface: 16,
-        sizePrompt: 14,
-        sizeCode: 13,
-        smoothing: true,
-        separate: false,
-      });
+    const language = root.getAttribute("lang");
+    const gutter = (fontSize = 14) => {
       const markdown = document.createElement("div");
       markdown.className = "chat-markdown";
-      markdown.style.fontSize = "14px";
+      markdown.style.fontSize = `${fontSize}px`;
       const list = document.createElement("ol");
       markdown.append(list);
       document.body.append(markdown);
@@ -79,11 +70,37 @@ describe("applyAppearanceFontVariables", () => {
         markdown.remove();
       }
     };
+    // 不同平台的 14px 等宽字形宽度不一，使用浏览器实际排版宽度独立校验。
+    const marker = document.createElement("span");
+    marker.style.cssText = "white-space: pre; font: 14px monospace";
+    marker.textContent = "0. ";
+    document.body.append(marker);
     try {
-      // `0. ` in a 14px monospace font is about 25px, past the 20px default.
-      expect(gutter("monospace")).toBeGreaterThan(24);
-      expect(gutter("sans-serif")).toBe(20);
+      root.lang = "en";
+      applyAppearanceFontVariables(root, {
+        sans: "monospace",
+        code: "",
+        composer: "",
+        sizeInterface: 16,
+        sizePrompt: 14,
+        sizeCode: 13,
+        smoothing: true,
+        separate: false,
+      });
+      const measured = () => Math.max(20, marker.getBoundingClientRect().width);
+      expect(gutter()).toBeCloseTo(measured(), 1);
+      for (const locale of ["zh-CN", "en"]) {
+        root.lang = locale;
+        applyListMarkerWidth(root, "monospace");
+        expect(gutter()).toBeCloseTo(measured(), 1);
+      }
+      expect(gutter(20)).toBeGreaterThan(24);
+      applyListMarkerWidth(root, "sans-serif");
+      expect(gutter()).toBe(20);
     } finally {
+      marker.remove();
+      if (language === null) root.removeAttribute("lang");
+      else root.lang = language;
       if (style === null) root.removeAttribute("style");
       else root.setAttribute("style", style);
     }

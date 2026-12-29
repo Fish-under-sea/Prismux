@@ -79,15 +79,22 @@ describe("continueInTerminal.logic", () => {
   it("wires Continue in terminal into ThreadDetailsPanel (Overview) inside ChatView without killing or interrupting the Chat thread", () => {
     const chatViewPath = NodePath.resolve(import.meta.dirname, "../ChatView.tsx");
     const source = NodeFS.readFileSync(chatViewPath, "utf8");
+    const terminal = NodeFS.readFileSync(
+      NodePath.resolve(import.meta.dirname, "../ChatView.terminal.ts"),
+      "utf8",
+    );
+    expect(source).toContain("useChatContinuation(");
     expect(source).toContain("handleContinueInTerminalStable");
-    expect(source).toContain("buildContinueInTerminalPlan");
+    expect(terminal).toContain("buildContinueInTerminalPlan");
     expect(source).toContain("onContinueInTerminal:");
     expect(source).not.toContain('data-action="continue-in-terminal"');
 
     // Verify the Continue in terminal handler does not invoke thread.stop / interruptTurn / deleteThread.
-    const handlerStart = source.indexOf("const handleContinueInTerminalStable = useStableCallback");
+    const handlerStart = terminal.indexOf(
+      "const handleContinueInTerminalStable = useStableCallback",
+    );
     expect(handlerStart).toBeGreaterThan(-1);
-    const handlerSlice = source.slice(handlerStart, handlerStart + 1400);
+    const handlerSlice = terminal.slice(handlerStart, handlerStart + 1400);
     expect(handlerSlice).toContain("await runProjectScriptStable");
     expect(handlerSlice).toContain("providerInstanceId");
     expect(handlerSlice).not.toContain("interruptTurn");

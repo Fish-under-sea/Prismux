@@ -634,6 +634,7 @@ it("renders 1:1 bilingual single-item header, 3 icon buttons with type=button (n
   // Zero nested backdrop-blur under data-pmx-glass="1".
   for (const el of Array.from(screen.container.querySelectorAll("*"))) {
     expect(el.getAttribute("class") ?? "").not.toMatch(/backdrop-blur/);
+    expect(getComputedStyle(el).backdropFilter).toBe("none");
   }
 
   // Clicking edit & collapse toggle inside a <form> must NEVER trigger form submission.
@@ -647,6 +648,50 @@ it("renders 1:1 bilingual single-item header, 3 icon buttons with type=button (n
     screen.container.querySelector<HTMLButtonElement>('[data-queue-dock-toggle="true"]')?.click();
   });
   expect(onFormSubmit).not.toHaveBeenCalled();
+});
+
+it("独立置顶时仅队列面板采样一次，关闭 GPU 或减少透明度时不采样", async () => {
+  setup();
+  setWorkflow({
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    isHeld: false,
+    queuedRuns: [
+      {
+        run: { id: "run:pinned", userMessageId: "message:pinned" },
+        text: "检查置顶消息",
+        attachments: [],
+      },
+    ],
+  });
+  await using screen = await renderWithRegistry(
+    <div data-pmx-glass="1" data-chat-pinned-queue="true">
+      <QueuedRunsControl {...baseProps} />
+    </div>,
+  );
+  const panel = screen.container.querySelector('[data-queue-dock-panel="true"]')!;
+  const sampled = () =>
+    Array.from(screen.container.querySelectorAll("*")).filter(
+      (element) => getComputedStyle(element).backdropFilter !== "none",
+    );
+  expect(sampled()).toEqual([panel]);
+  expect(getComputedStyle(panel).backdropFilter).toMatch(/^blur\(/);
+  const root = document.documentElement;
+  for (const [key, value] of [
+    ["data-pmx-gpu", "0"],
+    ["data-prismux-gpu", "0"],
+    ["data-pmx-reduced-transparency", "1"],
+  ] as const) {
+    const original = root.getAttribute(key);
+    try {
+      root.setAttribute(key, value);
+      expect(sampled()).toHaveLength(0);
+    } finally {
+      if (original === null) root.removeAttribute(key);
+      else root.setAttribute(key, original);
+    }
+    expect(sampled()).toEqual([panel]);
+  }
 });
 
 it("displays multi-binding steer and edit shortcuts from live keybindings and hides them when unbound", async () => {

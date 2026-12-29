@@ -1,6 +1,7 @@
 import type { ScopedThreadRef } from "@prismux/core-contracts";
 import { useEffect } from "react";
 
+import { isContextMenuOpen } from "../../contextMenuFallback";
 import { restoreFocusOnThreadEnter } from "../../lib/terminalFocus";
 
 /** Restores thread focus, landing the caret a frame after composer entry. */
@@ -19,8 +20,12 @@ export function useFocusComposerOnThreadOpen(
       root,
       focusComposer: () => {
         frame = window.requestAnimationFrame(() => {
-          // Double-clicking a sidebar row opens its thread and its rename field in one gesture.
-          if (document.activeElement?.matches("[data-sidebar-row] input")) return;
+          // 会话切换和右键菜单、双击重命名可发生在同一帧，不能抢走刚获得的焦点。
+          if (
+            isContextMenuOpen() ||
+            root.ownerDocument.activeElement?.matches("[data-sidebar-row] input")
+          )
+            return;
           focusComposer();
         });
       },

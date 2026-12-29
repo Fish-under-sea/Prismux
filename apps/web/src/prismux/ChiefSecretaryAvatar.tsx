@@ -3,7 +3,7 @@ import { memo, useEffect, useState } from "react";
 
 import { cn } from "../lib/utils";
 import { prismuxDaemonClient } from "./daemonClient";
-import { resolvePrismuxLogoSrc } from "./PrismuxBootSplash";
+import { resolvePrismuxLogoSrc } from "./boot/splashModel";
 import { useOptionalPrismuxActions, useOptionalPrismuxChiefSlot } from "./PrismuxRuntimeProvider";
 
 export const CHIEF_AVATAR_UPDATED_EVENT = "prismux:chief-avatar-updated";

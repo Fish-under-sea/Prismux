@@ -1,7 +1,7 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off
-import fs from "node:fs";
+import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off
-import path from "node:path";
+import * as NodePath from "node:path";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
@@ -872,18 +872,18 @@ describe("statusBarUsage compliance and urgency sorting", () => {
     ).toBe(true);
 
     // 检查状态栏把提供方交给用量区，后者使用守护进程探测结果生成摘要。
-    const webSrc = path.resolve(
-      path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")),
+    const webSrc = NodePath.resolve(
+      NodePath.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")),
       "../..",
     );
-    const statusBarSource = fs.readFileSync(
-      path.join(webSrc, "prismux/PrismuxStatusBar.tsx"),
+    const statusBarSource = NodeFS.readFileSync(
+      NodePath.join(webSrc, "prismux/PrismuxStatusBar.tsx"),
       "utf8",
     );
     expect(statusBarSource).toContain("<UsageStatusSegment");
     expect(statusBarSource).toContain("allProviders={allProviders}");
-    const usageSource = fs.readFileSync(
-      path.join(webSrc, "prismux/statusBar/UsageStatusSegment.tsx"),
+    const usageSource = NodeFS.readFileSync(
+      NodePath.join(webSrc, "prismux/statusBar/UsageStatusSegment.tsx"),
       "utf8",
     );
     expect(usageSource).toContain("/v1/providers/probe");
@@ -1691,12 +1691,12 @@ describe("quotaStatus.logic & QuotaStatusPopover 3-view parity (Fig 1/3/4/5)", (
     expect(bothDisplay?.fullText).toBe("剩余 Antigravity Gemini 周 78% | Codex 周 75%");
 
     // 5. Static guard: PrismuxStatusBar must not render permanent "额度 —" or "额度查询中…" placeholders when hidden.
-    const webSrc = path.resolve(
-      path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")),
+    const webSrc = NodePath.resolve(
+      NodePath.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")),
       "../..",
     );
-    const statusBarSource = fs.readFileSync(
-      path.join(webSrc, "prismux/PrismuxStatusBar.tsx"),
+    const statusBarSource = NodeFS.readFileSync(
+      NodePath.join(webSrc, "prismux/PrismuxStatusBar.tsx"),
       "utf8",
     );
     expect(statusBarSource).not.toContain("额度 —");
@@ -1784,11 +1784,19 @@ describe("statusBarResources and PrismuxDaemonClient unified APIs", () => {
       }
       return origImpl!(input, init);
     });
-    const unsubscribe = client.subscribeUpdaterEvents((evt) => received.push(evt), {
-      maxReconnectAttempts: 0,
-    });
-    await new Promise((r) => setTimeout(r, 20));
-    unsubscribe();
+    const progress = Promise.withResolvers<void>();
+    const unsubscribe = client.subscribeUpdaterEvents(
+      (evt) => {
+        received.push(evt);
+        progress.resolve();
+      },
+      { maxReconnectAttempts: 0 },
+    );
+    try {
+      await progress.promise;
+    } finally {
+      unsubscribe();
+    }
 
     expect(received).toHaveLength(1);
     expect((received[0] as { event: string; data: { percent: number } }).event).toBe("progress");
@@ -2340,27 +2348,35 @@ describe("statusBarKeepAwake 3-state machine, persistence & Popover UI", () => {
   });
 
   it("enforces compact 20px status bar geometry, 10.5px text, 11px icons, and synced --pmx-status-bar-height offsets everywhere", () => {
-    const webSrc = path.resolve(
-      path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")),
+    const webSrc = NodePath.resolve(
+      NodePath.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")),
       "../..",
     );
 
-    const indexCss = fs.readFileSync(path.join(webSrc, "index.css"), "utf8");
+    const indexCss = NodeFS.readFileSync(NodePath.join(webSrc, "index.css"), "utf8");
     expect(indexCss).toContain("--pmx-status-bar-height: 20px;");
 
-    const statusBarSource = fs.readFileSync(
-      path.join(webSrc, "prismux/PrismuxStatusBar.tsx"),
+    const statusBarSource = NodeFS.readFileSync(
+      NodePath.join(webSrc, "prismux/PrismuxStatusBar.tsx"),
       "utf8",
     );
     expect(statusBarSource).toContain("export const PRISMUX_STATUS_BAR_HEIGHT_PX = 20 as const;");
     expect(statusBarSource).toContain("h-[var(--pmx-status-bar-height,20px)]");
-    expect(statusBarSource).toContain("text-[10.5px] leading-none");
+    const statusBarCss = NodeFS.readFileSync(
+      NodePath.join(webSrc, "prismux/statusBar/statusBar.css"),
+      "utf8",
+    );
+    expect(statusBarSource).toContain('data-prismux-status-bar="true"');
+    expect(statusBarSource).toContain("leading-none");
+    expect(statusBarCss).toMatch(
+      /\[data-prismux-status-bar="true"\]\s*\{[^}]*font-size:\s*10\.5px;/,
+    );
     expect(statusBarSource).toContain("size-[11px]");
     expect(statusBarSource).toContain("inline-flex h-4");
     expect(statusBarSource).not.toContain("flex h-6 w-full");
     expect(statusBarSource).not.toContain("text-[11px] leading-none");
 
-    const rootSource = fs.readFileSync(path.join(webSrc, "routes/__root.tsx"), "utf8");
+    const rootSource = NodeFS.readFileSync(NodePath.join(webSrc, "routes/__root.tsx"), "utf8");
     expect(rootSource).toContain(
       "[&_[data-slot=sidebar-container]]:!bottom-[var(--pmx-status-bar-height,20px)]",
     );
@@ -2370,33 +2386,36 @@ describe("statusBarKeepAwake 3-state machine, persistence & Popover UI", () => {
     expect(rootSource).not.toContain("!bottom-6");
     expect(rootSource).not.toContain("calc(100dvh-1.5rem)");
 
-    const updateHostSource = fs.readFileSync(
-      path.join(webSrc, "prismux/updates/PrismuxAutoUpdateHost.tsx"),
+    const updateHostSource = NodeFS.readFileSync(
+      NodePath.join(webSrc, "prismux/updates/PrismuxAutoUpdateHost.tsx"),
       "utf8",
     );
     expect(updateHostSource).toContain("toastManager.add(");
-    const toastSource = fs.readFileSync(path.join(webSrc, "components/ui/toast.tsx"), "utf8");
+    const toastSource = NodeFS.readFileSync(
+      NodePath.join(webSrc, "components/ui/toast.tsx"),
+      "utf8",
+    );
     expect(toastSource).toContain("bottom-[calc(var(--pmx-status-bar-height,20px)+12px)]");
     expect(updateHostSource).not.toContain("right-4 bottom-9");
 
-    const drawerSource = fs.readFileSync(
-      path.join(webSrc, "prismux/settings/plugins/PluginDetailDrawer.tsx"),
+    const drawerSource = NodeFS.readFileSync(
+      NodePath.join(webSrc, "prismux/settings/plugins/PluginDetailDrawer.tsx"),
       "utf8",
     );
     expect(drawerSource).toContain(
       "top-0 right-0 bottom-[var(--pmx-status-bar-height,20px)] left-0",
     );
 
-    const auditModalSource = fs.readFileSync(
-      path.join(webSrc, "prismux/settings/plugins/PluginTrustAuditModal.tsx"),
+    const auditModalSource = NodeFS.readFileSync(
+      NodePath.join(webSrc, "prismux/settings/plugins/PluginTrustAuditModal.tsx"),
       "utf8",
     );
     expect(auditModalSource).toContain(
       "top-0 right-0 bottom-[var(--pmx-status-bar-height,20px)] left-0",
     );
 
-    const sidebarChromeSource = fs.readFileSync(
-      path.join(webSrc, "components/sidebar/SidebarChrome.tsx"),
+    const sidebarChromeSource = NodeFS.readFileSync(
+      NodePath.join(webSrc, "components/sidebar/SidebarChrome.tsx"),
       "utf8",
     );
     // SidebarCollapsedPeekDrawer was removed in v0.1.3+; SidebarChrome no longer pins legacy peek overlays.

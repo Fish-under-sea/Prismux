@@ -141,6 +141,7 @@ import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
 import { ProjectsSettings } from "./ProjectsSettings";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
 import { SettingsScopeNotice } from "./SettingsScopeNotice";
+import { SettingsScopeSentence } from "./SettingsScopeSentence";
 import { validateSettingsScopeSearch, type SettingsScopeSearch } from "./settingsScope";
 import { retainSettingsScope, validateSettingsRouteSearch } from "./settingsScopeNavigation";
 
@@ -271,7 +272,7 @@ async function mountPanel(search: Omit<SettingsScopeSearch, "project"> = {}) {
   return { ...screen, router };
 }
 
-async function mountSettings(search: SettingsScopeSearch) {
+async function mountSettings(search: SettingsScopeSearch, withScopeMenu = false) {
   const searchParams = new URLSearchParams(
     Object.entries(search).flatMap(([key, value]) => (value === undefined ? [] : [[key, value]])),
   );
@@ -282,6 +283,8 @@ async function mountSettings(search: SettingsScopeSearch) {
         search={route.useSearch()}
         onChange={(next) => void router.navigate({ to: "/settings/projects", search: () => next })}
       >
+        {/* 公共设置容器已移除范围菜单，仅在验证菜单联动时挂载真实控件。 */}
+        {withScopeMenu && <SettingsScopeSentence />}
         <ProjectsSettings />
       </SettingsScopeProvider>
     ),
@@ -424,6 +427,10 @@ describe("project settings permissions", () => {
     const draftId = DraftId.make("draft-handed-off");
     const [primaryProject, remoteProject] = state.projects;
     const drafts = useComposerDraftStore.getState();
+    // 同一浏览器会复用持久化草稿，交接用例留下的草稿会占用后续侧栏的第一个跳转键。
+    using _restoreDrafts = {
+      [Symbol.dispose]: () => useComposerDraftStore.setState(drafts, true),
+    };
     drafts.setLogicalProjectDraftThreadId(
       "github.com/example/shared-repo",
       scopeProjectRef(primaryId, primaryProject!.id),
@@ -646,7 +653,8 @@ it("opens the fallback search target across all environments from a checkout", a
   expect(router.state.location.hash).toBe("fallback-model");
 });
 
-describe("project settings scope", () => {
+describe("项目设置与范围菜单联动", () => {
+  const mountWithScopeMenu = (search: SettingsScopeSearch) => mountSettings(search, true);
   const environmentMenu = () => page.getByRole("button", { name: /^Environment scope:/ });
   const primaryOption = () => page.getByRole("menuitemradio", { name: /^primary/ });
   const remoteOption = () => page.getByRole("menuitemradio", { name: /^remote/ });
@@ -654,7 +662,7 @@ describe("project settings scope", () => {
   it("offers every environment while no project is selected", async () => {
     setup();
     state.projects = state.projects.filter((project) => project.environmentId === primaryId);
-    await using _screen = await mountSettings({});
+    await using _screen = await mountWithScopeMenu({});
 
     await userEvent.click(environmentMenu());
     await expect.element(primaryOption()).toBeVisible();
@@ -691,7 +699,7 @@ describe("project settings scope", () => {
   it("offers only the selected project's checkout environments", async () => {
     setup();
     state.projects = state.projects.filter((project) => project.environmentId === primaryId);
-    await using _screen = await mountSettings({ project: projectKey() });
+    await using _screen = await mountWithScopeMenu({ project: projectKey() });
 
     await expect.element(page.getByRole("textbox", { name: "Project name" })).toBeVisible();
     await userEvent.click(environmentMenu());
@@ -707,7 +715,7 @@ describe("project settings scope", () => {
       { ...first!, id: ProjectId.make("clone-b"), workspaceRoot: "/work/clone-b" },
     ];
     const key = projectKey();
-    await using screen = await mountSettings({ project: key, machine: primaryId });
+    await using screen = await mountWithScopeMenu({ project: key, machine: primaryId });
 
     await userEvent.click(page.getByRole("button", { name: "Checkout scope: All checkouts" }));
     await userEvent.click(page.getByRole("menuitemradio", { name: /clone-b/ }));
@@ -732,7 +740,7 @@ describe("project settings scope", () => {
   it("keeps an unknown project recoverable from any environment", async () => {
     setup();
     state.projects = state.projects.filter((project) => project.environmentId === primaryId);
-    await using screen = await mountSettings({ project: "removed-project" });
+    await using screen = await mountWithScopeMenu({ project: "removed-project" });
 
     await userEvent.click(environmentMenu());
     await expect.element(primaryOption()).toBeVisible();
@@ -756,7 +764,7 @@ describe("project settings scope", () => {
     setup();
     state.projects = state.projects.filter((project) => project.environmentId === primaryId);
     const key = projectKey();
-    await using screen = await mountSettings({
+    await using screen = await mountWithScopeMenu({
       project: key,
       machine: remoteId,
       ...(checkout ? { checkout } : {}),

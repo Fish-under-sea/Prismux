@@ -2,7 +2,7 @@ import { useState } from "react";
 import { PackageIcon, PuzzleIcon } from "lucide-react";
 
 import { cn } from "../../../lib/utils";
-import { resolvePrismuxLogoSrc } from "../../PrismuxBootSplash";
+import { resolvePrismuxLogoSrc } from "../../boot/splashModel";
 
 const OFFICIAL_STATIC_PLUGIN_ICON_IDS: ReadonlySet<string> = new Set([
   "qq",

@@ -1213,6 +1213,7 @@ it("cancels a late display while its snapshot is still decoding", async () => {
     assert.lengthOf(flashWindows, 2);
     assert.strictEqual(flashWindows[1]?.showCount, 0);
     for (const window of flashWindows) {
+      assert.isTrue(window.options.webPreferences?.backgroundThrottling);
       assert.isTrue(window.destroyed);
     }
   } finally {

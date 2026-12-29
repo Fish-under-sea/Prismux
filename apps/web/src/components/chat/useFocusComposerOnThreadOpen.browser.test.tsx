@@ -4,6 +4,11 @@ import { useRef, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, fakeTimers, render } from "../../../test/render";
+import {
+  dismissContextMenu,
+  isContextMenuOpen,
+  showContextMenuFallback,
+} from "../../contextMenuFallback";
 import { useFocusComposerOnThreadOpen } from "./useFocusComposerOnThreadOpen";
 
 function ThreadProbe(props: { threadId: string }) {
@@ -42,4 +47,25 @@ it("keeps the sidebar rename input when a double-click opens another thread", as
   await screen.rerender(<ThreadProbe threadId="beta" />);
   await act(() => vi.advanceTimersToNextFrame());
   await expect.element(renameInput).toHaveFocus();
+});
+
+it("打开会话后的待执行聚焦不能关闭用户刚打开的会话菜单", async () => {
+  using _frames = fakeTimers();
+  await using screen = await render(<ThreadProbe threadId="settled" />, { router: false });
+  const result = showContextMenuFallback([{ id: "rename", label: "Rename thread" }], {
+    x: 100,
+    y: 100,
+  });
+  try {
+    expect(isContextMenuOpen()).toBe(true);
+    await act(() => vi.advanceTimersToNextFrame());
+    expect(isContextMenuOpen()).toBe(true);
+    expect(screen.getByRole("textbox", { name: "Message" }).element()).not.toBe(
+      document.activeElement,
+    );
+    expect(document.activeElement?.closest('[role="menu"]')).not.toBeNull();
+  } finally {
+    dismissContextMenu();
+    await result;
+  }
 });

@@ -3693,6 +3693,9 @@ describe("PreviewManager", () => {
         yield* Effect.yieldNow;
 
         expect(browserWindowConstructor).toHaveBeenCalledOnce();
+        expect(browserWindowConstructor.mock.calls[0]?.[0]).toMatchObject({
+          webPreferences: { backgroundThrottling: true },
+        });
         expect(initializingWindow.loadURL).toHaveBeenCalledOnce();
         expect(initializingWindow.close).toHaveBeenCalledOnce();
         const [firstOpenExit, secondOpenExit] = yield* Effect.all([

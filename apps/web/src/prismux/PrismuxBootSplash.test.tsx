@@ -3,7 +3,7 @@ import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
-import * as NodeVM from "node:vm";
+import { startBootSplash } from "./boot/startBootSplash";
 import { GTProvider, getTranslationsSnapshot, initializeGT } from "gt-react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -420,6 +420,25 @@ function createMockDomEnvironment(options?: {
   };
 }
 
+function mountColdSplash(globals: Record<string, unknown>) {
+  vi.unstubAllGlobals();
+  for (const name of [
+    "window",
+    "document",
+    "navigator",
+    "Intl",
+    "performance",
+    "requestAnimationFrame",
+    "cancelAnimationFrame",
+    "HTMLImageElement",
+    "Element",
+    "MutationObserver",
+  ]) {
+    vi.stubGlobal(name, globals[name]);
+  }
+  startBootSplash();
+}
+
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -432,6 +451,9 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
       NodePath.join(WEB_ROOT, "index.html"),
       NodePath.join(__dirname, "prismux-boot-splash.css"),
       NodePath.join(__dirname, "PrismuxBootSplash.tsx"),
+      ...["splashModel", "splashOverlay", "cinematicStage"].map((name) =>
+        NodePath.join(__dirname, "boot", name + ".ts"),
+      ),
     ];
     for (const filePath of files) {
       const content = NodeFS.readFileSync(filePath, "utf8");
@@ -461,7 +483,9 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     expect(html).not.toContain("8·Agent");
     expect(tsx).not.toContain("8·Agent");
 
-    for (const stylesheet of [css, html]) {
+    expect(html).not.toContain("pmx-boot-splash-style");
+    {
+      const stylesheet = css;
       expect(stylesheet).toContain("height: clamp(238px, 35.5vh, 415px);");
       expect(stylesheet).toContain("width: clamp(220px, 33vh, 385px);");
       expect(stylesheet).toContain("right: 40px;");
@@ -645,28 +669,21 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     expect(defaultMinimalHtml).not.toContain("/boot-agents/");
   });
 
-  it("inlines V4.2 #pmx-boot-splash in index.html with all 10 locale fallbacks, file:// rewrite, and cold-start Chinese detection", () => {
+  it("按所选模式构造开屏，保留全部语言和 file 协议下的相对资源地址", () => {
     const html = NodeFS.readFileSync(NodePath.join(WEB_ROOT, "index.html"), "utf8");
-    expect(html).toContain(`id="${PRISMUX_BOOT_SPLASH_ID}"`);
-    expect(html).toContain('id="pmx-gl-canvas"');
-    expect(html).toContain('id="pmx-fg-canvas"');
-    expect(html).toContain('<h1 class="pmx-brand-wordmark">Prismux</h1>');
-    expect(html).not.toContain('data-pmx-boot-subtitle="true"');
-    expect(html).toContain("pmx-boot-cube-corner");
+    expect(html).toContain('id="pmx-boot-splash"');
+    expect(html).not.toContain("pmx-gl-canvas");
+    expect(html).not.toContain("boot-agents/");
     expect(html).not.toContain("data:image/webp;base64");
-    for (const agent of PRISMUX_BOOT_AGENTS) {
-      expect(html).toContain(`/boot-agents/${agent.id}.webp`);
-    }
-    expect((html.match(/data-pmx-cube-face="/g) ?? []).length).toBe(6);
-
+    expect(html).not.toContain("pmx-boot-cube-face");
+    expect(Buffer.byteLength(html)).toBeLessThan(24 * 1024);
+    const bootScript = NodeFS.readFileSync(
+      NodePath.join(__dirname, "boot/startBootSplash.ts"),
+      "utf8",
+    );
     for (const locale of SUPPORTED_LOCALES) {
-      const escaped = locale.replace("-", "\\-");
-      expect(html).toMatch(new RegExp(`["']?${escaped}["']?\\s*:`));
+      expect(bootScript).toMatch(new RegExp(`["']?${locale}["']?\\s*:`));
     }
-
-    // Extract the inline boot splash script (last inline <script> before module bootstrap)
-    const inlineScripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]!);
-    const bootScript = inlineScripts.at(-1)!;
     expect(bootScript).toContain("prismux:boot-locale");
     expect(bootScript).toContain("prismux:client-settings:v1");
     expect(bootScript).toContain("Prismux 正在加载");
@@ -719,7 +736,7 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
         Math,
       };
       void origDateTimeFormat;
-      NodeVM.runInNewContext(bootScript, sandbox);
+      mountColdSplash(sandbox);
       return env;
     };
 
@@ -760,7 +777,9 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     expect(env4.nodesById.get(PRISMUX_BOOT_SPLASH_ID)?.getAttribute("aria-label")).toBe(
       "Prismux を読み込み中",
     );
-    expect(env4.imgEls[0]?.getAttribute("src")).toBe("./prismux-logo.png");
+    expect(env4.nodesById.get(PRISMUX_BOOT_SPLASH_ID)?.innerHTML).toContain(
+      'src="./prismux-logo.png"',
+    );
     // 默认走新极简签名模式，不会改写/下载 AI 娘 WebP，开启 enableCinematicBootSplash 时才改写
     env4.win.__pmxBootSplashDispose?.();
 
@@ -775,7 +794,7 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
       "prismux.appearance.v1",
       JSON.stringify({ enableCinematicBootSplash: true }),
     );
-    NodeVM.runInNewContext(bootScript, {
+    mountColdSplash({
       window: env4Cinematic.win,
       document: env4Cinematic.doc,
       navigator: { languages: ["en-US"], language: "en-US" },
@@ -790,8 +809,64 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
       Uint8Array,
       Math,
     });
-    expect(env4Cinematic.imgEls[1]?.getAttribute("src")).toBe("./boot-agents/glm.webp");
+    expect(cinSplash.innerHTML).toContain('id="pmx-gl-canvas"');
+    expect(cinSplash.innerHTML).toContain('id="pmx-fg-canvas"');
+    expect(cinSplash.innerHTML).toContain('<h1 class="pmx-brand-wordmark">Prismux</h1>');
+    expect(cinSplash.innerHTML).not.toContain('data-pmx-boot-subtitle="true"');
+    expect(cinSplash.innerHTML).toContain("pmx-boot-cube-corner");
+    expect((cinSplash.innerHTML.match(/data-pmx-cube-face="/g) ?? []).length).toBe(6);
+    for (const agent of PRISMUX_BOOT_AGENTS) {
+      expect(cinSplash.innerHTML).toContain(`src="./boot-agents/${agent.id}.webp"`);
+    }
     env4Cinematic.win.__pmxBootSplashDispose?.();
+  });
+
+  it.each(["minimal", "cinematic"])("跳过 %s 后 React 接管期间不重播或重复广播", async (mode) => {
+    vi.useFakeTimers();
+    const env = createMockDomEnvironment({ webgl2Supported: false });
+    const splash = new env.MockElement();
+    splash.id = PRISMUX_BOOT_SPLASH_ID;
+    env.body.appendChild(splash);
+    env.storageMap.set(
+      "prismux.appearance.v1",
+      JSON.stringify({ enableCinematicBootSplash: mode === "cinematic" }),
+    );
+    const complete = vi.fn();
+    mountColdSplash({
+      window: Object.assign(env.win, {
+        dispatchEvent: (event: Event) => {
+          if (event.type === "prismux:boot-splash-complete") complete();
+          return true;
+        },
+      }),
+      document: env.doc,
+      navigator: { languages: ["zh-CN"], language: "zh-CN" },
+      Intl,
+      performance: { now: () => 50 },
+      requestAnimationFrame: env.win.requestAnimationFrame,
+      cancelAnimationFrame: env.win.cancelAnimationFrame,
+      HTMLImageElement: env.MockElement,
+      Element: env.MockElement,
+    });
+    const press = (keyCode: number) => {
+      for (const handler of env.windowListeners.get("keydown") ?? []) {
+        (handler as (e: Partial<KeyboardEvent>) => void)({ key: "Escape", keyCode });
+      }
+    };
+    press(229);
+    expect(splash.classList.contains("pmx-boot-splash-skipping")).toBe(false);
+    if (mode === "minimal") press(27);
+    else for (const handler of splash.listeners.get("click") ?? []) (handler as () => void)();
+    expect(splash.classList.contains("pmx-boot-splash-skipping")).toBe(true);
+    installPrismuxBootSplashLifecycle();
+    await vi.advanceTimersByTimeAsync(35);
+    expect(env.doc.documentElement.dataset.pmxBootSplashActive).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(PRISMUX_BOOT_SPLASH_MANUAL_SKIP_FADE_MS);
+    expect(splash.removed).toBe(true);
+    await vi.advanceTimersByTimeAsync(PRISMUX_BOOT_SPLASH_MIN_DURATION_MS);
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(env.activeRafIds.size).toBe(0);
+    expect(env.windowListeners.get("keydown")?.size ?? 0).toBe(0);
   });
 
   it("enforces 5000ms 4-act choreography, 600ms soft fade-out (4.4s->5.0s), Canvas 2D fallback, and zero-leak cleanup on dismissal", async () => {
@@ -852,6 +927,7 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     expect(previewNode?.innerHTML).toContain('data-pmx-boot-skip-dock="true"');
     expect(previewNode?.innerHTML).toContain('data-pmx-cube-face="6"');
     expect(previewNode?.innerHTML).not.toContain("pmx-brand-chip");
+    await vi.dynamicImportSettled();
     // Advance two rAF ticks so the stage paints Canvas 2D fallback frames
     vi.advanceTimersByTime(32);
     expect(env.canvas2dSpy.fillRect).toHaveBeenCalled();
@@ -880,6 +956,7 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     vi.stubGlobal("Element", glEnv.MockElement);
 
     const holdDispose = showPrismuxBootSplashPreview(0, "cinematic");
+    await vi.dynamicImportSettled();
     expect(glEnv.doc.getElementById(PRISMUX_BOOT_SPLASH_ID)).not.toBeNull();
     vi.advanceTimersByTime(32);
     expect(glEnv.webglSpy.drawArrays).toHaveBeenCalled();
@@ -897,16 +974,7 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
   });
 
   it("defaults to new handwritten signature-smoke-converge minimal splash (0 AI-girl WebGL2/WebP), keeps AI-girl opt-in via enableCinematicBootSplash, supports light/dark & top-left convergence, and preserves click/Esc skip", async () => {
-    const html = NodeFS.readFileSync(NodePath.join(WEB_ROOT, "index.html"), "utf8");
-    const inlineScripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]!);
-    const bootScript = inlineScripts.at(-1)!;
-
-    // 1. Static HTML includes signature-smoke stage and defers 8 agent WebPs to data-src
-    expect(html).toContain('data-pmx-sig-svg="true"');
-    expect(html).toContain('data-pmx-sig-smoke="true"');
-    expect(html).toContain('data-pmx-sig-converge="true"');
-    expect(html).toContain('data-src="/boot-agents/glm.webp"');
-    expect(html).not.toMatch(/\ssrc="\/boot-agents\//);
+    // 默认模式连电影舞台的 DOM 和图片地址都不生成。
 
     // 2. Signature geometry & light/dark palette verification
     const sigGeom = getPrismuxSignatureGeometry();
@@ -930,18 +998,13 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
 
     // 3. Inline index.html boot script defaults to minimal signature splash with 0 WebGL2 prism / 0 agent WebP decode
     const minEnv = createMockDomEnvironment({ webgl2Supported: true });
-    for (let i = 0; i < PRISMUX_BOOT_AGENTS.length; i++) {
-      const img = minEnv.agentImgs[i]!;
-      img.attributes.delete("src");
-      img.setAttribute("data-src", `/boot-agents/${PRISMUX_BOOT_AGENTS[i]!.id}.webp`);
-    }
     const splashEl = new minEnv.MockElement();
     splashEl.id = PRISMUX_BOOT_SPLASH_ID;
     minEnv.body.appendChild(splashEl);
     // 即使旧配置留有 skipBootSplash: false，只要未显式开启 enableCinematicBootSplash，仍默认走新极简签名开屏
     minEnv.storageMap.set("prismux.appearance.v1", JSON.stringify({ skipBootSplash: false }));
     const rafSpy = vi.fn(() => 1);
-    NodeVM.runInNewContext(bootScript, {
+    mountColdSplash({
       window: minEnv.win,
       document: minEnv.doc,
       navigator: { languages: ["zh-CN"], language: "zh-CN" },
@@ -962,13 +1025,21 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     expect(minEnv.doc.documentElement.dataset.pmxSplashMode).toBe("minimal");
     expect(minEnv.doc.documentElement.dataset.pmxBootBrandPending).toBe("1");
     expect(splashEl.getAttribute("aria-label")).toBe("Prismux 正在加载");
-    expect(minEnv.glCanvas.removed).toBe(true);
-    expect(minEnv.fgCanvas.removed).toBe(true);
-    expect(minEnv.agentsStageEl.removed).toBe(true);
-    expect(minEnv.brandLockup.removed).toBe(true);
-    expect(minEnv.skipDockEl.removed).toBe(true);
+    expect(splashEl.innerHTML).toContain('data-pmx-sig-svg="true"');
+    expect(splashEl.innerHTML).toContain('data-pmx-sig-smoke="true"');
+    expect(splashEl.innerHTML).toContain('data-pmx-sig-converge="true"');
+    for (const marker of [
+      "boot-agents/",
+      "pmx-gl-canvas",
+      "pmx-fg-canvas",
+      "pmx-agents-stage",
+      "pmx-brand-lockup",
+      "pmx-boot-skip-dock",
+    ]) {
+      expect(splashEl.innerHTML).not.toContain(marker);
+    }
     expect(minEnv.sigSvgEl.children.length).toBeGreaterThanOrEqual(90);
-    expect(minEnv.agentImgs[0]?.getAttribute("src")).toBeNull();
+    expect((splashEl.innerHTML.match(/data-pmx-cube-face="/g) ?? []).length).toBe(6);
     expect(minEnv.webglSpy.getContextCalls).not.toHaveBeenCalled();
     expect(typeof minEnv.win.__pmxSigBootStopColdWriter).toBe("function");
     minEnv.win.__pmxBootSplashDispose?.();
@@ -1030,6 +1101,8 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     expect(rtEnv.doc.documentElement.dataset.pmxBootSplashActive).toBe("1");
     stopCinPreview();
     await dismissPrismuxBootSplash({ immediate: true });
+    await vi.dynamicImportSettled();
+    expect(rtEnv.windowListeners.get("pointermove")?.size ?? 0).toBe(0);
     expect(rtEnv.doc.documentElement.dataset.pmxBootSplashActive).toBeUndefined();
 
     // 6. Temporary click and Escape skip fast-dismiss without mutating localStorage and unfreeze #root before fade
@@ -1097,14 +1170,12 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     // 1. Static CSS & HTML GPU compositor purity guards
     const css = NodeFS.readFileSync(NodePath.join(__dirname, "prismux-boot-splash.css"), "utf8");
     const html = NodeFS.readFileSync(NodePath.join(WEB_ROOT, "index.html"), "utf8");
-    const styleMatch = html.match(/<style id="pmx-boot-splash-style">([\s\S]*?)<\/style>/);
-    expect(styleMatch?.[1]).toBeTruthy();
-    const inlineCss = styleMatch![1]!;
-
-    for (const [label, rawSheet] of [
-      ["prismux-boot-splash.css", css],
-      ["index.html inline style", inlineCss],
-    ] as const) {
+    expect(html).not.toContain('id="pmx-boot-splash-style"');
+    const entry = NodeFS.readFileSync(NodePath.join(__dirname, "boot/startBootSplash.ts"), "utf8");
+    expect(entry).toContain('import "../prismux-boot-splash.css"');
+    {
+      const label = "prismux-boot-splash.css";
+      const rawSheet = css;
       const sheet = rawSheet.replace(/\/\*[\s\S]*?\*\//g, "");
       expect(sheet, `${label} must freeze #root while boot splash active`).toContain(
         'html[data-pmx-boot-splash-active="1"]',
@@ -1323,12 +1394,12 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     expect(introSrc).toContain("blur(");
     expect(introSrc).not.toContain("[24, 12]");
     expect(introSrc).toContain("prewarmSmokeTexture");
-    expect(introSrc).toContain("__pmxSigGeoCache");
+    expect(getPrismuxSignatureGeometry()).toBe(getPrismuxSignatureGeometry());
     expect(introSrc).not.toContain('getContext("webgl"');
     expect(introSrc).not.toContain("g.el.style.filter");
     expect(cssSrc).toContain('[data-pmx-shell-backdrop="1"]');
     expect(cssSrc).not.toContain("feTurbulence");
-    expect(htmlSrc).toContain('[data-pmx-shell-backdrop="1"]');
+    expect(htmlSrc).not.toContain("pmx-boot-splash-style");
     expect(htmlSrc).not.toContain("will-change: transform, opacity, filter");
     expect(htmlSrc).not.toContain("feTurbulence");
   });
@@ -1339,11 +1410,16 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
       NodePath.join(WEB_ROOT, "src/prismux/PrismuxRuntimeProvider.tsx"),
       "utf8",
     );
-    const inlineScripts = [...htmlSrc.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]!);
-    const bootScript = inlineScripts.at(-1)!;
+    const bootScript = NodeFS.readFileSync(
+      NodePath.join(__dirname, "boot/startBootSplash.ts"),
+      "utf8",
+    );
 
     // 1. Part 1 pure CSS compositor keyframes (zero tickCold rAF loop)
-    expect(htmlSrc).toContain("@keyframes pmx-sig-ink");
+    expect(htmlSrc).not.toContain("@keyframes pmx-sig-ink");
+    expect(
+      NodeFS.readFileSync(NodePath.join(__dirname, "prismux-boot-splash.css"), "utf8"),
+    ).toContain("@keyframes pmx-sig-ink");
     expect(bootScript).not.toContain("tickCold");
 
     const minEnv = createMockDomEnvironment({ webgl2Supported: false, reducedMotion: false });
@@ -1356,7 +1432,7 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
       coldRafQueue.push(cb);
       return coldRafQueue.length;
     });
-    NodeVM.runInNewContext(bootScript, {
+    mountColdSplash({
       window: minEnv.win,
       document: minEnv.doc,
       navigator: { languages: ["zh-CN"], language: "zh-CN" },
@@ -1375,10 +1451,7 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     expect(coldRafSpy).toHaveBeenCalledTimes(1);
     expect(minEnv.sigSvgEl.dataset.pmxSigInkState).toBe("paused");
     expect(minEnv.win.__pmxSigBootStartedAt).toBeUndefined();
-    expect(
-      (minEnv.win as unknown as { __pmxSigGeoCache?: { frames: unknown[] } }).__pmxSigGeoCache
-        ?.frames.length,
-    ).toBeGreaterThanOrEqual(90);
+    expect(minEnv.sigSvgEl.children.length).toBe(getPrismuxSignatureGeometry().frames.length);
     const firstPath = minEnv.sigSvgEl.children[0]!;
     expect(String(firstPath.style.animation ?? "")).toMatch(
       /^pmx-sig-ink 85ms linear [\d.]+s both$/,
@@ -1398,7 +1471,7 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     const rmInitSplash = new rmInitEnv.MockElement();
     rmInitSplash.id = PRISMUX_BOOT_SPLASH_ID;
     rmInitEnv.body.appendChild(rmInitSplash);
-    NodeVM.runInNewContext(bootScript, {
+    mountColdSplash({
       window: rmInitEnv.win,
       document: rmInitEnv.doc,
       navigator: { languages: ["en-US"], language: "en-US" },

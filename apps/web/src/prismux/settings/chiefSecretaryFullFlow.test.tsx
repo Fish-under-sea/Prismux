@@ -1,14 +1,8 @@
 import {
-  EnvironmentId,
-  MessageId,
-  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
-  ThreadId,
-  type PrismuxDispatchEnvelope,
   type ServerProvider,
 } from "@prismux/core-contracts";
-import { DEFAULT_UNIFIED_SETTINGS } from "@prismux/core-contracts/settings";
 import { GTProvider, initializeGT } from "gt-react";
 // oxlint-disable-next-line prismux/require-disposable-render -- Headless Node unit test renders into an in-memory MiniDocument instead of Playwright browser runner.
 import { act, createElement, useEffect, type ReactNode } from "react";
@@ -372,6 +366,9 @@ function installEventedMiniDom() {
       this.appendChild(this.documentElement);
     }
 
+    hasFocus(): boolean {
+      return true;
+    }
     createElement(tag: string): MiniNode {
       return new MiniNode(1, tag.toUpperCase(), this);
     }
@@ -459,6 +456,8 @@ function installEventedMiniDom() {
     getComputedStyle: () => ({ getPropertyValue: () => "" }),
     setTimeout: globalThis.setTimeout,
     clearTimeout: globalThis.clearTimeout,
+    setInterval: globalThis.setInterval,
+    clearInterval: globalThis.clearInterval,
   };
 
   const prev = {
@@ -521,13 +520,20 @@ function invokeClick(node: unknown): void {
   onClick({ preventDefault: () => {}, stopPropagation: () => {} });
 }
 
-function invokeChange(node: unknown, value: string): void {
-  const props = getReactProps(node);
-  const onChange = props.onChange as ((event: { target: { value: string } }) => void) | undefined;
-  if (typeof onChange !== "function") {
-    throw new Error("Expected onChange handler on node");
+function invokeChange(node: { value: string } | null, value: string): void {
+  if (!node) {
+    throw new Error("未找到输入控件");
   }
-  onChange({ target: { value } });
+  const { onChange } = getReactProps(node);
+  if (typeof onChange !== "function") {
+    throw new Error("输入控件缺少 onChange 事件处理函数");
+  }
+  node.value = value;
+  onChange({
+    target: node,
+    currentTarget: node,
+    nativeEvent: new Event("input", { bubbles: true, cancelable: true }),
+  });
 }
 
 function makeMockProvider(input: {

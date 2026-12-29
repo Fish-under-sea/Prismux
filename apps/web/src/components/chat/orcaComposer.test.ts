@@ -351,7 +351,8 @@ describe("Orca composer redesign, 4-tier permissions, reasoning slider & fast mo
     expect(claudeHtml).not.toContain("pmx-re-stops");
     expect(claudeHtml).not.toContain("data-pmx-re-stop=");
     expect(claudeHtml).toContain('data-pmx-re-stop-count="7"');
-    expect(claudeHtml).toContain('data-testid="pmx-re-current-label">Ultra<');
+    // 输入栏隐藏滑块自带的标题，当前值显示在其左侧的模型徽标中。
+    expect(claudeHtml).toMatch(/data-model-picker-brain-label="true"[^>]*>Ultra</);
     expect(claudeHtml).toContain('aria-valuetext="Ultra"');
     expect(
       ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"].map(
@@ -418,7 +419,7 @@ describe("Orca composer redesign, 4-tier permissions, reasoning slider & fast mo
 
     // 2. Dual-layer liquid-glass hooks: outer tray -> top tray -> nested inner card,
     // plus active-turn RGB border hook (`data-pmx-composer-active`).
-    const layoutIdx = source.indexOf('data-pmx-composer-layout="agy"');
+    const layoutIdx = source.indexOf('data-pmx-composer-layout={isBtwComposer ? "btw" : "agy"}');
     const activeAttrIdx = source.indexOf("data-pmx-composer-active=", layoutIdx);
     const topTrayIdx = source.indexOf('data-pmx-composer-top-tray="1"');
     const topTrayBarIdx = source.indexOf(

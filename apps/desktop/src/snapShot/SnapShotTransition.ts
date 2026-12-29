@@ -117,7 +117,7 @@ function createWindow(
     title: "Prismux Snapshot Animation",
     transparent: true,
     webPreferences: {
-      backgroundThrottling: false,
+      backgroundThrottling: true,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,

@@ -39,7 +39,9 @@ const LAYOUT_TRANSITION_PROPS = new Set([
   "padding-left",
   "padding-right",
   "grid-template-columns",
+  "grid-template-rows",
   "transform",
+  "translate",
 ]);
 
 export interface ShellCutoutRect {
@@ -105,6 +107,7 @@ export interface ShellCutoutElementLike {
 }
 
 export interface ShellCutoutDocumentLike {
+  readonly hidden?: boolean;
   readonly documentElement: {
     readonly clientWidth?: number;
     readonly clientHeight?: number;
@@ -225,6 +228,18 @@ function isRectVisibleInViewport(
   return true;
 }
 
+function hasSeparateRightSidebar(
+  input: Pick<
+    ShellCutoutGeometryInput,
+    "glassActive" | "rightSidebarMode" | "rightSidebarFullClear"
+  >,
+): boolean {
+  const mode = input.rightSidebarMode?.trim().toLowerCase();
+  return Boolean(
+    input.glassActive && (mode === "custom" || mode === "solid" || input.rightSidebarFullClear),
+  );
+}
+
 /**
  * Pure geometry solver for the single-layer viewport-wide shell backdrop SVG `<mask>`.
  * Computes the exact rounded stage hole(s) (with `0.5px` subpixel tuck under the `1px` `::after`
@@ -272,13 +287,8 @@ export function computeShellCutoutGeometry(input: ShellCutoutGeometryInput): She
     };
   }
 
-  const rightMode = (input.rightSidebarMode ?? "").trim().toLowerCase();
-  const rightSidebarSeparate =
-    input.glassActive &&
-    (rightMode === "custom" || rightMode === "solid" || Boolean(input.rightSidebarFullClear));
-
   const rightSidebarHoles: ShellCutoutRect[] = [];
-  if (rightSidebarSeparate && input.rightSidebarRects && input.rightSidebarRects.length > 0) {
+  if (input.rightSidebarRects?.length && hasSeparateRightSidebar(input)) {
     for (const rect of input.rightSidebarRects) {
       if (!isRectVisibleInViewport(rect, vw, vh)) continue;
       rightSidebarHoles.push({
@@ -372,8 +382,13 @@ const CHAT_STREAM_IGNORE_SELECTOR =
   '[data-pmx-inner-stage="1"], [data-chat-column], [data-message-id], [data-pmx-chat-stream="1"], #pmx-boot-splash';
 
 const TRACKED_BODY_MUTATION_ATTRS = new Set([
+  "data-pmx-stage-frame",
+  "data-preview-panel-mode",
   "data-preview-panel-maximized",
   "data-workspace-unavailable",
+  "data-workspace-split-grid",
+  "data-workspace-pane-body",
+  "data-split-arena-header",
   "data-split-active",
 ]);
 
@@ -459,7 +474,7 @@ export function installPrismuxShellCutout(
             : null;
       if (!fn) return null;
       try {
-        return fn(el);
+        return fn.call(win, el);
       } catch {
         return null;
       }
@@ -488,6 +503,7 @@ export function installPrismuxShellCutout(
       (node as Partial<ShellCutoutElementLike>)?.remove?.();
     }
   }
+  html.removeAttribute(PMX_SHELL_CUTOUT_ROOT_ATTR);
 
   // Build inline SVG <mask> (never `display: none`, which disables `<mask>` lookup in Chromium).
   const svgEl = createSvgElement(targetDoc, "svg");
@@ -547,12 +563,10 @@ export function installPrismuxShellCutout(
   let disposed = false;
   let lastGeometry: ShellCutoutGeometry = EMPTY_GEOMETRY;
   let pendingRafId: number | null = null;
-  let transitionRafId: number | null = null;
-  let activeTransitions = 0;
+  const activeTransitions = new Map<EventTarget, Set<string>>();
   let transitionTrackDeadline = 0;
-  let targetsDirty = true;
   let cachedStageRadiusPx: number | null = null;
-  let cachedStageEls: readonly ShellCutoutElementLike[] = [];
+  const isHidden = () => targetDoc.hidden || html.getAttribute("data-pmx-occluded") === "1";
 
   const ResizeObserverCtor =
     win?.ResizeObserver ??
@@ -625,6 +639,28 @@ export function installPrismuxShellCutout(
     }
   };
 
+  // 只在结构变化时重建静态节点集合。过渡期间位置仍逐帧读取，分屏内部的拖拽也会触发观察器。
+  const collectTargets = () => {
+    const stages = targetDoc.querySelectorAll(stageSelector);
+    const right = Array.from(targetDoc.querySelectorAll(rightSelector));
+    const resizeTargets = Array.from(stages);
+    const grids = Array.from(targetDoc.querySelectorAll(DEFAULT_SPLIT_GRID_SELECTOR), (grid) => {
+      const children = Array.from(
+        (grid.querySelectorAll?.(`${SPLIT_PANE_BODY_SELECTOR}, ${SPLIT_ARENA_HEADER_SELECTOR}`) ??
+          []) as ArrayLike<ShellCutoutElementLike>,
+      );
+      resizeTargets.push(grid, ...children);
+      return { grid, children };
+    });
+    syncResizeTargets(
+      resizeTargets,
+      right,
+      Array.from(targetDoc.querySelectorAll(SIDEBAR_GAP_SELECTOR)),
+    );
+    return { stages, right, grids };
+  };
+  let targets: ReturnType<typeof collectTargets> | null = null;
+
   const reconcileRectPool = (
     pool: ShellCutoutElementLike[],
     targetCount: number,
@@ -647,35 +683,51 @@ export function installPrismuxShellCutout(
     }
   };
 
+  const updateRect = (
+    el: ShellCutoutElementLike,
+    next: ShellCutoutRect,
+    prev: ShellCutoutRect | undefined,
+  ) => {
+    if (next.x !== prev?.x) el.setAttribute("x", String(next.x));
+    if (next.y !== prev?.y) el.setAttribute("y", String(next.y));
+    if (next.width !== prev?.width) el.setAttribute("width", String(next.width));
+    if (next.height !== prev?.height) el.setAttribute("height", String(next.height));
+  };
+
   const applyGeometryToDom = (geometry: ShellCutoutGeometry): void => {
     if (geometry.signature === lastGeometry.signature) {
       return;
     }
+    const previous = lastGeometry;
     lastGeometry = geometry;
 
     if (!geometry.active) {
-      backdropEl.setAttribute(PMX_CUTOUT_ACTIVE_ATTR, "0");
-      html.removeAttribute(PMX_SHELL_CUTOUT_ROOT_ATTR);
+      if (previous.active) {
+        backdropEl.setAttribute(PMX_CUTOUT_ACTIVE_ATTR, "0");
+        html.removeAttribute(PMX_SHELL_CUTOUT_ROOT_ATTR);
+      }
       return;
     }
 
-    const vwStr = String(geometry.viewportWidth);
-    const vhStr = String(geometry.viewportHeight);
-    maskEl.setAttribute("width", vwStr);
-    maskEl.setAttribute("height", vhStr);
-    bgRectEl.setAttribute("width", vwStr);
-    bgRectEl.setAttribute("height", vhStr);
+    if (!previous.active || previous.viewportWidth !== geometry.viewportWidth) {
+      const width = String(geometry.viewportWidth);
+      maskEl.setAttribute("width", width);
+      bgRectEl.setAttribute("width", width);
+    }
+    if (!previous.active || previous.viewportHeight !== geometry.viewportHeight) {
+      const height = String(geometry.viewportHeight);
+      maskEl.setAttribute("height", height);
+      bgRectEl.setAttribute("height", height);
+    }
 
     reconcileRectPool(stageRectPool, geometry.stageHoles.length, "data-pmx-cutout-stage", false);
     for (let i = 0; i < geometry.stageHoles.length; i += 1) {
       const hole = geometry.stageHoles[i]!;
       const rectEl = stageRectPool[i]!;
-      rectEl.setAttribute("x", String(hole.x));
-      rectEl.setAttribute("y", String(hole.y));
-      rectEl.setAttribute("width", String(hole.width));
-      rectEl.setAttribute("height", String(hole.height));
-      rectEl.setAttribute("rx", String(hole.rx));
-      rectEl.setAttribute("ry", String(hole.ry));
+      const previousHole = previous.stageHoles[i];
+      updateRect(rectEl, hole, previousHole);
+      if (hole.rx !== previousHole?.rx) rectEl.setAttribute("rx", String(hole.rx));
+      if (hole.ry !== previousHole?.ry) rectEl.setAttribute("ry", String(hole.ry));
     }
 
     reconcileRectPool(
@@ -685,29 +737,24 @@ export function installPrismuxShellCutout(
       true,
     );
     for (let i = 0; i < geometry.rightSidebarHoles.length; i += 1) {
-      const hole = geometry.rightSidebarHoles[i]!;
-      const rectEl = rightRectPool[i]!;
-      rectEl.setAttribute("x", String(hole.x));
-      rectEl.setAttribute("y", String(hole.y));
-      rectEl.setAttribute("width", String(hole.width));
-      rectEl.setAttribute("height", String(hole.height));
+      updateRect(rightRectPool[i]!, geometry.rightSidebarHoles[i]!, previous.rightSidebarHoles[i]);
     }
 
-    backdropEl.setAttribute(PMX_CUTOUT_ACTIVE_ATTR, "1");
-    html.setAttribute(PMX_SHELL_CUTOUT_ROOT_ATTR, "1");
+    if (!previous.active) {
+      backdropEl.setAttribute(PMX_CUTOUT_ACTIVE_ATTR, "1");
+      html.setAttribute(PMX_SHELL_CUTOUT_ROOT_ATTR, "1");
+    }
   };
 
-  const syncInternal = (forceRadiusRefresh: boolean): ShellCutoutGeometry => {
-    if (disposed) return lastGeometry;
-
-    const stageEls = Array.from(targetDoc.querySelectorAll(stageSelector));
-    const splitGridEls = Array.from(targetDoc.querySelectorAll(DEFAULT_SPLIT_GRID_SELECTOR));
-    const rightEls = Array.from(targetDoc.querySelectorAll(rightSelector));
+  const syncInternal = (forceRefresh: boolean): ShellCutoutGeometry => {
+    if (disposed || isHidden()) return lastGeometry;
+    if (forceRefresh || !targets || !bodyTreeObserver) targets = collectTargets();
+    const { stages, grids, right } = targets;
 
     const { width: viewportWidth, height: viewportHeight } = readViewportSize();
     const stageRects: ShellCutoutRect[] = [];
-    const resizeStageTargets: ShellCutoutElementLike[] = [...stageEls];
-    for (const el of stageEls) {
+    for (let i = 0; i < stages.length; i++) {
+      const el = stages[i]!;
       if (!isElementVisiblyRendered(el, resolveStyle)) continue;
       const box = el.getBoundingClientRect();
       stageRects.push({
@@ -720,24 +767,14 @@ export function installPrismuxShellCutout(
 
     // Multi-pane split uses flat stage frames; punch one rounded union hole around visible pane
     // bodies + optional Split Arena bar so all 4 outer corners share `[data-pmx-shell-backdrop="1"]`.
-    if (stageRects.length === 0 && splitGridEls.length > 0) {
-      for (const gridEl of splitGridEls) {
-        resizeStageTargets.push(gridEl);
-        if (!isElementVisiblyRendered(gridEl, resolveStyle)) continue;
-        const bodyNodes =
-          typeof gridEl.querySelectorAll === "function"
-            ? Array.from(
-                gridEl.querySelectorAll(
-                  `${SPLIT_PANE_BODY_SELECTOR}, ${SPLIT_ARENA_HEADER_SELECTOR}`,
-                ) as ArrayLike<ShellCutoutElementLike>,
-              )
-            : [];
+    if (stageRects.length === 0) {
+      for (const { grid, children } of grids) {
+        if (!isElementVisiblyRendered(grid, resolveStyle)) continue;
         let minLeft = Number.POSITIVE_INFINITY;
         let minTop = Number.POSITIVE_INFINITY;
         let maxRight = Number.NEGATIVE_INFINITY;
         let maxBottom = Number.NEGATIVE_INFINITY;
-        for (const childEl of bodyNodes) {
-          resizeStageTargets.push(childEl);
+        for (const childEl of children) {
           if (!isElementVisiblyRendered(childEl, resolveStyle)) continue;
           const box = childEl.getBoundingClientRect();
           if (box.width <= MIN_VISIBLE_EXTENT_PX || box.height <= MIN_VISIBLE_EXTENT_PX) {
@@ -766,40 +803,33 @@ export function installPrismuxShellCutout(
       }
     }
 
-    cachedStageEls = stageEls.length > 0 ? stageEls : splitGridEls;
-
-    if (targetsDirty) {
-      targetsDirty = false;
-      const sidebarEls = Array.from(targetDoc.querySelectorAll(SIDEBAR_GAP_SELECTOR));
-      syncResizeTargets(resizeStageTargets, rightEls, sidebarEls);
-    }
-
+    const sidebarMode = {
+      glassActive: html.getAttribute("data-pmx-glass") === "1",
+      rightSidebarMode: html.getAttribute("data-pmx-zone-right-sidebar-mode"),
+      rightSidebarFullClear: html.getAttribute("data-pmx-right-sidebar-fullclear") === "1",
+    };
     const rightSidebarRects: ShellCutoutRect[] = [];
-    for (const el of rightEls) {
-      if (el.getAttribute?.("data-preview-panel-maximized") === "true") continue;
-      if (!isElementVisiblyRendered(el, resolveStyle)) continue;
-      const box = el.getBoundingClientRect();
-      rightSidebarRects.push({
-        x: box.left,
-        y: box.top,
-        width: box.width,
-        height: box.height,
-      });
+    if (stageRects.length && right.length && hasSeparateRightSidebar(sidebarMode)) {
+      for (const el of right) {
+        if (el.getAttribute?.("data-preview-panel-maximized") === "true") continue;
+        if (!isElementVisiblyRendered(el, resolveStyle)) continue;
+        const box = el.getBoundingClientRect();
+        rightSidebarRects.push({
+          x: box.left,
+          y: box.top,
+          width: box.width,
+          height: box.height,
+        });
+      }
     }
-
-    const glassActive = html.getAttribute("data-pmx-glass") === "1";
-    const rightSidebarMode = html.getAttribute("data-pmx-zone-right-sidebar-mode");
-    const rightSidebarFullClear = html.getAttribute("data-pmx-right-sidebar-fullclear") === "1";
 
     const geometry = computeShellCutoutGeometry({
       viewportWidth,
       viewportHeight,
       stageRects,
-      stageRadiusPx: readStageRadiusPx(forceRadiusRefresh),
+      stageRadiusPx: readStageRadiusPx(forceRefresh),
       insetPx,
-      glassActive,
-      rightSidebarMode,
-      rightSidebarFullClear,
+      ...sidebarMode,
       rightSidebarRects,
     });
 
@@ -810,78 +840,78 @@ export function installPrismuxShellCutout(
   const syncNow = (): ShellCutoutGeometry => syncInternal(true);
 
   const scheduleSync = () => {
-    if (disposed || pendingRafId !== null) return;
+    if (disposed || pendingRafId !== null || isHidden()) return;
     pendingRafId = scheduleFrame(() => {
       pendingRafId = null;
       syncInternal(false);
+      // 过渡、窗口尺寸和布局观察器共用一帧。遗漏结束事件时仍受最长跟踪时间约束。
+      if (activeTransitions.size && now() < transitionTrackDeadline) scheduleSync();
+      else activeTransitions.clear();
     });
   };
 
-  const stopTransitionLoop = () => {
-    if (transitionRafId !== null) {
-      cancelFrame(transitionRafId);
-      transitionRafId = null;
-    }
-  };
-
-  const tickTransitionLoop = () => {
-    transitionRafId = null;
-    if (disposed) return;
-    syncInternal(false);
-    if (activeTransitions > 0 && now() < transitionTrackDeadline) {
-      transitionRafId = scheduleFrame(tickTransitionLoop);
-    } else {
-      activeTransitions = 0;
+  const stopTracking = () => {
+    activeTransitions.clear();
+    targets = null;
+    // 遮挡期间允许路由卸载，不能让尺寸观察器继续持有旧工作区。
+    if (!disposed && observedResizeTargets.size) syncResizeTargets([], [], []);
+    if (pendingRafId !== null) {
+      cancelFrame(pendingRafId);
+      pendingRafId = null;
     }
   };
 
   const trackedTransitionSelector = `[data-slot="sidebar-gap"], [data-slot="sidebar-container"], [data-slot="sidebar"], [data-preview-panel-mode="inline"], ${rightSelector}, ${stageSelector}, [data-pmx-stage-shell="1"], [data-workspace-split-grid="true"], ${SPLIT_PANE_BODY_SELECTOR}, ${SPLIT_ARENA_HEADER_SELECTOR}`;
 
-  const isTrackedTransitionEvent = (event: unknown): boolean => {
-    if (!event || typeof event !== "object") return false;
-    const evt = event as { propertyName?: unknown; target?: unknown };
-    const prop = typeof evt.propertyName === "string" ? evt.propertyName.toLowerCase() : "";
-    if (prop && !LAYOUT_TRANSITION_PROPS.has(prop)) {
-      return false;
+  const layoutTransition = (event: unknown) => {
+    const evt = event as TransitionEvent | undefined;
+    if (
+      disposed ||
+      !evt?.target ||
+      evt.pseudoElement ||
+      !LAYOUT_TRANSITION_PROPS.has(evt.propertyName)
+    )
+      return;
+    const target = evt.target as Partial<ShellCutoutElementLike>;
+    // 只跟随布局容器自身，排除按钮、箭头和伪元素的悬浮动画。
+    try {
+      const matches =
+        target.matches?.(trackedTransitionSelector) ??
+        target.closest?.(trackedTransitionSelector) === target;
+      if (matches) return { target: evt.target, propertyName: evt.propertyName };
+    } catch {
+      return;
     }
-    const target = evt.target as Partial<ShellCutoutElementLike> | null | undefined;
-    if (!target) return false;
-    // Match ONLY the structural layout container itself (never descendant buttons/chevrons/pills
-    // inside sidebar or stage-frame that run transform/scale/rotate micro-animations on hover!).
-    if (typeof target.matches === "function") {
-      try {
-        return target.matches(trackedTransitionSelector);
-      } catch {
-        return false;
-      }
-    }
-    if (typeof target.closest === "function") {
-      return Boolean(target.closest(trackedTransitionSelector));
-    }
-    return true;
   };
 
   const handleTransitionStart = (event: unknown) => {
-    if (disposed || !isTrackedTransitionEvent(event)) return;
-    activeTransitions += 1;
+    const evt = layoutTransition(event);
+    if (!evt || isHidden()) return;
+    const properties = activeTransitions.get(evt.target) ?? new Set<string>();
+    properties.add(evt.propertyName);
+    activeTransitions.set(evt.target, properties);
     transitionTrackDeadline = now() + maxTransitionTrackMs;
-    if (transitionRafId === null) {
-      transitionRafId = scheduleFrame(tickTransitionLoop);
-    }
+    scheduleSync();
   };
 
   const handleTransitionEnd = (event: unknown) => {
-    if (disposed || !isTrackedTransitionEvent(event)) return;
-    activeTransitions = Math.max(0, activeTransitions - 1);
+    const evt = layoutTransition(event);
+    if (!evt) return;
+    const properties = activeTransitions.get(evt.target);
+    properties?.delete(evt.propertyName);
+    if (properties?.size === 0) activeTransitions.delete(evt.target);
+    // 遮挡和超时会停止逐帧测量。纯位移不会触发 ResizeObserver，结束时仍需校准。
     scheduleSync();
-    if (activeTransitions === 0) {
-      stopTransitionLoop();
-    }
   };
 
   const handleWindowResize = () => {
     cachedStageRadiusPx = null;
     scheduleSync();
+  };
+
+  const handleVisibility = () => {
+    if (isHidden()) stopTracking();
+    else handleWindowResize();
   };
 
   if (ResizeObserverCtor) {
@@ -896,15 +926,13 @@ export function installPrismuxShellCutout(
   }
 
   if (MutationObserverCtor) {
-    rootAttrObserver = new MutationObserverCtor(() => {
-      cachedStageRadiusPx = null;
-      scheduleSync();
-    });
+    rootAttrObserver = new MutationObserverCtor(handleVisibility);
     try {
       rootAttrObserver.observe(html as unknown as Node, {
         attributes: true,
         attributeFilter: [
           "data-pmx-glass",
+          "data-pmx-occluded",
           "data-pmx-zone-right-sidebar-mode",
           "data-pmx-right-sidebar-fullclear",
           "data-pmx-theme",
@@ -922,7 +950,7 @@ export function installPrismuxShellCutout(
     }
 
     bodyTreeObserver = new MutationObserverCtor((mutations) => {
-      if (disposed || (pendingRafId !== null && targetsDirty)) return;
+      if (disposed || !targets) return;
       let shouldRescan = false;
       for (const mutation of mutations) {
         if (mutation.type === "characterData") {
@@ -933,6 +961,16 @@ export function installPrismuxShellCutout(
           continue;
         }
         if (mutation.type === "attributes") {
+          if (
+            mutation.attributeName === "data-workspace-unavailable" &&
+            !structuralSelector.includes(mutation.attributeName)
+          ) {
+            // 可见性变化不会改变选择器匹配关系，只有已追踪的边界需要重测。
+            if (!resizeObserver || observedResizeTargets.has(target as ShellCutoutElementLike)) {
+              scheduleSync();
+            }
+            continue;
+          }
           if (!mutation.attributeName || TRACKED_BODY_MUTATION_ATTRS.has(mutation.attributeName)) {
             shouldRescan = true;
             break;
@@ -950,42 +988,7 @@ export function installPrismuxShellCutout(
         ) {
           continue;
         }
-        // Ignore non-structural subtree mutations strictly inside inner stage.
-        let insideCachedStage = false;
-        for (let i = 0; i < cachedStageEls.length; i += 1) {
-          const stageEl = cachedStageEls[i]!;
-          if (
-            stageEl !== targetEl &&
-            typeof stageEl.contains === "function" &&
-            stageEl.contains(target)
-          ) {
-            insideCachedStage = true;
-            break;
-          }
-        }
-        if (insideCachedStage) {
-          // Only rescan if a nested structural cutout boundary (e.g., inline right panel or inner stage frame) was mutated.
-          let nestedStructural = false;
-          for (const node of Array.from(mutation.addedNodes)) {
-            if (isStructuralElementNode(node, structuralSelector)) {
-              nestedStructural = true;
-              break;
-            }
-          }
-          if (!nestedStructural) {
-            for (const node of Array.from(mutation.removedNodes)) {
-              if (isStructuralElementNode(node, structuralSelector)) {
-                nestedStructural = true;
-                break;
-              }
-            }
-          }
-          if (!nestedStructural) {
-            continue;
-          }
-        }
-
-        // Outside inner stage, only rescan when an added or removed Element matches/contains a structural cutout/sidebar boundary.
+        // 舞台内部、外部都只需检查一次增删的节点，避免重复扫描嵌套的侧栏。
         let touchesRelevant = false;
         for (const node of Array.from(mutation.addedNodes)) {
           if (isStructuralElementNode(node, structuralSelector)) {
@@ -1009,7 +1012,7 @@ export function installPrismuxShellCutout(
       }
 
       if (shouldRescan) {
-        targetsDirty = true;
+        targets = null;
         scheduleSync();
       }
     });
@@ -1018,18 +1021,16 @@ export function installPrismuxShellCutout(
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: [
-          "data-preview-panel-maximized",
-          "data-workspace-unavailable",
-          "data-split-active",
-        ],
+        attributeFilter: Array.from(TRACKED_BODY_MUTATION_ATTRS),
       });
     } catch {
-      // Ignore non-Node mock body.
+      bodyTreeObserver.disconnect();
+      bodyTreeObserver = null;
     }
   }
 
   win?.addEventListener?.("resize", handleWindowResize, { passive: true });
+  targetDoc.addEventListener?.("visibilitychange", handleVisibility);
   targetDoc.addEventListener?.("transitionrun", handleTransitionStart, { passive: true });
   targetDoc.addEventListener?.("transitionend", handleTransitionEnd, { passive: true });
   targetDoc.addEventListener?.("transitioncancel", handleTransitionEnd, { passive: true });
@@ -1046,11 +1047,7 @@ export function installPrismuxShellCutout(
       if (disposed) return;
       disposed = true;
 
-      if (pendingRafId !== null) {
-        cancelFrame(pendingRafId);
-        pendingRafId = null;
-      }
-      stopTransitionLoop();
+      stopTracking();
 
       resizeObserver?.disconnect();
       resizeObserver = null;
@@ -1063,6 +1060,7 @@ export function installPrismuxShellCutout(
       bodyTreeObserver = null;
 
       win?.removeEventListener?.("resize", handleWindowResize);
+      targetDoc.removeEventListener?.("visibilitychange", handleVisibility);
       targetDoc.removeEventListener?.("transitionrun", handleTransitionStart);
       targetDoc.removeEventListener?.("transitionend", handleTransitionEnd);
       targetDoc.removeEventListener?.("transitioncancel", handleTransitionEnd);

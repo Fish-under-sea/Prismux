@@ -386,7 +386,7 @@ export const QueuedRunsControl = memo(function QueuedRunsControl({
       <div
         data-queue-dock-panel="true"
         className={cn(
-          "overflow-hidden rounded-2xl border backdrop-blur-md transition-colors",
+          "overflow-hidden rounded-2xl border transition-colors",
           "border-border/80 bg-card/95 text-foreground shadow-sm",
           "dark:border-border/70 dark:bg-card/92",
           "[[data-pmx-glass='1']_&]:border-white/18 [[data-pmx-glass='1']_&]:bg-background/88 [[data-pmx-glass='1']_&]:shadow-md",

@@ -45,6 +45,29 @@ describe("SettingsPluginSidebarFooter (plugin isolation & QQBOT footer card)", (
     expect(store.read()).toBeUndefined();
   });
 
+  it("聊天区只订阅插件变更，设置页离开后不应保留定时轮询", async () => {
+    vi.useFakeTimers();
+    const request = vi.fn(async () => "ok");
+    const store = createPluginStatusStore(request, "offline");
+    try {
+      const leaveChat = store.subscribe(() => undefined, true);
+      await store.refresh();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(request).toHaveBeenCalledTimes(1);
+      const leaveSettings = store.subscribe(() => undefined);
+      expect(request).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(request).toHaveBeenCalledTimes(3);
+      leaveSettings();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(request).toHaveBeenCalledTimes(3);
+      leaveChat();
+      expect(store.read()).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("只读取本插件明确声明的运行时状态，禁止跨插件或越级访问", () => {
     const read = (statusRoute: string) =>
       extractSidebarFooterEntries({

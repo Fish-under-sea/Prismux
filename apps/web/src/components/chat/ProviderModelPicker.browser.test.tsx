@@ -332,7 +332,7 @@ it("keeps the touch keyboard down while choosing a provider", async () => {
   await expect.element(search).not.toHaveFocus();
 });
 
-it("renders unified cross-harness continuous list with Harness dividers, vendor logos (incl. Orchestrator->Antigravity), bidirectional left rail sync, fixed 5-row height, and zero-whitespace Pi tail anchoring", async () => {
+it("跨提供商列表保持八行视口，切换时同步图标、分隔线和末尾滚动位置", async () => {
   await page.viewport(1280, 900);
   const codexId = ProviderInstanceId.make("codex");
   const agyId = ProviderInstanceId.make("antigravity");
@@ -459,14 +459,16 @@ it("renders unified cross-harness continuous list with Harness dividers, vendor 
   expect(claudeRow.querySelector('[data-agent-brand="claude-code"]')).not.toBeNull();
   expect(document.querySelectorAll('[data-model-picker-content="true"] kbd').length).toBe(0);
 
-  // Fixed 5-row list viewport height stays invariant across harness switches
+  // 八行视口按根字号缩放，较矮窗口同时受可视高度约束。
   const scrollEl = document.querySelector<HTMLElement>(
     '[data-model-picker-scroll-viewport="true"]',
   );
   expect(scrollEl).not.toBeNull();
+  const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+  await expect
+    .poll(() => scrollEl!.getBoundingClientRect().height)
+    .toBeCloseTo(Math.min(19.75 * rem, 0.56 * window.innerHeight), 1);
   const initialHeight = scrollEl!.getBoundingClientRect().height;
-  expect(initialHeight).toBeGreaterThanOrEqual(185);
-  expect(initialHeight).toBeLessThanOrEqual(215);
 
   // Clicking short tail Harness Pi (3 models) clamps to maxScrollTop (zero trailing blank whitespace!)
   await page.getByRole("button", { name: "Pi" }).click();

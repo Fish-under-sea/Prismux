@@ -9,6 +9,7 @@ import {
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
   type LocalApi,
+  primaryWorkspaceId,
   ProjectId,
   ThreadId,
   type ScopedThreadRef,
@@ -17,7 +18,7 @@ import { isMacPlatform } from "@prismux/core-shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { act, fakeTimers, render } from "../../test/render";
+import { act, fakeTimers, isolateStore, render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture } from "../test-fixtures";
@@ -76,6 +77,7 @@ vi.mock("../commandPaletteBus", () => ({
 vi.mock("./sidebar/SidebarChrome", () => ({
   SidebarChromeHeader: () => null,
   SidebarChromeFooter: () => null,
+  SidebarMacosDeferredRailToggle: () => null,
   SidebarRailMonogramButton: () => null,
 }));
 
@@ -93,13 +95,13 @@ function project(id: string): Project {
   };
 }
 
-describe("sidebar header new thread", () => {
+describe("侧栏项目组新建会话", () => {
   it.each([
-    { mode: "normal", count: 2, shift: false, picker: true },
-    { mode: "boring", count: 2, shift: false, picker: true },
-    { mode: "boring", count: 2, shift: true, picker: false },
-    { mode: "boring", count: 1, shift: false, picker: false },
-  ] as const)("$mode sidebar, $count projects, shift=$shift: picker=$picker", async (scenario) => {
+    { mode: "normal", count: 2, shift: false },
+    { mode: "boring", count: 2, shift: false },
+    { mode: "boring", count: 2, shift: true },
+    { mode: "boring", count: 1, shift: false },
+  ] as const)("$mode 模式下 $count 个项目，Shift=$shift 时在指定项目创建会话", async (scenario) => {
     using stack = new DisposableStack();
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
@@ -114,6 +116,7 @@ describe("sidebar header new thread", () => {
     };
     const startThread = vi.fn().mockResolvedValue(null);
     vi.mocked(useProjects).mockReturnValue(projects);
+    vi.mocked(useQuietThreadShells).mockReturnValue(projects.map((p, i) => threadShell(p.id, i)));
     vi.mocked(useHandleNewThread).mockReturnValue({
       activeDraftThread: null,
       activeThread: null,
@@ -130,26 +133,38 @@ describe("sidebar header new thread", () => {
       </SidebarProvider>,
     );
 
-    await userEvent.click(screen.getByRole("button", { name: "New thread", exact: true }), {
+    // 每个项目都有独立入口，选择最后一个以验证不会误落到默认项目。
+    const target = projects.at(-1)!;
+    const button = screen.getByRole("button", {
+      name: `New thread in ${target.title}`,
+      exact: true,
+    });
+    await userEvent.click(button, {
       modifiers: scenario.shift ? ["Shift"] : [],
     });
 
-    if (scenario.picker) {
-      expect(openCommandPalette).toHaveBeenCalledExactlyOnceWith({ open: "new-thread-in" });
-      expect(startThread).not.toHaveBeenCalled();
-    } else {
-      expect(openCommandPalette).not.toHaveBeenCalled();
-      expect(startThread).toHaveBeenCalledExactlyOnceWith(currentProjectRef, { ephemeral: true });
-    }
+    expect(openCommandPalette).not.toHaveBeenCalled();
+    expect(startThread).toHaveBeenCalledExactlyOnceWith(
+      scopeProjectRef(target.environmentId, target.id),
+      {
+        workspaceId: primaryWorkspaceId(target.id),
+        worktreePath: null,
+        envMode: "local",
+        forceNew: true,
+        ephemeral: true,
+      },
+    );
+    await userEvent.click(screen.getByTestId("prismux-sidebar-search-button"));
+    expect(openCommandPalette).toHaveBeenCalledExactlyOnceWith({ query: "" });
   });
 });
 
 // regression: #38623 unsent drafts are listed above threads but mod+1..9 skipped them
 describe("sidebar numbered jumps", () => {
   it("numbers the unsent draft at the top before the threads below it", async () => {
+    using _drafts = isolateStore(useComposerDraftStore);
     const initial = useComposerDraftStore.getState();
     using stack = new DisposableStack();
-    stack.defer(() => useComposerDraftStore.setState(initial, true));
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
     __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
@@ -184,6 +199,19 @@ describe("sidebar numbered jumps", () => {
     const draftRow = screen.getByTestId("sidebar-draft-row");
     await expect.element(draftRow).toBeInTheDocument();
     await expect.element(screen.getByText("Thread 0").first()).toBeInTheDocument();
+    // 中文输入法候选阶段的组合键必须留给输入法，不应跳到其他草稿或会话。
+    for (const ime of [{ isComposing: true }, { keyCode: 229 }]) {
+      const event = new KeyboardEvent("keydown", {
+        key: "1",
+        code: "Digit1",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+        ...ime,
+      });
+      window.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+    }
     await userEvent.keyboard("{Control>}");
     await expect.element(screen.getByText("Ctrl+1")).toBeVisible();
     await expect.element(draftRow.getByText("Ctrl+1")).toBeVisible();
@@ -218,6 +246,7 @@ function threadShell(projectId: ProjectId, index: number): EnvironmentThreadShel
 describe("sidebar render isolation", () => {
   // regression: #33100 Cmd+J re-rendered every sidebar row, which took hundreds of ms with many threads
   it("does not re-render thread rows when a quick Mod shortcut opens and focuses the terminal", async () => {
+    using _drafts = isolateStore(useComposerDraftStore);
     using stack = new DisposableStack();
     const activeProject = project("active");
     const threads = Array.from({ length: 5 }, (_, index) => threadShell(activeProject.id, index));
@@ -435,6 +464,7 @@ describe("sidebar settled pagination", () => {
           {
             scratchWorkspaceRoot: null,
             shellThreadFamilies: false,
+            environment: { capabilities: { projectOrganization: true } },
           } as unknown as EnvironmentServerConfig,
         ],
       ]),

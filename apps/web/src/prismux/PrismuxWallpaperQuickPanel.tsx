@@ -7,7 +7,7 @@ import {
   PRTS_NEURON_ICON_DATA_URL,
   PRTS_NEURON_STATIC_DATA_URL,
 } from "../components/chat/prtsNeuronIcon";
-import { usePrismuxRuntime } from "./PrismuxRuntimeProvider";
+import { usePrismuxAppearanceRuntime } from "./PrismuxRuntimeProvider";
 import { createEngineAwareWallpaperHost } from "./PrismuxWallpaperBridge";
 import { useSeasonalAtmosphereLiveBridge } from "./seasonal/useSeasonalAtmosphereLiveBridge";
 import { ComposerMascotSettingsCard } from "./settings/ComposerMascotSettingsCard";
@@ -20,7 +20,7 @@ import { ComposerMascotSettingsCard } from "./settings/ComposerMascotSettingsCar
 export const PrismuxInlineExtensionsStudio = memo(function PrismuxInlineExtensionsStudio() {
   const navigate = useNavigate();
   const { appearance, setAppearance, thinkingGifUrls, uploadThinkingGif, resetThinkingGif } =
-    usePrismuxRuntime();
+    usePrismuxAppearanceRuntime();
   const seasonalLiveBridge = useSeasonalAtmosphereLiveBridge();
 
   const handleOpenPluginCenter = () => {
@@ -50,7 +50,7 @@ export const PrismuxInlineExtensionsStudio = memo(function PrismuxInlineExtensio
  */
 export const PrismuxWallpaperQuickPanel = memo(function PrismuxWallpaperQuickPanel() {
   const { appearance, setAppearance, setThemeMode, daemon, wallpaperStore, wallpaperHost } =
-    usePrismuxRuntime();
+    usePrismuxAppearanceRuntime();
 
   // oxlint-disable-next-line prismux/no-manual-memo -- preserves stable WallpaperHostAdapter identity for downstream @prismux/wallpaper effects across renders
   const engineAwareHost = useMemo(

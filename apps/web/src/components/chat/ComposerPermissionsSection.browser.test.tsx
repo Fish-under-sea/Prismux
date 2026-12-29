@@ -50,7 +50,9 @@ it("reaches Permissions with arrow keys, previews, and picks with Enter", async 
   await expect.element(supervised).toHaveFocus();
   await expect
     .element(supervised)
-    .toHaveAccessibleDescription("Asks before edits and commands your settings don't allow");
+    .toHaveAccessibleDescription(
+      "Auto-allows read-only inspection; asks before workspace edits, shell commands, and mutating tools",
+    );
 
   await userEvent.keyboard("{ArrowRight}");
   await expect.element(page.getByRole("menuitemradio", { name: "Accept edits" })).toHaveFocus();

@@ -182,6 +182,7 @@ function shell(overrides: Partial<typeof thread> = {}, ...others: Partial<typeof
   return {
     status: "live",
     snapshot: Option.some({
+      projects: [],
       threads: [overrides, ...others].map((override) =>
         toV2ThreadShell({ ...thread, ...override }),
       ),
@@ -279,8 +280,11 @@ it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
   },
 );
 
-it("presents completion notifications and sound as soon as the shell completes", async () => {
+it.each(["visible", "hidden"])("窗口处于 %s 时会话完成通知与声音均只触发一次", async (mode) => {
   await using app = setup();
+  // Windows 收到隐藏信号时仍可能保留焦点，不能丢失完成提醒。
+  visibility = mode;
+  focused = mode === "hidden";
   state.mode = "notifications-and-sound";
   app.start();
   state.shells.set(
@@ -290,6 +294,14 @@ it("presents completion notifications and sound as soon as the shell completes",
     }),
   );
   expect(TestNotification.sent.map((sent) => sent.title)).toEqual(["Thread completed"]);
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+  visibility = "visible";
+  focused = true;
+  window.dispatchEvent(new Event("focus"));
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+  expect(TestNotification.sent[0]!.close).toHaveBeenCalledOnce();
+  expect(TestNotification.sent).toHaveLength(1);
+  expect(state.sound).toHaveBeenCalledTimes(1);
   expect(state.sound).toHaveBeenCalledWith("completion", expect.any(Function));
 });
 
@@ -309,6 +321,7 @@ it.each([false, true])(
     ) => ({
       status: "live",
       snapshot: Option.some({
+        projects: [],
         threads: [
           {
             ...toV2ThreadShell({

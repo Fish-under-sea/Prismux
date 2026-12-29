@@ -1,18 +1,29 @@
+import type { PrismuxWindowOcclusion } from "@prismux/core-contracts";
 import {
   createWallpaperStore,
   ImageCrossfadeStage,
   OCCLUSION_HYSTERESIS_MS,
   WallpaperStage,
+  WATCHDOG_BACKOFF_MS,
   WebWallGLStageCanvas,
   WebWallpaperStage,
   type WallpaperItem,
 } from "@prismux/wallpaper";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { act, fakeTimers, render } from "../../test/render";
+import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 import { prismuxDaemonClient } from "./daemonClient";
-import { PrismuxRuntimeProvider, usePrismuxRuntime } from "./PrismuxRuntimeProvider";
+import {
+  PrismuxRuntimeProvider,
+  useOptionalPrismuxConnection,
+  useOptionalPrismuxPortsPopoverRequest,
+  useOptionalPrismuxThinkingIndicator,
+  usePrismuxOccluded,
+  usePrismuxAppearanceRuntime,
+  usePrismuxRuntime,
+} from "./PrismuxRuntimeProvider";
 import { PrismuxWallpaperBackdrop } from "./PrismuxWallpaperBridge";
+import { createWindowActivity } from "./windowActivity";
 
 function makeVideoWallpaper(
   id: string,
@@ -34,8 +45,260 @@ function makeVideoWallpaper(
   };
 }
 
+function stubWindowOcclusion(getWindowOcclusion?: () => Promise<PrismuxWindowOcclusion>) {
+  const listeners = new Set<(event: PrismuxWindowOcclusion) => void>();
+  const bridge = stubGlobal("desktopBridge", {
+    ...window.desktopBridge,
+    prismux: {
+      getWindowOcclusion,
+      onWindowOcclusionChange(receive: (event: PrismuxWindowOcclusion) => void) {
+        listeners.add(receive);
+        return () => listeners.delete(receive);
+      },
+    },
+  });
+  return {
+    listeners,
+    send: (event: PrismuxWindowOcclusion) => listeners.forEach((receive) => receive(event)),
+    [Symbol.dispose]: () => bridge[Symbol.dispose](),
+  };
+}
+
 describe("Wallpaper render loss & recovery regression guards (browser)", () => {
+  it("更新强调色不会唤醒连接、思考指示器和窗口遮挡订阅者", async () => {
+    const runtimes: Array<ReturnType<typeof usePrismuxRuntime>> = [];
+    const renders = vi.fn();
+    function Actions() {
+      runtimes.push(usePrismuxRuntime());
+      return null;
+    }
+    function Status() {
+      renders(
+        useOptionalPrismuxConnection(),
+        useOptionalPrismuxThinkingIndicator(),
+        usePrismuxOccluded(),
+        useOptionalPrismuxPortsPopoverRequest(),
+      );
+      return null;
+    }
+    try {
+      await using _screen = await render(
+        <PrismuxRuntimeProvider>
+          <Actions />
+          <Status />
+        </PrismuxRuntimeProvider>,
+        { router: false },
+      );
+      const initial = runtimes.at(-1)!;
+      expect(renders).toHaveBeenCalled();
+      renders.mockClear();
+      await act(() =>
+        initial.setAppearance((prev) => ({
+          ...prev,
+          accentMode: "custom",
+          accent: "#1347bc",
+        })),
+      );
+      expect(runtimes.at(-1)?.appearance.accent).toBe("#1347bc");
+      expect(renders).not.toHaveBeenCalled();
+
+      await act(() => initial.requestOpenPortsPopover("workspace-a"));
+      const first = renders.mock.lastCall?.[3];
+      expect(first).toEqual({ id: 1, workspace: "workspace-a" });
+      await act(() => initial.requestOpenPortsPopover("workspace-a"));
+      expect(renders.mock.lastCall?.[3]).toEqual({ id: 2, workspace: "workspace-a" });
+    } finally {
+      window.localStorage.clear();
+    }
+  });
+
+  it("壁纸与宿主只订阅一次窗口事件，锁屏时忽略迟到的可见回包和焦点抖动", async () => {
+    const initial = Promise.withResolvers<PrismuxWindowOcclusion>();
+    using bridge = stubWindowOcclusion(() => initial.promise);
+    const appearanceRenders = vi.fn();
+    function AppearanceProbe() {
+      appearanceRenders(usePrismuxAppearanceRuntime().appearance);
+      return null;
+    }
+    const runtimes: Array<ReturnType<typeof usePrismuxRuntime>> = [];
+    function Probe() {
+      runtimes.push(usePrismuxRuntime());
+      return <PrismuxWallpaperBackdrop />;
+    }
+    {
+      await using screen = await render(
+        <PrismuxRuntimeProvider>
+          <Probe />
+          <AppearanceProbe />
+        </PrismuxRuntimeProvider>,
+        { router: false },
+      );
+      expect(screen.container).toBeDefined();
+      expect(bridge.listeners.size).toBe(1);
+      expect(appearanceRenders).toHaveBeenCalled();
+      appearanceRenders.mockClear();
+      await act(() => bridge.send({ occluded: true, reason: "lock-screen" }));
+      await act(async () => {
+        initial.resolve({ occluded: false, reason: "visible" });
+        window.dispatchEvent(new Event("focus"));
+        await initial.promise;
+      });
+      expect(document.documentElement.dataset.pmxOccluded).toBe("1");
+      expect(runtimes.at(-1)?.wallpaperStore.getSnapshot().occluded).toBe(true);
+      await act(() => bridge.send({ occluded: false, reason: "unlock-screen" }));
+      expect(document.documentElement.dataset.pmxOccluded).toBeUndefined();
+      expect(runtimes.at(-1)?.occluded).toBe(false);
+      expect(appearanceRenders).not.toHaveBeenCalled();
+    }
+    expect(bridge.listeners.size).toBe(0);
+  });
+
+  it("页面恢复和焦点抖动不能抢先解除原生最小化，迟到的复查也不能覆盖还原事件", async () => {
+    using visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const setVisible = (visible: boolean) => {
+      visibility.mockReturnValue(visible ? "visible" : "hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    const minimized = { occluded: true, reason: "minimized" };
+    const restored = { occluded: false, reason: "restored" };
+    const check = Promise.withResolvers<PrismuxWindowOcclusion>();
+    const query = vi
+      .fn<() => Promise<PrismuxWindowOcclusion>>()
+      .mockResolvedValueOnce(restored)
+      .mockReturnValueOnce(check.promise)
+      .mockResolvedValue(minimized);
+    using bridge = stubWindowOcclusion(query);
+    const store = createWallpaperStore({ includeBuiltins: false });
+    const activity = createWindowActivity(store);
+    const changes: boolean[] = [];
+    using subscriptions = new DisposableStack();
+    subscriptions.defer(activity.subscribe(() => changes.push(store.getSnapshot().occluded)));
+    await activity.refresh();
+    setVisible(false);
+    setVisible(true);
+    expect(changes).toEqual([true, false]);
+    expect(query).toHaveBeenCalledTimes(1);
+
+    setVisible(false);
+    bridge.send(minimized);
+    setVisible(true);
+    window.dispatchEvent(new Event("focus"));
+    expect(activity.getSnapshot()).toBe("hidden");
+    expect(changes).toEqual([true, false, true]);
+    expect(query).toHaveBeenCalledTimes(2);
+    const pending = activity.refresh();
+    bridge.send(restored);
+    expect(activity.getSnapshot()).toBe("visible");
+    check.resolve(minimized);
+    expect(await pending).toBe(false);
+    expect(changes).toEqual([true, false, true, false]);
+
+    bridge.send(minimized);
+    bridge.send({ occluded: true, reason: "suspend" });
+    bridge.send({ occluded: true, reason: "resume" });
+    expect(activity.getSnapshot()).toBe("hidden");
+    setVisible(true);
+    await activity.refresh();
+    expect(changes).toEqual([true, false, true, false, true]);
+    expect(document.documentElement.dataset.pmxOccluded).toBe("1");
+  });
+
+  it("仅支持事件推送时失焦只暂停装饰，隐藏后须等原生显示事件再恢复", async () => {
+    using bridge = stubWindowOcclusion();
+    const store = createWallpaperStore({ includeBuiltins: false });
+    const activity = createWindowActivity(store);
+    using subscriptions = new DisposableStack();
+    subscriptions.defer(activity.subscribe(() => {}));
+    window.dispatchEvent(new Event("blur"));
+    expect(document.documentElement.dataset.pmxWindowBlurred).toBe("1");
+    expect(store.getSnapshot().occluded).toBe(false);
+    bridge.send({ occluded: true, reason: "hidden" });
+    window.dispatchEvent(new Event("focus"));
+    expect(await activity.refresh()).toBe(true);
+    expect(store.getSnapshot().occluded).toBe(true);
+    bridge.send({ occluded: false, reason: "shown" });
+    expect(document.documentElement.dataset.pmxWindowBlurred).toBeUndefined();
+    expect(store.getSnapshot().occluded).toBe(false);
+  });
+
+  it("相同外观快照不重复发布，也不因壁纸面板操作重写当前壁纸缓存", async () => {
+    using _restore = {
+      [Symbol.dispose]() {
+        window.localStorage.clear();
+      },
+    };
+    const runtimes: Array<ReturnType<typeof usePrismuxRuntime>> = [];
+    function Probe() {
+      runtimes.push(usePrismuxRuntime());
+      return null;
+    }
+    await using _screen = await render(
+      <PrismuxRuntimeProvider>
+        <Probe />
+      </PrismuxRuntimeProvider>,
+      { router: false },
+    );
+    const current = runtimes.at(-1)!;
+    await act(() => current.setAppearance((appearance) => ({ ...appearance })));
+    expect(runtimes.at(-1)).toBe(current);
+    const { wallpaperStore } = current;
+    const item = makeVideoWallpaper("local-sample", "http://127.0.0.1:47910/sample");
+    const write = vi.spyOn(Storage.prototype, "setItem");
+    try {
+      await act(() => {
+        wallpaperStore.setWallpapers([item]);
+        wallpaperStore.updateSettings({ selectedId: item.id });
+      });
+      const count = () =>
+        write.mock.calls.filter(([key]) => key === "prismux.wallpaper.activeItem.v1").length;
+      expect(count()).toBe(1);
+      await act(() => wallpaperStore.setOccluded(true));
+      await act(() => wallpaperStore.setOccluded(false));
+      expect(count()).toBe(1);
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  it("最小化后迟到的播放失败不会重试静音播放，恢复时只唤醒原视频一次", async () => {
+    const playRequest = Promise.withResolvers<void>();
+    using _src = vi.spyOn(HTMLMediaElement.prototype, "src", "set").mockImplementation(() => {});
+    using play = vi
+      .spyOn(HTMLMediaElement.prototype, "play")
+      .mockResolvedValue(undefined)
+      .mockReturnValueOnce(playRequest.promise);
+    using pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    const store = createWallpaperStore({
+      includeBuiltins: false,
+      wallpapers: [makeVideoWallpaper("pending-play", "http://127.0.0.1/video.mp4")],
+      settings: { selectedId: "pending-play", playing: true },
+    });
+    try {
+      await using screen = await render(<WallpaperStage store={store} />, { router: false });
+      const video = screen.container.querySelector("video")!;
+      Object.defineProperty(video, "readyState", { value: 4, configurable: true });
+      Object.defineProperty(video, "networkState", { value: 1, configurable: true });
+      expect(play).toHaveBeenCalledTimes(1);
+      await screen.rerender(<WallpaperStage store={store} occluded occludedImmediate />);
+      expect(pause).toHaveBeenCalled();
+      await act(async () => {
+        playRequest.reject(new DOMException("播放请求已失效", "NotAllowedError"));
+        await Promise.resolve();
+      });
+      expect(play).toHaveBeenCalledTimes(1);
+      expect(video.autoplay).toBe(false);
+      await screen.rerender(<WallpaperStage store={store} />);
+      expect(screen.container.querySelector("video")).toBe(video);
+      expect(play).toHaveBeenCalledTimes(2);
+      expect(video.autoplay).toBe(true);
+    } finally {
+      store.dispose();
+    }
+  });
+
   it("recovers video playback from readyState=0, already-buffered readyState>=2, and ended-loop without sticking at opacity 0", async () => {
+    // 控制媒体状态时不要让本机端口的真实加载错误抢先覆盖模拟的缓冲帧。
+    using _src = vi.spyOn(HTMLMediaElement.prototype, "src", "set").mockImplementation(() => {});
     const playSpy = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function (
       this: HTMLMediaElement,
     ) {
@@ -375,33 +638,82 @@ describe("Wallpaper render loss & recovery regression guards (browser)", () => {
     }
   });
 
-  it("recovers ImageCrossfadeStage from transient image errors and re-syncs WebWallpaperStage on focus wake", async () => {
-    using _timers = fakeTimers();
-    const brokenUrl = "http://127.0.0.1:1/broken-wallpaper.png";
-    const recoveredSvg =
-      "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'/>";
-    const refreshImg = vi.fn(async () => recoveredSvg);
+  const brokenImage = "data:image/png;base64,AA==";
+  const recoveredSvg =
+    "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'/>";
 
-    await using imgScreen = await render(
-      <ImageCrossfadeStage
-        src={brokenUrl}
-        paused={false}
-        showAmbient={false}
-        mediaStyle={{ objectFit: "cover" }}
-        transitionMs={0}
-        onRequestMediaRefresh={refreshImg}
-      />,
-      { router: false },
+  function imageScene(
+    onRequestMediaRefresh: (reason: string) => Promise<string | null>,
+    onError: () => void,
+    src = brokenImage,
+  ) {
+    return (
+      <div onErrorCapture={onError}>
+        <ImageCrossfadeStage
+          src={src}
+          paused={false}
+          showAmbient={false}
+          mediaStyle={{ objectFit: "cover" }}
+          transitionMs={0}
+          onRequestMediaRefresh={onRequestMediaRefresh}
+        />
+      </div>
     );
+  }
 
-    const firstImg = imgScreen.container.querySelector<HTMLImageElement>(
-      '[data-pmx-wp-slot="current"]',
-    )!;
-    await act(() => {
-      firstImg.dispatchEvent(new Event("error"));
-    });
+  it("图片连续失败仅按退避表重试，唤醒事件合并且切图后丢弃过期回包", async () => {
+    using _timers = fakeTimers();
+    const imageError = Promise.withResolvers<void>();
+    const wake = Promise.withResolvers<string>();
+    const refresh = vi.fn(async (reason: string) =>
+      reason === "image-wake" ? wake.promise : null,
+    );
+    await using screen = await render(imageScene(refresh, imageError.resolve), { router: false });
+    await act(async () => imageError.promise);
+    for (const [index, delay] of WATCHDOG_BACKOFF_MS.entries()) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(delay);
+      });
+      expect(refresh).toHaveBeenNthCalledWith(index + 1, "image-error");
+    }
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(1900);
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(refresh).toHaveBeenCalledTimes(WATCHDOG_BACKOFF_MS.length);
+    await act(() => {
+      window.dispatchEvent(new Event("focus"));
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(refresh).toHaveBeenCalledTimes(WATCHDOG_BACKOFF_MS.length + 1);
+    expect(refresh).toHaveBeenLastCalledWith("image-wake");
+
+    await screen.rerender(imageScene(refresh, imageError.resolve, recoveredSvg));
+    await act(async () => {
+      wake.resolve(brokenImage);
+      await wake.promise;
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(
+      screen.container.querySelector('[data-pmx-wp-slot="current"]')?.getAttribute("src"),
+    ).toBe(recoveredSvg);
+    expect(refresh).toHaveBeenCalledTimes(WATCHDOG_BACKOFF_MS.length + 1);
+  });
+
+  it("单次图片错误可自行恢复，网页壁纸在重新聚焦时同步音频和运行状态", async () => {
+    using _timers = fakeTimers();
+    // 只让浏览器发出一次真实错误，手动再发一次会掩盖首轮重试被取消的问题。
+    const imageError = Promise.withResolvers<void>();
+    const refreshImg = vi.fn(async () => recoveredSvg);
+    await using imgScreen = await render(imageScene(refreshImg, imageError.resolve), {
+      router: false,
+    });
+    await act(async () => imageError.promise);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(WATCHDOG_BACKOFF_MS[0]! - 1);
+    });
+    expect(refreshImg).not.toHaveBeenCalled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
     });
 
     expect(refreshImg).toHaveBeenCalledTimes(1);

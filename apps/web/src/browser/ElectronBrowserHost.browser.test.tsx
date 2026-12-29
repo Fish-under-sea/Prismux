@@ -69,6 +69,8 @@ import {
 import { reconcilePreviewServerSessions, resetPreviewStateForTests } from "~/previewStateStore";
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { ElectronBrowserHost } from "./ElectronBrowserHost";
+import { BrowserSurfaceSlot } from "./BrowserSurfaceSlot";
+import { requestBrowserWindow } from "./browserPopoutWindow";
 import { useBrowserPointerStore } from "./browserPointerStore";
 import { acquireBrowserSurface, useBrowserSurfaceStore } from "./browserSurfaceStore";
 import { previewRuntimeTabId } from "./previewRuntimeTabId";
@@ -173,6 +175,154 @@ function setupPointerTab(tabId: string, initialOwner: PreviewControlOwner = "age
 }
 
 describe("ElectronBrowserHost", () => {
+  it("置顶空壳由主进程统一定位，渲染层不再传入主窗宽高", async () => {
+    const open = vi.fn(() => null);
+    using _open = stubGlobal("open", open);
+    await expect(requestBrowserWindow(new AbortController().signal)).rejects.toThrow(
+      "Window blocked",
+    );
+    expect(open).toHaveBeenCalledWith(expect.any(String), expect.any(String), "popup");
+  });
+
+  it.each([1.25, 1.5])(
+    "按设备像素对齐四条边，侧栏收放只改变裁剪且不压缩网页（缩放 %s）",
+    async (ratio) => {
+      using _state = setup();
+      using _ratio = stubGlobal("devicePixelRatio", ratio);
+      const tabId = "tab_fractional";
+      const serverEpoch = "server-fractional";
+      const runtimeId = previewRuntimeTabId(threadRef, serverEpoch, tabId);
+      reconcilePreviewServerSessions(threadRef, {
+        sessions: [{ ...snapshot(tabId, "2026-01-01T00:00:01.000Z"), viewport: { _tag: "fill" } }],
+        serverEpoch,
+        revision: 1,
+      });
+      await using host = await renderHost();
+      await using panel = await render(
+        <div
+          data-preview-panel-mode="inline"
+          style={{
+            position: "fixed",
+            right: 24.4,
+            top: 41.35,
+            width: 205.25,
+            height: 161.5,
+            overflow: "clip",
+          }}
+        >
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            style={{ position: "absolute", left: -4, width: 12, height: "100%", zIndex: 2 }}
+          />
+          <div style={{ position: "absolute", right: 0, width: 374.36, height: "100%" }}>
+            <BrowserSurfaceSlot tabId={runtimeId} visible className="absolute inset-0" />
+          </div>
+        </div>,
+        { router: false },
+      );
+      const wrapper = host.container.querySelector<HTMLElement>("[data-preview-viewport]")!;
+      const shell = panel.container.querySelector<HTMLElement>("[data-preview-panel-mode]")!;
+      const slot = panel.container.querySelector("[data-browser-surface-slot]")!;
+      const state = () => useBrowserSurfaceStore.getState().byTabId[runtimeId]!;
+      const original = state().rect!;
+      const rect = slot.getBoundingClientRect();
+      for (const [actual, expected] of [
+        [original.x, rect.left],
+        [original.y, rect.top],
+        [original.x + original.width, rect.right],
+        [original.y + original.height, rect.bottom],
+      ] as const) {
+        expect(actual * ratio).toBeCloseTo(Math.round(expected * ratio), 5);
+      }
+      const edge = shell.getBoundingClientRect().left;
+      const hit = (x: number) => wrapper.contains(document.elementFromPoint(x, rect.top + 60));
+      expect(hit(edge - 5)).toBe(false);
+      expect(document.elementFromPoint(edge + 5, rect.top + 60)).toBe(shell.firstElementChild);
+      expect(hit(edge + 12)).toBe(true);
+      expect(wrapper.style.clipPath).toContain("inset");
+      const canvas = wrapper.firstElementChild!.getBoundingClientRect();
+      expect(canvas.right).toBeCloseTo(original.x + original.width, 1);
+      expect(canvas.bottom).toBeCloseTo(original.y + original.height, 1);
+      shell.style.width = "0px";
+      await vi.waitFor(() => expect(state().visible).toBe(false));
+      shell.style.width = "393px";
+      await vi.waitFor(() => {
+        expect(state().visible).toBe(true);
+        expect(wrapper.style.clipPath).toBe("");
+        expect(hit(edge - 5)).toBe(true);
+      });
+      expect(state().rect).toBe(original);
+    },
+  );
+
+  it("跨屏切换 125% 和 150% 时不依赖窗口尺寸变化，卸载后停止监听", async () => {
+    const tabId = "tab_moving_between_displays";
+    const media = window.matchMedia.bind(window);
+    const resolutions: MediaQueryList[] = [];
+    using _media = stubGlobal("matchMedia", (query: string) => {
+      const list = media(query);
+      if (query.startsWith("(resolution:")) resolutions.push(list);
+      return list;
+    });
+    using _first = stubGlobal("devicePixelRatio", 1.25);
+    await using screen = await render(
+      <div style={{ position: "fixed", left: 32.5, top: 12, width: 180, height: 110 }}>
+        <BrowserSurfaceSlot tabId={tabId} visible className="absolute inset-0" />
+      </div>,
+      { router: false },
+    );
+    const state = () => useBrowserSurfaceStore.getState().byTabId[tabId]!;
+    const owner = state().owner;
+    expect(state().rect?.x).toBe(41 / 1.25);
+    using _second = stubGlobal("devicePixelRatio", 1.5);
+    resolutions.at(-1)!.dispatchEvent(new Event("change"));
+    await vi.waitFor(() => expect(state().rect?.x).toBe(49 / 1.5));
+    expect(resolutions.at(-1)?.media).toContain("1.5dppx");
+    expect(state().owner).toBe(owner);
+    await screen.unmount();
+    const count = resolutions.length;
+    resolutions.at(-1)!.dispatchEvent(new Event("change"));
+    expect(resolutions).toHaveLength(count);
+    expect(state().owner).toBeNull();
+  });
+
+  it("侧栏只做平移时跟随终点，重新渲染不抢占同一个标签的租约", async () => {
+    const tabId = "tab_sliding_panel";
+    const view = (radius: number) => (
+      <div
+        data-preview-panel-mode="inline"
+        style={{
+          position: "fixed",
+          left: 24,
+          top: 20,
+          width: 360,
+          height: 200,
+          transition: "transform 80ms linear",
+        }}
+      >
+        <BrowserSurfaceSlot
+          tabId={tabId}
+          visible
+          className="absolute inset-0"
+          cornerRadius={radius}
+        />
+      </div>
+    );
+    await using screen = await render(view(0), { router: false });
+    const panel = screen.container.querySelector<HTMLElement>("[data-preview-panel-mode]")!;
+    const state = () => useBrowserSurfaceStore.getState().byTabId[tabId]!;
+    const owner = state().owner;
+    expect(panel.getBoundingClientRect().left).toBe(24);
+    panel.style.transform = "translateX(87px)";
+    await vi.waitFor(() => expect(state().rect?.x).toBe(111));
+    await screen.rerender(view(8));
+    expect(state().cornerRadius).toBe(8);
+    expect(state().owner).toBe(owner);
+    await screen.unmount();
+    expect(state().owner).toBeNull();
+  });
+
   it("用户禁用自动悬浮后，隐藏标签无需等下一帧就能确认展示请求", async () => {
     using _state = setup();
     mocks.getClientSettings.mockResolvedValue({

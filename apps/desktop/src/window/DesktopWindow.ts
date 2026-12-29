@@ -18,7 +18,17 @@ import { msg } from "gt-i18n";
 
 import { type DesktopSnapShotEvent, DEFAULT_CLIENT_SETTINGS } from "@prismux/core-contracts";
 
-import { previewPopoutOptions, restrictPreviewPopout } from "./PreviewPopout.ts";
+import {
+  makePreviewPopoutPlacement,
+  previewPopoutOptions,
+  readPreviewPopoutHost,
+} from "./PreviewPopout.ts";
+import {
+  type DisplayBounds,
+  displayMatching,
+  readDisplayBoundsOrEmpty,
+  windowBoundsEqual,
+} from "./WindowBounds.ts";
 import * as DesktopAssets from "../app/DesktopAssets.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopPrimaryPaste from "../app/DesktopPrimaryPaste.ts";
@@ -281,8 +291,6 @@ function isPersistedLightTheme(appearancePath: string): boolean {
   }
 }
 
-type DisplayBounds = Pick<Electron.Rectangle, "x" | "y" | "width" | "height">;
-
 // A window snapped to a display edge can be reported 1px past that edge.
 const SAVED_BOUNDS_EDGE_TOLERANCE_PX = 1;
 
@@ -297,28 +305,6 @@ function windowFitsWithinDisplay(
     windowBounds.x + windowBounds.width <= displayBounds.x + displayBounds.width + tolerance &&
     windowBounds.y + windowBounds.height <= displayBounds.y + displayBounds.height + tolerance
   );
-}
-
-function overlapArea(left: DisplayBounds, right: DisplayBounds): number {
-  const width = Math.min(left.x + left.width, right.x + right.width) - Math.max(left.x, right.x);
-  const height = Math.min(left.y + left.height, right.y + right.height) - Math.max(left.y, right.y);
-  return width > 0 && height > 0 ? width * height : 0;
-}
-
-function displayMatching(
-  bounds: DisplayBounds,
-  displays: readonly DisplayBounds[],
-): DisplayBounds | undefined {
-  let match: DisplayBounds | undefined;
-  let matchArea = 0;
-  for (const display of displays) {
-    const area = overlapArea(bounds, display);
-    if (area > matchArea) {
-      match = display;
-      matchArea = area;
-    }
-  }
-  return match;
 }
 
 // Normal bounds of a maximized window can sit on, or straddle into, another display than the window.
@@ -341,26 +327,6 @@ function normalBoundsOnWindowDisplay(
     width,
     height,
   };
-}
-
-function readDisplayBoundsOrEmpty(): readonly DisplayBounds[] {
-  try {
-    return Electron.screen.getAllDisplays().map((display) => display.bounds);
-  } catch {
-    return [];
-  }
-}
-
-function windowBoundsEqual(
-  left: DesktopAppSettings.DesktopWindowBounds,
-  right: DesktopAppSettings.DesktopWindowBounds,
-): boolean {
-  return (
-    left.x === right.x &&
-    left.y === right.y &&
-    left.width === right.width &&
-    left.height === right.height
-  );
 }
 
 const DEFAULT_WINDOW_WORKAREA_MARGIN_PX = 48;
@@ -554,6 +520,9 @@ export const make = Effect.gen(function* () {
   const previewPasskeys = yield* PreviewPasskeys.PreviewPasskeys;
   const primaryPaste = yield* DesktopPrimaryPaste.DesktopPrimaryPaste;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
+  const previewPlacement = yield* makePreviewPopoutPlacement(
+    environment.path.join(environment.stateDir, "preview-popout-bounds.json"),
+  );
   const clientSettings = yield* DesktopClientSettings.DesktopClientSettings;
   const electronApp = yield* ElectronApp.ElectronApp;
   const rendererHistory = yield* DesktopRendererHistory.DesktopRendererHistory;
@@ -685,8 +654,8 @@ export const make = Effect.gen(function* () {
       ...getWindowTitleBarOptions(initialUseDarkColors, environment.platform),
       webPreferences: {
         preload: environment.preloadPath,
-        // Hidden-renderer throttling stalls first paint; re-enable it after the first reveal.
-        backgroundThrottling: false,
+        // 默认的隐藏首绘仍会触发 ready-to-show。录屏等临时豁免由 PreviewManager 管理。
+        backgroundThrottling: true,
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
@@ -967,29 +936,12 @@ export const make = Effect.gen(function* () {
       void runPromise(previewManager.prepareWebview(contents));
     });
 
-    const readPreviewPopoutHost = () => {
-      const bounds = window.getBounds();
-      const display =
-        typeof Electron.screen.getDisplayMatching === "function"
-          ? Electron.screen.getDisplayMatching(bounds)
-          : Electron.screen.getAllDisplays()[0];
-      const workArea = display?.workArea ?? display?.bounds;
-      return {
-        bounds,
-        maximized: window.isMaximized(),
-        fullScreen: window.isFullScreen(),
-        ...(workArea ? { workArea } : {}),
-      };
-    };
-
     window.webContents.on("did-create-window", (popup, details) => {
-      restrictPreviewPopout(popup, details.url, {
-        maximize: window.isMaximized() || window.isFullScreen(),
-      });
+      previewPlacement.attach(window, popup, details.url);
     });
     window.webContents.setWindowOpenHandler((details) => {
       const { url } = details;
-      const options = previewPopoutOptions(applicationUrl, details, readPreviewPopoutHost());
+      const options = previewPopoutOptions(applicationUrl, details, readPreviewPopoutHost(window));
       if (
         options &&
         isSameOriginRendererNavigation({
@@ -1425,7 +1377,6 @@ export const make = Effect.gen(function* () {
         return;
       firstRevealComplete = true;
       pendingMainReveals.delete(window);
-      window.webContents.setBackgroundThrottling(true);
       if (persistedSettings.mainWindowMaximized) window.maximize();
       yield* electronWindow.reveal(window);
       emitWindowOcclusion(computeWindowOccluded(), "revealed");
@@ -1631,6 +1582,7 @@ export const make = Effect.gen(function* () {
       Effect.withSpan("desktop.window.handleBackendNotReady"),
     ),
     flushMainWindowBounds: Effect.suspend(() => flushMainWindowBounds).pipe(
+      Effect.andThen(previewPlacement.flush),
       Effect.withSpan("desktop.window.flushMainWindowBounds"),
     ),
     dispatchMenuAction: Effect.fn("desktop.window.dispatchMenuAction")(function* (action, options) {

@@ -11,7 +11,7 @@ import { chunkLoadState } from "./lib/chunkReloadGuard";
 import {
   dismissPrismuxBootSplash,
   installPrismuxBootSplashLifecycle,
-} from "./prismux/PrismuxBootSplash";
+} from "./prismux/boot/splashLifecycle";
 
 const router = startAppServices();
 const app = <AppRoot router={router} />;

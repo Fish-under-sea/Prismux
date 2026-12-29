@@ -83,7 +83,9 @@ export function clampBrowserRectAboveStatusBar(
       ? Math.min(viewportHeight, statusBarTop)
       : viewportHeight;
   if (!Number.isFinite(maxBottom) || maxBottom <= 0) return rect;
-  const clampedHeight = Math.max(1, Math.min(rect.height, Math.floor(maxBottom - rect.y)));
+  const ratio = typeof window === "undefined" ? 1 : window.devicePixelRatio || 1;
+  const bottom = Math.round(maxBottom * ratio) / ratio;
+  const clampedHeight = Math.max(1 / ratio, Math.min(rect.height, bottom - rect.y));
   if (clampedHeight === rect.height) return rect;
   return {
     ...rect,
@@ -113,9 +115,9 @@ export function resolveHostedWebviewRenderStyle(input: {
   return {
     width,
     height,
-    minWidth: width,
+    minWidth: Math.max(width, input.viewportWidth / safeScale),
     maxWidth: "none",
-    minHeight: height,
+    minHeight: Math.max(height, input.viewportHeight / safeScale),
     maxHeight: "none",
     transform: resolveBrowserViewportTransform(safeScale, input.fullDetail),
     transformOrigin: "top left",
@@ -173,6 +175,7 @@ export function HostedBrowserWebview(props: {
         popoutSize: current?.popoutSize ?? null,
         cornerRadius: current?.cornerRadius ?? 0,
         cornerRadiusCss: current?.cornerRadiusCss ?? null,
+        clipPath: current?.clipPath ?? null,
         fitSourceContent: current?.fitSourceContent ?? false,
         fittedSourceContent: current?.fittedSourceContent ?? null,
         rect: resolveBrowserSurfacePanelRect(state.byTabId, runtimeTabId),
@@ -517,6 +520,7 @@ export function HostedBrowserWebview(props: {
     keepPaintableWhenInactive: isMacPlatform(navigator.platform),
     cornerRadius: presentation.cornerRadius,
     cornerRadiusCss: presentation.cornerRadiusCss,
+    clipPath: presentation.clipPath,
     zIndex: presentation.zIndex,
     rect: lastRect,
     hiddenSize: { width: hiddenWidth, height: hiddenHeight },
@@ -564,8 +568,8 @@ export function HostedBrowserWebview(props: {
           style={{
             left: layout.viewportX,
             top: layout.viewportY,
-            width: layout.viewportWidth,
-            height: layout.viewportHeight,
+            width: layout.fillsPanel ? "100%" : layout.viewportWidth,
+            height: layout.fillsPanel ? "100%" : layout.viewportHeight,
             transformStyle: preserveFullDetailTransform ? "preserve-3d" : undefined,
           }}
         >
