@@ -263,7 +263,7 @@ describe("Single Source of Truth provider display names (CANONICAL_PROVIDER_DISP
     expect(resourcesHtml).not.toContain("Claude Code");
   });
 
-  it("renders configured provider display names in Security, Welcome Hero, and Plugin Creator UI surfaces without hardcoded Claude Code", () => {
+  it("安全设置、欢迎页和插件创建页区分自定义实例名、默认品牌名和合规原文", () => {
     const claudeId = ProviderInstanceId.make("claudeAgent");
     const codexId = ProviderInstanceId.make("codex");
     const openCodeId = ProviderInstanceId.make("opencode");
@@ -297,7 +297,7 @@ describe("Single Source of Truth provider display names (CANONICAL_PROVIDER_DISP
       requestJson: vi.fn(async () => ({})) as never,
     };
 
-    // 1. SubscriptionRiskWaiverSection renders custom configured names in Switch B & description
+    // 1. 开关 B 的可见文案、无障碍标签和说明都使用配置的实例名。
     const waiverHtml = renderToStaticMarkup(
       <SubscriptionRiskWaiverSection
         daemon={mockDaemon}
@@ -305,10 +305,20 @@ describe("Single Source of Truth provider display names (CANONICAL_PROVIDER_DISP
         settingsOverride={settings}
       />,
     );
+    const switchLabel =
+      "允许将受限个人订阅态 Agent（纯订阅 主力 Claude 蜂群 / Google 订阅无人值守定时等）纳入后台自动化";
+    expect(waiverHtml).toContain(`>${switchLabel}<`);
+    expect(waiverHtml).toContain(`aria-label="${switchLabel}"`);
     expect(waiverHtml).toContain(
-      "允许将官方个人订阅态外部 Agent（企业 Codex / 主力 Claude 等）拉入蜂群与跨代理指挥",
+      "非 Google 个人订阅（如 企业 Codex / 主力 Claude）面向多位群友的 QQ 群聊白名单",
     );
-    expect(waiverHtml).not.toContain("Claude Code");
+    expect(waiverHtml).toContain(
+      "ChatGPT 订阅 企业 Codex 与 Google AI Ultra 单人交互协作已默认免签放行",
+    );
+    // 仅合规原文的两处产品名应保留 Claude Code。
+    expect(waiverHtml).toContain("纯订阅态 Claude Code 本人桌面与私聊免签直通");
+    expect(waiverHtml).toContain("纯订阅态 Claude Code 跨代理蜂群/无人值守自动化");
+    expect(waiverHtml.match(/Claude Code/g)).toHaveLength(2);
 
     // 2. AgyWelcomeGreeting uses canonical/configured label for aria-label (never raw "claude-code")
     const defaultHeroHtml = renderToStaticMarkup(
