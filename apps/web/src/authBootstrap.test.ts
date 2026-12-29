@@ -446,4 +446,21 @@ describe("resolveInitialServerAuthGateState", () => {
     });
     expect(testApi.calls.browserSession).toEqual([{ credential: "rejected-token" }]);
   });
+
+  it("exposes synchronous peekInitialServerAuthGateState once authenticated and returns null on /pair", async () => {
+    await installAuthApi({
+      session: () => authenticatedSession(LOOPBACK_AUTH),
+    });
+    const { peekInitialServerAuthGateState, resolveInitialServerAuthGateState } =
+      await import("./environments/primary");
+
+    expect(peekInitialServerAuthGateState()).toBeNull();
+    await expect(resolveInitialServerAuthGateState()).resolves.toEqual({
+      status: "authenticated",
+    });
+    expect(peekInitialServerAuthGateState()).toEqual({ status: "authenticated" });
+
+    installTestBrowser("http://localhost/pair");
+    expect(peekInitialServerAuthGateState()).toBeNull();
+  });
 });

@@ -53,7 +53,10 @@ import {
 } from "@prismux/client-runtime/state/project-grouping";
 import { useUiStateStore } from "../uiStateStore";
 import { configureClientTracing } from "../observability/clientTracing";
-import { resolveInitialServerAuthGateState } from "../environments/primary";
+import {
+  peekInitialServerAuthGateState,
+  resolveInitialServerAuthGateState,
+} from "../environments/primary";
 import { GUEST_PAGE_PATH } from "../guestPage";
 import { hasHostedPairingRequest, isHostedStaticApp } from "../hostedPairing";
 import { useHostedPromptLinkLanding } from "../components/promptLinks/HostedPromptLinkLanding";
@@ -72,7 +75,7 @@ import { PrismuxStatusBar } from "../prismux/PrismuxStatusBar";
 import { ThreadUndoToast } from "../prismux/ThreadUndoToast";
 
 export const Route = createRootRoute({
-  beforeLoad: async ({ location }) => {
+  beforeLoad: ({ location }) => {
     // Guest links open on the owner's tunnel host in a browser with no T3 session, and must
     // not trigger pairing or an environment connection.
     if (location.pathname === GUEST_PAGE_PATH) {
@@ -99,22 +102,34 @@ export const Route = createRootRoute({
       };
     }
 
-    const authGateState = await resolveInitialServerAuthGateState();
-    if (authGateState.status === "authenticated") {
-      // Idempotent, so every navigation can ask for it.
-      void configureClientTracing();
-    }
-    if (
-      authGateState.status === "authenticated" &&
-      getDesktopSnapShotBridge() &&
-      shouldResumeSnapShotSetupOnStartup() &&
-      location.pathname !== "/settings/snap-shot"
-    ) {
-      throw redirect({ to: "/settings/snap-shot", replace: true });
-    }
-    return {
-      authGateState,
+    const finishAuthenticated = (
+      authGateState: Awaited<ReturnType<typeof resolveInitialServerAuthGateState>>,
+    ) => {
+      if (authGateState.status === "authenticated") {
+        // Idempotent, so every navigation can ask for it.
+        void configureClientTracing();
+      }
+      if (
+        authGateState.status === "authenticated" &&
+        getDesktopSnapShotBridge() &&
+        shouldResumeSnapShotSetupOnStartup() &&
+        location.pathname !== "/settings/snap-shot"
+      ) {
+        throw redirect({ to: "/settings/snap-shot", replace: true });
+      }
+      return {
+        authGateState,
+      };
     };
+
+    // Once primary auth is established, return synchronously so switching threads
+    // skips TanStack Router's async pending commit round-trip.
+    const cachedGateState = peekInitialServerAuthGateState();
+    if (cachedGateState !== null) {
+      return finishAuthenticated(cachedGateState);
+    }
+
+    return resolveInitialServerAuthGateState().then(finishAuthenticated);
   },
   component: RootRouteView,
   errorComponent: RootRouteErrorView,
