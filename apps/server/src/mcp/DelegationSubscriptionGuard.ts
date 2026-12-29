@@ -1,16 +1,18 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import type {
-  OrchestratorMcpProviderDispatchPolicy,
-  ProviderInstanceConfig,
-  ServerProvider,
+import {
+  isAntigravityThirdPartyModel,
+  SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE as PROTOCOL_SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE,
+  type OrchestratorMcpProviderDispatchPolicy,
+  type ProviderInstanceConfig,
+  type ServerProvider,
 } from "@prismux/core-contracts";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
 import * as Context from "effect/Context";
 
 export const SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE =
-  "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED" as const;
+  PROTOCOL_SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE;
 export const AGY_UNATTENDED_FORBIDDEN_CODE = "AGY_UNATTENDED_FORBIDDEN" as const;
 export const AGY_MULTI_USER_FORBIDDEN_CODE = "AGY_MULTI_USER_FORBIDDEN" as const;
 export const AGY_THIRD_PARTY_MODEL_LOCKED_CODE = "AGY_THIRD_PARTY_MODEL_LOCKED" as const;
@@ -232,27 +234,14 @@ const UNATTENDED_NAMESPACE_RE =
 const MULTI_USER_OR_WEBHOOK_TAG_RE =
   /^(?:webhook|public[-_]?webhook|qq[-_]?group|multi[-_]?user)$/iu;
 const MULTI_USER_OR_WEBHOOK_NAMESPACE_RE = /(?:^|[:/_\-\s])(webhook|qq[-_]?group)(?:$|[:/_\-\s])/iu;
-const ANTIGRAVITY_FIRST_PARTY_MODEL_RE =
-  /^(?:gemini|gemma|orchestrator|antigravity)(?:$|[.\-_:\s/])/iu;
 
 /**
  * Returns true if an Antigravity (`agy`) model slug is a bundled third-party model
  * (e.g. Claude / GPT) rather than a Google first-party Gemini/default model.
+ * Delegates to the single source of truth in `@prismux/protocol`.
  */
 export function isAntigravityThirdPartyModelSlug(modelId: string | null | undefined): boolean {
-  if (typeof modelId !== "string") return false;
-  const trimmed = modelId.trim().toLowerCase();
-  if (
-    trimmed.length === 0 ||
-    trimmed === "default" ||
-    trimmed === "auto" ||
-    trimmed === "antigravity-default" ||
-    trimmed === "antigravity-commander"
-  ) {
-    return false;
-  }
-  const normalized = trimmed.replace(/^(?:google|vertex|models)\//u, "");
-  return !ANTIGRAVITY_FIRST_PARTY_MODEL_RE.test(normalized);
+  return isAntigravityThirdPartyModel(modelId);
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {

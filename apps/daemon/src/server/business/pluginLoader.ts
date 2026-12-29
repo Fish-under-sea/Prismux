@@ -3,7 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
-import type { CordisPluginModule } from "@prismux/cordis-kernel";
+import { selectPluginEntryRelativePath, type CordisPluginModule } from "@prismux/cordis-kernel";
 import {
   PLUGIN_INSTALL_METADATA_FILENAME,
   type InstalledPluginRecord,
@@ -286,18 +286,9 @@ export async function tryLoadDaemonPluginModule(
       onError?.("package.json 不是合法 JSON 对象。");
       return null;
     }
-    let relEntry: string | null = null;
-    if (isPlainRecord(pkg["exports"])) {
-      const daemonExp = pkg["exports"]["./daemon"] ?? pkg["exports"]["."];
-      if (typeof daemonExp === "string") {
-        relEntry = daemonExp;
-      } else if (isPlainRecord(daemonExp) && typeof daemonExp["import"] === "string") {
-        relEntry = daemonExp["import"];
-      }
-    }
-    if (!relEntry && typeof pkg["main"] === "string") {
-      relEntry = pkg["main"];
-    }
+    const { entry: selectedEntry } = selectPluginEntryRelativePath(pkg, "daemon");
+    const relEntry =
+      typeof selectedEntry === "string" && selectedEntry.trim().length > 0 ? selectedEntry : null;
     if (!relEntry) {
       return null;
     }

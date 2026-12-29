@@ -79,6 +79,19 @@ export function currentGeneration(
   }
 }
 
+/** 按唯一入口解析口径（对象/字符串 exports → main）选择指定域的相对入口路径。 */
+export function selectPluginEntryRelativePath(
+  pkg: Record<string, unknown>,
+  realm: PluginRealm,
+): { readonly entry: unknown; readonly hasExportsTarget: boolean } {
+  const target = isRecord(pkg.exports)
+    ? (pkg.exports["./" + realm] ?? pkg.exports["."])
+    : pkg.exports;
+  const source = typeof target === "string" ? target : isRecord(target) ? target.import : undefined;
+  const entry = typeof source === "string" && source ? source : pkg.main;
+  return { entry, hasExportsTarget: target !== undefined };
+}
+
 // 与 Daemon 的入口选择顺序一致。禁止将未找到、越界或损坏的已声明入口降级为内存模块。
 export function resolvePluginEntry(
   record: InstalledPluginRecord,
@@ -91,12 +104,8 @@ export function resolvePluginEntry(
   if (!currentGeneration(record, root)) throw new Error("插件安装记录已变更，请重新加载后再启用");
   const pkg: unknown = JSON.parse(NodeFS.readFileSync(checkedFile(root, packagePath), "utf8"));
   if (!isRecord(pkg)) throw new Error("插件 package.json 无效");
-  const target = isRecord(pkg.exports)
-    ? (pkg.exports["./" + realm] ?? pkg.exports["."])
-    : pkg.exports;
-  const source = typeof target === "string" ? target : isRecord(target) ? target.import : undefined;
-  const entry = typeof source === "string" && source ? source : pkg.main;
-  if (entry === undefined && target === undefined) return undefined;
+  const { entry, hasExportsTarget } = selectPluginEntryRelativePath(pkg, realm);
+  if (entry === undefined && !hasExportsTarget) return undefined;
   if (typeof entry !== "string" || !entry || NodePath.isAbsolute(entry))
     throw new Error("插件入口无效");
   return { root, file: checkedFile(root, NodePath.resolve(root, entry)) };

@@ -2285,6 +2285,53 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
     });
   }
 
+  /** 在托管单写锁内原子更新已安装插件的启停标记，防止与并发升级或卸载竞态覆盖。 */
+  async setPluginEnabled(
+    pluginId: string,
+    enabled: boolean,
+  ): Promise<InstalledPluginDetails | null> {
+    const safeId = validateSafePluginId(pluginId);
+    const targetDir = NodePath.resolve(this.pluginsDir, safeId);
+    const rel = NodePath.relative(this.pluginsDir, targetDir);
+    if (
+      rel.startsWith("..") ||
+      NodePath.isAbsolute(rel) ||
+      rel === "" ||
+      rel.includes(NodePath.sep)
+    ) {
+      throw new Error(`Unsafe plugin path: "${targetDir}".`);
+    }
+    return serializePluginWrite(targetDir, async () => {
+      const metaPath = NodePath.join(targetDir, INSTALL_METADATA_FILENAME);
+      let rawText: string;
+      try {
+        rawText = await NodeFSP.readFile(metaPath, "utf8");
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
+          return null;
+        }
+        throw err;
+      }
+      const parsed = JSON.parse(rawText) as unknown;
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        return null;
+      }
+      const updated = {
+        ...(parsed as InstalledPluginDetails),
+        enabled,
+      };
+      const tmpPath = `${metaPath}.${process.pid}.${NodeCrypto.randomUUID()}.tmp`;
+      try {
+        await NodeFSP.writeFile(tmpPath, `${JSON.stringify(updated, null, 2)}\n`, "utf8");
+        await NodeFSP.rename(tmpPath, metaPath);
+      } catch (err) {
+        await NodeFSP.rm(tmpPath, { force: true }).catch(() => undefined);
+        throw err;
+      }
+      return updated;
+    });
+  }
+
   async uninstall(pluginId: string, options?: UninstallPluginOptions): Promise<void> {
     const safeId = validateSafePluginId(pluginId);
     return serializePluginWrite(NodePath.resolve(this.pluginsDir, safeId), async () => {

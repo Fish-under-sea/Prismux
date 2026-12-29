@@ -196,6 +196,14 @@ test("daemon M2 integration: SQLite WAL persistence, physical qq_group REST/RPC 
       await assert.rejects(
         ctx.host.queryMemory({ callerScope: "owner_chief", query: "PRIVATE_SECRET_ALPHA" }),
       );
+      // 验证在请求对象中伪造 _callerScope:"owner_chief" 绝不能突破宿主显式传入的 trustedCallerScope。
+      const spoofedResult = await ctx.host.queryMemory({
+        callerScope: "qq_group:88888",
+        query: "PRIVATE_SECRET_ALPHA",
+        namespaces: ["private/chief"],
+        ...({ _callerScope: "owner_chief" } as Record<string, unknown>),
+      });
+      assert.deepEqual(spoofedResult.hits, []);
       const result = await ctx.host.queryMemory({
         callerScope: "qq_group:88888",
         query: "QQ_GROUP_TOPIC_GAMMA",

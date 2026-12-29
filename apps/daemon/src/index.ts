@@ -1,7 +1,12 @@
 import { execFile } from "node:child_process";
 import { writeFileAtomicSync } from "./utils/atomicWrite.js";
 import { DaemonStateDb } from "./storage/DaemonStateDb.js";
-import { parseQqGroupScope } from "@prismux/protocol";
+import {
+  formatQqGroupNamespace,
+  formatQqGroupScope,
+  isStrictQqGroupScope,
+  parseQqGroupScope,
+} from "@prismux/protocol";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -1025,18 +1030,29 @@ export class PrismuxDaemon {
           host: {
             ...ctx.host,
             queryMemory: async (request) => {
-              const gid = parseQqGroupScope(request.callerScope);
+              const gid =
+                typeof request.callerScope === "string" && isStrictQqGroupScope(request.callerScope)
+                  ? parseQqGroupScope(request.callerScope)
+                  : null;
               if (
                 !this.pluginHost.isMounted(pluginId) ||
                 !gid ||
                 !permissions.has("memory:social-qq")
-              )
+              ) {
                 throw new Error("插件没有访问该记忆空间的权限");
-              return this.memoryStore.query({
-                ...request,
-                callerScope: `qq_group:${gid}`,
-                namespaces: [`social/qq-group-${gid}`],
-              });
+              }
+              const trustedScope = formatQqGroupScope(gid);
+              return this.memoryStore.query(
+                {
+                  query: request.query,
+                  callerScope: trustedScope,
+                  namespaces: [formatQqGroupNamespace(gid)],
+                  ...(request.kinds !== undefined ? { kinds: request.kinds } : {}),
+                  ...(request.limit !== undefined ? { limit: request.limit } : {}),
+                  ...(request.mode !== undefined ? { mode: request.mode } : {}),
+                },
+                trustedScope,
+              );
             },
           },
         }),
@@ -1429,7 +1445,7 @@ export class PrismuxDaemon {
     this.chiefSessionManager.stopPeriodicCleanup();
     this.overnightFactory.stopPeriodicWorktreeSweep();
     this.storageQuotaService.stopPeriodicAutoCleanup();
-    this.overnightRouteService.stop();
+    await this.overnightRouteService.stopAndFlush();
     this.resourceMonitorService.stop();
     this.appUpdater.stopAutoCheck();
     this.clearCoreConnectLoop();

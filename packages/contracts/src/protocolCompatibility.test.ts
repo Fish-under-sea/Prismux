@@ -12,6 +12,7 @@ import {
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   DEFAULT_SERVER_SETTINGS,
+  isAntigravityThirdPartyModel,
   OrchestratorMcpFailure,
   OrchestratorMcpSubscriptionBlockedReasonCode,
   PrismuxDispatchEnvelopeSchema,
@@ -88,5 +89,15 @@ describe("协议与桌面契约兼容性", () => {
       expect(ProviderDriverKind.make(driver)).toBe(driver);
       expect(CANONICAL_PROVIDER_DISPLAY_NAMES).toHaveProperty(driver, label);
     }
+  });
+
+  it("跨层统一 AGY 第一方与第三方模型分类口径（兼容 vertex/、google: 与 Orchestrator 变体）", () => {
+    expect(isAntigravityThirdPartyModel("gemini-2.5-pro")).toBe(false);
+    expect(isAntigravityThirdPartyModel("google:gemini-2.5-pro")).toBe(false);
+    expect(isAntigravityThirdPartyModel("vertex/gemini-2.5-flash")).toBe(false);
+    expect(isAntigravityThirdPartyModel("Orchestrator (Neon)")).toBe(false);
+    expect(isAntigravityThirdPartyModel("antigravity-default")).toBe(false);
+    expect(isAntigravityThirdPartyModel("claude-sonnet-4-6")).toBe(true);
+    expect(isAntigravityThirdPartyModel("gpt-6.3-astra")).toBe(true);
   });
 });

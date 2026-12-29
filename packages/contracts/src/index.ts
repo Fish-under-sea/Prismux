@@ -77,3 +77,7 @@ export * from "./secretRequest.ts";
 export * from "./secretReference.ts";
 export * from "./settingsSecretValue.ts";
 export * from "./clientRpcPermissions.ts";
+export {
+  isAntigravityThirdPartyModel,
+  SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE,
+} from "./protocol.ts";

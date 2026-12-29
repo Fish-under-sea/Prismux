@@ -39,6 +39,7 @@ import { runHostCallback } from "./runtime/hostCallback.js";
 import type { PluginIsolationOptions, PluginResourceLimits } from "./runtime/messages.js";
 import { containsPath } from "./runtime/paths.js";
 import { isolationLimits, PluginRuntime } from "./runtime/PluginRuntime.js";
+import { isVerifiedOfficial } from "./runtime/workerOptions.js";
 import type {
   CordisPluginContext,
   CordisPluginModule,
@@ -278,6 +279,7 @@ export class CordisPluginHost {
   private readonly customEffects = new Map<string, Set<string>>();
   private readonly pluginLocks = new Map<string, Promise<void>>();
   private readonly pluginLoggers = new Map<string, PluginLogger>();
+  private readonly mountedLimits = new Map<string, ReturnType<typeof isolationLimits>>();
   private readonly fatalCleanups = new Map<string, Promise<void>>();
 
   private seqCounter = 0;
@@ -664,7 +666,9 @@ export class CordisPluginHost {
         });
       this.fatalCleanups.set(pluginId, cleanup);
     };
-    const limits = isolationLimits(this.isolation);
+    const officialId = isVerifiedOfficial(record) ? record.manifest.id : undefined;
+    const limits = isolationLimits(this.isolation, officialId);
+    this.mountedLimits.set(pluginId, limits);
     const assertActive = (): void => {
       if (scope.isDisposed() || tripped) throw new Error("插件作用域已卸载");
     };
@@ -1035,6 +1039,7 @@ export class CordisPluginHost {
         this.scopes.delete(pluginId);
         this.customEffects.delete(pluginId);
         this.pluginLoggers.delete(pluginId);
+        this.mountedLimits.delete(pluginId);
         this.records.set(pluginId, { ...record, enabled: false });
       }
       throw error;
@@ -1050,7 +1055,13 @@ export class CordisPluginHost {
 
   private async unmountPluginLocked(pluginId: string, reason?: PluginUnmountReason): Promise<void> {
     const scope = this.scopes.get(pluginId);
-    const limits = isolationLimits(this.isolation);
+    const existing = this.records.get(pluginId);
+    const limits =
+      this.mountedLimits.get(pluginId) ??
+      isolationLimits(
+        this.isolation,
+        existing && isVerifiedOfficial(existing) ? existing.manifest.id : undefined,
+      );
     try {
       if (scope !== undefined) {
         await scope.disposeAll(reason, { timeoutMs: Math.max(limits.dispose, 1_000) });
@@ -1059,9 +1070,10 @@ export class CordisPluginHost {
       this.scopes.delete(pluginId);
       this.customEffects.delete(pluginId);
       this.pluginLoggers.delete(pluginId);
-      const existing = this.records.get(pluginId);
-      if (existing !== undefined) {
-        this.records.set(pluginId, { ...existing, enabled: false });
+      this.mountedLimits.delete(pluginId);
+      const current = this.records.get(pluginId);
+      if (current !== undefined) {
+        this.records.set(pluginId, { ...current, enabled: false });
       }
     }
   }

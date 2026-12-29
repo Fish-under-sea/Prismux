@@ -15,6 +15,7 @@ import {
   type InstalledPluginRecord,
   type NetworkRoutePreference,
   type OfficialPluginCatalog,
+  type OfficialPluginCatalogEntry,
   type RetiredOfficialPluginEntry,
 } from "@prismux/protocol";
 import { OFFICIAL_ATOLL_PACKAGE_NAME } from "../../plugins/ApprovalBridgePolicy.js";
@@ -33,7 +34,6 @@ import {
   resolveDefaultOfficialCatalogPathAsync,
   stripNpmSpecVersion,
   tryLoadDaemonPluginModule,
-  updateInstallMetadataEnabledFlagAsync,
   validateTrustedPluginRegistryUrl,
 } from "./pluginLoader.js";
 import type {
@@ -273,6 +273,343 @@ export class PluginBusinessController {
     return hydrated;
   }
 
+  private async installLocalArchivePlugin(
+    rawBody: Record<string, unknown>,
+    opts: { confirmedAudit: boolean; preserveDisabled: boolean },
+  ): Promise<InstalledPluginDetails> {
+    const fileName =
+      typeof rawBody["fileName"] === "string" && rawBody["fileName"].trim().length > 0
+        ? rawBody["fileName"].trim()
+        : "local-plugin.wb-plugin";
+    const archiveBase64 =
+      typeof rawBody["archiveBase64"] === "string" ? rawBody["archiveBase64"].trim() : "";
+    const archiveBytes = archiveBase64.length > 0 ? Buffer.from(archiveBase64, "base64") : null;
+    if (!archiveBytes || archiveBytes.byteLength === 0) {
+      throw new BusinessRouteError(
+        400,
+        "ARCHIVE_REQUIRED",
+        "导入本地插件需要提供非空的 archiveBase64（.wb-plugin 或 .tgz 归档内容）。",
+      );
+    }
+    return this.ctx.pluginInstaller!.installLocalArchive(archiveBytes, {
+      fileName,
+      ...(typeof rawBody["expectedSha256"] === "string" &&
+      rawBody["expectedSha256"].trim().length > 0
+        ? { expectedSha256: rawBody["expectedSha256"].trim() }
+        : {}),
+      confirmedAudit: opts.confirmedAudit,
+      preserveDisabled: opts.preserveDisabled,
+      hostVersion: this.ctx.hostVersion,
+    });
+  }
+
+  private async installOfficialWithNpmFallback(
+    activeEntry: OfficialPluginCatalogEntry,
+    releaseDl: Awaited<ReturnType<typeof downloadOfficialPluginReleaseArchive>>,
+    opts: {
+      confirmedAudit: boolean;
+      preserveDisabled: boolean;
+      effectiveNetworkPref: NetworkRoutePreference;
+      mergedSourceConfig: OfficialPluginSourceConfig;
+    },
+  ): Promise<InstalledPluginDetails> {
+    const expectedInnerSha256 =
+      typeof activeEntry.sha256 === "string" && /^[0-9a-f]{64}$/i.test(activeEntry.sha256.trim())
+        ? activeEntry.sha256.trim().toLowerCase()
+        : undefined;
+    const npmFallbackErrors: string[] = [];
+    for (const spec of getOfficialNpmFallbackSpecs(activeEntry)) {
+      try {
+        const installed = await this.ctx.pluginInstaller!.installFromNpm({
+          packageNameOrTarball: spec,
+          expectedPluginId: activeEntry.id,
+          expectedPackageName: activeEntry.packageName,
+          expectedVersion: activeEntry.version,
+          ...(expectedInnerSha256 !== undefined ? { expectedInnerSha256 } : {}),
+          networkPreference: opts.effectiveNetworkPref,
+          ...(opts.mergedSourceConfig.npmRegistryUrl
+            ? { registryUrl: opts.mergedSourceConfig.npmRegistryUrl }
+            : {}),
+          ...(opts.mergedSourceConfig.npmMirrorRegistryUrl
+            ? { fallbackRegistryUrl: opts.mergedSourceConfig.npmMirrorRegistryUrl }
+            : {}),
+          ignoreScripts: true,
+          confirmedAudit: opts.confirmedAudit,
+          preserveDisabled: opts.preserveDisabled,
+          hostVersion: this.ctx.hostVersion,
+        });
+        return { ...installed, sourceUsed: `npm-fallback:${spec}` };
+      } catch (npmErr) {
+        if (
+          npmErr instanceof PermissionAuditRequiredError ||
+          npmErr instanceof EngineIncompatibleError ||
+          npmErr instanceof ChecksumMismatchError
+        ) {
+          throw npmErr;
+        }
+        npmFallbackErrors.push(
+          `${spec}: ${npmErr instanceof Error ? npmErr.message : String(npmErr)}`,
+        );
+      }
+    }
+
+    const releaseSummary = releaseDl.attempts
+      .slice(0, 4)
+      .map((a) => `${a.source}(${a.reason ?? "failed"})`)
+      .join("；");
+    throw new BusinessRouteError(
+      502,
+      "PLUGIN_DOWNLOAD_FAILED",
+      `无法从 GitHub / Gitee Release 或 npm 镜像下载官方插件 "${activeEntry.id}"（已尝试：${releaseSummary || "Release 不可达"}；npm 回退：${npmFallbackErrors[0] ?? "不可达"}）。请检查网络/镜像设置，或点击「导入本地 .wb-plugin」离线安装。`,
+      { releaseAttempts: releaseDl.attempts, npmFallbackErrors },
+    );
+  }
+
+  private async installOfficialCatalogPlugin(
+    rawBody: Record<string, unknown>,
+    opts: {
+      confirmedAudit: boolean;
+      preserveDisabled: boolean;
+      effectiveNetworkPref: NetworkRoutePreference;
+      updaterSnapshot:
+        | ReturnType<NonNullable<DaemonBusinessContext["appUpdater"]>["getStatus"]>
+        | undefined;
+    },
+  ): Promise<InstalledPluginDetails> {
+    const pluginId = typeof rawBody["pluginId"] === "string" ? rawBody["pluginId"].trim() : "";
+    if (pluginId.length === 0) {
+      throw new BusinessRouteError(400, "INVALID_PARAMS", "官方插件安装需要提供非空 pluginId。");
+    }
+    const catalogPath = await resolveDefaultOfficialCatalogPathAsync(this.ctx.officialCatalogPath);
+    if (!catalogPath) {
+      throw new BusinessRouteError(
+        404,
+        "OFFICIAL_CATALOG_NOT_FOUND",
+        "未找到官方插件目录文件 plugins-official/catalog/official.json。",
+      );
+    }
+    const { catalog } = await this.loadMergedOfficialCatalog(catalogPath);
+
+    const retiredEntry = catalog.retiredPlugins?.find((item) => item.id === pluginId);
+    const rawEntry = catalog.plugins.find((p) => p.id === pluginId);
+    if (
+      retiredEntry !== undefined ||
+      rawEntry?.status === "deprecated" ||
+      (RETIRED_OFFICIAL_PLUGIN_IDS as readonly string[]).includes(pluginId)
+    ) {
+      throw new BusinessRouteError(
+        410,
+        "PLUGIN_RETIRED",
+        retiredEntry?.noticeZh ??
+          `官方插件 "${pluginId}" 已停用：已被 Prismux 内置功能取代，不再支持安装。`,
+        retiredEntry,
+      );
+    }
+    if (!rawEntry) {
+      throw new BusinessRouteError(
+        404,
+        "OFFICIAL_PLUGIN_NOT_FOUND",
+        `官方插件目录中不存在 "${pluginId}"。`,
+      );
+    }
+
+    const inlineArchive =
+      typeof rawBody["archiveBase64"] === "string" ? rawBody["archiveBase64"].trim() : "";
+    if (inlineArchive.length > 0) {
+      return this.ctx.pluginInstaller!.installOfficialEntry(
+        rawEntry,
+        Buffer.from(inlineArchive, "base64"),
+        {
+          confirmedAudit: opts.confirmedAudit,
+          preserveDisabled: opts.preserveDisabled,
+          hostVersion: this.ctx.hostVersion,
+          sourceUsed: "inline-base64",
+        },
+      );
+    }
+
+    // Order: verified local cache -> GitHub/Gitee Release mirrors -> npm fallback.
+    const catalogRepoRoot = NodePath.resolve(NodePath.dirname(catalogPath), "..", "..");
+    const localCached = await findOfficialArchiveInSearchDirsAsync(
+      rawEntry,
+      [catalogRepoRoot, process.cwd()],
+      [
+        NodePath.join(this.ctx.dataDir, "plugins-cache"),
+        NodePath.join(NodePath.dirname(catalogPath), "..", "dist"),
+      ],
+    );
+    if (localCached !== null) {
+      return this.ctx.pluginInstaller!.installOfficialEntry(rawEntry, localCached.bytes, {
+        confirmedAudit: opts.confirmedAudit,
+        preserveDisabled: opts.preserveDisabled,
+        hostVersion: this.ctx.hostVersion,
+        sourceUsed: `local-cache:${localCached.filePath}`,
+      });
+    }
+
+    const mergedSourceConfig: OfficialPluginSourceConfig = {
+      ...(opts.updaterSnapshot?.policy.customGhProxyPrefix
+        ? { customGhProxyPrefix: opts.updaterSnapshot.policy.customGhProxyPrefix }
+        : {}),
+      ...this.ctx.officialPluginSources,
+    };
+
+    let activeEntry = rawEntry;
+    let releaseDl = await downloadOfficialPluginReleaseArchive(activeEntry, {
+      preference: opts.effectiveNetworkPref,
+      config: mergedSourceConfig,
+      recommendedSource: opts.updaterSnapshot?.lastProbe?.recommendedSource,
+    });
+
+    if (
+      !releaseDl.ok &&
+      releaseDl.tamperError !== undefined &&
+      mergedSourceConfig.disableRemoteFallback !== true
+    ) {
+      // Refresh remote catalog once in case the bundled catalog carried a stale SHA-256.
+      const refreshed = await this.loadMergedOfficialCatalog(catalogPath, { refresh: true });
+      const refreshedEntry = refreshed.catalog.plugins.find(
+        (item) => item.id === pluginId && item.status !== "deprecated",
+      );
+      const refreshedSha = (refreshedEntry?.sha256 ?? "").trim().toLowerCase();
+      const activeSha = (activeEntry.sha256 ?? "").trim().toLowerCase();
+      if (
+        refreshedEntry &&
+        ((refreshedSha.length > 0 && refreshedSha !== activeSha) ||
+          refreshedEntry.version !== activeEntry.version)
+      ) {
+        activeEntry = refreshedEntry;
+        releaseDl = await downloadOfficialPluginReleaseArchive(activeEntry, {
+          preference: opts.effectiveNetworkPref,
+          config: mergedSourceConfig,
+          recommendedSource: opts.updaterSnapshot?.lastProbe?.recommendedSource,
+        });
+      }
+    }
+
+    if (releaseDl.ok) {
+      return this.ctx.pluginInstaller!.installOfficialEntry(activeEntry, releaseDl.bytes, {
+        confirmedAudit: opts.confirmedAudit,
+        preserveDisabled: opts.preserveDisabled,
+        hostVersion: this.ctx.hostVersion,
+        sourceUsed: releaseDl.sourceUsed,
+      });
+    }
+    if (releaseDl.tamperError !== undefined) {
+      throw releaseDl.tamperError;
+    }
+    if (mergedSourceConfig.disableRemoteFallback === true) {
+      const summary = releaseDl.attempts
+        .map((a) => `${a.source}(${a.reason ?? "failed"})`)
+        .join("; ");
+      throw new BusinessRouteError(
+        502,
+        "PLUGIN_DOWNLOAD_FAILED",
+        `无法下载官方插件 "${rawEntry.id}"：${summary || "所有发布源均不可用"}。`,
+      );
+    }
+
+    return this.installOfficialWithNpmFallback(activeEntry, releaseDl, {
+      confirmedAudit: opts.confirmedAudit,
+      preserveDisabled: opts.preserveDisabled,
+      effectiveNetworkPref: opts.effectiveNetworkPref,
+      mergedSourceConfig,
+    });
+  }
+
+  private async installCommunityNpmPlugin(
+    rawBody: Record<string, unknown>,
+    opts: {
+      confirmedAudit: boolean;
+      preserveDisabled: boolean;
+      effectiveNetworkPref: NetworkRoutePreference;
+    },
+  ): Promise<InstalledPluginDetails> {
+    const packageNameOrTarball =
+      typeof rawBody["packageNameOrTarball"] === "string"
+        ? rawBody["packageNameOrTarball"].trim()
+        : "";
+    if (packageNameOrTarball.length === 0) {
+      throw new BusinessRouteError(
+        400,
+        "INVALID_PARAMS",
+        "社区 npm 安装需要提供非空包名或归档 URL（packageNameOrTarball）。",
+      );
+    }
+
+    const normalizedCommunitySpec = stripNpmSpecVersion(packageNameOrTarball);
+    if (RESERVED_APPROVAL_PACKAGE_NAMES.includes(normalizedCommunitySpec)) {
+      throw new BusinessRouteError(
+        403,
+        "OFFICIAL_PLUGIN_RESERVED",
+        `审批插件 "${OFFICIAL_ATOLL_PACKAGE_NAME}" 为官方保留身份，禁止通过社区 npm 通道安装；请在「设置 → 插件中心 → 官方认证插件目录」按需安装。`,
+      );
+    }
+
+    const validatedRegistryUrl = validateTrustedPluginRegistryUrl(
+      rawBody["registryUrl"],
+      "registryUrl",
+    );
+    const validatedFallbackRegistryUrl = validateTrustedPluginRegistryUrl(
+      rawBody["fallbackRegistryUrl"],
+      "fallbackRegistryUrl",
+    );
+
+    return this.ctx.pluginInstaller!.installFromNpm({
+      packageNameOrTarball,
+      ...(validatedRegistryUrl !== undefined
+        ? { registryUrl: validatedRegistryUrl }
+        : this.ctx.officialPluginSources?.npmRegistryUrl
+          ? { registryUrl: this.ctx.officialPluginSources.npmRegistryUrl }
+          : {}),
+      ...(validatedFallbackRegistryUrl !== undefined
+        ? { fallbackRegistryUrl: validatedFallbackRegistryUrl }
+        : this.ctx.officialPluginSources?.npmMirrorRegistryUrl
+          ? { fallbackRegistryUrl: this.ctx.officialPluginSources.npmMirrorRegistryUrl }
+          : {}),
+      networkPreference: opts.effectiveNetworkPref,
+      ...(typeof rawBody["expectedSha256"] === "string"
+        ? { expectedSha256: rawBody["expectedSha256"].trim() }
+        : {}),
+      forbiddenPluginIds: RESERVED_APPROVAL_PLUGIN_IDS,
+      forbiddenPackageNames: RESERVED_APPROVAL_PACKAGE_NAMES,
+      ignoreScripts: true,
+      confirmedAudit: opts.confirmedAudit,
+      preserveDisabled: opts.preserveDisabled,
+      hostVersion: this.ctx.hostVersion,
+    });
+  }
+
+  private mapPluginInstallError(err: unknown): BusinessRouteError {
+    if (err instanceof BusinessRouteError) return err;
+    if (err instanceof PluginDeprecatedError) {
+      return new BusinessRouteError(410, "PLUGIN_RETIRED", err.message);
+    }
+    if (err instanceof PermissionAuditRequiredError) {
+      return new BusinessRouteError(409, "AUDIT_CONFIRMATION_REQUIRED", err.message, err.audit);
+    }
+    if (err instanceof EngineIncompatibleError) {
+      return new BusinessRouteError(422, "ENGINE_INCOMPATIBLE", err.message, err.result);
+    }
+    if (err instanceof ChecksumMismatchError) {
+      return new BusinessRouteError(422, "CHECKSUM_MISMATCH", err.message);
+    }
+    if (err instanceof RegistryHttpError || err instanceof RegistryNetworkError) {
+      return new BusinessRouteError(502, "REGISTRY_ERROR", err.message);
+    }
+    if (
+      err instanceof Error &&
+      err.message.includes("Refusing community install of reserved official plugin")
+    ) {
+      return new BusinessRouteError(403, "OFFICIAL_PLUGIN_RESERVED", err.message);
+    }
+    return new BusinessRouteError(
+      400,
+      "PLUGIN_INSTALL_FAILED",
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+
   async installPlugin(
     rawBody: unknown,
     trustedCallerScope: CallerScope,
@@ -288,7 +625,6 @@ export class PluginBusinessController {
     if (!isPlainRecord(rawBody)) {
       throw new BusinessRouteError(400, "INVALID_PARAMS", "Request body must be a JSON object.");
     }
-
     if (
       rawBody["archivePath"] !== undefined &&
       rawBody["archivePath"] !== null &&
@@ -331,338 +667,26 @@ export class PluginBusinessController {
     let details: InstalledPluginDetails;
     try {
       if (requestedSource === "local-archive") {
-        let archiveBytes: Buffer | null = null;
-        const fileName =
-          typeof rawBody["fileName"] === "string" && rawBody["fileName"].trim().length > 0
-            ? rawBody["fileName"].trim()
-            : "local-plugin.wb-plugin";
-
-        if (
-          typeof rawBody["archiveBase64"] === "string" &&
-          rawBody["archiveBase64"].trim().length > 0
-        ) {
-          archiveBytes = Buffer.from(rawBody["archiveBase64"].trim(), "base64");
-        }
-
-        if (!archiveBytes || archiveBytes.byteLength === 0) {
-          throw new BusinessRouteError(
-            400,
-            "ARCHIVE_REQUIRED",
-            "导入本地插件需要提供非空的 archiveBase64（.wb-plugin 或 .tgz 归档内容）。",
-          );
-        }
-
-        details = await this.ctx.pluginInstaller.installLocalArchive(archiveBytes, {
-          fileName,
-          ...(typeof rawBody["expectedSha256"] === "string" &&
-          rawBody["expectedSha256"].trim().length > 0
-            ? { expectedSha256: rawBody["expectedSha256"].trim() }
-            : {}),
+        details = await this.installLocalArchivePlugin(rawBody, {
           confirmedAudit,
           preserveDisabled,
-          hostVersion: this.ctx.hostVersion,
         });
       } else if (requestedSource === "official") {
-        const pluginId = typeof rawBody["pluginId"] === "string" ? rawBody["pluginId"].trim() : "";
-        if (pluginId.length === 0) {
-          throw new BusinessRouteError(
-            400,
-            "INVALID_PARAMS",
-            "官方插件安装需要提供非空 pluginId。",
-          );
-        }
-        const catalogPath = await resolveDefaultOfficialCatalogPathAsync(
-          this.ctx.officialCatalogPath,
-        );
-        if (!catalogPath) {
-          throw new BusinessRouteError(
-            404,
-            "OFFICIAL_CATALOG_NOT_FOUND",
-            "未找到官方插件目录文件 plugins-official/catalog/official.json。",
-          );
-        }
-        const { catalog } = await this.loadMergedOfficialCatalog(catalogPath);
-
-        const retiredEntry = catalog.retiredPlugins?.find((item) => item.id === pluginId);
-        const rawEntry = catalog.plugins.find((p) => p.id === pluginId);
-        if (
-          retiredEntry !== undefined ||
-          rawEntry?.status === "deprecated" ||
-          (RETIRED_OFFICIAL_PLUGIN_IDS as readonly string[]).includes(pluginId)
-        ) {
-          throw new BusinessRouteError(
-            410,
-            "PLUGIN_RETIRED",
-            retiredEntry?.noticeZh ??
-              `官方插件 "${pluginId}" 已停用：已被 Prismux 内置功能取代，不再支持安装。`,
-            retiredEntry,
-          );
-        }
-
-        if (!rawEntry) {
-          throw new BusinessRouteError(
-            404,
-            "OFFICIAL_PLUGIN_NOT_FOUND",
-            `官方插件目录中不存在 "${pluginId}"。`,
-          );
-        }
-        const entry = rawEntry;
-
-        if (
-          typeof rawBody["archiveBase64"] === "string" &&
-          rawBody["archiveBase64"].trim().length > 0
-        ) {
-          const archiveBytes = Buffer.from(rawBody["archiveBase64"].trim(), "base64");
-          details = await this.ctx.pluginInstaller.installOfficialEntry(entry, archiveBytes, {
-            confirmedAudit,
-            preserveDisabled,
-            hostVersion: this.ctx.hostVersion,
-            sourceUsed: "inline-base64",
-          });
-        } else {
-          // Order: verified local cache -> GitHub/Gitee Release mirrors -> npm fallback.
-          const catalogRepoRoot = NodePath.resolve(NodePath.dirname(catalogPath), "..", "..");
-          const localCached = await findOfficialArchiveInSearchDirsAsync(
-            entry,
-            [catalogRepoRoot, process.cwd()],
-            [
-              NodePath.join(this.ctx.dataDir, "plugins-cache"),
-              NodePath.join(NodePath.dirname(catalogPath), "..", "dist"),
-            ],
-          );
-
-          if (localCached !== null) {
-            details = await this.ctx.pluginInstaller.installOfficialEntry(
-              entry,
-              localCached.bytes,
-              {
-                confirmedAudit,
-                preserveDisabled,
-                hostVersion: this.ctx.hostVersion,
-                sourceUsed: `local-cache:${localCached.filePath}`,
-              },
-            );
-          } else {
-            const mergedSourceConfig: OfficialPluginSourceConfig = {
-              ...(updaterSnapshot?.policy.customGhProxyPrefix
-                ? { customGhProxyPrefix: updaterSnapshot.policy.customGhProxyPrefix }
-                : {}),
-              ...this.ctx.officialPluginSources,
-            };
-
-            let activeEntry = entry;
-            let releaseDl = await downloadOfficialPluginReleaseArchive(activeEntry, {
-              preference: effectiveNetworkPref,
-              config: mergedSourceConfig,
-              recommendedSource: updaterSnapshot?.lastProbe?.recommendedSource,
-            });
-
-            if (
-              !releaseDl.ok &&
-              releaseDl.tamperError !== undefined &&
-              mergedSourceConfig.disableRemoteFallback !== true
-            ) {
-              // Refresh remote catalog once in case the bundled catalog carried a stale SHA-256.
-              const refreshed = await this.loadMergedOfficialCatalog(catalogPath, {
-                refresh: true,
-              });
-              const refreshedEntry = refreshed.catalog.plugins.find(
-                (item) => item.id === pluginId && item.status !== "deprecated",
-              );
-              const refreshedSha = (refreshedEntry?.sha256 ?? "").trim().toLowerCase();
-              const activeSha = (activeEntry.sha256 ?? "").trim().toLowerCase();
-              if (
-                refreshedEntry &&
-                ((refreshedSha.length > 0 && refreshedSha !== activeSha) ||
-                  refreshedEntry.version !== activeEntry.version)
-              ) {
-                activeEntry = refreshedEntry;
-                releaseDl = await downloadOfficialPluginReleaseArchive(activeEntry, {
-                  preference: effectiveNetworkPref,
-                  config: mergedSourceConfig,
-                  recommendedSource: updaterSnapshot?.lastProbe?.recommendedSource,
-                });
-              }
-            }
-
-            if (releaseDl.ok) {
-              details = await this.ctx.pluginInstaller.installOfficialEntry(
-                activeEntry,
-                releaseDl.bytes,
-                {
-                  confirmedAudit,
-                  preserveDisabled,
-                  hostVersion: this.ctx.hostVersion,
-                  sourceUsed: releaseDl.sourceUsed,
-                },
-              );
-            } else if (releaseDl.tamperError !== undefined) {
-              throw releaseDl.tamperError;
-            } else if (mergedSourceConfig.disableRemoteFallback === true) {
-              const summary = releaseDl.attempts
-                .map((a) => `${a.source}(${a.reason ?? "failed"})`)
-                .join("; ");
-              throw new BusinessRouteError(
-                502,
-                "PLUGIN_DOWNLOAD_FAILED",
-                `无法下载官方插件 "${entry.id}"：${summary || "所有发布源均不可用"}。`,
-              );
-            } else {
-              // Fall back to npm while strictly pinning inner SHA-256, version, and packageName.
-              const expectedInnerSha256 =
-                typeof activeEntry.sha256 === "string" &&
-                /^[0-9a-f]{64}$/i.test(activeEntry.sha256.trim())
-                  ? activeEntry.sha256.trim().toLowerCase()
-                  : undefined;
-              const npmFallbackErrors: string[] = [];
-              let npmDetails: InstalledPluginDetails | null = null;
-              for (const spec of getOfficialNpmFallbackSpecs(activeEntry)) {
-                try {
-                  const installed = await this.ctx.pluginInstaller.installFromNpm({
-                    packageNameOrTarball: spec,
-                    expectedPluginId: activeEntry.id,
-                    expectedPackageName: activeEntry.packageName,
-                    expectedVersion: activeEntry.version,
-                    ...(expectedInnerSha256 !== undefined ? { expectedInnerSha256 } : {}),
-                    networkPreference: effectiveNetworkPref,
-                    ...(mergedSourceConfig.npmRegistryUrl
-                      ? { registryUrl: mergedSourceConfig.npmRegistryUrl }
-                      : {}),
-                    ...(mergedSourceConfig.npmMirrorRegistryUrl
-                      ? {
-                          fallbackRegistryUrl: mergedSourceConfig.npmMirrorRegistryUrl,
-                        }
-                      : {}),
-                    ignoreScripts: true,
-                    confirmedAudit,
-                    preserveDisabled,
-                    hostVersion: this.ctx.hostVersion,
-                  });
-                  npmDetails = {
-                    ...installed,
-                    sourceUsed: `npm-fallback:${spec}`,
-                  };
-                  break;
-                } catch (npmErr) {
-                  if (
-                    npmErr instanceof PermissionAuditRequiredError ||
-                    npmErr instanceof EngineIncompatibleError ||
-                    npmErr instanceof ChecksumMismatchError
-                  ) {
-                    throw npmErr;
-                  }
-                  npmFallbackErrors.push(
-                    `${spec}: ${npmErr instanceof Error ? npmErr.message : String(npmErr)}`,
-                  );
-                }
-              }
-
-              if (npmDetails === null) {
-                const releaseSummary = releaseDl.attempts
-                  .slice(0, 4)
-                  .map((a) => `${a.source}(${a.reason ?? "failed"})`)
-                  .join("；");
-                throw new BusinessRouteError(
-                  502,
-                  "PLUGIN_DOWNLOAD_FAILED",
-                  `无法从 GitHub / Gitee Release 或 npm 镜像下载官方插件 "${entry.id}"（已尝试：${releaseSummary || "Release 不可达"}；npm 回退：${npmFallbackErrors[0] ?? "不可达"}）。请检查网络/镜像设置，或点击「导入本地 .wb-plugin」离线安装。`,
-                  {
-                    releaseAttempts: releaseDl.attempts,
-                    npmFallbackErrors,
-                  },
-                );
-              }
-              details = npmDetails;
-            }
-          }
-        }
-      } else {
-        const packageNameOrTarball =
-          typeof rawBody["packageNameOrTarball"] === "string"
-            ? rawBody["packageNameOrTarball"].trim()
-            : "";
-        if (packageNameOrTarball.length === 0) {
-          throw new BusinessRouteError(
-            400,
-            "INVALID_PARAMS",
-            "社区 npm 安装需要提供非空包名或归档 URL（packageNameOrTarball）。",
-          );
-        }
-
-        const normalizedCommunitySpec = stripNpmSpecVersion(packageNameOrTarball);
-        if (RESERVED_APPROVAL_PACKAGE_NAMES.includes(normalizedCommunitySpec)) {
-          throw new BusinessRouteError(
-            403,
-            "OFFICIAL_PLUGIN_RESERVED",
-            `审批插件 "${OFFICIAL_ATOLL_PACKAGE_NAME}" 为官方保留身份，禁止通过社区 npm 通道安装；请在「设置 → 插件中心 → 官方认证插件目录」按需安装。`,
-          );
-        }
-
-        const validatedRegistryUrl = validateTrustedPluginRegistryUrl(
-          rawBody["registryUrl"],
-          "registryUrl",
-        );
-        const validatedFallbackRegistryUrl = validateTrustedPluginRegistryUrl(
-          rawBody["fallbackRegistryUrl"],
-          "fallbackRegistryUrl",
-        );
-
-        details = await this.ctx.pluginInstaller.installFromNpm({
-          packageNameOrTarball,
-          ...(validatedRegistryUrl !== undefined
-            ? { registryUrl: validatedRegistryUrl }
-            : this.ctx.officialPluginSources?.npmRegistryUrl
-              ? { registryUrl: this.ctx.officialPluginSources.npmRegistryUrl }
-              : {}),
-          ...(validatedFallbackRegistryUrl !== undefined
-            ? { fallbackRegistryUrl: validatedFallbackRegistryUrl }
-            : this.ctx.officialPluginSources?.npmMirrorRegistryUrl
-              ? {
-                  fallbackRegistryUrl: this.ctx.officialPluginSources.npmMirrorRegistryUrl,
-                }
-              : {}),
-          networkPreference: effectiveNetworkPref,
-          ...(typeof rawBody["expectedSha256"] === "string"
-            ? { expectedSha256: rawBody["expectedSha256"].trim() }
-            : {}),
-          forbiddenPluginIds: RESERVED_APPROVAL_PLUGIN_IDS,
-          forbiddenPackageNames: RESERVED_APPROVAL_PACKAGE_NAMES,
-          ignoreScripts: true,
+        details = await this.installOfficialCatalogPlugin(rawBody, {
           confirmedAudit,
           preserveDisabled,
-          hostVersion: this.ctx.hostVersion,
+          effectiveNetworkPref,
+          updaterSnapshot,
+        });
+      } else {
+        details = await this.installCommunityNpmPlugin(rawBody, {
+          confirmedAudit,
+          preserveDisabled,
+          effectiveNetworkPref,
         });
       }
     } catch (err) {
-      if (err instanceof BusinessRouteError) {
-        throw err;
-      }
-      if (err instanceof PluginDeprecatedError) {
-        throw new BusinessRouteError(410, "PLUGIN_RETIRED", err.message);
-      }
-      if (err instanceof PermissionAuditRequiredError) {
-        throw new BusinessRouteError(409, "AUDIT_CONFIRMATION_REQUIRED", err.message, err.audit);
-      }
-      if (err instanceof EngineIncompatibleError) {
-        throw new BusinessRouteError(422, "ENGINE_INCOMPATIBLE", err.message, err.result);
-      }
-      if (err instanceof ChecksumMismatchError) {
-        throw new BusinessRouteError(422, "CHECKSUM_MISMATCH", err.message);
-      }
-      if (err instanceof RegistryHttpError || err instanceof RegistryNetworkError) {
-        throw new BusinessRouteError(502, "REGISTRY_ERROR", err.message);
-      }
-      if (
-        err instanceof Error &&
-        err.message.includes("Refusing community install of reserved official plugin")
-      ) {
-        throw new BusinessRouteError(403, "OFFICIAL_PLUGIN_RESERVED", err.message);
-      }
-      throw new BusinessRouteError(
-        400,
-        "PLUGIN_INSTALL_FAILED",
-        err instanceof Error ? err.message : String(err),
-      );
+      throw this.mapPluginInstallError(err);
     }
 
     if (this.ctx.pluginHost.isMounted(details.manifest.id)) {
@@ -843,12 +867,13 @@ export class PluginBusinessController {
 
     let updatedRecord = this.ctx.pluginHost.getRecord(pluginId) ?? diskRecord;
     if (diskRecord && this.ctx.pluginInstaller) {
-      const pluginInstallDir = NodePath.join(
-        this.ctx.pluginInstaller.getPluginsDir(),
+      const persisted = await this.ctx.pluginInstaller.setPluginEnabled(
         diskRecord.manifest.id,
+        enabled,
       );
-      updatedRecord =
-        (await updateInstallMetadataEnabledFlagAsync(pluginInstallDir, enabled)) ?? updatedRecord;
+      if (persisted !== null) {
+        updatedRecord = persisted;
+      }
     }
 
     this.recordPluginLog(

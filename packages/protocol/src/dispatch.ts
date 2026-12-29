@@ -360,7 +360,7 @@ export function isAntigravityProvider(provider: unknown): boolean {
 }
 
 const ANTIGRAVITY_FIRST_PARTY_MODEL_RE =
-  /^(?:(?:google|models|antigravity)[/:])?(?:gemini|gemma)(?:$|[-_./:\s])|^orchestrator(?:$|[-_./:\s(])|^antigravity(?:$|[-_./:\s])/i;
+  /^(?:(?:google|vertex|models|antigravity)[/:])?(?:gemini|gemma)(?:$|[-_./:\s])|^orchestrator(?:$|[-_./:\s(])|^antigravity(?:$|[-_./:\s])/i;
 
 /** 判断是否为 Antigravity 内置的第三方模型。空值和默认占位符沿用原生 Gemini。 */
 export function isAntigravityThirdPartyModel(modelId: unknown): boolean {

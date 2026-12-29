@@ -6,3 +6,4 @@ export * from "./DeclarativeUi.js";
 export * from "./pluginDataStorage.js";
 export * from "./CordisPluginHost.js";
 export * from "./StreamingInstaller.js";
+export { selectPluginEntryRelativePath } from "./runtime/entry.js";
