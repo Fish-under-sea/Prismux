@@ -1,9 +1,5 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { readdir as readdirAsync, stat as statAsync } from "node:fs/promises";
-import * as http from "node:http";
-import * as https from "node:https";
-import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { stat as statAsync } from "node:fs/promises";
+import { join } from "node:path";
 import process from "node:process";
 import type { SqliteMemoryStore } from "@prismux/memory-core";
 import {
@@ -11,7 +7,6 @@ import {
   UPDATE_ENDPOINTS,
   type DiagnosticCategoryId,
   type DiagnosticCheckItem,
-  type DiagnosticCheckStatus,
   type DiagnosticGroupSummary,
   type ServiceDiagnosticsResponse,
 } from "@prismux/protocol";
@@ -21,39 +16,32 @@ import type { PersistentPtyPool } from "../pty/PersistentPtyPool.js";
 import { selectPlatformSandboxBackend, type WorktreeSandbox } from "../sandbox/WorktreeSandbox.js";
 import type { CoreRpcClient } from "../core/CoreRpcClient.js";
 import type { CoreServerSupervisor } from "../core/CoreServerSupervisor.js";
-import { resolve7zaBinary, type AppUpdater } from "../updater/AppUpdater.js";
+import { resolve7zaBinaryAsync, type AppUpdater } from "../updater/AppUpdater.js";
 import type { WallpaperMediaService } from "../wallpapers/WallpaperMediaService.js";
 import type { OvernightFactory } from "../workflows/OvernightFactory.js";
 import {
-  CLI_DISCOVERY_NEGATIVE_TTL_MS,
-  CLI_DISCOVERY_POSITIVE_TTL_MS,
+  defaultDetectAndroidSdkAsync,
+  detectLocalToolchainPackageAsync,
+  probeFfmpegLibx264Check,
+} from "./AndroidToolchainDiscovery.js";
+import {
   DEFAULT_DIAGNOSTICS_CLI_TIMEOUT_MS,
   clearCliDiscoveryCaches,
   defaultCliProbe,
   execSafeCli,
-  extractDirFromWinCommandOrIcon,
   extractFirstVersionLine,
-  findPackagedAntigravityCli,
-  findPackagedAntigravityCliAsync,
-  findPackagedDshDesktopCli,
-  findPackagedDshDesktopCliAsync,
-  getDefaultCliExtraDirs,
-  getTtlCached,
-  isExistingFile,
   isExistingFileAsync,
-  isPlaceholderDshVersion,
-  locateCliBinaryFastSync,
-  normalizeWinInstallDir,
-  pathExistsAsync,
-  readAsarTextEntrySync,
-  readEnvCaseInsensitive,
-  registerCliDiscoveryCacheClearHook,
-  resolveDshInstalledVersionFastSync,
-  setTtlCached,
   type CliProbeResult,
-  type DaemonWindowsRegistryQueryRunner,
-  type TtlCacheEntry,
 } from "./CliBinaryDiscovery.js";
+import {
+  computeGroupStatus,
+  defaultNetworkProbe,
+  normalizeCoreHttpProbeUrl,
+  probeHuggingFaceMirrorCheck,
+  probeMirrorEndpointCheck,
+  withTimeoutFallback,
+  type NetworkProbeResult,
+} from "./DiagnosticsNetworkProbe.js";
 import {
   PRISMUX_PROBE_PROVIDER_SPECS,
   PrismuxProviderProbeService,
@@ -62,11 +50,15 @@ import {
 } from "./PrismuxProviderProbeService.js";
 import type { ResourceMonitorService } from "./ResourceMonitorService.js";
 import {
-  findExecutableOnPath,
   refreshWindowsEnvironmentFromRegistry,
   type WindowsEnvRefreshResult,
 } from "./WindowsEnvRefresh.js";
 
+export {
+  defaultDetectAndroidSdk,
+  defaultDetectAndroidSdkAsync,
+  discoverFfmpegCandidatesAsync,
+} from "./AndroidToolchainDiscovery.js";
 export {
   CLI_DISCOVERY_NEGATIVE_TTL_MS,
   CLI_DISCOVERY_POSITIVE_TTL_MS,
@@ -80,25 +72,21 @@ export {
   findPackagedDshDesktopCliAsync,
   getDefaultCliExtraDirs,
   isPlaceholderDshVersion,
+  locateCliBinaryFastAsync,
   locateCliBinaryFastSync,
   normalizeWinInstallDir,
+  readAsarTextEntryAsync,
   readAsarTextEntrySync,
+  resolveDshInstalledVersionFastAsync,
   resolveDshInstalledVersionFastSync,
   type CliProbeResult,
   type DaemonWindowsRegistryQueryRunner,
-};
+} from "./CliBinaryDiscovery.js";
+export { normalizeCoreHttpProbeUrl, type NetworkProbeResult } from "./DiagnosticsNetworkProbe.js";
 
 const DEFAULT_CACHE_TTL_MS = 30_000;
 const DEFAULT_SINGLE_CHECK_TIMEOUT_MS = 1_500;
 const DEFAULT_GLOBAL_BUDGET_MS = 4_500;
-
-const androidSdkCache = new Map<
-  string,
-  TtlCacheEntry<{ sdkRoot: string | null; adbPath: string | null }>
->();
-registerCliDiscoveryCacheClearHook(() => {
-  androidSdkCache.clear();
-});
 
 export interface RunDiagnosticsOptions {
   force?: boolean;
@@ -108,13 +96,6 @@ export interface RunDiagnosticsOptions {
   includeAll?: boolean;
   /** Opt-in drive root scan (`C:/D:/E:/F:`); defaults to `false`. */
   deepScan?: boolean;
-}
-
-export interface NetworkProbeResult {
-  reachable: boolean;
-  statusCode: number | null;
-  latencyMs: number | null;
-  error?: string;
 }
 
 export interface ServiceDiagnosticsOptions {
@@ -160,7 +141,7 @@ export interface ServiceDiagnosticsOptions {
   /** Injectable Android SDK path detector for deterministic tests. */
   detectAndroidSdk?: () => { sdkRoot: string | null; adbPath: string | null };
   /** Injectable 7za path resolver for deterministic tests. */
-  resolve7za?: () => string | null;
+  resolve7za?: () => string | null | Promise<string | null>;
   /**
    * Injectable environment refresher called before every uncached/forced
    * diagnostics run (defaults to Windows HKLM + HKCU registry refresh).
@@ -178,611 +159,6 @@ const CATEGORY_LABELS: Record<DiagnosticCategoryId, string> = {
   network_mirrors: "网络与镜像源",
   dormant_engines: "沉睡内核状态摘要",
 };
-
-/**
- * Converts a T3 Server URL (HTTP/HTTPS or WS/WSS, including `/ws` or `/rpc`
- * paths) into an HTTP/HTTPS endpoint suitable for lightweight liveness probing.
- */
-export function normalizeCoreHttpProbeUrl(rawUrl: string): string | null {
-  const trimmed = rawUrl.trim();
-  if (trimmed.length === 0) {
-    return null;
-  }
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === "ws:") {
-      parsed.protocol = "http:";
-    } else if (parsed.protocol === "wss:") {
-      parsed.protocol = "https:";
-    } else if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      return null;
-    }
-    const lowerPath = parsed.pathname.toLowerCase();
-    if (
-      lowerPath === "/ws" ||
-      lowerPath === "/ws/" ||
-      lowerPath === "/rpc" ||
-      lowerPath === "/rpc/"
-    ) {
-      parsed.pathname = "/";
-      parsed.search = "";
-    }
-    parsed.hash = "";
-    return parsed.toString();
-  } catch {
-    return null;
-  }
-}
-
-async function defaultNetworkProbe(
-  url: string,
-  timeoutMs: number,
-  headers: Record<string, string> = {},
-  method: "HEAD" | "GET" = "HEAD",
-): Promise<NetworkProbeResult> {
-  const started = performance.now();
-  return new Promise<NetworkProbeResult>((resolvePromise) => {
-    let settled = false;
-    const done = (result: NetworkProbeResult) => {
-      if (!settled) {
-        settled = true;
-        resolvePromise(result);
-      }
-    };
-
-    let parsed: URL;
-    try {
-      parsed = new URL(url);
-    } catch {
-      done({
-        reachable: false,
-        statusCode: null,
-        latencyMs: null,
-        error: `无效 URL: ${url}`,
-      });
-      return;
-    }
-
-    const transport = parsed.protocol === "https:" ? https : http;
-    const req = transport.request(
-      parsed,
-      {
-        method,
-        agent: false,
-        headers: {
-          "user-agent": "Mozilla/5.0 (compatible; Prismux-Diagnostics/0.1)",
-          "accept-language": "zh-CN,zh;q=0.9,en;q=0.8",
-          connection: "close",
-          ...headers,
-        },
-      },
-      (res) => {
-        res.resume();
-        const statusCode = res.statusCode ?? 0;
-        const latencyMs = Math.max(0, Math.round(performance.now() - started));
-        // 2xx, 3xx, or 405 (method not allowed on HEAD) still confirms endpoint reachability.
-        const reachable = (statusCode >= 200 && statusCode < 400) || statusCode === 405;
-        done({
-          reachable,
-          statusCode,
-          latencyMs,
-          ...(reachable ? {} : { error: `HTTP ${statusCode}` }),
-        });
-      },
-    );
-
-    const timer = setTimeout(() => {
-      req.destroy(new Error(`请求超时（>${timeoutMs}ms）`));
-    }, timeoutMs);
-    timer.unref?.();
-
-    req.on("error", (err) => {
-      clearTimeout(timer);
-      done({
-        reachable: false,
-        statusCode: null,
-        latencyMs: Math.max(0, Math.round(performance.now() - started)),
-        error: err.message,
-      });
-    });
-
-    req.on("close", () => {
-      clearTimeout(timer);
-    });
-
-    req.end();
-  });
-}
-
-function inferAndroidSdkRootFromAdb(adbPath: string): string | null {
-  const parentDir = dirname(adbPath);
-  if (basename(parentDir).toLowerCase() === "platform-tools") {
-    return dirname(parentDir);
-  }
-  return null;
-}
-
-function scanWinGetPlatformToolsCandidates(localAppData: string): string[] {
-  const packagesDir = join(localAppData, "Microsoft", "WinGet", "Packages");
-  const candidates: string[] = [];
-  try {
-    if (!existsSync(packagesDir)) {
-      return candidates;
-    }
-    const entries = readdirSync(packagesDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (!entry.isDirectory()) {
-        continue;
-      }
-      if (/^google\.platformtools/i.test(entry.name)) {
-        const pkgRoot = join(packagesDir, entry.name);
-        candidates.push(join(pkgRoot, "platform-tools", "adb.exe"));
-        candidates.push(join(pkgRoot, "adb.exe"));
-      }
-    }
-  } catch {
-    // ignore inaccessible WinGet package directories
-  }
-  return candidates;
-}
-
-async function scanWinGetPlatformToolsCandidatesAsync(localAppData: string): Promise<string[]> {
-  const packagesDir = join(localAppData, "Microsoft", "WinGet", "Packages");
-  const candidates: string[] = [];
-  try {
-    const entries = await readdirAsync(packagesDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (!entry.isDirectory()) {
-        continue;
-      }
-      if (/^google\.platformtools/i.test(entry.name)) {
-        const pkgRoot = join(packagesDir, entry.name);
-        candidates.push(join(pkgRoot, "platform-tools", "adb.exe"));
-        candidates.push(join(pkgRoot, "adb.exe"));
-      }
-    }
-  } catch {
-    // ignore inaccessible WinGet package directories
-  }
-  return candidates;
-}
-
-function buildAndroidSdkCacheKey(
-  env: Record<string, string | undefined>,
-  platform: NodeJS.Platform,
-  homeDir: string,
-  scanWellKnownDirs: boolean,
-  deepScan: boolean,
-): string {
-  const readEnv = (k: string) => readEnvCaseInsensitive(env, k, platform) ?? "";
-  return [
-    platform,
-    homeDir,
-    scanWellKnownDirs ? "wk1" : "wk0",
-    deepScan ? "deep1" : "deep0",
-    readEnv("ANDROID_HOME"),
-    readEnv("ANDROID_SDK_ROOT"),
-    readEnv("PATH"),
-    readEnv("USERPROFILE"),
-    readEnv("LOCALAPPDATA"),
-  ].join("|");
-}
-
-export function defaultDetectAndroidSdk(
-  options: {
-    env?: Record<string, string | undefined>;
-    platform?: NodeJS.Platform;
-    homeDir?: string;
-    scanWellKnownDirs?: boolean;
-    deepScan?: boolean;
-    bypassCache?: boolean;
-  } = {},
-): {
-  sdkRoot: string | null;
-  adbPath: string | null;
-} {
-  const env = options.env ?? process.env;
-  const platform = options.platform ?? process.platform;
-  const homeDir = options.homeDir ?? homedir();
-  const scanWellKnownDirs = options.scanWellKnownDirs !== false;
-  const deepScan = options.deepScan === true;
-  const useCache = options.bypassCache !== true;
-  const cacheKey = useCache
-    ? buildAndroidSdkCacheKey(env, platform, homeDir, scanWellKnownDirs, deepScan)
-    : "";
-  if (useCache) {
-    const cached = getTtlCached(androidSdkCache, cacheKey);
-    if (cached.hit) return { ...cached.value };
-  }
-  const finish = (result: { sdkRoot: string | null; adbPath: string | null }) => {
-    if (useCache) {
-      setTtlCached(
-        androidSdkCache,
-        cacheKey,
-        result,
-        result.adbPath !== null || result.sdkRoot !== null,
-      );
-    }
-    return result;
-  };
-
-  const adbBin = platform === "win32" ? "adb.exe" : "adb";
-
-  const envCandidates: string[] = [];
-  const bootstrapCfgCandidates = [join(homeDir, ".prismux", "device", "bootstrap-config.json")];
-  for (const cfgPath of bootstrapCfgCandidates) {
-    try {
-      if (existsSync(cfgPath)) {
-        const parsed = JSON.parse(readFileSync(cfgPath, "utf8")) as { sdkRoot?: unknown };
-        if (typeof parsed.sdkRoot === "string" && parsed.sdkRoot.trim().length > 0) {
-          envCandidates.push(resolve(parsed.sdkRoot.trim()));
-        }
-      }
-    } catch {
-      // Ignore invalid or unreadable bootstrap-config.json
-    }
-  }
-  const envHome = env["ANDROID_HOME"]?.trim();
-  const envSdkRoot = env["ANDROID_SDK_ROOT"]?.trim();
-  if (envHome) envCandidates.push(resolve(envHome));
-  if (envSdkRoot) envCandidates.push(resolve(envSdkRoot));
-
-  let sdkRoot: string | null = null;
-
-  // 1. Explicit ANDROID_HOME / ANDROID_SDK_ROOT (supports both SDK root and direct platform-tools dir)
-  for (const dir of envCandidates) {
-    if (!existsSync(dir)) {
-      continue;
-    }
-    if (sdkRoot === null) {
-      sdkRoot = basename(dir).toLowerCase() === "platform-tools" ? dirname(dir) : dir;
-    }
-    const nestedAdb = join(dir, "platform-tools", adbBin);
-    if (isExistingFile(nestedAdb)) {
-      return finish({ sdkRoot: dir, adbPath: nestedAdb });
-    }
-    const directAdb = join(dir, adbBin);
-    if (isExistingFile(directAdb)) {
-      return finish({
-        sdkRoot: inferAndroidSdkRootFromAdb(directAdb) ?? sdkRoot,
-        adbPath: directAdb,
-      });
-    }
-  }
-
-  // 2. Refreshed PATH lookup (covers WinGet, Scoop, Chocolatey, Android Studio, custom PATH)
-  const pathAdb = findExecutableOnPath([adbBin], { env, platform });
-  if (pathAdb) {
-    return finish({
-      sdkRoot: sdkRoot ?? inferAndroidSdkRootFromAdb(pathAdb),
-      adbPath: pathAdb,
-    });
-  }
-
-  if (!scanWellKnownDirs) {
-    return finish({ sdkRoot, adbPath: null });
-  }
-
-  // 3. Env-derived SDK roots & Windows user package manager locations (drive-root scans require deepScan: true)
-  const wellKnownRoots: string[] = [];
-  const directAdbCandidates: string[] = [];
-
-  if (platform === "win32") {
-    const userProfile = env["USERPROFILE"]?.trim() || homeDir;
-    const localAppData = env["LOCALAPPDATA"]?.trim() || join(userProfile, "AppData", "Local");
-    wellKnownRoots.push(
-      join(localAppData, "Android", "Sdk"),
-      join(userProfile, "AppData", "Local", "Android", "Sdk"),
-    );
-    directAdbCandidates.push(
-      join(localAppData, "Microsoft", "WinGet", "Links", "adb.exe"),
-      ...scanWinGetPlatformToolsCandidates(localAppData),
-      join(userProfile, "scoop", "shims", "adb.exe"),
-      join(userProfile, "scoop", "apps", "adb", "current", "platform-tools", "adb.exe"),
-    );
-    if (deepScan) {
-      wellKnownRoots.push("C:\\Android\\Sdk", "D:\\Android\\Sdk");
-      directAdbCandidates.push(
-        "C:\\ProgramData\\chocolatey\\bin\\adb.exe",
-        "C:\\platform-tools\\adb.exe",
-      );
-    }
-  } else if (platform === "darwin") {
-    wellKnownRoots.push(
-      join(homeDir, "Library", "Android", "sdk"),
-      "/opt/homebrew/share/android-commandlinetools",
-      "/usr/local/share/android-commandlinetools",
-    );
-  } else {
-    wellKnownRoots.push(
-      join(homeDir, "Android", "Sdk"),
-      "/opt/android-sdk",
-      "/usr/lib/android-sdk",
-    );
-  }
-
-  for (const dir of wellKnownRoots) {
-    if (!existsSync(dir)) {
-      continue;
-    }
-    if (sdkRoot === null) {
-      sdkRoot = dir;
-    }
-    const adbCandidate = join(dir, "platform-tools", adbBin);
-    if (isExistingFile(adbCandidate)) {
-      return finish({ sdkRoot: dir, adbPath: adbCandidate });
-    }
-  }
-
-  for (const directAdb of directAdbCandidates) {
-    if (isExistingFile(directAdb)) {
-      return finish({
-        sdkRoot: sdkRoot ?? inferAndroidSdkRootFromAdb(directAdb),
-        adbPath: directAdb,
-      });
-    }
-  }
-
-  return finish({ sdkRoot, adbPath: null });
-}
-
-export async function defaultDetectAndroidSdkAsync(
-  options: {
-    env?: Record<string, string | undefined>;
-    platform?: NodeJS.Platform;
-    homeDir?: string;
-    scanWellKnownDirs?: boolean;
-    deepScan?: boolean;
-    bypassCache?: boolean;
-  } = {},
-): Promise<{
-  sdkRoot: string | null;
-  adbPath: string | null;
-}> {
-  const env = options.env ?? process.env;
-  const platform = options.platform ?? process.platform;
-  const homeDir = options.homeDir ?? homedir();
-  const scanWellKnownDirs = options.scanWellKnownDirs !== false;
-  const deepScan = options.deepScan === true;
-  const useCache = options.bypassCache !== true;
-  const cacheKey = useCache
-    ? buildAndroidSdkCacheKey(env, platform, homeDir, scanWellKnownDirs, deepScan)
-    : "";
-  if (useCache) {
-    const cached = getTtlCached(androidSdkCache, cacheKey);
-    if (cached.hit) return { ...cached.value };
-  }
-  const finish = (result: { sdkRoot: string | null; adbPath: string | null }) => {
-    if (useCache) {
-      setTtlCached(
-        androidSdkCache,
-        cacheKey,
-        result,
-        result.adbPath !== null || result.sdkRoot !== null,
-      );
-    }
-    return result;
-  };
-
-  const adbBin = platform === "win32" ? "adb.exe" : "adb";
-
-  const envCandidates: string[] = [];
-  const bootstrapCfgCandidates = [join(homeDir, ".prismux", "device", "bootstrap-config.json")];
-  for (const cfgPath of bootstrapCfgCandidates) {
-    try {
-      if (existsSync(cfgPath)) {
-        const parsed = JSON.parse(readFileSync(cfgPath, "utf8")) as { sdkRoot?: unknown };
-        if (typeof parsed.sdkRoot === "string" && parsed.sdkRoot.trim().length > 0) {
-          envCandidates.push(resolve(parsed.sdkRoot.trim()));
-        }
-      }
-    } catch {
-      // Ignore invalid or unreadable bootstrap-config.json
-    }
-  }
-  const envHome = env["ANDROID_HOME"]?.trim();
-  const envSdkRoot = env["ANDROID_SDK_ROOT"]?.trim();
-  if (envHome) envCandidates.push(resolve(envHome));
-  if (envSdkRoot) envCandidates.push(resolve(envSdkRoot));
-
-  let sdkRoot: string | null = null;
-
-  for (const dir of envCandidates) {
-    if (!(await pathExistsAsync(dir))) {
-      continue;
-    }
-    if (sdkRoot === null) {
-      sdkRoot = basename(dir).toLowerCase() === "platform-tools" ? dirname(dir) : dir;
-    }
-    const nestedAdb = join(dir, "platform-tools", adbBin);
-    if (await isExistingFileAsync(nestedAdb)) {
-      return finish({ sdkRoot: dir, adbPath: nestedAdb });
-    }
-    const directAdb = join(dir, adbBin);
-    if (await isExistingFileAsync(directAdb)) {
-      return finish({
-        sdkRoot: inferAndroidSdkRootFromAdb(directAdb) ?? sdkRoot,
-        adbPath: directAdb,
-      });
-    }
-  }
-
-  const pathAdb = findExecutableOnPath([adbBin], { env, platform });
-  if (pathAdb) {
-    return finish({
-      sdkRoot: sdkRoot ?? inferAndroidSdkRootFromAdb(pathAdb),
-      adbPath: pathAdb,
-    });
-  }
-
-  if (!scanWellKnownDirs) {
-    return finish({ sdkRoot, adbPath: null });
-  }
-
-  const wellKnownRoots: string[] = [];
-  const directAdbCandidates: string[] = [];
-
-  if (platform === "win32") {
-    const userProfile = env["USERPROFILE"]?.trim() || homeDir;
-    const localAppData = env["LOCALAPPDATA"]?.trim() || join(userProfile, "AppData", "Local");
-    wellKnownRoots.push(
-      join(localAppData, "Android", "Sdk"),
-      join(userProfile, "AppData", "Local", "Android", "Sdk"),
-    );
-    directAdbCandidates.push(
-      join(localAppData, "Microsoft", "WinGet", "Links", "adb.exe"),
-      ...(await scanWinGetPlatformToolsCandidatesAsync(localAppData)),
-      join(userProfile, "scoop", "shims", "adb.exe"),
-      join(userProfile, "scoop", "apps", "adb", "current", "platform-tools", "adb.exe"),
-    );
-    if (deepScan) {
-      wellKnownRoots.push("C:\\Android\\Sdk", "D:\\Android\\Sdk");
-      directAdbCandidates.push(
-        "C:\\ProgramData\\chocolatey\\bin\\adb.exe",
-        "C:\\platform-tools\\adb.exe",
-      );
-    }
-  } else if (platform === "darwin") {
-    wellKnownRoots.push(
-      join(homeDir, "Library", "Android", "sdk"),
-      "/opt/homebrew/share/android-commandlinetools",
-      "/usr/local/share/android-commandlinetools",
-    );
-  } else {
-    wellKnownRoots.push(
-      join(homeDir, "Android", "Sdk"),
-      "/opt/android-sdk",
-      "/usr/lib/android-sdk",
-    );
-  }
-
-  for (const dir of wellKnownRoots) {
-    if (!(await pathExistsAsync(dir))) {
-      continue;
-    }
-    if (sdkRoot === null) {
-      sdkRoot = dir;
-    }
-    const adbCandidate = join(dir, "platform-tools", adbBin);
-    if (await isExistingFileAsync(adbCandidate)) {
-      return finish({ sdkRoot: dir, adbPath: adbCandidate });
-    }
-  }
-
-  for (const directAdb of directAdbCandidates) {
-    if (await isExistingFileAsync(directAdb)) {
-      return finish({
-        sdkRoot: sdkRoot ?? inferAndroidSdkRootFromAdb(directAdb),
-        adbPath: directAdb,
-      });
-    }
-  }
-
-  return finish({ sdkRoot, adbPath: null });
-}
-
-async function detectLocalToolchainPackageAsync(
-  packageBinary: string,
-  dataDir: string,
-): Promise<string | null> {
-  const onPath = findExecutableOnPath([packageBinary], {
-    extraDirs: getDefaultCliExtraDirs(),
-  });
-  if (onPath) {
-    return onPath;
-  }
-
-  const binExt = process.platform === "win32" ? ".cmd" : "";
-  const home = homedir();
-
-  // Check real DeviceToolchain installation layout: <baseDir>/tools/<pkg>/<version>/node_modules/<pkg>
-  const toolBaseDirs = Array.from(
-    new Set([
-      join(dataDir, "tools", packageBinary),
-      join(home, ".prismux", "tools", packageBinary),
-    ]),
-  );
-  for (const pkgRoot of toolBaseDirs) {
-    try {
-      const entries = await readdirAsync(pkgRoot);
-      for (const versionDir of entries) {
-        const versionPath = join(pkgRoot, versionDir);
-        const candidates = [
-          join(versionPath, "node_modules", ".bin", `${packageBinary}${binExt}`),
-          join(versionPath, "node_modules", packageBinary, "package.json"),
-        ];
-        for (const candidate of candidates) {
-          if (await pathExistsAsync(candidate)) {
-            return candidate;
-          }
-        }
-      }
-    } catch {
-      // Directory does not exist yet
-    }
-  }
-
-  const legacyRoots = Array.from(
-    new Set([join(dataDir, "device-toolchain"), join(home, ".prismux", "device-toolchain")]),
-  );
-
-  for (const root of legacyRoots) {
-    const candidates = [
-      join(root, "node_modules", ".bin", `${packageBinary}${binExt}`),
-      join(root, "node_modules", packageBinary, "package.json"),
-    ];
-    for (const candidate of candidates) {
-      if (await pathExistsAsync(candidate)) {
-        return candidate;
-      }
-    }
-  }
-
-  return null;
-}
-
-function withTimeoutFallback<T>(
-  promise: Promise<T>,
-  timeoutMs: number,
-  fallback: () => T,
-): Promise<T> {
-  return new Promise<T>((resolvePromise) => {
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        resolvePromise(fallback());
-      }
-    }, timeoutMs);
-    timer.unref?.();
-
-    promise
-      .then((value) => {
-        if (!settled) {
-          settled = true;
-          clearTimeout(timer);
-          resolvePromise(value);
-        }
-      })
-      .catch(() => {
-        if (!settled) {
-          settled = true;
-          clearTimeout(timer);
-          resolvePromise(fallback());
-        }
-      });
-  });
-}
-
-function computeGroupStatus(items: readonly DiagnosticCheckItem[]): DiagnosticCheckStatus {
-  if (items.some((item) => item.status === "error")) {
-    return "error";
-  }
-  if (items.some((item) => item.status === "degraded")) {
-    return "degraded";
-  }
-  return "ok";
-}
 
 /**
  * Full-system asynchronous health & environment diagnostics service.
@@ -814,7 +190,7 @@ export class ServiceDiagnosticsService {
   private readonly customDetectAndroidSdkFn:
     | (() => { sdkRoot: string | null; adbPath: string | null })
     | undefined;
-  private readonly resolve7zaFn: () => string | null;
+  private readonly resolve7zaFn: () => string | null | Promise<string | null>;
   private readonly refreshEnvFn: () => Promise<WindowsEnvRefreshResult | void> | void;
   private readonly providerProbeService: PrismuxProviderProbeService;
   private configuredProvidersSource:
@@ -845,7 +221,19 @@ export class ServiceDiagnosticsService {
     this.networkProbeFn = options.networkProbe ?? defaultNetworkProbe;
     this.customDetectAndroidSdkFn = options.detectAndroidSdk;
     this.resolve7zaFn =
-      options.resolve7za ?? (() => this.opts.appUpdater?.resolve7zaPath() ?? resolve7zaBinary());
+      options.resolve7za ??
+      (async () => {
+        const updater = this.opts.appUpdater as
+          | (AppUpdater & { resolve7zaPathAsync?: () => Promise<string | null> })
+          | undefined;
+        if (typeof updater?.resolve7zaPathAsync === "function") {
+          const fromUpdater = await updater.resolve7zaPathAsync();
+          if (fromUpdater) {
+            return fromUpdater;
+          }
+        }
+        return resolve7zaBinaryAsync();
+      });
     this.refreshEnvFn =
       options.refreshEnv ??
       (() =>
@@ -1009,7 +397,7 @@ export class ServiceDiagnosticsService {
       name: string;
       settingsRoute?: string;
       timeoutMs?: number;
-      onTimeout?: () => DiagnosticCheckItem | null;
+      onTimeout?: () => DiagnosticCheckItem | null | Promise<DiagnosticCheckItem | null>;
       run: () => Promise<DiagnosticCheckItem | null>;
     }> = [
       // a. 宿主核心 (4)
@@ -1275,7 +663,7 @@ export class ServiceDiagnosticsService {
         return withTimeoutFallback<DiagnosticCheckItem | null>(
           spec.run(),
           guardTimeout,
-          (): DiagnosticCheckItem | null => {
+          (): DiagnosticCheckItem | null | Promise<DiagnosticCheckItem | null> => {
             if (spec.onTimeout) {
               return spec.onTimeout();
             }
@@ -1628,8 +1016,10 @@ export class ServiceDiagnosticsService {
     };
   }
 
-  private buildFastProviderTimeoutFallback(spec: ProviderProbeSpec): DiagnosticCheckItem | null {
-    const fastSnap = this.providerProbeService.getFastFallbackSnapshotSync(spec.providerId);
+  private async buildFastProviderTimeoutFallback(
+    spec: ProviderProbeSpec,
+  ): Promise<DiagnosticCheckItem | null> {
+    const fastSnap = await this.providerProbeService.getFastFallbackSnapshotAsync(spec.providerId);
     if (!fastSnap.installed) {
       // Rule A: uninstalled CLIs MUST be omitted, never rendered as degraded timeout cards.
       return null;
@@ -1703,7 +1093,7 @@ export class ServiceDiagnosticsService {
   }
 
   private async check7Zip(timeoutMs: number): Promise<DiagnosticCheckItem> {
-    const binPath = this.resolve7zaFn();
+    const binPath = await this.resolve7zaFn();
     if (!binPath) {
       return {
         id: "tool.7zip",
@@ -1859,131 +1249,8 @@ export class ServiceDiagnosticsService {
     };
   }
 
-  private discoverFfmpegCandidates(): string[] {
-    const seen = new Set<string>();
-    const out: string[] = [];
-    const push = (candidate: string | null | undefined) => {
-      const trimmed = candidate?.trim();
-      if (!trimmed) return;
-      const key = process.platform === "win32" ? trimmed.toLowerCase() : trimmed;
-      if (seen.has(key)) return;
-      seen.add(key);
-      out.push(trimmed);
-    };
-
-    try {
-      const cfgPath = join(this.opts.dataDir, "device", "bootstrap-config.json");
-      if (existsSync(cfgPath)) {
-        const parsed = JSON.parse(readFileSync(cfgPath, "utf8")) as { ffmpegBinary?: unknown };
-        if (typeof parsed.ffmpegBinary === "string" && existsSync(parsed.ffmpegBinary.trim())) {
-          push(parsed.ffmpegBinary);
-        }
-      }
-    } catch {
-      // Ignore invalid config
-    }
-
-    push(process.env["SERVE_EMU_FFMPEG"]);
-
-    if (process.platform === "win32") {
-      const home = process.env["USERPROFILE"]?.trim() || homedir();
-      const localAppData = process.env["LOCALAPPDATA"]?.trim() || join(home, "AppData", "Local");
-      const wingetLink = join(localAppData, "Microsoft", "WinGet", "Links", "ffmpeg.exe");
-      if (existsSync(wingetLink)) push(wingetLink);
-      const wingetPackagesDir = join(localAppData, "Microsoft", "WinGet", "Packages");
-      try {
-        for (const pkg of readdirSync(wingetPackagesDir)) {
-          if (!/ffmpeg/i.test(pkg)) continue;
-          const pkgRoot = join(wingetPackagesDir, pkg);
-          const direct = join(pkgRoot, "bin", "ffmpeg.exe");
-          if (existsSync(direct)) push(direct);
-          try {
-            for (const sub of readdirSync(pkgRoot)) {
-              const nested = join(pkgRoot, sub, "bin", "ffmpeg.exe");
-              if (existsSync(nested)) push(nested);
-            }
-          } catch {
-            // Skip unreadable subdir
-          }
-        }
-      } catch {
-        // No WinGet packages dir
-      }
-      for (const fallback of [
-        join(home, "scoop", "shims", "ffmpeg.exe"),
-        "C:\\ProgramData\\chocolatey\\bin\\ffmpeg.exe",
-        "C:\\ffmpeg\\bin\\ffmpeg.exe",
-      ]) {
-        if (existsSync(fallback)) push(fallback);
-      }
-    } else if (process.platform === "darwin") {
-      for (const fallback of ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"]) {
-        if (existsSync(fallback)) push(fallback);
-      }
-    }
-
-    push("ffmpeg");
-    return out;
-  }
-
   private async checkFfmpegLibx264(timeoutMs: number): Promise<DiagnosticCheckItem> {
-    const started = performance.now();
-    const candidates = this.discoverFfmpegCandidates();
-    let missingX264Bin: string | null = null;
-    for (const bin of candidates) {
-      try {
-        const { stdout, stderr } = await execSafeCli(
-          bin,
-          ["-hide_banner", "-encoders"],
-          timeoutMs,
-          {
-            maxBuffer: 2 * 1024 * 1024,
-          },
-        );
-        const combined = `${stdout}\n${stderr}`;
-        const hasX264 = /^\s*V\S*[ \t]+libx264(?:[ \t]|$)/mu.test(combined);
-        if (hasX264) {
-          return {
-            id: "tool.ffmpeg",
-            category: "simulators_media",
-            name: "ffmpeg (libx264)",
-            status: "ok",
-            latencyMs: Math.max(0, Math.round(performance.now() - started)),
-            summary: "ffmpeg 已就绪且支持 libx264（Android 模拟器画面串流可用）",
-            detail: bin,
-            settingsRoute: "/settings/devices",
-          };
-        }
-        if (missingX264Bin === null) {
-          missingX264Bin = bin;
-        }
-      } catch {
-        // Try next candidate
-      }
-    }
-    if (missingX264Bin !== null) {
-      return {
-        id: "tool.ffmpeg",
-        category: "simulators_media",
-        name: "ffmpeg (libx264)",
-        status: "degraded",
-        latencyMs: Math.max(0, Math.round(performance.now() - started)),
-        summary: "已检测到 ffmpeg 但缺少 libx264 编码器，模拟器串流将失败",
-        detail: missingX264Bin,
-        fixAction: "使用「一键配置手机模拟器」自动安装含 libx264 的完整版 ffmpeg",
-        settingsRoute: "/settings/devices",
-      };
-    }
-    return {
-      id: "tool.ffmpeg",
-      category: "simulators_media",
-      name: "ffmpeg (libx264)",
-      status: "degraded",
-      latencyMs: Math.max(0, Math.round(performance.now() - started)),
-      summary: "未检测到 ffmpeg（Android 模拟器视频串流必需）",
-      fixAction: "前往「设置 -> 浏览器与设备」或侧边栏手机模拟器点击一键配置自动安装",
-      settingsRoute: "/settings/devices",
-    };
+    return probeFfmpegLibx264Check(this.opts.dataDir, timeoutMs);
   }
 
   private async checkDeviceToolchainBinary(
@@ -2065,62 +1332,11 @@ export class ServiceDiagnosticsService {
     settingsRoute?: string;
     timeoutMs: number;
   }): Promise<DiagnosticCheckItem> {
-    const probed = await this.networkProbeFn(params.url, params.timeoutMs, params.headers);
-    if (probed.reachable) {
-      return {
-        id: params.id,
-        category: "network_mirrors",
-        name: params.name,
-        status: "ok",
-        latencyMs: probed.latencyMs,
-        summary: `可达（${probed.latencyMs ?? 0}ms · HTTP ${probed.statusCode ?? 200}）`,
-        detail: params.url,
-        ...(params.settingsRoute !== undefined ? { settingsRoute: params.settingsRoute } : {}),
-      };
-    }
-    return {
-      id: params.id,
-      category: "network_mirrors",
-      name: params.name,
-      status: "degraded",
-      latencyMs: probed.latencyMs,
-      summary: `不可达或超时（${probed.error ?? "连接失败"}）`,
-      detail: params.url,
-      fixAction: params.fixAction,
-      ...(params.settingsRoute !== undefined ? { settingsRoute: params.settingsRoute } : {}),
-    };
+    return probeMirrorEndpointCheck(this.networkProbeFn, params);
   }
 
   private async checkHuggingFaceMirror(timeoutMs: number): Promise<DiagnosticCheckItem> {
-    const configured = process.env["HF_ENDPOINT"]?.trim();
-    const primaryUrl =
-      configured && /^https?:\/\//i.test(configured)
-        ? configured.replace(/\/+$/, "")
-        : "https://hf-mirror.com";
-    const probe = await this.networkProbeFn(primaryUrl, timeoutMs);
-    if (probe.reachable) {
-      return {
-        id: "mirror.huggingface",
-        category: "network_mirrors",
-        name: "HuggingFace / HF-Mirror",
-        status: "ok",
-        latencyMs: probe.latencyMs,
-        summary: `镜像可达（${primaryUrl} · ${probe.latencyMs ?? 0}ms）`,
-        detail: configured
-          ? `已配置 HF_ENDPOINT=${configured}`
-          : "国内网络建议设置 HF_ENDPOINT=https://hf-mirror.com 以加速语音/本地模型下载",
-      };
-    }
-    return {
-      id: "mirror.huggingface",
-      category: "network_mirrors",
-      name: "HuggingFace / HF-Mirror",
-      status: "degraded",
-      latencyMs: probe.latencyMs,
-      summary: `镜像暂不可达（${primaryUrl}：${probe.error ?? "连接失败"}）`,
-      fixAction: "国内环境建议配置 HF_ENDPOINT=https://hf-mirror.com",
-      fixCommand: "$env:HF_ENDPOINT = 'https://hf-mirror.com'",
-    };
+    return probeHuggingFaceMirrorCheck(this.networkProbeFn, timeoutMs, process.env["HF_ENDPOINT"]);
   }
 
   private checkOvernightFactory(): DiagnosticCheckItem {

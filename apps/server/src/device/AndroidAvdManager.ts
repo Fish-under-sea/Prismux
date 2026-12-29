@@ -1,6 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import { runDeviceTool } from "./DeviceToolProcess.ts";
-import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -11,6 +10,15 @@ import {
   type DeviceImageVariant,
 } from "@prismux/core-contracts";
 
+async function pathExists(filePath: string): Promise<boolean> {
+  try {
+    await NodeFSP.access(filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export const DEFAULT_ANDROID_API_LEVEL = 35;
 export const PLAYSTORE_ANDROID_AVD_NAME = `${DEFAULT_ANDROID_AVD_NAME}_playstore`;
 
@@ -18,27 +26,31 @@ export function defaultAvdNameForVariant(variant: DeviceImageVariant): string {
   return variant === "playstore" ? PLAYSTORE_ANDROID_AVD_NAME : DEFAULT_ANDROID_AVD_NAME;
 }
 
-export function isAndroidSystemImageComplete(sdkRoot: string, systemImage: string): boolean {
+export async function isAndroidSystemImageComplete(
+  sdkRoot: string,
+  systemImage: string,
+): Promise<boolean> {
   const imageDir = NodePath.join(sdkRoot, ...systemImage.split(";"));
-  return (
-    NodeFS.existsSync(NodePath.join(imageDir, "source.properties")) &&
-    NodeFS.existsSync(NodePath.join(imageDir, "system.img"))
-  );
+  const [hasProps, hasSystemImg] = await Promise.all([
+    pathExists(NodePath.join(imageDir, "source.properties")),
+    pathExists(NodePath.join(imageDir, "system.img")),
+  ]);
+  return hasProps && hasSystemImg;
 }
 
-export function listInstalledAndroidImageVariants(
+export async function listInstalledAndroidImageVariants(
   sdkRoot: string,
   apiLevel: number = DEFAULT_ANDROID_API_LEVEL,
   arch: NodeJS.Architecture = "x64",
-): Array<DeviceImageVariant> {
-  const installed: Array<DeviceImageVariant> = [];
-  for (const variant of ["root", "playstore"] as const) {
-    const img = preferredAndroidSystemImage(apiLevel, arch, variant);
-    if (isAndroidSystemImageComplete(sdkRoot, img)) {
-      installed.push(variant);
-    }
-  }
-  return installed;
+): Promise<Array<DeviceImageVariant>> {
+  const variants = ["root", "playstore"] as const;
+  const checks = await Promise.all(
+    variants.map(async (variant) => {
+      const img = preferredAndroidSystemImage(apiLevel, arch, variant);
+      return (await isAndroidSystemImageComplete(sdkRoot, img)) ? variant : null;
+    }),
+  );
+  return checks.filter((variant): variant is DeviceImageVariant => variant !== null);
 }
 
 export async function cleanIncompleteSystemImageDir(
@@ -46,8 +58,8 @@ export async function cleanIncompleteSystemImageDir(
   systemImage: string,
 ): Promise<boolean> {
   const imageDir = NodePath.join(sdkRoot, ...systemImage.split(";"));
-  if (!NodeFS.existsSync(imageDir)) return false;
-  if (isAndroidSystemImageComplete(sdkRoot, systemImage)) return false;
+  if (!(await pathExists(imageDir))) return false;
+  if (await isAndroidSystemImageComplete(sdkRoot, systemImage)) return false;
   await NodeFSP.rm(imageDir, { recursive: true, force: true }).catch(() => undefined);
   return true;
 }
@@ -374,6 +386,7 @@ export async function listLocalAvds(options: {
       // Keep default capability assumptions if config.ini is unreadable.
     }
     const serial = options.runningAvdToSerial?.get(name);
+    const hasAvdDir = await pathExists(avdDir);
     results.push({
       name,
       isDefault: name === DEFAULT_ANDROID_AVD_NAME,
@@ -385,7 +398,7 @@ export async function listLocalAvds(options: {
       ...(parsed.deviceProfile ? { deviceProfile: parsed.deviceProfile } : {}),
       supportsRoot: parsed.supportsRoot,
       hasPlayStore: parsed.hasPlayStore,
-      ...(NodeFS.existsSync(avdDir) ? { path: avdDir } : {}),
+      ...(hasAvdDir ? { path: avdDir } : {}),
     });
   }
   return results;
@@ -447,10 +460,10 @@ export async function cloneLocalAvd(options: {
   const srcDir = NodePath.join(avdHome, `${sourceName}.avd`);
   const dstDir = NodePath.join(avdHome, `${newName}.avd`);
   const dstIni = NodePath.join(avdHome, `${newName}.ini`);
-  if (!NodeFS.existsSync(srcDir)) {
+  if (!(await pathExists(srcDir))) {
     throw new Error(`Source AVD '${sourceName}' was not found in ${avdHome}.`);
   }
-  if (NodeFS.existsSync(dstDir) || NodeFS.existsSync(dstIni)) {
+  if ((await pathExists(dstDir)) || (await pathExists(dstIni))) {
     throw new Error(`AVD '${newName}' already exists. Choose a unique clone name.`);
   }
   await copyAvdDirFiltered(srcDir, dstDir);
@@ -477,10 +490,10 @@ export async function renameLocalAvd(options: {
   const srcIni = NodePath.join(avdHome, `${sourceName}.ini`);
   const dstDir = NodePath.join(avdHome, `${newName}.avd`);
   const dstIni = NodePath.join(avdHome, `${newName}.ini`);
-  if (!NodeFS.existsSync(srcDir)) {
+  if (!(await pathExists(srcDir))) {
     throw new Error(`AVD '${sourceName}' was not found in ${avdHome}.`);
   }
-  if (NodeFS.existsSync(dstDir) || NodeFS.existsSync(dstIni)) {
+  if ((await pathExists(dstDir)) || (await pathExists(dstIni))) {
     throw new Error(`Target AVD name '${newName}' already exists.`);
   }
   await NodeFSP.rename(srcDir, dstDir);
@@ -510,7 +523,7 @@ export async function deleteLocalAvd(options: {
     options.avdHome ?? resolveAndroidAvdHome(options.env ?? process.env, options.platform);
   const dirPath = NodePath.join(avdHome, `${name}.avd`);
   const iniPath = NodePath.join(avdHome, `${name}.ini`);
-  if (!NodeFS.existsSync(dirPath) && !NodeFS.existsSync(iniPath)) {
+  if (!(await pathExists(dirPath)) && !(await pathExists(iniPath))) {
     throw new Error(`AVD '${name}' was not found in ${avdHome}.`);
   }
   await NodeFSP.rm(dirPath, { recursive: true, force: true });
@@ -545,12 +558,12 @@ export async function createLocalAvd(options: {
     "bin",
     windows ? "avdmanager.bat" : "avdmanager",
   );
-  if (!NodeFS.existsSync(sdkmanager) || !NodeFS.existsSync(avdmanager)) {
+  if (!(await pathExists(sdkmanager)) || !(await pathExists(avdmanager))) {
     throw new Error(
       `Android Command-line Tools (sdkmanager/avdmanager) were not found under ${options.sdkRoot}.`,
     );
   }
-  if (!isAndroidSystemImageComplete(options.sdkRoot, systemImage)) {
+  if (!(await isAndroidSystemImageComplete(options.sdkRoot, systemImage))) {
     await cleanIncompleteSystemImageDir(options.sdkRoot, systemImage);
     const yesFeed = "y\n".repeat(40);
     await runDeviceTool(sdkmanager, [`--sdk_root=${options.sdkRoot}`, "--licenses"], {
@@ -569,7 +582,10 @@ export async function createLocalAvd(options: {
         shell: windows,
       },
     );
-    if (installRes.code !== 0 || !isAndroidSystemImageComplete(options.sdkRoot, systemImage)) {
+    if (
+      installRes.code !== 0 ||
+      !(await isAndroidSystemImageComplete(options.sdkRoot, systemImage))
+    ) {
       throw new Error(
         `Failed to install ${systemImage}: ${(installRes.stderr || installRes.stdout).slice(-400)}`,
       );
@@ -627,7 +643,7 @@ export async function upgradeAndroidSystemImages(options: {
     "bin",
     windows ? "sdkmanager.bat" : "sdkmanager",
   );
-  if (!NodeFS.existsSync(sdkmanager)) {
+  if (!(await pathExists(sdkmanager))) {
     throw new Error(`sdkmanager was not found under ${options.sdkRoot}.`);
   }
   const yesFeed = "y\n".repeat(40);

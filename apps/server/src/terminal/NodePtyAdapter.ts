@@ -1,15 +1,23 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- NodePtyProcess.killProcessTree is invoked as a plain Promise callback on SIGKILL escalation.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeModule from "node:module";
 import * as NodeNet from "node:net";
 
+import * as HostProcess from "@prismux/core-shared/HostProcess";
+import * as PtyAdapter from "@prismux/core-shared/PtyAdapter";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import * as HostProcess from "@prismux/core-shared/HostProcess";
 
-import * as PtyAdapter from "@prismux/core-shared/PtyAdapter";
+import type { ExtendedPtyProcess } from "./TerminalProcessKill.ts";
+
+export const DEFAULT_WINDOWS_PID_TIMEOUT = Duration.seconds(20);
+const WINDOWS_TASKKILL_TIMEOUT_MS = 5_000;
 
 export class NodePtyModuleLoadError extends Schema.TaggedError<NodePtyModuleLoadError>()(
   "NodePtyModuleLoadError",
@@ -34,6 +42,11 @@ class NodePtyCancelError extends Schema.TaggedError<NodePtyCancelError>()("NodeP
 }
 
 type NodePtyModuleLoader = () => Promise<typeof import("node-pty")>;
+export type NodePtyTreeKill = (
+  pid: number,
+  platform: NodeJS.Platform,
+  signal?: AbortSignal,
+) => Promise<void>;
 
 // node-pty's native addon stays external; single-executables need require to resolve disk modules and spawn helpers.
 const requireForNodePty = NodeModule.createRequire(import.meta.url);
@@ -46,7 +59,101 @@ export const NodePtyModuleLoaderRef = Context.Reference<NodePtyModuleLoader>(
   { defaultValue: () => loadNodePty },
 );
 
-let didEnsureSpawnHelperExecutable = false;
+export const NodePtyWindowsPidTimeoutRef = Context.Reference<Duration.Input>(
+  "server/terminal/NodePtyWindowsPidTimeout",
+  { defaultValue: () => DEFAULT_WINDOWS_PID_TIMEOUT },
+);
+
+function sanitizedSystemCommandEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const sanitized: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (value === undefined) continue;
+    const upper = key.toUpperCase();
+    if (
+      upper === "ELECTRON_RUN_AS_NODE" ||
+      upper === "ELECTRON_RENDERER_PORT" ||
+      upper.startsWith("PRISMUX_") ||
+      upper.startsWith("VITE_")
+    ) {
+      continue;
+    }
+    sanitized[key] = value;
+  }
+  return sanitized;
+}
+
+function defaultKillProcessTree(
+  pid: number,
+  platform: NodeJS.Platform,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return Promise.resolve();
+  }
+  if (platform === "win32") {
+    return new Promise<void>((resolve) => {
+      try {
+        NodeChildProcess.execFile(
+          "taskkill",
+          ["/PID", String(pid), "/T", "/F"],
+          {
+            windowsHide: true,
+            timeout: WINDOWS_TASKKILL_TIMEOUT_MS,
+            env: sanitizedSystemCommandEnv(process.env),
+            ...(signal ? { signal } : {}),
+          },
+          () => resolve(),
+        );
+      } catch {
+        resolve();
+      }
+    });
+  }
+  if (pid <= 1 || pid === process.pid) {
+    return Promise.resolve();
+  }
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    // Ignore ESRCH / EPERM when the process group has already exited or cannot be signalled.
+  }
+  return Promise.resolve();
+}
+
+export const NodePtyTreeKillRef = Context.Reference<NodePtyTreeKill>(
+  "server/terminal/NodePtyTreeKill",
+  { defaultValue: () => defaultKillProcessTree },
+);
+
+function normalizeWindowsTermEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  let termValue: string | undefined;
+  let needsCopy = false;
+  let hasUpperTerm = false;
+
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toLowerCase() !== "term") continue;
+    if (key === "TERM") {
+      hasUpperTerm = true;
+    } else {
+      needsCopy = true;
+    }
+    if (value !== undefined && value.length > 0) {
+      termValue = value;
+    }
+  }
+
+  if (!needsCopy && hasUpperTerm && termValue !== undefined) {
+    return env;
+  }
+
+  const normalized: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toLowerCase() === "term") continue;
+    normalized[key] = value;
+  }
+  normalized.TERM = termValue ?? "xterm-256color";
+  return normalized;
+}
 
 const resolveNodePtySpawnHelperPath = Effect.gen(function* () {
   const path = yield* Path.Path;
@@ -74,11 +181,9 @@ const ensureNodePtySpawnHelperExecutable = Effect.fn(function* () {
   const fs = yield* FileSystem.FileSystem;
   const platform = yield* HostProcess.Platform;
   if (platform === "win32") return;
-  if (didEnsureSpawnHelperExecutable) return;
 
   const helperPath = yield* resolveNodePtySpawnHelperPath;
   if (!helperPath) return;
-  didEnsureSpawnHelperExecutable = true;
 
   if (!(yield* fs.exists(helperPath))) {
     return;
@@ -90,12 +195,14 @@ const ensureNodePtySpawnHelperExecutable = Effect.fn(function* () {
 // node-pty has no public readiness event; ready_datapipe sets pid before our listener.
 // Deferred pipe creation: https://github.com/microsoft/node-pty/pull/885
 const waitForWindowsPid = (
-  process: import("node-pty").IPty,
+  nativeProcess: import("node-pty").IPty,
   trackedProcess: NodePtyProcess,
   shell: string,
-) =>
-  Effect.callback<void, PtyAdapter.PtySpawnError>((resume) => {
-    const hasPid = () => Number.isInteger(process.pid) && process.pid > 0;
+  timeout: Duration.Input,
+) => {
+  const timeoutDuration = Duration.fromInputUnsafe(timeout);
+  const wait = Effect.callback<void, PtyAdapter.PtySpawnError>((resume) => {
+    const hasPid = () => Number.isInteger(nativeProcess.pid) && nativeProcess.pid > 0;
     const failure = (cause: unknown) =>
       Effect.fail(new PtyAdapter.PtySpawnError({ adapter: "node-pty", shell, cause }));
 
@@ -104,12 +211,12 @@ const waitForWindowsPid = (
       return;
     }
 
-    if (!("_socket" in process) || !(process._socket instanceof NodeNet.Socket)) {
+    if (!("_socket" in nativeProcess) || !(nativeProcess._socket instanceof NodeNet.Socket)) {
       resume(failure(new Error("Windows PTY readiness socket is unavailable.")));
       return;
     }
 
-    const socket = process._socket;
+    const socket = nativeProcess._socket;
     const onReady = () => {
       cleanup();
       resume(
@@ -141,43 +248,67 @@ const waitForWindowsPid = (
     return Effect.sync(cleanup);
   });
 
+  return wait.pipe(
+    Effect.timeoutOption(timeoutDuration),
+    Effect.flatMap((result) =>
+      Option.isSome(result)
+        ? Effect.void
+        : Effect.fail(
+            new PtyAdapter.PtySpawnError({
+              adapter: "node-pty",
+              shell,
+              cause: new Error(
+                `Timed out after ${Duration.toMillis(timeoutDuration)}ms waiting for Windows PTY PID.`,
+              ),
+            }),
+          ),
+    ),
+  );
+};
+
 // The private agent cancels pending connections before a child exists; public kill waits for first output.
-const killStartingWindowsPty = (process: import("node-pty").IPty) =>
+const killStartingWindowsPty = (nativeProcess: import("node-pty").IPty) =>
   Effect.try({
     try: () => {
       if (
-        "_agent" in process &&
-        typeof process._agent === "object" &&
-        process._agent !== null &&
-        "kill" in process._agent &&
-        typeof process._agent.kill === "function"
+        "_agent" in nativeProcess &&
+        typeof nativeProcess._agent === "object" &&
+        nativeProcess._agent !== null &&
+        "kill" in nativeProcess._agent &&
+        typeof nativeProcess._agent.kill === "function"
       ) {
-        process._agent.kill();
+        nativeProcess._agent.kill();
       } else {
-        process.kill();
+        nativeProcess.kill();
       }
     },
-    catch: (cause) => new NodePtyCancelError({ terminalPid: process.pid, cause }),
+    catch: (cause) => new NodePtyCancelError({ terminalPid: nativeProcess.pid, cause }),
   }).pipe(
     Effect.catch((error) =>
       Effect.logWarning("failed to cancel Windows terminal startup", {
-        terminalPid: process.pid,
+        terminalPid: nativeProcess.pid,
         cause: error,
       }),
     ),
   );
 
-class NodePtyProcess implements PtyAdapter.PtyProcess {
+class NodePtyProcess implements ExtendedPtyProcess {
   private readonly process: import("node-pty").IPty;
   private readonly platform: NodeJS.Platform;
+  private readonly treeKill: NodePtyTreeKill;
   private exitEvent: PtyAdapter.PtyExitEvent | undefined;
   private readonly exitListeners = new Set<(event: PtyAdapter.PtyExitEvent) => void>();
   private readonly exitSubscription: import("node-pty").IDisposable;
 
-  constructor(process: import("node-pty").IPty, platform: NodeJS.Platform) {
-    this.process = process;
+  constructor(
+    nativeProcess: import("node-pty").IPty,
+    platform: NodeJS.Platform,
+    treeKill: NodePtyTreeKill,
+  ) {
+    this.process = nativeProcess;
     this.platform = platform;
-    this.exitSubscription = process.onExit((event) => {
+    this.treeKill = treeKill;
+    this.exitSubscription = nativeProcess.onExit((event) => {
       if (this.exitEvent) return;
       this.exitEvent = { exitCode: event.exitCode, signal: event.signal ?? null };
       this.exitSubscription.dispose();
@@ -198,9 +329,25 @@ class NodePtyProcess implements PtyAdapter.PtyProcess {
     this.process.resize(cols, rows);
   }
 
+  pause(): void {
+    if (typeof this.process.pause === "function") {
+      this.process.pause();
+    }
+  }
+
+  resume(): void {
+    if (typeof this.process.resume === "function") {
+      this.process.resume();
+    }
+  }
+
   kill(signal?: string): void {
     // node-pty terminates the Windows process tree without a POSIX signal.
     this.process.kill(this.platform === "win32" ? undefined : signal);
+  }
+
+  killProcessTree(signal?: AbortSignal): Promise<void> {
+    return this.treeKill(this.process.pid, this.platform, signal);
   }
 
   onData(callback: (data: string) => void): () => void {
@@ -229,6 +376,8 @@ class NodePtyProcess implements PtyAdapter.PtyProcess {
 
 const make = Effect.fn("NodePtyAdapter.make")(function* () {
   const loadNodePtyModule = yield* NodePtyModuleLoaderRef;
+  const windowsPidTimeout = yield* NodePtyWindowsPidTimeoutRef;
+  const treeKill = yield* NodePtyTreeKillRef;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
@@ -257,11 +406,8 @@ const make = Effect.fn("NodePtyAdapter.make")(function* () {
   return PtyAdapter.PtyAdapter.of({
     spawn: Effect.fn("NodePtyAdapter.spawn")(function* (input) {
       yield* ensureNodePtySpawnHelperExecutableCached;
-      // ConPTY ignores node-pty's name option for TERM; set it explicitly to avoid missing/16-color values.
-      const env =
-        platform === "win32" && input.env["TERM"] === undefined
-          ? { ...input.env, TERM: "xterm-256color" }
-          : input.env;
+      // ConPTY ignores node-pty's name option for TERM; set it explicitly while deduplicating case variants.
+      const env = platform === "win32" ? normalizeWindowsTermEnv(input.env) : input.env;
       const ptyProcess = yield* Effect.try({
         try: () => {
           const nativeProcess = nodePty.spawn(input.shell, input.args ?? [], {
@@ -271,7 +417,10 @@ const make = Effect.fn("NodePtyAdapter.make")(function* () {
             env,
             name: "xterm-256color",
           });
-          return { nativeProcess, process: new NodePtyProcess(nativeProcess, platform) };
+          return {
+            nativeProcess,
+            process: new NodePtyProcess(nativeProcess, platform, treeKill),
+          };
         },
         catch: (cause) =>
           new PtyAdapter.PtySpawnError({
@@ -281,7 +430,12 @@ const make = Effect.fn("NodePtyAdapter.make")(function* () {
           }),
       });
       if (platform === "win32") {
-        yield* waitForWindowsPid(ptyProcess.nativeProcess, ptyProcess.process, input.shell).pipe(
+        yield* waitForWindowsPid(
+          ptyProcess.nativeProcess,
+          ptyProcess.process,
+          input.shell,
+          windowsPidTimeout,
+        ).pipe(
           Effect.onError(() =>
             Effect.sync(() => ptyProcess.process.disposeExitSubscription()).pipe(
               Effect.andThen(killStartingWindowsPty(ptyProcess.nativeProcess)),

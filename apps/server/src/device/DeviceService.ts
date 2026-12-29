@@ -756,7 +756,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         : new Map();
     const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
     const activeVariant = Option.isSome(serverConfigOpt)
-      ? readPersistedActiveImageVariant(serverConfigOpt.value.baseDir)
+      ? yield* Effect.promise(() => readPersistedActiveImageVariant(serverConfigOpt.value.baseDir))
       : null;
     const preferredDefaultAvdName = activeVariant
       ? defaultAvdNameForVariant(activeVariant)
@@ -2619,7 +2619,9 @@ export const make = Effect.gen(function* () {
       }
       const hostPlatform = yield* HostProcess.Platform;
       const hostArch = yield* HostProcess.Architecture;
-      const sdkRoot = resolveDefaultAndroidSdkRoot(process.env, hostPlatform, config.baseDir);
+      const sdkRoot = yield* Effect.promise(() =>
+        resolveDefaultAndroidSdkRoot(process.env, hostPlatform, config.baseDir),
+      );
       const current = yield* service.state;
       const runningMap = new Map<string, string>();
       for (const dev of current.devices) {

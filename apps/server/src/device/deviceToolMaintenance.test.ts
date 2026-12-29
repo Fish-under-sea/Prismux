@@ -66,7 +66,10 @@ describe.each([false, true])("device tool cleanup, flat=%s", (flat) => {
         "-e",
         deviceToolMaintenanceScript +
           `
-        require('node:child_process').spawnSync = () => ({ status: 1, stdout: '' });
+        require('node:child_process').execFile = (_cmd, _args, _opts, cb) => {
+          const callback = typeof _opts === 'function' ? _opts : cb;
+          if (typeof callback === 'function') callback(Object.assign(new Error('scan failed'), { code: 1 }), '', '');
+        };
         pruneTools(${JSON.stringify(root)}, [['expo-device-hub', '0.3.0']], ${flat}).catch(() => process.exitCode = 1);
       `,
       ]);
@@ -143,12 +146,12 @@ it("serializes competing maintenance processes after reclaiming a stale lock", a
 (async () => {
   const root = ${JSON.stringify(root)};
   const marker = maintenancePath.join(root, 'critical-section');
-  for (let attempt = 0; attempt < 8; attempt++) await withToolMaintenance(root, () => {
-    maintenanceFs.writeFileSync(marker, String(process.pid), { flag: 'wx' });
-    for (let check = 0; check < 100; check++) {
-      if (maintenanceFs.readFileSync(marker, 'utf8') !== String(process.pid)) throw Error('Overlapping maintenance');
+  for (let attempt = 0; attempt < 8; attempt++) await withToolMaintenance(root, async () => {
+    await maintenanceFs.writeFile(marker, String(process.pid), { flag: 'wx' });
+    for (let check = 0; check < 20; check++) {
+      if (await maintenanceFs.readFile(marker, 'utf8') !== String(process.pid)) throw Error('Overlapping maintenance');
     }
-    maintenanceFs.unlinkSync(marker);
+    await maintenanceFs.unlink(marker);
   });
 })().catch(error => { console.error(error); process.exitCode = 1; });`;
     await Promise.all(Array.from({ length: 6 }, () => exec(process.execPath, ["-e", script])));
@@ -157,4 +160,10 @@ it("serializes competing maintenance processes after reclaiming a stale lock", a
   } finally {
     await NodeFSP.rm(root, { recursive: true, force: true });
   }
+});
+
+it("contains zero synchronous child_process or synchronous fs calls in deviceToolMaintenanceScript", () => {
+  expect(deviceToolMaintenanceScript).not.toMatch(/\b(?:spawnSync|execSync|execFileSync)\b/);
+  expect(deviceToolMaintenanceScript).not.toMatch(/\b\w+Sync\s*\(/);
+  expect(deviceToolMaintenanceScript).not.toContain("require('node:fs')");
 });

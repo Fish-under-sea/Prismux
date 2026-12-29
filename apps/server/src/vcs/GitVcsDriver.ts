@@ -10,7 +10,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
 import { ChildProcessSpawner } from "effect/process";
 
 import {
@@ -59,6 +58,7 @@ import * as CheckoutCloner from "./CheckoutCloner.ts";
 import * as CheckpointUntrackedBlobs from "./checkpointUntrackedBlobs.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
+import { extractErrnoCode, removeDirectoryWithRetry } from "./worktreeRemoval.ts";
 
 export interface ExecuteGitInput {
   readonly operation: string;
@@ -499,6 +499,9 @@ export class GitVcsDriver extends Context.Service<
 
 const WORKSPACE_FILES_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const FLAGGED_INDEX_ENTRIES_MAX_BYTES = 1024 * 1024;
+// Cap sparse skip-worktree collections so giant non-cone monorepos cannot grow memory unboundedly.
+const SPARSE_SKIPPED_ENTRIES_MAX_BYTES = 4 * 1024 * 1024;
+const SPARSE_SKIPPED_ENTRIES_MAX_COUNT = 50_000;
 const CHECKPOINT_RECOVERY_MAX_CANDIDATES = 64;
 const CHECKPOINT_RECOVERY_TIMEOUT = "5 seconds";
 const GIT_CHECK_IGNORE_MAX_STDIN_BYTES = 256 * 1024;
@@ -1237,7 +1240,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             ),
           ),
         (directory) =>
-          fileSystem.remove(directory, { recursive: true, force: true }).pipe(
+          removeDirectoryWithRetry(fileSystem, directory, { force: true }).pipe(
             Effect.catch((cause) =>
               Effect.logWarning("Could not remove private checkpoint objects", {
                 reason: cause.reason._tag,
@@ -1310,6 +1313,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             // with no stat cache. Every other entry keeps its stat data and is not rehashed.
             let fallback = false;
             let flaggedBytes = 0;
+            let skippedBytes = 0;
             let recordStart = true;
             let collect: "flagged" | "skipped" | undefined;
             let record: Uint8Array[] = [];
@@ -1347,8 +1351,17 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                     if (
                       collect === "flagged" &&
                       (flaggedBytes += piece.length) > FLAGGED_INDEX_ENTRIES_MAX_BYTES
-                    )
+                    ) {
                       fallback = true;
+                      record = [];
+                    } else if (
+                      collect === "skipped" &&
+                      (skippedBytes += piece.length) > SPARSE_SKIPPED_ENTRIES_MAX_BYTES
+                    ) {
+                      fallback = true;
+                      record = [];
+                      skipped.length = 0;
+                    }
                     if (end !== -1 && !fallback) {
                       const full = Buffer.concat(record);
                       record = [];
@@ -1357,8 +1370,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                         // Drop the "<tag> " prefix, leaving index-info's "<mode> <oid> <stage>\t<path>".
                         const entry = full.subarray(2);
                         if (!NodeBuffer.isUtf8(entry)) fallback = true;
-                        else
-                          (collect === "flagged" ? flagged : skipped).push(entry.toString("utf8"));
+                        else if (collect === "flagged") flagged.push(entry.toString("utf8"));
+                        else if (skipped.length >= SPARSE_SKIPPED_ENTRIES_MAX_COUNT) {
+                          fallback = true;
+                          skipped.length = 0;
+                        } else skipped.push(entry.toString("utf8"));
                       }
                     }
                   }
@@ -1820,7 +1836,25 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                           Effect.gen(function* () {
                             if (yield* fileSystem.exists(to)) return;
                             // Git also falls back to rename without hardlinks; identical object names are interchangeable.
-                            yield* fileSystem.rename(from, to);
+                            yield* fileSystem.rename(from, to).pipe(
+                              Effect.catch((renameError) =>
+                                Effect.gen(function* () {
+                                  const code = extractErrnoCode(renameError);
+                                  if (
+                                    (code === "EEXIST" ||
+                                      code === "EPERM" ||
+                                      code === "EACCES" ||
+                                      code === "EBUSY") &&
+                                    (yield* fileSystem
+                                      .exists(to)
+                                      .pipe(Effect.orElseSucceed(() => false)))
+                                  ) {
+                                    return;
+                                  }
+                                  return yield* renameError;
+                                }),
+                              ),
+                            );
                           }),
                       ),
                       Effect.catchIf(
@@ -2069,6 +2103,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           // Sparse exclusions stay excluded; only skip-worktree paths the rules select are manual.
           const manual = yield* Effect.gen(function* () {
             const skipped: string[] = [];
+            let skippedBytes = 0;
+            let skippedOverflow = false;
             let recordStart = true;
             let keep = false;
             let record: Uint8Array[] = [];
@@ -2082,20 +2118,34 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               // The index can be huge; keep only the "S "/"s " records of the NUL-delimited list.
               onStdoutChunk: (chunk) => {
                 let start = 0;
-                while (start < chunk.length) {
+                while (start < chunk.length && !skippedOverflow) {
                   const end = chunk.indexOf(0, start);
                   if (recordStart) {
                     keep = chunk[start] === 83 || chunk[start] === 115;
                     record = [];
                   }
                   if (keep) {
-                    record.push(Buffer.from(chunk.subarray(start, end === -1 ? undefined : end)));
+                    const piece = chunk.subarray(start, end === -1 ? undefined : end);
+                    skippedBytes += piece.length;
+                    if (skippedBytes > SPARSE_SKIPPED_ENTRIES_MAX_BYTES) {
+                      skippedOverflow = true;
+                      record = [];
+                      skipped.length = 0;
+                      break;
+                    }
+                    record.push(Buffer.from(piece));
                     if (end !== -1) {
                       const entry = Buffer.concat(record).subarray(2);
                       record = [];
                       // Sparse directory entries are exclusions; stdin cannot carry non-UTF-8.
-                      if (entry.at(-1) !== 47 && NodeBuffer.isUtf8(entry))
+                      if (entry.at(-1) !== 47 && NodeBuffer.isUtf8(entry)) {
+                        if (skipped.length >= SPARSE_SKIPPED_ENTRIES_MAX_COUNT) {
+                          skippedOverflow = true;
+                          skipped.length = 0;
+                          break;
+                        }
                         skipped.push(entry.toString("utf8"));
+                      }
                     }
                   }
                   recordStart = end !== -1;
@@ -2104,6 +2154,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 }
               },
             });
+            if (skippedOverflow) {
+              yield* Effect.logWarning(
+                "sparse checkout skipped-entry scan exceeded cap; keeping plain restore result",
+                { cwd: input.cwd },
+              );
+              return [];
+            }
             if (skipped.length === 0) return skipped;
             const stdin = skipped.join("\0") + "\0";
             // check-rules echoes a subset of its input, so the input size bounds its output.

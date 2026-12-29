@@ -163,7 +163,7 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
 // dropped tunnel alike, so check first, at --daemon-base-url if given, as agent-device prefers it.
 const launcherSource = (node: string, entryPath: string, boundArgs: ReadonlyArray<string>) =>
   `import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { access, readFile } from "node:fs/promises";
 import { connect } from "node:net";
 const entry = ${JSON.stringify(entryPath)};
 const bound = ${JSON.stringify(boundArgs)};
@@ -197,13 +197,15 @@ if (!informational && !skip.includes("--session") && !(hasValue("--config") && h
   console.error("Call device_open first and run the agent-device command it returns.");
   process.exit(1);
 }
-if (!existsSync(entry)) {
+try {
+  await access(entry);
+} catch {
   console.error(${JSON.stringify(STALE_RUNTIME)});
   process.exit(1);
 }
 const valueOf = flag => { const inline = options.find(arg => arg.startsWith(flag + "=")); if (inline) return inline.slice(flag.length + 1); const index = options.indexOf(flag); return index >= 0 ? options[index + 1] : undefined; };
-const endpoint = () => { try { const url = new URL(valueOf("--daemon-base-url") ?? JSON.parse(readFileSync(valueOf("--config"), "utf8")).daemonBaseUrl); return ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) && url.port ? url : undefined; } catch { return undefined; } };
-const local = informational || refused.has(name) ? undefined : endpoint();
+const endpoint = async () => { try { const url = new URL(valueOf("--daemon-base-url") ?? JSON.parse(await readFile(valueOf("--config"), "utf8")).daemonBaseUrl); return ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) && url.port ? url : undefined; } catch { return undefined; } };
+const local = informational || refused.has(name) ? undefined : await endpoint();
 if (local) {
   const failure = await new Promise(resolve => {
     const socket = connect({ host: local.hostname.replace(/^\\[|\\]$/g, ""), port: Number(local.port) });

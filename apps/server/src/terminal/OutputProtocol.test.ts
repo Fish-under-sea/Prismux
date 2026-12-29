@@ -103,6 +103,65 @@ describe("terminal output window", () => {
         assert.equal((yield* Queue.take(responses))._tag, "Exit");
       }).pipe(Effect.provide(RpcSerialization.layerJson)),
   );
+
+  it.effect("cleans up windows on Interrupt and relays disconnects promptly", () =>
+    Effect.gen(function* () {
+      const tag = WS_METHODS.terminalAttach;
+      const group = RpcGroup.make(
+        Rpc.make(tag, { success: TerminalAttachStreamEventSchema, stream: true }),
+      );
+      const output = yield* Queue.unbounded<TerminalAttachStreamEvent>();
+      const responses = yield* Queue.unbounded<RpcMessage.FromServerEncoded>();
+      const backingDisconnects = yield* Queue.unbounded<number>();
+      const disconnectedClient = yield* Deferred.make<number>();
+      const connected = new Set([0, 1]);
+      const receive = yield* Deferred.make<Parameters<RpcServer.Protocol["Service"]["run"]>[0]>();
+      const protocol = yield* RpcServer.Protocol.make((write) =>
+        Effect.gen(function* () {
+          yield* Deferred.succeed(receive, write);
+          const serialization = yield* RpcSerialization.RpcSerialization;
+          return {
+            disconnects: backingDisconnects,
+            send: (_clientId, response) => Queue.offer(responses, response),
+            end: () => Effect.void,
+            clientIds: Effect.succeed(connected),
+            initialMessage: Effect.succeedNone,
+            supportsAck: true,
+            supportsTransferables: false,
+            supportsSpanPropagation: false,
+            supportsNotifications: true,
+            codecFor: serialization.codecFor,
+          };
+        }),
+      );
+      yield* RpcServer.make(group, {
+        onDisconnect: (clientId) =>
+          Deferred.succeed(disconnectedClient, clientId).pipe(Effect.asVoid),
+      }).pipe(
+        Effect.provide(group.toLayerHandler(tag, () => Stream.fromQueue(output))),
+        Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol)),
+        Effect.forkScoped,
+      );
+      const write = yield* Deferred.await(receive);
+
+      yield* write(0, { _tag: "Request", id: "req-a", tag, payload: null, headers: [] });
+      yield* write(1, { _tag: "Request", id: "req-b", tag, payload: null, headers: [] });
+      yield* write(0, { _tag: "Interrupt", requestId: "req-a" });
+      assert.equal((yield* Queue.take(responses))._tag, "Exit");
+
+      // Re-using the same request id after Interrupt starts with a clean window.
+      yield* write(0, { _tag: "Request", id: "req-a", tag, payload: null, headers: [] });
+      yield* Queue.offer(output, eventWith("data", "hello"));
+      yield* TestClock.adjust(0);
+      const firstChunk = yield* Queue.take(responses);
+      assert.equal(firstChunk._tag, "Chunk");
+
+      // Disconnecting client 1 must be relayed cleanly and clear its tracked state.
+      connected.delete(1);
+      yield* Queue.offer(backingDisconnects, 1);
+      assert.equal(yield* Deferred.await(disconnectedClient), 1);
+    }).pipe(Effect.provide(RpcSerialization.layerJson)),
+  );
 });
 
 const output = (data: string): TerminalAttachStreamEvent => ({

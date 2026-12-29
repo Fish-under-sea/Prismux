@@ -8,9 +8,11 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Scheduler from "effect/Scheduler";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 import * as NodePtyAdapter from "./NodePtyAdapter.ts";
+import type { ExtendedPtyProcess } from "./TerminalProcessKill.ts";
 import * as PtyAdapter from "@prismux/core-shared/PtyAdapter";
 
 function makeNativeProcess(pid = 42) {
@@ -21,6 +23,8 @@ function makeNativeProcess(pid = 42) {
     _agent: { kill: vi.fn() },
     write: vi.fn(),
     resize: vi.fn(),
+    pause: vi.fn(),
+    resume: vi.fn(),
     kill: vi.fn(),
     onData: vi.fn((callback: (data: string) => void) => {
       events.on("data", callback);
@@ -42,7 +46,9 @@ function makeNativeProcess(pid = 42) {
   };
 }
 
-const spawn = vi.fn(() => makeNativeProcess());
+const spawn = vi.fn((_shell?: string, _args?: string[], _options?: { env?: NodeJS.ProcessEnv }) =>
+  makeNativeProcess(),
+);
 
 function preparePendingProcess() {
   const nativeProcess = makeNativeProcess(0);
@@ -196,4 +202,88 @@ it.effect("replays an exit to late subscribers and respects unsubscription", () 
     assert.deepEqual(late.mock.calls, [[{ exitCode: 7, signal: 2 }]]);
     assert.equal(nativeProcess.events.listenerCount("exit"), 0);
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("times out Windows PID readiness and cancels startup", () =>
+  Effect.gen(function* () {
+    const { nativeProcess, subscribed } = preparePendingProcess();
+    const adapter = yield* PtyAdapter.PtyAdapter;
+    const fiber = yield* adapter.spawn(spawnInput).pipe(Effect.result, Effect.forkChild);
+    yield* subscribed;
+    yield* TestClock.adjust("250 millis");
+    const result = yield* Fiber.join(fiber);
+    assert.equal(result._tag, "Failure");
+    if (result._tag === "Failure") {
+      assert.instanceOf(result.failure, PtyAdapter.PtySpawnError);
+      assert.instanceOf(result.failure.cause, Error);
+      assert.include(result.failure.cause.message, "Timed out after 250ms");
+    }
+    assert.equal(nativeProcess._socket.listenerCount("ready_datapipe"), 0);
+    assert.equal(nativeProcess._socket.listenerCount("error"), 0);
+    assert.equal(nativeProcess._socket.listenerCount("close"), 0);
+    assert.equal(nativeProcess.events.listenerCount("exit"), 0);
+    assert.equal(nativeProcess._agent.kill.mock.calls.length, 1);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        TestClock.layer(),
+        NodePtyAdapter.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              NodeServices.layer,
+              Layer.succeed(HostProcess.Platform, "win32"),
+              Layer.succeed(HostProcess.Architecture, "x64"),
+              Layer.succeed(NodePtyAdapter.NodePtyModuleLoaderRef, () =>
+                Promise.resolve(fakeNodePty),
+              ),
+              Layer.succeed(NodePtyAdapter.NodePtyWindowsPidTimeoutRef, "250 millis"),
+            ),
+          ),
+        ),
+      ),
+    ),
+  ),
+);
+
+it.effect("deduplicates Windows TERM case-insensitively and exposes pause/resume/tree kill", () =>
+  Effect.gen(function* () {
+    const treeKills: Array<{ readonly pid: number; readonly platform: NodeJS.Platform }> = [];
+    const adapter = yield* PtyAdapter.PtyAdapter.pipe(
+      Effect.provide(
+        NodePtyAdapter.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              NodeServices.layer,
+              Layer.succeed(HostProcess.Platform, "win32"),
+              Layer.succeed(HostProcess.Architecture, "x64"),
+              Layer.succeed(NodePtyAdapter.NodePtyModuleLoaderRef, () =>
+                Promise.resolve(fakeNodePty),
+              ),
+              Layer.succeed(NodePtyAdapter.NodePtyTreeKillRef, (pid, platform) => {
+                treeKills.push({ pid, platform });
+                return Promise.resolve();
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    const spawned = (yield* adapter.spawn({
+      ...spawnInput,
+      env: { Path: "C:\\Windows", term: "screen-256color" },
+    })) as ExtendedPtyProcess;
+    const nativeProcess = spawn.mock.results.at(-1)!.value;
+    const spawnCallOptions = spawn.mock.calls.at(-1)?.[2];
+    assert.equal(spawnCallOptions?.env?.TERM, "screen-256color");
+    assert.isUndefined(spawnCallOptions?.env?.term);
+
+    spawned.pause?.();
+    spawned.resume?.();
+    assert.equal(nativeProcess.pause.mock.calls.length, 1);
+    assert.equal(nativeProcess.resume.mock.calls.length, 1);
+
+    yield* Effect.promise(() => Promise.resolve(spawned.killProcessTree?.()));
+    assert.deepEqual(treeKills, [{ pid: 42, platform: "win32" }]);
+  }),
 );

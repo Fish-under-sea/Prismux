@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { readFile as readFileAsync } from "node:fs/promises";
 import * as http from "node:http";
 import * as https from "node:https";
 import process from "node:process";
@@ -13,7 +14,7 @@ import {
 } from "./CliBinaryDiscovery.js";
 import {
   buildSafeCliSpawnSpec,
-  findExecutableOnPath,
+  findExecutableOnPathAsync,
   refreshWindowsEnvironmentFromRegistry,
   type WindowsEnvRefreshResult,
 } from "./WindowsEnvRefresh.js";
@@ -125,9 +126,9 @@ export interface CliUpdateServiceOptions {
     timeoutMs: number,
   ) => Promise<CliCommandExecResult>;
   /** Injectable executable finder for locating `npm` / CLIs. */
-  findExecutable?: (commandNames: readonly string[]) => string | null;
+  findExecutable?: (commandNames: readonly string[]) => string | null | Promise<string | null>;
   /** Injectable file reader for shim inspection. */
-  readTextFile?: (filePath: string) => string | null;
+  readTextFile?: (filePath: string) => string | null | Promise<string | null>;
   /** Injectable path existence check. */
   pathExists?: (filePath: string) => boolean;
   /** Injectable Windows environment refresher. */
@@ -448,6 +449,14 @@ function safeReadTextFile(filePath: string): string | null {
   }
 }
 
+async function safeReadTextFileAsync(filePath: string): Promise<string | null> {
+  try {
+    return await readFileAsync(filePath, "utf8");
+  } catch {
+    return null;
+  }
+}
+
 export function sanitizeUpdateErrorMessage(raw: string): string {
   const redacted = raw
     .replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, "Bearer [REDACTED]")
@@ -674,8 +683,10 @@ export class CliUpdateService {
     args: readonly string[],
     timeoutMs: number,
   ) => Promise<CliCommandExecResult>;
-  private readonly findExecutableFn: (commandNames: readonly string[]) => string | null;
-  private readonly readTextFileFn: (filePath: string) => string | null;
+  private readonly findExecutableFn: (
+    commandNames: readonly string[],
+  ) => string | null | Promise<string | null>;
+  private readonly readTextFileAsyncFn: (filePath: string) => Promise<string | null>;
   private readonly refreshEnvFn: () => Promise<WindowsEnvRefreshResult | void> | void;
 
   private readonly cache = new Map<ManagedCliProviderId, CliUpdateCheckItem>();
@@ -720,12 +731,14 @@ export class CliUpdateService {
     this.findExecutableFn =
       options.findExecutable ??
       ((commandNames) =>
-        findExecutableOnPath(commandNames, {
+        findExecutableOnPathAsync(commandNames, {
           env: this.env,
           platform: this.platform,
           extraDirs: getDefaultCliExtraDirs(this.env, this.platform),
         }));
-    this.readTextFileFn = options.readTextFile ?? safeReadTextFile;
+    this.readTextFileAsyncFn = options.readTextFile
+      ? async (filePath) => Promise.resolve(options.readTextFile!(filePath))
+      : safeReadTextFileAsync;
     this.refreshEnvFn =
       options.refreshEnv ??
       (() =>
@@ -892,6 +905,22 @@ export class CliUpdateService {
     return run;
   }
 
+  private async detectClaudeInstallMethodAsync(
+    installedPath: string | null | undefined,
+  ): Promise<Exclude<CliInstallMethod, "unsupported">> {
+    let preloadedContent: string | null = null;
+    if (this.platform === "win32" && typeof installedPath === "string") {
+      const normalized = installedPath.trim().replace(/\\/g, "/").toLowerCase();
+      if (normalized.endsWith(".cmd") || normalized.endsWith(".bat")) {
+        preloadedContent = await this.readTextFileAsyncFn(installedPath);
+      }
+    }
+    return detectClaudeInstallMethod(installedPath, {
+      platform: this.platform,
+      readTextFile: () => preloadedContent,
+    });
+  }
+
   private async probeAndCompare(providerId: ManagedCliProviderId): Promise<CliUpdateCheckItem> {
     const spec = MANAGED_CLI_SPECS[providerId];
     const probe = await this.cliProbeFn(spec.command, [...spec.versionArgs], this.probeTimeoutMs);
@@ -904,10 +933,7 @@ export class CliUpdateService {
     const installMethod: CliInstallMethod = !spec.updateSupported
       ? "unsupported"
       : providerId === "claude"
-        ? detectClaudeInstallMethod(installedPath, {
-            platform: this.platform,
-            readTextFile: this.readTextFileFn,
-          })
+        ? await this.detectClaudeInstallMethodAsync(installedPath)
         : "npm-global";
 
     if (!spec.updateSupported || !packageName) {
@@ -1011,16 +1037,13 @@ export class CliUpdateService {
 
     const method: Exclude<CliInstallMethod, "unsupported"> =
       providerId === "claude"
-        ? detectClaudeInstallMethod(installedPath, {
-            platform: this.platform,
-            readTextFile: this.readTextFileFn,
-          })
+        ? await this.detectClaudeInstallMethodAsync(installedPath)
         : "npm-global";
 
     let registryUsed: string | null = null;
 
     if (method === "native-self-update") {
-      const targetExe = installedPath ?? this.findExecutableFn([spec.command]);
+      const targetExe = installedPath ?? (await this.findExecutableFn([spec.command]));
       if (!targetExe) {
         throw new CliUpdateError(
           400,
@@ -1053,7 +1076,7 @@ export class CliUpdateService {
           `${providerId} 未配置对应的 npm 包名。`,
         );
       }
-      const npmExe = this.findExecutableFn(["npm"]);
+      const npmExe = await this.findExecutableFn(["npm"]);
       if (!npmExe) {
         throw new CliUpdateError(
           500,

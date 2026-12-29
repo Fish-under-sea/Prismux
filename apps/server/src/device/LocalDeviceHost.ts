@@ -221,7 +221,7 @@ const androidSdk = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
   const persistedSdkRoot = Option.isSome(serverConfigOpt)
-    ? readPersistedBootstrapSdkRoot(serverConfigOpt.value.baseDir)
+    ? yield* Effect.promise(() => readPersistedBootstrapSdkRoot(serverConfigOpt.value.baseDir))
     : null;
   const windows = platform === "win32";
   const home = environment.HOME ?? environment.USERPROFILE ?? "";
@@ -1211,14 +1211,14 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       }
       const avdHome = resolveAndroidAvdHome(env, hostPlatform);
       const avdDir = path.join(avdHome, `${device.name}.avd`);
-      const [rawHostProxy] = yield* Effect.promise(() =>
+      const [rawHostProxy, _repaired, persistedLocale] = yield* Effect.promise(() =>
         Promise.all([
           detectHostHttpProxy(env, hostPlatform).catch(() => null),
           repairAvdConfigBeforeBoot(avdDir, hostPlatform).catch(() => false),
+          readPersistedAvdLocale(config.baseDir, device.name).catch(() => null),
         ]),
       );
       const emulatorProxy = normalizeProxyForAndroidEmulator(rawHostProxy);
-      const persistedLocale = readPersistedAvdLocale(config.baseDir, device.name);
       const needsBootLocaleChange =
         targetLocale !== null &&
         persistedLocale?.toLowerCase() !== targetLocale.bcp47.toLowerCase();

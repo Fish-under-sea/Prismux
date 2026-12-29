@@ -11,6 +11,7 @@ import {
 import {
   open as openFileAsync,
   readdir as readdirAsync,
+  readFile as readFileAsync,
   stat as statAsync,
 } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -22,6 +23,7 @@ import {
   buildSafeCliSpawnSpec,
   decodeWindowsProcessOutput,
   findExecutableOnPath,
+  findExecutableOnPathAsync,
 } from "./WindowsEnvRefresh.js";
 
 /**
@@ -654,6 +656,61 @@ export function readAsarTextEntrySync(asarPath: string, relativeEntry: string): 
   }
 }
 
+export async function readAsarTextEntryAsync(
+  asarPath: string,
+  relativeEntry: string,
+): Promise<string | null> {
+  const directPath = join(asarPath, ...relativeEntry.split("/"));
+  if (await isExistingFileAsync(directPath)) {
+    try {
+      return await readFileAsync(directPath, "utf8");
+    } catch {
+      return null;
+    }
+  }
+  const cachedHeader = await readAsarHeaderCachedAsync(asarPath);
+  if (!cachedHeader) {
+    return null;
+  }
+  const entry = lookupAsarEntryInHeader(cachedHeader.header, relativeEntry);
+  if (!entry) return null;
+  if (entry.unpacked === true) {
+    const unpackedPath = join(`${asarPath}.unpacked`, ...relativeEntry.split("/"));
+    if (!(await isExistingFileAsync(unpackedPath))) {
+      return null;
+    }
+    try {
+      return await readFileAsync(unpackedPath, "utf8");
+    } catch {
+      return null;
+    }
+  }
+  if (entry.size > MAX_ASAR_PACKAGE_JSON_BYTES || entry.offset === undefined) {
+    return null;
+  }
+  const relOffset = Number(entry.offset);
+  if (!Number.isSafeInteger(relOffset) || relOffset < 0) return null;
+  const dataOffset = 8 + cachedHeader.headerSize + relOffset;
+  let handle: Awaited<ReturnType<typeof openFileAsync>> | undefined;
+  try {
+    handle = await openFileAsync(asarPath, "r");
+    const payload = Buffer.alloc(entry.size);
+    const readRes = await handle.read(payload, 0, entry.size, dataOffset);
+    if (readRes.bytesRead < entry.size) return null;
+    return payload.toString("utf8");
+  } catch {
+    return null;
+  } finally {
+    if (handle !== undefined) {
+      try {
+        await handle.close();
+      } catch {
+        // ignore close failure
+      }
+    }
+  }
+}
+
 function readPackageVersionFromText(
   rawJson: string | null | undefined,
   options: { requireDshName?: boolean } = {},
@@ -684,6 +741,26 @@ function readDshVersionFromAsarOrAppDirSync(asarPath: string): string | null {
     if (isExistingFile(filePath)) {
       try {
         const version = readPackageVersionFromText(readFileSync(filePath, "utf8"));
+        if (version) return version;
+      } catch {
+        // ignore unreadable package.json
+      }
+    }
+  }
+  return null;
+}
+
+async function readDshVersionFromAsarOrAppDirAsync(asarPath: string): Promise<string | null> {
+  for (const candidate of DSH_ASAR_PACKAGE_JSON_CANDIDATES) {
+    const version = readPackageVersionFromText(await readAsarTextEntryAsync(asarPath, candidate));
+    if (version) return version;
+  }
+  const siblingAppDir = join(dirname(asarPath), "app");
+  for (const candidate of DSH_ASAR_PACKAGE_JSON_CANDIDATES) {
+    const filePath = join(siblingAppDir, ...candidate.split("/"));
+    if (await isExistingFileAsync(filePath)) {
+      try {
+        const version = readPackageVersionFromText(await readFileAsync(filePath, "utf8"));
         if (version) return version;
       } catch {
         // ignore unreadable package.json
@@ -775,6 +852,97 @@ export function resolveDshInstalledVersionFastSync(
     );
     if (unpackedAppMatch?.[1]) {
       const version = readDshVersionFromAsarOrAppDirSync(
+        join(dirname(unpackedAppMatch[1]), "app.asar"),
+      );
+      if (version) return version;
+    }
+  }
+
+  return null;
+}
+
+export async function resolveDshInstalledVersionFastAsync(
+  options: {
+    binaryPath?: string | null;
+    bootstrapPath?: string | null;
+    env?: Record<string, string | undefined>;
+    platform?: NodeJS.Platform;
+    homeDir?: string;
+  } = {},
+): Promise<string | null> {
+  const platform = options.platform ?? process.platform;
+  const env = options.env ?? process.env;
+  const homeDir = options.homeDir ?? homedir();
+
+  // 1. Direct ASAR or unpacked resources/app path from bootstrapPath
+  if (options.bootstrapPath) {
+    const trimmedBootstrap = options.bootstrapPath.trim();
+    const asarMatch = /^(.*?[\\/]app\.asar)(?:[\\/]|$)/i.exec(trimmedBootstrap);
+    if (asarMatch?.[1]) {
+      const version = await readDshVersionFromAsarOrAppDirAsync(asarMatch[1]);
+      if (version) return version;
+    }
+    const unpackedAppMatch = /^(.*?[\\/]resources[\\/]app)(?:[\\/]|$)/i.exec(trimmedBootstrap);
+    if (unpackedAppMatch?.[1]) {
+      const version = await readDshVersionFromAsarOrAppDirAsync(
+        join(dirname(unpackedAppMatch[1]), "app.asar"),
+      );
+      if (version) return version;
+    }
+  }
+
+  // 2. Binary path -> Electron resources/app.asar or adjacent package.json
+  if (options.binaryPath) {
+    const binPath = options.binaryPath.trim();
+    const binDir = dirname(binPath);
+    const candidateAsars =
+      platform === "darwin"
+        ? [resolve(binDir, "..", "Resources", "app.asar"), join(binDir, "resources", "app.asar")]
+        : [join(binDir, "resources", "app.asar")];
+    for (const asarPath of candidateAsars) {
+      const version = await readDshVersionFromAsarOrAppDirAsync(asarPath);
+      if (version) return version;
+    }
+
+    // Walk up 0..3 parent dirs for standalone npm / node package layouts
+    let cursor = binDir;
+    for (let depth = 0; depth <= 3; depth += 1) {
+      for (const relPkg of [
+        "package.json",
+        join("node_modules", "@deepseek-ai", "dsh", "package.json"),
+        join("node_modules", "@deepseek-ai", "dsh-acp", "package.json"),
+      ]) {
+        const pkgPath = join(cursor, relPkg);
+        if (await isExistingFileAsync(pkgPath)) {
+          try {
+            const version = readPackageVersionFromText(await readFileAsync(pkgPath, "utf8"), {
+              requireDshName: relPkg === "package.json",
+            });
+            if (version) return version;
+          } catch {
+            // continue walking
+          }
+        }
+      }
+      const parent = dirname(cursor);
+      if (parent === cursor) break;
+      cursor = parent;
+    }
+  }
+
+  // 3. Packaged DSH Desktop auto-discovery fallback (cache + async FS)
+  const packaged = await findPackagedDshDesktopCliAsync(env, platform, homeDir);
+  if (packaged) {
+    const asarMatch = /^(.*?[\\/]app\.asar)(?:[\\/]|$)/i.exec(packaged.bootstrapPath);
+    if (asarMatch?.[1]) {
+      const version = await readDshVersionFromAsarOrAppDirAsync(asarMatch[1]);
+      if (version) return version;
+    }
+    const unpackedAppMatch = /^(.*?[\\/]resources[\\/]app)(?:[\\/]|$)/i.exec(
+      packaged.bootstrapPath,
+    );
+    if (unpackedAppMatch?.[1]) {
+      const version = await readDshVersionFromAsarOrAppDirAsync(
         join(dirname(unpackedAppMatch[1]), "app.asar"),
       );
       if (version) return version;
@@ -1872,6 +2040,53 @@ export function locateCliBinaryFastSync(
   return null;
 }
 
+/**
+ * Asynchronous pure-filesystem binary presence check (ZERO subprocess spawns, ZERO sync FS).
+ */
+export async function locateCliBinaryFastAsync(
+  command: string,
+  options: {
+    env?: Record<string, string | undefined>;
+    platform?: NodeJS.Platform;
+    homeDir?: string;
+    includeFallbackDirs?: boolean;
+  } = {},
+): Promise<string | null> {
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const homeDir = options.homeDir ?? homedir();
+  const includeFallback = options.includeFallbackDirs !== false;
+  const extraDirs = includeFallback ? getDefaultCliExtraDirs(env, platform, homeDir) : [];
+
+  const direct = await findExecutableOnPathAsync([command], { env, platform, extraDirs });
+  if (direct) {
+    return direct;
+  }
+  if (!includeFallback) {
+    return null;
+  }
+  const normalized = command.trim().toLowerCase();
+  if (normalized === "agy") {
+    return findPackagedAntigravityCliAsync(env, platform, homeDir, {
+      scanRegistry: false,
+      scanDriveRoots: false,
+      bypassCache: true,
+    });
+  }
+  if (normalized === "dsh") {
+    return (
+      (
+        await findPackagedDshDesktopCliAsync(env, platform, homeDir, {
+          scanRegistry: false,
+          scanDriveRoots: false,
+          bypassCache: true,
+        })
+      )?.executablePath ?? null
+    );
+  }
+  return null;
+}
+
 export async function defaultCliProbe(
   command: string,
   args: string[],
@@ -1957,7 +2172,7 @@ async function probeCliVersion(
 ): Promise<CliProbeResult> {
   const started = performance.now();
   const { env, platform, includeFallback, extraDirs, deepScan, bypassCache } = options;
-  let located = findExecutableOnPath([command], {
+  let located = await findExecutableOnPathAsync([command], {
     env,
     platform,
     extraDirs,
@@ -1975,7 +2190,7 @@ async function probeCliVersion(
         bypassCache,
       });
       if (packagedDsh) {
-        const fastVersion = resolveDshInstalledVersionFastSync({
+        const fastVersion = await resolveDshInstalledVersionFastAsync({
           binaryPath: packagedDsh.executablePath,
           bootstrapPath: packagedDsh.bootstrapPath,
           env,
@@ -2075,7 +2290,7 @@ async function probeCliVersion(
     const combined = `${stdout}\n${stderr}`;
     let version = extractFirstVersionLine(combined);
     if (command.trim().toLowerCase() === "dsh" && isPlaceholderDshVersion(version)) {
-      const fastVersion = resolveDshInstalledVersionFastSync({
+      const fastVersion = await resolveDshInstalledVersionFastAsync({
         binaryPath: located,
         env,
         platform,
@@ -2092,7 +2307,7 @@ async function probeCliVersion(
     };
   } catch (err) {
     if (command.trim().toLowerCase() === "dsh") {
-      const fastVersion = resolveDshInstalledVersionFastSync({
+      const fastVersion = await resolveDshInstalledVersionFastAsync({
         binaryPath: located,
         env,
         platform,

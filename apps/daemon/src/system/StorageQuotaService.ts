@@ -585,12 +585,14 @@ export class StorageQuotaService {
     this.cachedInventory = null;
   }
 
-  getAutoCleanupConfig(): StorageAutoCleanupConfig {
+  async getAutoCleanupConfig(): Promise<StorageAutoCleanupConfig> {
     return loadAutoCleanupConfig(this.baseDir);
   }
 
-  updateAutoCleanupConfig(patch: Partial<StorageAutoCleanupConfig>): StorageAutoCleanupConfig {
-    const current = loadAutoCleanupConfig(this.baseDir);
+  async updateAutoCleanupConfig(
+    patch: Partial<StorageAutoCleanupConfig>,
+  ): Promise<StorageAutoCleanupConfig> {
+    const current = await loadAutoCleanupConfig(this.baseDir);
     const next: StorageAutoCleanupConfig = {
       stateDbWalMaintenance:
         typeof patch.stateDbWalMaintenance === "boolean"
@@ -619,7 +621,7 @@ export class StorageQuotaService {
       lastRunFreedBytes: current.lastRunFreedBytes,
       lastRunRemovedCount: current.lastRunRemovedCount,
     };
-    saveAutoCleanupConfig(this.baseDir, next);
+    await saveAutoCleanupConfig(this.baseDir, next);
     this.clearCache();
     return next;
   }
@@ -643,7 +645,7 @@ export class StorageQuotaService {
   }
 
   async runAutoCleanupNow(): Promise<StorageAutoCleanupRunResult> {
-    const config = loadAutoCleanupConfig(this.baseDir);
+    const config = await loadAutoCleanupConfig(this.baseDir);
     const nowMs = this.now();
     let freedBytes = 0;
     let removedCount = 0;
@@ -729,7 +731,7 @@ export class StorageQuotaService {
     }
 
     const projects = await this.resolveRegisteredProjects();
-    const locationSettings = readStorageLocationSettings(this.baseDir);
+    const locationSettings = await readStorageLocationSettings(this.baseDir);
 
     const collectArtifactRepoRoots = (): Set<string> => {
       const rootsSet = new Set<string>();
@@ -911,7 +913,7 @@ export class StorageQuotaService {
       lastRunFreedBytes: freedBytes,
       lastRunRemovedCount: removedCount,
     };
-    saveAutoCleanupConfig(this.baseDir, updatedConfig);
+    await saveAutoCleanupConfig(this.baseDir, updatedConfig);
     this.clearCache();
     const inventory = await this.getInventory({ refresh: true });
     return {
@@ -2352,7 +2354,7 @@ export class StorageQuotaService {
     const projectCategories: StorageCategoryEntry[] = [];
     let projectTotalBytes = 0;
     const registeredProjects = await this.resolveRegisteredProjects();
-    const locationSettings = readStorageLocationSettings(this.baseDir);
+    const locationSettings = await readStorageLocationSettings(this.baseDir);
     const threadRetention = await this.client.retention();
 
     for (const proj of registeredProjects) {
@@ -2830,7 +2832,7 @@ export class StorageQuotaService {
     collectAndAnnotateSurge(categories, "prismux", true);
     collectAndAnnotateSurge(agentCategories, "agent", false);
     collectAndAnnotateSurge(projectCategories, "project", false);
-    recordDailyStorageSnapshot(this.baseDir, nowMs, snapshotEntries, existingSnapshots);
+    await recordDailyStorageSnapshot(this.baseDir, nowMs, snapshotEntries, existingSnapshots);
 
     surgingCandidates.sort((a, b) => b.delta7dBytes - a.delta7dBytes || b.bytes - a.bytes);
     const surgingHighlights = surgingCandidates.slice(0, 5);
@@ -2838,7 +2840,7 @@ export class StorageQuotaService {
     this.lastCategorySpecs = categorySpecs;
     this.lastChildTargets = childTargets;
 
-    const autoCleanup = loadAutoCleanupConfig(this.baseDir);
+    const autoCleanup = await loadAutoCleanupConfig(this.baseDir);
     const policies: StoragePolicySummary[] = [
       {
         id: "pty-dead-eviction",

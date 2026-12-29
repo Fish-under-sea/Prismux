@@ -218,7 +218,7 @@ export class DesktopIpcDispatchHub {
     rawRequest: DispatchThreadRequest | Record<string, unknown>,
   ): Promise<DispatchThreadExecutionResult> {
     const request = this.validateDispatchRequest(rawRequest);
-    const routed = this.router.route(request);
+    const routed = await this.router.routeAsync(request);
 
     const decision: AntigravityGuardDecision = await this.policyGuard.evaluateDispatchAsync({
       callerKind: request.callerKind,
@@ -453,7 +453,7 @@ export class DesktopIpcDispatchHub {
     const workspacePath =
       input.workspacePath?.trim() || existing.worktreePath || existing.workspacePath;
 
-    const artifact = this.artifactBackdoor.extractArtifact({
+    const artifact = await this.artifactBackdoor.extractArtifactAsync({
       taskId,
       threadId,
       workspacePath,

@@ -1,11 +1,11 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalDateInEffect:off globalFetchInEffect:off effectFnOpportunity:off
 import { runDeviceTool } from "./DeviceToolProcess.ts";
 import * as NodeChildProcess from "node:child_process";
-import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   type DeviceBootstrapInput,
   type DeviceBootstrapState,
@@ -16,12 +16,8 @@ import {
   type DevicePlatform,
   LOCAL_DEVICE_HOST_ID,
 } from "@prismux/core-contracts";
+import { writeFileStringAtomically } from "@prismux/core-shared/atomicWrite";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
-import {
-  buildEnvWithFreshWindowsPath,
-  discoverFfmpegBinaryCandidates,
-  discoverJavaHomeCandidates,
-} from "@prismux/core-shared/windowsToolDiscovery";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -47,6 +43,12 @@ import {
   isAgentDeviceInstalled,
   isDeviceHubInstalled,
 } from "./DeviceToolchain.ts";
+import {
+  buildEnvWithFreshWindowsPathAsync,
+  clearWindowsToolDiscoveryCache,
+  discoverFfmpegBinaryCandidatesAsync,
+  discoverJavaHomeCandidatesAsync,
+} from "./windowsToolDiscoveryAsync.ts";
 
 const CMDLINE_TOOLS_VERSION = "11076708";
 const BOOTSTRAP_CONFIG_FILE = "bootstrap-config.json";
@@ -63,9 +65,11 @@ export function deviceBootstrapConfigPath(baseDir: string): string {
   return NodePath.join(baseDir, "device", BOOTSTRAP_CONFIG_FILE);
 }
 
-export function readPersistedBootstrapConfig(baseDir: string): PersistedDeviceBootstrapConfig {
+export async function readPersistedBootstrapConfig(
+  baseDir: string,
+): Promise<PersistedDeviceBootstrapConfig> {
   try {
-    const raw = NodeFS.readFileSync(deviceBootstrapConfigPath(baseDir), "utf8");
+    const raw = await NodeFSP.readFile(deviceBootstrapConfigPath(baseDir), "utf8");
     const parsed = JSON.parse(raw) as PersistedDeviceBootstrapConfig;
     const activeImageVariant =
       parsed.activeImageVariant === "root" || parsed.activeImageVariant === "playstore"
@@ -98,44 +102,67 @@ export function readPersistedBootstrapConfig(baseDir: string): PersistedDeviceBo
   }
 }
 
-export function readPersistedBootstrapSdkRoot(baseDir: string): string | null {
-  return readPersistedBootstrapConfig(baseDir).sdkRoot ?? null;
+export async function readPersistedBootstrapSdkRoot(baseDir: string): Promise<string | null> {
+  return (await readPersistedBootstrapConfig(baseDir)).sdkRoot ?? null;
 }
 
-export function readPersistedActiveImageVariant(baseDir: string): DeviceImageVariant | null {
-  return readPersistedBootstrapConfig(baseDir).activeImageVariant ?? null;
+export async function readPersistedActiveImageVariant(
+  baseDir: string,
+): Promise<DeviceImageVariant | null> {
+  return (await readPersistedBootstrapConfig(baseDir)).activeImageVariant ?? null;
 }
 
-export function readPersistedAvdLocale(baseDir: string, avdName: string): string | null {
-  return readPersistedBootstrapConfig(baseDir).avdLocales?.[avdName] ?? null;
+export async function readPersistedAvdLocale(
+  baseDir: string,
+  avdName: string,
+): Promise<string | null> {
+  return (await readPersistedBootstrapConfig(baseDir)).avdLocales?.[avdName] ?? null;
 }
+
+const bootstrapConfigWriteChains = new Map<string, Promise<void>>();
 
 export async function writePersistedBootstrapConfig(
   baseDir: string,
   patch: PersistedDeviceBootstrapConfig,
 ): Promise<void> {
-  const existing = readPersistedBootstrapConfig(baseDir);
-  const mergedLocales =
-    patch.avdLocales !== undefined
-      ? Object.fromEntries(
-          Object.entries({ ...existing.avdLocales, ...patch.avdLocales }).filter(
-            ([k, v]) => k.length > 0 && typeof v === "string" && v.trim().length > 0,
-          ),
-        )
-      : existing.avdLocales;
-  const merged: PersistedDeviceBootstrapConfig = {
-    ...existing,
-    ...(patch.sdkRoot?.trim() ? { sdkRoot: patch.sdkRoot.trim() } : {}),
-    ...(patch.ffmpegBinary?.trim() ? { ffmpegBinary: patch.ffmpegBinary.trim() } : {}),
-    ...(patch.javaHome?.trim() ? { javaHome: patch.javaHome.trim() } : {}),
-    ...(patch.activeImageVariant ? { activeImageVariant: patch.activeImageVariant } : {}),
-    ...(mergedLocales && Object.keys(mergedLocales).length > 0
-      ? { avdLocales: mergedLocales }
-      : {}),
-  };
   const filePath = deviceBootstrapConfigPath(baseDir);
-  await NodeFSP.mkdir(NodePath.dirname(filePath), { recursive: true });
-  await NodeFSP.writeFile(filePath, JSON.stringify(merged, null, 2) + "\n", "utf8");
+  const previous = bootstrapConfigWriteChains.get(filePath) ?? Promise.resolve();
+  const next = previous
+    .catch(() => {})
+    .then(async () => {
+      const existing = await readPersistedBootstrapConfig(baseDir);
+      const mergedLocales =
+        patch.avdLocales !== undefined
+          ? Object.fromEntries(
+              Object.entries({ ...existing.avdLocales, ...patch.avdLocales }).filter(
+                ([k, v]) => k.length > 0 && typeof v === "string" && v.trim().length > 0,
+              ),
+            )
+          : existing.avdLocales;
+      const merged: PersistedDeviceBootstrapConfig = {
+        ...existing,
+        ...(patch.sdkRoot?.trim() ? { sdkRoot: patch.sdkRoot.trim() } : {}),
+        ...(patch.ffmpegBinary?.trim() ? { ffmpegBinary: patch.ffmpegBinary.trim() } : {}),
+        ...(patch.javaHome?.trim() ? { javaHome: patch.javaHome.trim() } : {}),
+        ...(patch.activeImageVariant ? { activeImageVariant: patch.activeImageVariant } : {}),
+        ...(mergedLocales && Object.keys(mergedLocales).length > 0
+          ? { avdLocales: mergedLocales }
+          : {}),
+      };
+      await Effect.runPromise(
+        writeFileStringAtomically({
+          filePath,
+          contents: JSON.stringify(merged, null, 2) + "\n",
+        }).pipe(Effect.provide(NodeServices.layer)),
+      );
+    });
+  const tracked = next.finally(() => {
+    if (bootstrapConfigWriteChains.get(filePath) === tracked) {
+      bootstrapConfigWriteChains.delete(filePath);
+    }
+  });
+  bootstrapConfigWriteChains.set(filePath, tracked);
+  await next;
 }
 
 export async function writePersistedBootstrapSdkRoot(
@@ -147,13 +174,13 @@ export async function writePersistedBootstrapSdkRoot(
 
 const defaultRuntimePlatform = (): NodeJS.Platform => (NodePath.sep === "\\" ? "win32" : "linux");
 
-export function resolveDefaultAndroidSdkRoot(
+export async function resolveDefaultAndroidSdkRoot(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = defaultRuntimePlatform(),
   baseDir?: string,
-): string {
+): Promise<string> {
   if (baseDir) {
-    const persisted = readPersistedBootstrapSdkRoot(baseDir);
+    const persisted = await readPersistedBootstrapSdkRoot(baseDir);
     if (persisted) return persisted;
   }
   const explicit = env.ANDROID_HOME?.trim() || env.ANDROID_SDK_ROOT?.trim();
@@ -191,20 +218,21 @@ function androidBinaryPaths(sdkRoot: string, platform: NodeJS.Platform = default
   };
 }
 
-function fileExists(filePath: string): boolean {
+async function fileExists(filePath: string): Promise<boolean> {
   try {
-    return NodeFS.existsSync(filePath);
+    await NodeFSP.access(filePath);
+    return true;
   } catch {
     return false;
   }
 }
 
-function findJavaHome(
+async function findJavaHome(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = defaultRuntimePlatform(),
   persistedJavaHome?: string | null,
-): string | null {
-  return discoverJavaHomeCandidates(env, platform, persistedJavaHome)[0] ?? null;
+): Promise<string | null> {
+  return (await discoverJavaHomeCandidatesAsync(env, platform, persistedJavaHome))[0] ?? null;
 }
 
 export async function probeFfmpegLibx264(
@@ -212,8 +240,12 @@ export async function probeFfmpegLibx264(
   platform: NodeJS.Platform = defaultRuntimePlatform(),
   persistedFfmpegBin?: string | null,
 ): Promise<{ readonly ready: boolean; readonly binary: string | null; readonly detail: string }> {
-  const freshEnv = buildEnvWithFreshWindowsPath(env, platform);
-  const candidates = discoverFfmpegBinaryCandidates(freshEnv, platform, persistedFfmpegBin);
+  const freshEnv = await buildEnvWithFreshWindowsPathAsync(env, platform);
+  const candidates = await discoverFfmpegBinaryCandidatesAsync(
+    freshEnv,
+    platform,
+    persistedFfmpegBin,
+  );
   let missingCodecBinary: string | null = null;
   for (const bin of candidates) {
     const res = await runDeviceTool(bin, ["-hide_banner", "-encoders"], {
@@ -409,9 +441,11 @@ export const inspectDeviceBootstrapEnvironment = Effect.fn(
   const hostPlatform = yield* HostProcess.Platform;
   const hostArch = yield* HostProcess.Architecture;
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
-  const defaultSdkRoot = resolveDefaultAndroidSdkRoot(process.env, hostPlatform, config.baseDir);
+  const defaultSdkRoot = yield* Effect.promise(() =>
+    resolveDefaultAndroidSdkRoot(process.env, hostPlatform, config.baseDir),
+  );
   const sdkRoot = options?.sdkRoot?.trim() || defaultSdkRoot;
-  const persisted = readPersistedBootstrapConfig(config.baseDir);
+  const persisted = yield* Effect.promise(() => readPersistedBootstrapConfig(config.baseDir));
   const targetPlatform = (hostPlatform === "darwin" ? "auto" : "android") as
     | "ios"
     | "android"
@@ -467,10 +501,8 @@ export const inspectDeviceBootstrapEnvironment = Effect.fn(
   ];
 
   let activeImageVariant: DeviceImageVariant | undefined = persisted.activeImageVariant;
-  let installedVariants: Array<DeviceImageVariant> = listInstalledAndroidImageVariants(
-    sdkRoot,
-    DEFAULT_ANDROID_API_LEVEL,
-    hostArch,
+  let installedVariants: Array<DeviceImageVariant> = yield* Effect.promise(() =>
+    listInstalledAndroidImageVariants(sdkRoot, DEFAULT_ANDROID_API_LEVEL, hostArch),
   );
   const targetVariant: DeviceImageVariant = options?.imageVariant ?? activeImageVariant ?? "root";
   const targetVariantName = targetVariant === "playstore" ? "Google Play 版" : "Root 开发版";
@@ -545,8 +577,10 @@ export const inspectDeviceBootstrapEnvironment = Effect.fn(
 
   const inspected = yield* Effect.promise(async () => {
     const bins = androidBinaryPaths(sdkRoot, hostPlatform);
-    const javaHome = findJavaHome(process.env, hostPlatform, persisted.javaHome);
-    const freshEnv = buildEnvWithFreshWindowsPath(process.env, hostPlatform);
+    const [javaHome, freshEnv] = await Promise.all([
+      findJavaHome(process.env, hostPlatform, persisted.javaHome),
+      buildEnvWithFreshWindowsPathAsync(process.env, hostPlatform),
+    ]);
 
     // Step 2: ffmpeg
     setInspectStep("ffmpeg", "running", "正在检测 ffmpeg 与 libx264 编码器…");
@@ -595,7 +629,11 @@ export const inspectDeviceBootstrapEnvironment = Effect.fn(
     // Step 4: cmdline-tools
     setInspectStep("cmdline-tools", "running", "正在校验 Android Command-line Tools…");
     await emitInspectSnapshot(true, checkedBase + 1.3, "正在校验 Android Command-line Tools…");
-    const hasCmdlineTools = fileExists(bins.sdkmanager) && fileExists(bins.avdmanager);
+    const [hasSdkmanager, hasAvdmanager] = await Promise.all([
+      fileExists(bins.sdkmanager),
+      fileExists(bins.avdmanager),
+    ]);
+    const hasCmdlineTools = hasSdkmanager && hasAvdmanager;
     setInspectStep(
       "cmdline-tools",
       hasCmdlineTools ? "done" : "pending",
@@ -614,18 +652,16 @@ export const inspectDeviceBootstrapEnvironment = Effect.fn(
       checkedBase + 2.3,
       `正在校验 Android SDK 与 ${targetVariantName} 镜像完整性…`,
     );
-    const hasAdb = fileExists(bins.adb);
-    const hasEmulator = fileExists(bins.emulator);
     const env = buildRuntimeEnv(sdkRoot, javaHome, hostPlatform);
-    installedVariants = listInstalledAndroidImageVariants(
-      sdkRoot,
-      DEFAULT_ANDROID_API_LEVEL,
-      hostArch,
-    );
-    const targetImageComplete = isAndroidSystemImageComplete(sdkRoot, targetSystemImage);
-    const targetImageDirExists = fileExists(
-      NodePath.join(sdkRoot, ...targetSystemImage.split(";")),
-    );
+    const [hasAdb, hasEmulator, nextInstalledVariants, targetImageComplete, targetImageDirExists] =
+      await Promise.all([
+        fileExists(bins.adb),
+        fileExists(bins.emulator),
+        listInstalledAndroidImageVariants(sdkRoot, DEFAULT_ANDROID_API_LEVEL, hostArch),
+        isAndroidSystemImageComplete(sdkRoot, targetSystemImage),
+        fileExists(NodePath.join(sdkRoot, ...targetSystemImage.split(";"))),
+      ]);
+    installedVariants = nextInstalledVariants;
 
     let usbDevices: string[] = [];
     if (hasAdb) {
@@ -725,10 +761,14 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
   const hostPlatform = yield* HostProcess.Platform;
   const hostArch = yield* HostProcess.Architecture;
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
-  const defaultSdkRoot = resolveDefaultAndroidSdkRoot(process.env, hostPlatform, config.baseDir);
+  const defaultSdkRoot = yield* Effect.promise(() =>
+    resolveDefaultAndroidSdkRoot(process.env, hostPlatform, config.baseDir),
+  );
   const sdkRoot = input.sdkRoot?.trim() || defaultSdkRoot;
   const apiLevel = input.apiLevel ?? DEFAULT_ANDROID_API_LEVEL;
-  const persistedBootstrap = readPersistedBootstrapConfig(config.baseDir);
+  const persistedBootstrap = yield* Effect.promise(() =>
+    readPersistedBootstrapConfig(config.baseDir),
+  );
   const imageVariant: DeviceImageVariant =
     input.imageVariant ?? persistedBootstrap.activeImageVariant ?? "root";
   const variantLabelZh = imageVariant === "playstore" ? "Google Play 版" : "Root 开发版";
@@ -771,6 +811,10 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
       : []),
   ];
 
+  let cachedInstalledVariants: Array<DeviceImageVariant> = yield* Effect.promise(() =>
+    listInstalledAndroidImageVariants(sdkRoot, apiLevel, hostArch),
+  );
+
   let currentState: DeviceBootstrapState = {
     running: true,
     inspecting: false,
@@ -778,7 +822,7 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
     sdkRoot,
     defaultSdkRoot,
     activeImageVariant: persistedBootstrap.activeImageVariant ?? imageVariant,
-    installedVariants: listInstalledAndroidImageVariants(sdkRoot, apiLevel, hostArch),
+    installedVariants: [...cachedInstalledVariants],
     progressPercent: 2,
     currentStep: steps[0]?.label ?? null,
     summary: `正在初始化手机模拟器运行环境（${variantLabelZh}）…`,
@@ -817,7 +861,7 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
       steps: steps.map((step) => ({ ...step })),
       currentStep: runningStep?.label ?? null,
       progressPercent: calcProgress(steps),
-      installedVariants: listInstalledAndroidImageVariants(sdkRoot, apiLevel, hostArch),
+      installedVariants: [...cachedInstalledVariants],
       ...(summary !== undefined ? { summary } : {}),
       updatedAt: new Date().toISOString(),
     };
@@ -883,10 +927,8 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
   }
   yield* publishStep("toolchain", "done", "expo-device-hub 与 agent-device 已就绪");
 
-  let resolvedJavaHome: string | null = findJavaHome(
-    process.env,
-    hostPlatform,
-    persistedBootstrap.javaHome,
+  let resolvedJavaHome: string | null = yield* Effect.promise(() =>
+    findJavaHome(process.env, hostPlatform, persistedBootstrap.javaHome),
   );
   let resolvedFfmpegBin: string | null = persistedBootstrap.ffmpegBinary ?? null;
 
@@ -922,6 +964,7 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
           void winget;
           break awaitExecOrIgnore;
         }
+        clearWindowsToolDiscoveryCache();
         ffmpegCheck = yield* Effect.promise(() =>
           probeFfmpegLibx264(process.env, hostPlatform, resolvedFfmpegBin),
         );
@@ -956,7 +999,7 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
     yield* publishStep("java", "running", "正在检测 Java (JDK 17+)…");
     const javaProbe = yield* Effect.promise(async () => {
       if (resolvedJavaHome) return { ok: true, javaHome: resolvedJavaHome };
-      const freshEnv = buildEnvWithFreshWindowsPath(process.env, hostPlatform);
+      const freshEnv = await buildEnvWithFreshWindowsPathAsync(process.env, hostPlatform);
       const res = await runDeviceTool("java", ["-version"], { env: freshEnv, timeoutMs: 5_000 });
       return { ok: res.code === 0, javaHome: null as string | null };
     });
@@ -977,11 +1020,14 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
             { timeoutMs: 240_000 },
           ),
         );
-        resolvedJavaHome = findJavaHome(process.env, hostPlatform, resolvedJavaHome);
+        clearWindowsToolDiscoveryCache();
+        resolvedJavaHome = yield* Effect.promise(() =>
+          findJavaHome(process.env, hostPlatform, resolvedJavaHome),
+        );
       }
       const afterJava = yield* Effect.promise(async () => {
         if (resolvedJavaHome) return true;
-        const freshEnv = buildEnvWithFreshWindowsPath(process.env, hostPlatform);
+        const freshEnv = await buildEnvWithFreshWindowsPathAsync(process.env, hostPlatform);
         return (
           (await runDeviceTool("java", ["-version"], { env: freshEnv, timeoutMs: 5_000 })).code ===
           0
@@ -1002,7 +1048,14 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
 
     // Step 4: Android Command-line Tools (latest)
     const bins = androidBinaryPaths(sdkRoot, hostPlatform);
-    if (fileExists(bins.sdkmanager) && fileExists(bins.avdmanager)) {
+    const hasCmdlineTools = yield* Effect.promise(async () => {
+      const [hasSdkmanager, hasAvdmanager] = await Promise.all([
+        fileExists(bins.sdkmanager),
+        fileExists(bins.avdmanager),
+      ]);
+      return hasSdkmanager && hasAvdmanager;
+    });
+    if (hasCmdlineTools) {
       yield* publishStep("cmdline-tools", "done", `已存在：${sdkRoot}`);
     } else {
       const downloadUrl = cmdlineToolsDownloadUrl(hostPlatform);
@@ -1115,13 +1168,17 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
     // Step 5: Install platform-tools, emulator, platform & system-image via sdkmanager
     const runtimeEnv = buildRuntimeEnv(sdkRoot, resolvedJavaHome, hostPlatform);
     const systemImage = preferredSystemImage(apiLevel, hostArch, imageVariant);
-    const hasPlatformJar = fileExists(
-      NodePath.join(sdkRoot, "platforms", `android-${apiLevel}`, "android.jar"),
+    const [hasAdb, hasEmulator, hasPlatformJar, targetImageComplete] = yield* Effect.promise(() =>
+      Promise.all([
+        fileExists(bins.adb),
+        fileExists(bins.emulator),
+        fileExists(NodePath.join(sdkRoot, "platforms", `android-${apiLevel}`, "android.jar")),
+        isAndroidSystemImageComplete(sdkRoot, systemImage),
+      ]),
     );
-    const targetImageComplete = isAndroidSystemImageComplete(sdkRoot, systemImage);
     const needSdkInstall =
-      !fileExists(bins.adb) ||
-      !fileExists(bins.emulator) ||
+      !hasAdb ||
+      !hasEmulator ||
       !hasPlatformJar ||
       (input.autoCreateAvd !== false && !targetImageComplete);
     if (needSdkInstall) {
@@ -1150,9 +1207,13 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
           timeoutMs: 60_000,
           shell: useShell,
         });
+        const [adbExistsNow, emulatorExistsNow] = await Promise.all([
+          fileExists(bins.adb),
+          fileExists(bins.emulator),
+        ]);
         const packages = [
-          ...(!fileExists(bins.adb) ? ["platform-tools"] : []),
-          ...(!fileExists(bins.emulator) ? ["emulator"] : []),
+          ...(!adbExistsNow ? ["platform-tools"] : []),
+          ...(!emulatorExistsNow ? ["emulator"] : []),
           ...(!hasPlatformJar ? [`platforms;android-${apiLevel}`] : []),
           ...(input.autoCreateAvd !== false && !targetImageComplete ? [systemImage] : []),
         ];
@@ -1204,7 +1265,10 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
             ).slice(-500),
           };
         }
-        if (input.autoCreateAvd !== false && !isAndroidSystemImageComplete(sdkRoot, systemImage)) {
+        if (
+          input.autoCreateAvd !== false &&
+          !(await isAndroidSystemImageComplete(sdkRoot, systemImage))
+        ) {
           return {
             ok: false as const,
             error: `Android 系统镜像 ${systemImage} 下载后校验不完整（缺少 system.img 或 source.properties），请检查网络后重试。`,
@@ -1215,6 +1279,9 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
       if (!sdkInstallResult.ok) {
         return yield* failBootstrap("android-sdk", sdkInstallResult.error);
       }
+      cachedInstalledVariants = yield* Effect.promise(() =>
+        listInstalledAndroidImageVariants(sdkRoot, apiLevel, hostArch),
+      );
       yield* publishStep(
         "android-sdk",
         "done",
@@ -1377,12 +1444,15 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
     yield* publishStep("ios-simulator", "done", iosRes.detail);
   }
 
+  cachedInstalledVariants = yield* Effect.promise(() =>
+    listInstalledAndroidImageVariants(sdkRoot, apiLevel, hostArch),
+  );
   currentState = {
     ...currentState,
     running: false,
     inspecting: false,
     activeImageVariant: imageVariant,
-    installedVariants: listInstalledAndroidImageVariants(sdkRoot, apiLevel, hostArch),
+    installedVariants: [...cachedInstalledVariants],
     progressPercent: 100,
     currentStep: null,
     summary: `手机模拟器（${variantLabelZh}）配置完成！已自动开启设备支持与 AI 联调权限，无需重启软件。`,
@@ -1532,11 +1602,13 @@ export const readLocalDeviceLogs = Effect.fn("DeviceBootstrapService.readLocalDe
     const config = yield* ServerConfig.ServerConfig;
     const hostPlatform = yield* HostProcess.Platform;
     const limit = input.limit ?? 120;
-    const sdkRoot = resolveDefaultAndroidSdkRoot(process.env, hostPlatform, config.baseDir);
+    const sdkRoot = yield* Effect.promise(() =>
+      resolveDefaultAndroidSdkRoot(process.env, hostPlatform, config.baseDir),
+    );
     const result = yield* Effect.promise(async () => {
       if (input.platform === "android") {
         const bins = androidBinaryPaths(sdkRoot, hostPlatform);
-        const adbCmd = fileExists(bins.adb) ? bins.adb : "adb";
+        const adbCmd = (await fileExists(bins.adb)) ? bins.adb : "adb";
         const res = await runDeviceTool(
           adbCmd,
           ["-s", input.deviceId, "logcat", "-d", "-v", "time", "-t", String(limit)],

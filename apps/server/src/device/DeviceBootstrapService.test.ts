@@ -7,6 +7,11 @@ import { describe, expect, it } from "@effect/vitest";
 import { runDeviceTool } from "./DeviceToolProcess.ts";
 
 import {
+  clearWindowsToolDiscoveryCache,
+  readFreshWindowsRegistryPathsAsync,
+  readWindowsRegistryEnvSnapshotAsync,
+} from "./windowsToolDiscoveryAsync.ts";
+import {
   applyProcessAndroidEnvironment,
   buildHiddenAndroidEmulatorArgs,
   calcWeightedBootstrapProgress,
@@ -27,9 +32,9 @@ describe("DeviceBootstrapService helpers", () => {
   it("persists and prioritizes custom bootstrap SDK root over ANDROID_HOME and defaults", async () => {
     const tmpBase = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "prismux-dev-boot-"));
     try {
-      expect(readPersistedBootstrapSdkRoot(tmpBase)).toBeNull();
+      expect(await readPersistedBootstrapSdkRoot(tmpBase)).toBeNull();
       expect(
-        resolveDefaultAndroidSdkRoot(
+        await resolveDefaultAndroidSdkRoot(
           { LOCALAPPDATA: "C:\\Users\\Alice\\AppData\\Local" },
           "win32",
           tmpBase,
@@ -37,7 +42,7 @@ describe("DeviceBootstrapService helpers", () => {
       ).toBe(NodePath.join("C:\\Users\\Alice\\AppData\\Local", "Android", "Sdk"));
 
       expect(
-        resolveDefaultAndroidSdkRoot(
+        await resolveDefaultAndroidSdkRoot(
           { ANDROID_HOME: "E:\\ExistingSdk", LOCALAPPDATA: "C:\\Users\\Alice\\AppData\\Local" },
           "win32",
           tmpBase,
@@ -45,9 +50,11 @@ describe("DeviceBootstrapService helpers", () => {
       ).toBe("E:\\ExistingSdk");
 
       await writePersistedBootstrapSdkRoot(tmpBase, "D:\\Harbor\\04_Toolchain\\android-sdk");
-      expect(readPersistedBootstrapSdkRoot(tmpBase)).toBe("D:\\Harbor\\04_Toolchain\\android-sdk");
+      expect(await readPersistedBootstrapSdkRoot(tmpBase)).toBe(
+        "D:\\Harbor\\04_Toolchain\\android-sdk",
+      );
       expect(
-        resolveDefaultAndroidSdkRoot({ ANDROID_HOME: "E:\\ExistingSdk" }, "win32", tmpBase),
+        await resolveDefaultAndroidSdkRoot({ ANDROID_HOME: "E:\\ExistingSdk" }, "win32", tmpBase),
       ).toBe("D:\\Harbor\\04_Toolchain\\android-sdk");
     } finally {
       await NodeFSP.rm(tmpBase, { recursive: true, force: true });
@@ -231,17 +238,55 @@ describe("DeviceBootstrapService helpers", () => {
   it("persists activeImageVariant and per-AVD synced locale in bootstrap-config.json", async () => {
     const tmpBase = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "prismux-dev-variant-"));
     try {
-      expect(readPersistedActiveImageVariant(tmpBase)).toBeNull();
-      expect(readPersistedAvdLocale(tmpBase, "prismux_pixel")).toBeNull();
+      expect(await readPersistedActiveImageVariant(tmpBase)).toBeNull();
+      expect(await readPersistedAvdLocale(tmpBase, "prismux_pixel")).toBeNull();
       await writePersistedBootstrapConfig(tmpBase, {
         activeImageVariant: "playstore",
         avdLocales: { prismux_pixel_playstore: "zh-CN" },
       });
-      expect(readPersistedActiveImageVariant(tmpBase)).toBe("playstore");
-      expect(readPersistedAvdLocale(tmpBase, "prismux_pixel_playstore")).toBe("zh-CN");
+      expect(await readPersistedActiveImageVariant(tmpBase)).toBe("playstore");
+      expect(await readPersistedAvdLocale(tmpBase, "prismux_pixel_playstore")).toBe("zh-CN");
     } finally {
       await NodeFSP.rm(tmpBase, { recursive: true, force: true });
     }
+  });
+
+  it("memoizes asynchronous Windows registry queries within TTL and honors cache invalidation", async () => {
+    clearWindowsToolDiscoveryCache();
+    let queriedKeys: string[] = [];
+    let fakeNow = 10_000;
+    const deps = {
+      now: () => fakeNow,
+      queryKey: async (keyPath: string) => {
+        queriedKeys.push(keyPath);
+        if (keyPath.startsWith("HKCU")) {
+          return "HKEY_CURRENT_USER\\Environment\n    Path    REG_EXPAND_SZ    %USERPROFILE%\\bin\n    JAVA_HOME    REG_SZ    C:\\JDK17\n";
+        }
+        return "HKEY_LOCAL_MACHINE\\...\\Environment\n    Path    REG_SZ    C:\\Tools\\bin\n";
+      },
+    };
+    const [snap1, snap2, paths] = await Promise.all([
+      readWindowsRegistryEnvSnapshotAsync(deps),
+      readWindowsRegistryEnvSnapshotAsync(deps),
+      readFreshWindowsRegistryPathsAsync({ USERPROFILE: "C:\\Users\\Alice" }, "win32", deps),
+    ]);
+    expect(snap1).toEqual({
+      userPath: "%USERPROFILE%\\bin",
+      systemPath: "C:\\Tools\\bin",
+      userJavaHome: "C:\\JDK17",
+      systemJavaHome: null,
+    });
+    expect(snap2).toEqual(snap1);
+    expect(paths).toEqual(["C:\\Users\\Alice\\bin", "C:\\Tools\\bin"]);
+    // HKCU + HKLM queried once total across all 3 concurrent callers.
+    expect(queriedKeys).toHaveLength(2);
+
+    // Cache invalidation forces a fresh query on next call.
+    clearWindowsToolDiscoveryCache();
+    queriedKeys = [];
+    await readWindowsRegistryEnvSnapshotAsync(deps);
+    expect(queriedKeys).toHaveLength(2);
+    clearWindowsToolDiscoveryCache();
   });
 });
 
@@ -291,5 +336,15 @@ describe("设备工具进程", () => {
     expect(result.stdout).toHaveLength(256_000);
     expect(lines.map((line) => line.length)).toEqual([256_000, 2]);
     expect(lines.at(-1)).toBe("完成");
+  });
+
+  it("剥离子进程环境中的 ELECTRON_RUN_AS_NODE 防止嵌套 Electron 误入纯 Node 模式", async () => {
+    const result = await runDeviceTool(
+      process.execPath,
+      ["-e", 'process.stdout.write(String(process.env.ELECTRON_RUN_AS_NODE ?? "unset"))'],
+      { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } },
+    );
+    expect(result.code).toBe(0);
+    expect(result.stdout).toBe("unset");
   });
 });

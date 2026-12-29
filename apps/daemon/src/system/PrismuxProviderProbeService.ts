@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdir as readdirAsync, readFile as readFileAsync } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
@@ -23,7 +24,9 @@ import {
   findPackagedDshDesktopCliAsync,
   getDefaultCliExtraDirs,
   isPlaceholderDshVersion,
+  locateCliBinaryFastAsync,
   locateCliBinaryFastSync,
+  resolveDshInstalledVersionFastAsync,
   resolveDshInstalledVersionFastSync,
   type CliProbeResult,
 } from "./CliBinaryDiscovery.js";
@@ -430,6 +433,97 @@ interface ClaudeSettingsSignals {
   hasCcsOrMagpieMarker: boolean;
 }
 
+function applyClaudeSettingsRecord(
+  parsed: unknown,
+  acc: {
+    baseUrl: string | null;
+    hasApiKey: boolean;
+    hasAuthToken: boolean;
+    hasApiKeyHelper: boolean;
+    usesCloudIam: boolean;
+    hasCcsOrMagpieMarker: boolean;
+  },
+): void {
+  if (!isPlainRecord(parsed)) {
+    return;
+  }
+  if (typeof parsed["apiKeyHelper"] === "string" && parsed["apiKeyHelper"].trim().length > 0) {
+    acc.hasApiKeyHelper = true;
+    if (mentionsCcsOrMagpie(parsed["apiKeyHelper"])) {
+      acc.hasCcsOrMagpieMarker = true;
+    }
+  }
+  const settingsEnv = isPlainRecord(parsed["env"]) ? parsed["env"] : null;
+  if (settingsEnv) {
+    const rawUrl =
+      typeof settingsEnv["ANTHROPIC_BASE_URL"] === "string"
+        ? settingsEnv["ANTHROPIC_BASE_URL"]
+        : typeof settingsEnv["ANTHROPIC_API_URL"] === "string"
+          ? settingsEnv["ANTHROPIC_API_URL"]
+          : undefined;
+    const sanitized = sanitizeEndpointUrl(rawUrl);
+    if (sanitized !== null) {
+      acc.baseUrl = sanitized;
+      if (mentionsCcsOrMagpie(sanitized)) {
+        acc.hasCcsOrMagpieMarker = true;
+      }
+    }
+    if (
+      typeof settingsEnv["ANTHROPIC_API_KEY"] === "string" &&
+      settingsEnv["ANTHROPIC_API_KEY"].trim().length > 0
+    ) {
+      acc.hasApiKey = true;
+    }
+    if (
+      typeof settingsEnv["ANTHROPIC_AUTH_TOKEN"] === "string" &&
+      settingsEnv["ANTHROPIC_AUTH_TOKEN"].trim().length > 0
+    ) {
+      acc.hasAuthToken = true;
+    }
+    for (const cloudKey of [
+      "CLAUDE_CODE_USE_BEDROCK",
+      "CLAUDE_CODE_USE_VERTEX",
+      "CLAUDE_CODE_USE_FOUNDRY",
+    ]) {
+      const val = String(settingsEnv[cloudKey] ?? "")
+        .trim()
+        .toLowerCase();
+      if (val === "1" || val === "true" || val === "yes") {
+        acc.usesCloudIam = true;
+      }
+    }
+    for (const [k, v] of Object.entries(settingsEnv)) {
+      if (
+        typeof v === "string" &&
+        v.trim().length > 0 &&
+        (k.toUpperCase().startsWith("CCS_") || k.toUpperCase().startsWith("MAGPIE_"))
+      ) {
+        acc.hasCcsOrMagpieMarker = true;
+      }
+    }
+  }
+}
+
+function getClaudeSettingsCandidateFiles(options: {
+  homeDir: string;
+  env: Record<string, string | undefined>;
+  workspacePath?: string;
+  platform: NodeJS.Platform;
+}): string[] {
+  const claudeConfigDir =
+    getEnvValue(options.env, "CLAUDE_CONFIG_DIR", options.platform) ??
+    join(options.homeDir, ".claude");
+  return [
+    join(claudeConfigDir, "settings.json"),
+    ...(options.workspacePath
+      ? [
+          join(options.workspacePath, ".claude", "settings.json"),
+          join(options.workspacePath, ".claude", "settings.local.json"),
+        ]
+      : []),
+  ];
+}
+
 /**
  * Reads ONLY non-secret routing & presence signals from Claude Code settings.json files.
  * Security floor: NEVER reads `.credentials.json`, keyrings, or cookies; NEVER returns token values.
@@ -440,25 +534,15 @@ function readClaudeSettingsSignals(options: {
   workspacePath?: string;
   platform: NodeJS.Platform;
 }): ClaudeSettingsSignals {
-  const claudeConfigDir =
-    getEnvValue(options.env, "CLAUDE_CONFIG_DIR", options.platform) ??
-    join(options.homeDir, ".claude");
-  const candidateFiles = [
-    join(claudeConfigDir, "settings.json"),
-    ...(options.workspacePath
-      ? [
-          join(options.workspacePath, ".claude", "settings.json"),
-          join(options.workspacePath, ".claude", "settings.local.json"),
-        ]
-      : []),
-  ];
-
-  let baseUrl: string | null = null;
-  let hasApiKey = false;
-  let hasAuthToken = false;
-  let hasApiKeyHelper = false;
-  let usesCloudIam = false;
-  let hasCcsOrMagpieMarker = false;
+  const candidateFiles = getClaudeSettingsCandidateFiles(options);
+  const acc: ClaudeSettingsSignals = {
+    baseUrl: null,
+    hasApiKey: false,
+    hasAuthToken: false,
+    hasApiKeyHelper: false,
+    usesCloudIam: false,
+    hasCcsOrMagpieMarker: false,
+  };
 
   for (const filePath of candidateFiles) {
     if (!existsSync(filePath)) {
@@ -466,77 +550,56 @@ function readClaudeSettingsSignals(options: {
     }
     try {
       const parsed = JSON.parse(readFileSync(filePath, "utf8")) as unknown;
-      if (!isPlainRecord(parsed)) {
-        continue;
-      }
-      if (typeof parsed["apiKeyHelper"] === "string" && parsed["apiKeyHelper"].trim().length > 0) {
-        hasApiKeyHelper = true;
-        if (mentionsCcsOrMagpie(parsed["apiKeyHelper"])) {
-          hasCcsOrMagpieMarker = true;
-        }
-      }
-      const settingsEnv = isPlainRecord(parsed["env"]) ? parsed["env"] : null;
-      if (settingsEnv) {
-        const rawUrl =
-          typeof settingsEnv["ANTHROPIC_BASE_URL"] === "string"
-            ? settingsEnv["ANTHROPIC_BASE_URL"]
-            : typeof settingsEnv["ANTHROPIC_API_URL"] === "string"
-              ? settingsEnv["ANTHROPIC_API_URL"]
-              : undefined;
-        const sanitized = sanitizeEndpointUrl(rawUrl);
-        if (sanitized !== null) {
-          baseUrl = sanitized;
-          if (mentionsCcsOrMagpie(sanitized)) {
-            hasCcsOrMagpieMarker = true;
-          }
-        }
-        if (
-          typeof settingsEnv["ANTHROPIC_API_KEY"] === "string" &&
-          settingsEnv["ANTHROPIC_API_KEY"].trim().length > 0
-        ) {
-          hasApiKey = true;
-        }
-        if (
-          typeof settingsEnv["ANTHROPIC_AUTH_TOKEN"] === "string" &&
-          settingsEnv["ANTHROPIC_AUTH_TOKEN"].trim().length > 0
-        ) {
-          hasAuthToken = true;
-        }
-        for (const cloudKey of [
-          "CLAUDE_CODE_USE_BEDROCK",
-          "CLAUDE_CODE_USE_VERTEX",
-          "CLAUDE_CODE_USE_FOUNDRY",
-        ]) {
-          const val = String(settingsEnv[cloudKey] ?? "")
-            .trim()
-            .toLowerCase();
-          if (val === "1" || val === "true" || val === "yes") {
-            usesCloudIam = true;
-          }
-        }
-        for (const [k, v] of Object.entries(settingsEnv)) {
-          if (
-            typeof v === "string" &&
-            v.trim().length > 0 &&
-            (k.toUpperCase().startsWith("CCS_") || k.toUpperCase().startsWith("MAGPIE_"))
-          ) {
-            hasCcsOrMagpieMarker = true;
-          }
-        }
-      }
+      applyClaudeSettingsRecord(parsed, acc);
     } catch {
       // Ignore unreadable or invalid settings JSON cleanly.
     }
   }
 
-  return {
-    baseUrl,
-    hasApiKey,
-    hasAuthToken,
-    hasApiKeyHelper,
-    usesCloudIam,
-    hasCcsOrMagpieMarker,
+  return acc;
+}
+
+/**
+ * Asynchronous non-blocking counterpart to `readClaudeSettingsSignals` using `fs/promises.readFile`.
+ */
+async function readClaudeSettingsSignalsAsync(options: {
+  homeDir: string;
+  env: Record<string, string | undefined>;
+  workspacePath?: string;
+  platform: NodeJS.Platform;
+}): Promise<ClaudeSettingsSignals> {
+  const candidateFiles = getClaudeSettingsCandidateFiles(options);
+  const rawContents = await Promise.all(
+    candidateFiles.map(async (filePath) => {
+      try {
+        return await readFileAsync(filePath, "utf8");
+      } catch {
+        return null;
+      }
+    }),
+  );
+  const acc: ClaudeSettingsSignals = {
+    baseUrl: null,
+    hasApiKey: false,
+    hasAuthToken: false,
+    hasApiKeyHelper: false,
+    usesCloudIam: false,
+    hasCcsOrMagpieMarker: false,
   };
+
+  for (const raw of rawContents) {
+    if (raw === null) {
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      applyClaudeSettingsRecord(parsed, acc);
+    } catch {
+      // Ignore invalid settings JSON cleanly.
+    }
+  }
+
+  return acc;
 }
 
 interface CodexConfigTomlSignals {
@@ -685,6 +748,15 @@ export function parseCodexRoutingConfigToml(content: string): CodexConfigTomlSig
   };
 }
 
+const EMPTY_CODEX_CONFIG_SIGNALS: CodexConfigTomlSignals = {
+  modelProvider: null,
+  openaiBaseUrl: null,
+  providerBaseUrl: null,
+  requiresOpenaiAuth: null,
+  hasCustomProvider: false,
+  hasCcsOrMagpieMarker: false,
+};
+
 function readCodexConfigSignals(options: {
   homeDir: string;
   env: Record<string, string | undefined>;
@@ -694,26 +766,28 @@ function readCodexConfigSignals(options: {
     getEnvValue(options.env, "CODEX_HOME", options.platform) ?? join(options.homeDir, ".codex");
   const configPath = join(codexHome, "config.toml");
   if (!existsSync(configPath)) {
-    return {
-      modelProvider: null,
-      openaiBaseUrl: null,
-      providerBaseUrl: null,
-      requiresOpenaiAuth: null,
-      hasCustomProvider: false,
-      hasCcsOrMagpieMarker: false,
-    };
+    return { ...EMPTY_CODEX_CONFIG_SIGNALS };
   }
   try {
     return parseCodexRoutingConfigToml(readFileSync(configPath, "utf8"));
   } catch {
-    return {
-      modelProvider: null,
-      openaiBaseUrl: null,
-      providerBaseUrl: null,
-      requiresOpenaiAuth: null,
-      hasCustomProvider: false,
-      hasCcsOrMagpieMarker: false,
-    };
+    return { ...EMPTY_CODEX_CONFIG_SIGNALS };
+  }
+}
+
+async function readCodexConfigSignalsAsync(options: {
+  homeDir: string;
+  env: Record<string, string | undefined>;
+  platform: NodeJS.Platform;
+}): Promise<CodexConfigTomlSignals> {
+  const codexHome =
+    getEnvValue(options.env, "CODEX_HOME", options.platform) ?? join(options.homeDir, ".codex");
+  const configPath = join(codexHome, "config.toml");
+  try {
+    const content = await readFileAsync(configPath, "utf8");
+    return parseCodexRoutingConfigToml(content);
+  } catch {
+    return { ...EMPTY_CODEX_CONFIG_SIGNALS };
   }
 }
 
@@ -1009,6 +1083,71 @@ export function classifyProviderAuth(
   const env = input.env ?? process.env;
   const homeDir = input.homeDir ?? homedir();
   const platform = input.platform ?? process.platform;
+  return classifyProviderAuthWithSignals(input, {
+    providerId,
+    env,
+    platform,
+    ...(providerId === "claudeAgent"
+      ? {
+          claudeSettings: readClaudeSettingsSignals({
+            homeDir,
+            env,
+            workspacePath: input.workspacePath,
+            platform,
+          }),
+        }
+      : {}),
+    ...(providerId === "codex"
+      ? {
+          codexConfig: readCodexConfigSignals({ homeDir, env, platform }),
+        }
+      : {}),
+  });
+}
+
+/**
+ * Asynchronous non-blocking counterpart to `classifyProviderAuth` using `fs/promises.readFile`.
+ */
+export async function classifyProviderAuthAsync(
+  input: ProviderAuthClassificationInput,
+): Promise<ProviderAuthClassificationResult> {
+  const providerId = canonicalizeProbeProviderId(input.providerId);
+  const env = input.env ?? process.env;
+  const homeDir = input.homeDir ?? homedir();
+  const platform = input.platform ?? process.platform;
+  return classifyProviderAuthWithSignals(input, {
+    providerId,
+    env,
+    platform,
+    ...(providerId === "claudeAgent"
+      ? {
+          claudeSettings: await readClaudeSettingsSignalsAsync({
+            homeDir,
+            env,
+            workspacePath: input.workspacePath,
+            platform,
+          }),
+        }
+      : {}),
+    ...(providerId === "codex"
+      ? {
+          codexConfig: await readCodexConfigSignalsAsync({ homeDir, env, platform }),
+        }
+      : {}),
+  });
+}
+
+function classifyProviderAuthWithSignals(
+  input: ProviderAuthClassificationInput,
+  ctx: {
+    providerId: string;
+    env: Record<string, string | undefined>;
+    platform: NodeJS.Platform;
+    claudeSettings?: ClaudeSettingsSignals;
+    codexConfig?: CodexConfigTomlSignals;
+  },
+): ProviderAuthClassificationResult {
+  const { providerId, env, platform } = ctx;
   const serverAuth = input.serverAuth ?? null;
   const explicitlyUnauthenticated = normalizeToken(serverAuth?.status) === "unauthenticated";
 
@@ -1020,12 +1159,14 @@ export function classifyProviderAuth(
 
   // ── 1. Claude Code (`claudeAgent` / `cc`) ─────────────────────────────────
   if (providerId === "claudeAgent") {
-    const settings = readClaudeSettingsSignals({
-      homeDir,
-      env,
-      workspacePath: input.workspacePath,
-      platform,
-    });
+    const settings = ctx.claudeSettings ?? {
+      baseUrl: null,
+      hasApiKey: false,
+      hasAuthToken: false,
+      hasApiKeyHelper: false,
+      usesCloudIam: false,
+      hasCcsOrMagpieMarker: false,
+    };
     const envBaseUrl = sanitizeEndpointUrl(
       getEnvValue(env, "ANTHROPIC_BASE_URL", platform) ??
         getEnvValue(env, "ANTHROPIC_API_URL", platform),
@@ -1140,7 +1281,7 @@ export function classifyProviderAuth(
 
   // ── 2. Codex (`codex`) ────────────────────────────────────────────────────
   if (providerId === "codex") {
-    const toml = readCodexConfigSignals({ homeDir, env, platform });
+    const toml = ctx.codexConfig ?? { ...EMPTY_CODEX_CONFIG_SIGNALS };
     const envBaseUrl = sanitizeEndpointUrl(
       getEnvValue(env, "OPENAI_BASE_URL", platform) ??
         getEnvValue(env, "OPENAI_API_BASE", platform),
@@ -2014,6 +2155,64 @@ export class PrismuxProviderProbeService {
   }
 
   /**
+   * Async zero-subprocess snapshot fallback used when diagnostics safety timers trigger.
+   * Keeps the event loop 100% non-blocking while resolving binary presence and auth mode.
+   */
+  async getFastFallbackSnapshotAsync(providerId: string): Promise<PrismuxProviderProbeSnapshot> {
+    const canonical = canonicalizeProbeProviderId(providerId);
+    const cached = this.getCachedSnapshot(canonical);
+    if (cached) {
+      return cached;
+    }
+    const spec = this.getProviderSpec(canonical);
+    const binaryPath = spec ? await this.locateBinaryBeforeProbeAsync(spec, {}) : null;
+    const installed = canonical === "local" ? true : binaryPath !== null;
+    const version =
+      canonical === "dsh" && installed
+        ? await resolveDshInstalledVersionFastAsync({
+            binaryPath,
+            env: this.env,
+            platform: this.platform,
+            homeDir: this.homeDir,
+          })
+        : null;
+    let serverAuth = this.lastServerAuthByProvider.get(canonical) ?? null;
+    if (!serverAuth && !this.serverAuthResolver) {
+      const diskSnapshots = await this.readServerCacheDirSnapshotsAsync();
+      serverAuth = diskSnapshots.authMap.get(canonical) ?? null;
+    }
+    const classification = await classifyProviderAuthAsync({
+      providerId: canonical,
+      installed,
+      binaryPath,
+      env: this.env,
+      homeDir: this.homeDir,
+      workspacePath: this.workspacePath,
+      platform: this.platform,
+      serverAuth,
+    });
+    const status: ProviderProbeStatus = !installed
+      ? "not_installed"
+      : classification.explicitlyUnauthenticated
+        ? "unauthenticated"
+        : "ready";
+
+    return {
+      providerId: canonical,
+      displayName: spec?.displayName ?? canonical,
+      installed,
+      version,
+      binaryPath,
+      status,
+      authMode: classification.authMode,
+      authSource: classification.authSource,
+      endpoint: classification.endpoint,
+      authLabel: classification.authLabel,
+      checkedAt: new Date(this.now()).toISOString(),
+    };
+  }
+
+  /**
    * Pure-FS zero-subprocess snapshot fallback used when diagnostics safety timers trigger.
    * Never spawns `reg.exe` or any CLI subprocess.
    */
@@ -2194,7 +2393,7 @@ export class PrismuxProviderProbeService {
             : this.serverAuthResolver
               ? ((await this.fetchServerAuthMap(effectiveTimeoutMs)).get(canonical) ?? null)
               : null;
-        return this.finalizeProbeSnapshot(
+        return await this.finalizeProbeSnapshot(
           spec,
           {
             found: false,
@@ -2340,7 +2539,7 @@ export class PrismuxProviderProbeService {
           precheckedBinaryById.has(spec.providerId) &&
           precheckedBinaryById.get(spec.providerId) === null
         ) {
-          results[current] = this.finalizeProbeSnapshot(
+          results[current] = await this.finalizeProbeSnapshot(
             spec,
             {
               found: false,
@@ -2374,12 +2573,16 @@ export class PrismuxProviderProbeService {
     spec: ProviderProbeSpec,
     options: { refresh?: boolean; deepScan?: boolean },
   ): Promise<string | null> {
-    const fast = this.locateProviderExecutableFast(spec.providerId);
+    if (this.customLocateExecutable) {
+      return this.locateExecutableFn(spec.command, this.env, this.platform);
+    }
+    const fast = await locateCliBinaryFastAsync(spec.command, {
+      env: this.env,
+      platform: this.platform,
+      homeDir: this.homeDir,
+    });
     if (fast !== null) {
       return fast;
-    }
-    if (this.customLocateExecutable) {
-      return null;
     }
     if (spec.providerId === "antigravity") {
       return findPackagedAntigravityCliAsync(this.env, this.platform, this.homeDir, {
@@ -2397,25 +2600,14 @@ export class PrismuxProviderProbeService {
     return null;
   }
 
-  /**
-   * Reads Prismux's own non-secret server provider status cache files under `<dataDir>/caches/*.json`.
-   * Security floor: ONLY reads Prismux's own non-secret `ServerProvider` snapshots and extracts
-   * strictly whitelisted metadata (`status`, `type`, `label`, `endpoint`, `subscriptionType`,
-   * `requiresOpenaiAuth`, `models`); NEVER reads any OAuth credential files, emails, or tokens.
-   */
-  private readServerCacheDirSnapshots(): {
+  private parseServerCacheDirFileEntries(
+    rawFiles: ReadonlyArray<{ readonly fileName: string; readonly rawText: string }>,
+  ): {
     authMap: Map<string, ServerProviderAuthMetadata>;
     modelsMap: Map<string, readonly CachedProviderModelEntry[]>;
   } {
     const authMap = new Map<string, ServerProviderAuthMetadata>();
     const modelsMap = new Map<string, readonly CachedProviderModelEntry[]>();
-    if (!this.dataDir) {
-      return { authMap, modelsMap };
-    }
-    const cacheDir = join(this.dataDir, "caches");
-    if (!existsSync(cacheDir)) {
-      return { authMap, modelsMap };
-    }
 
     type RankedCandidate = {
       readonly score: number;
@@ -2426,21 +2618,12 @@ export class PrismuxProviderProbeService {
     };
     const bestByCanonical = new Map<string, RankedCandidate>();
 
-    let entries: string[];
-    try {
-      entries = readdirSync(cacheDir, { withFileTypes: true })
-        .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
-        .map((entry) => entry.name);
-    } catch {
-      return { authMap, modelsMap };
-    }
-
-    for (const fileName of entries) {
+    for (const { fileName, rawText } of rawFiles) {
       if (fileName === "codex-local-probe.json") {
         continue;
       }
       try {
-        const parsed = JSON.parse(readFileSync(join(cacheDir, fileName), "utf8")) as unknown;
+        const parsed = JSON.parse(rawText) as unknown;
         if (!isPlainRecord(parsed) || !isPlainRecord(parsed["auth"])) {
           continue;
         }
@@ -2502,6 +2685,89 @@ export class PrismuxProviderProbeService {
       }
     }
     return { authMap, modelsMap };
+  }
+
+  /**
+   * Reads Prismux's own non-secret server provider status cache files under `<dataDir>/caches/*.json`.
+   * Security floor: ONLY reads Prismux's own non-secret `ServerProvider` snapshots and extracts
+   * strictly whitelisted metadata (`status`, `type`, `label`, `endpoint`, `subscriptionType`,
+   * `requiresOpenaiAuth`, `models`); NEVER reads any OAuth credential files, emails, or tokens.
+   */
+  private readServerCacheDirSnapshots(): {
+    authMap: Map<string, ServerProviderAuthMetadata>;
+    modelsMap: Map<string, readonly CachedProviderModelEntry[]>;
+  } {
+    if (!this.dataDir) {
+      return { authMap: new Map(), modelsMap: new Map() };
+    }
+    const cacheDir = join(this.dataDir, "caches");
+    if (!existsSync(cacheDir)) {
+      return { authMap: new Map(), modelsMap: new Map() };
+    }
+
+    let entries: string[];
+    try {
+      entries = readdirSync(cacheDir, { withFileTypes: true })
+        .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
+        .map((entry) => entry.name);
+    } catch {
+      return { authMap: new Map(), modelsMap: new Map() };
+    }
+
+    const rawFiles: Array<{ fileName: string; rawText: string }> = [];
+    for (const fileName of entries) {
+      if (fileName === "codex-local-probe.json") {
+        continue;
+      }
+      try {
+        rawFiles.push({ fileName, rawText: readFileSync(join(cacheDir, fileName), "utf8") });
+      } catch {
+        // Ignore unreadable cache files cleanly.
+      }
+    }
+    return this.parseServerCacheDirFileEntries(rawFiles);
+  }
+
+  /**
+   * Asynchronous non-blocking counterpart to `readServerCacheDirSnapshots` using `fs/promises`.
+   */
+  private async readServerCacheDirSnapshotsAsync(): Promise<{
+    authMap: Map<string, ServerProviderAuthMetadata>;
+    modelsMap: Map<string, readonly CachedProviderModelEntry[]>;
+  }> {
+    if (!this.dataDir) {
+      return { authMap: new Map(), modelsMap: new Map() };
+    }
+    const cacheDir = join(this.dataDir, "caches");
+
+    let entries: string[];
+    try {
+      entries = (await readdirAsync(cacheDir, { withFileTypes: true }))
+        .filter(
+          (entry) =>
+            entry.isFile() &&
+            entry.name.endsWith(".json") &&
+            entry.name !== "codex-local-probe.json",
+        )
+        .map((entry) => entry.name);
+    } catch {
+      return { authMap: new Map(), modelsMap: new Map() };
+    }
+
+    const loaded = await Promise.all(
+      entries.map(async (fileName) => {
+        try {
+          const rawText = await readFileAsync(join(cacheDir, fileName), "utf8");
+          return { fileName, rawText };
+        } catch {
+          return null;
+        }
+      }),
+    );
+    const rawFiles = loaded.filter(
+      (item): item is { fileName: string; rawText: string } => item !== null,
+    );
+    return this.parseServerCacheDirFileEntries(rawFiles);
   }
 
   private hydrateFromServerCacheDir(forceRefresh: boolean): {
@@ -2567,7 +2833,7 @@ export class PrismuxProviderProbeService {
       }
     }
 
-    const diskSnapshots = this.readServerCacheDirSnapshots();
+    const diskSnapshots = await this.readServerCacheDirSnapshotsAsync();
     const applyDiskSnapshotsToCache = (): Map<string, ServerProviderAuthMetadata> => {
       if (diskSnapshots.authMap.size > 0) {
         const merged = new Map<string, ServerProviderAuthMetadata>(
@@ -2733,17 +2999,17 @@ export class PrismuxProviderProbeService {
     return this.finalizeProbeSnapshot(spec, cliResult, serverAuth);
   }
 
-  private finalizeProbeSnapshot(
+  private async finalizeProbeSnapshot(
     spec: ProviderProbeSpec,
     cliResult: CliProbeResult,
     serverAuth: ServerProviderAuthMetadata | null,
-  ): PrismuxProviderProbeSnapshot {
+  ): Promise<PrismuxProviderProbeSnapshot> {
     const installed = cliResult.found;
     const binaryPath = cliResult.path ?? null;
     let version = cliResult.version ?? null;
     let cliError = cliResult.error ?? null;
     if (spec.providerId === "dsh" && installed && (!version || isPlaceholderDshVersion(version))) {
-      const resolvedDshVersion = resolveDshInstalledVersionFastSync({
+      const resolvedDshVersion = await resolveDshInstalledVersionFastAsync({
         binaryPath,
         env: this.env,
         platform: this.platform,
@@ -2757,7 +3023,7 @@ export class PrismuxProviderProbeService {
       }
     }
 
-    const classification = classifyProviderAuth({
+    const classification = await classifyProviderAuthAsync({
       providerId: spec.providerId,
       installed,
       binaryPath,

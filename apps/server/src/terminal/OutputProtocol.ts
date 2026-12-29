@@ -10,6 +10,7 @@ import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Latch from "effect/Latch";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import type { RpcServer } from "effect/rpc";
 
@@ -71,11 +72,18 @@ interface Window {
 export function withOutputWindow(
   protocol: RpcServer.Protocol["Service"],
 ): RpcServer.Protocol["Service"] {
-  // RpcServer drops a disconnected client before its streams exit, so their Exit never
-  // reaches send; departed clients are pruned when a window opens instead.
   const clients = new Map<number, Map<string, Window>>();
+  const disconnects = Effect.runSync(Queue.unbounded<number>());
   let receive: Parameters<RpcServer.Protocol["Service"]["run"]>[0];
   const windowFor = (clientId: number, requestId: string) => clients.get(clientId)?.get(requestId);
+  const deleteWindow = (clientId: number, requestId: string) => {
+    const windows = clients.get(clientId);
+    if (!windows) return;
+    windows.delete(requestId);
+    if (windows.size === 0) {
+      clients.delete(clientId);
+    }
+  };
   const openWindow = Effect.fnUntraced(function* (
     clientId: number,
     requestId: string,
@@ -89,26 +97,48 @@ export function withOutputWindow(
   });
   return {
     ...protocol,
+    disconnects,
+    end: (clientId) =>
+      Effect.sync(() => {
+        clients.delete(clientId);
+      }).pipe(Effect.andThen(protocol.end(clientId))),
     run: (write) => {
       receive = write;
-      return protocol.run((clientId, message) =>
-        Effect.suspend(() => {
-          if (message._tag === "Request") {
-            const bytes = BYTE_WINDOWED_STREAMS.has(message.tag);
-            if (bytes || COUNT_WINDOWED_STREAMS.has(message.tag)) {
-              return openWindow(clientId, String(message.id), bytes).pipe(
-                Effect.andThen(write(clientId, message)),
-              );
-            }
-          } else if (message._tag === "Ack") {
-            const window = windowFor(clientId, String(message.requestId));
-            if (window) {
-              const wasFull = isFull(window.sizes);
-              window.sizes.shift();
-              if (!wasFull || isFull(window.sizes)) return Effect.void;
-            }
-          }
-          return write(clientId, message);
+      return Effect.scoped(
+        Effect.gen(function* () {
+          // Relay disconnects so departed clients are evicted promptly before the next window opens.
+          yield* Queue.take(protocol.disconnects).pipe(
+            Effect.tap((clientId) =>
+              Effect.sync(() => {
+                clients.delete(clientId);
+              }).pipe(Effect.andThen(Queue.offer(disconnects, clientId))),
+            ),
+            Effect.forever,
+            Effect.ignoreCause,
+            Effect.forkScoped,
+          );
+          return yield* protocol.run((clientId, message) =>
+            Effect.suspend(() => {
+              if (message._tag === "Request") {
+                const bytes = BYTE_WINDOWED_STREAMS.has(message.tag);
+                if (bytes || COUNT_WINDOWED_STREAMS.has(message.tag)) {
+                  return openWindow(clientId, String(message.id), bytes).pipe(
+                    Effect.andThen(write(clientId, message)),
+                  );
+                }
+              } else if (message._tag === "Interrupt") {
+                deleteWindow(clientId, String(message.requestId));
+              } else if (message._tag === "Ack") {
+                const window = windowFor(clientId, String(message.requestId));
+                if (window) {
+                  const wasFull = isFull(window.sizes);
+                  window.sizes.shift();
+                  if (!wasFull || isFull(window.sizes)) return Effect.void;
+                }
+              }
+              return write(clientId, message);
+            }),
+          );
         }),
       );
     },
@@ -116,7 +146,7 @@ export function withOutputWindow(
       Effect.suspend(() => {
         const send = protocol.send(clientId, response, transferables);
         if (response._tag === "Exit") {
-          clients.get(clientId)?.delete(String(response.requestId));
+          deleteWindow(clientId, String(response.requestId));
         } else if (response._tag === "Chunk") {
           const window = windowFor(clientId, String(response.requestId));
           if (window) {
