@@ -6,8 +6,11 @@ import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import process from "node:process";
 import { StringDecoder } from "node:string_decoder";
 import type { PtyReplayFrame, PtyReplayResult, PtySessionDescriptor } from "@prismux/protocol";
+import { sanitizeChildEnv } from "../core/CoreServerSupervisor.js";
+import { buildSafeCliSpawnSpec } from "../system/WindowsEnvRefresh.js";
 
 export const DEFAULT_PTY_RING_BUFFER_BYTES = 2 * 1024 * 1024;
+export const DEFAULT_MAX_PTY_RING_FRAMES = 32_768;
 export const DEFAULT_DEAD_SESSION_TTL_MS = 30 * 60 * 1000;
 export const DEFAULT_MAX_RETAINED_DEAD_SESSIONS = 16;
 
@@ -15,6 +18,8 @@ const DEFAULT_PTY_COLS = 120;
 const DEFAULT_PTY_ROWS = 30;
 const KILL_GRACE_PERIOD_MS = 1500;
 const KILL_FORCE_CLOSE_TIMEOUT_MS = 3000;
+const TASKKILL_TIMEOUT_MS = 5000;
+const MAX_STDIN_BACKPRESSURE_BYTES = 1024 * 1024;
 const DEFAULT_DEAD_SESSION_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
 const FRAME_QUEUE_COMPACT_HEAD = 4096;
 
@@ -29,8 +34,6 @@ export interface PersistentPtyPoolOptions {
   /** Injectable clock for deterministic unit tests. */
   now?: () => number;
 }
-
-const POLLUTING_ENV_KEYS = new Set<string>(["ELECTRON_RUN_AS_NODE", "ELECTRON_NO_ATTACH_CONSOLE"]);
 
 export interface PtySpawnOptions {
   ptyId?: string;
@@ -111,26 +114,17 @@ interface PtySessionState {
   deadAt?: number;
   child?: ChildProcessWithoutNullStreams;
   closePromise?: Promise<void>;
+  forceFinalize?: () => void;
   killInitiated: boolean;
   subscribers: Set<SubscriberHandle>;
 }
 
 /**
- * Removes Electron host-polluting environment variables and `undefined` entries
+ * Removes Electron & host-session polluting environment variables and `undefined` entries
  * before spawning a PTY child process or sub-shell.
  */
 export function sanitizePtyEnv(env: Record<string, string | undefined>): Record<string, string> {
-  const cleaned: Record<string, string> = {};
-  for (const [key, value] of Object.entries(env)) {
-    if (value === undefined) {
-      continue;
-    }
-    if (POLLUTING_ENV_KEYS.has(key.toUpperCase())) {
-      continue;
-    }
-    cleaned[key] = value;
-  }
-  return cleaned;
+  return sanitizeChildEnv(env);
 }
 
 /**
@@ -368,6 +362,7 @@ export class PersistentPtyPool {
     }
     state.subscribers.clear();
     state.frames.length = 0;
+    state.frameHead = 0;
     state.bufferBytes = 0;
     this.sessions.delete(ptyId);
   }
@@ -410,7 +405,7 @@ export class PersistentPtyPool {
       subscriber.active = false;
     }
     state.subscribers.clear();
-    const removed = this.sessions.delete(ptyId);
+    const removed = this.sessions.delete(ptyId) || !this.sessions.has(ptyId);
     return { existed: true, killed, removed };
   }
 
@@ -496,6 +491,20 @@ export class PersistentPtyPool {
       cleanedEnv.LINES = String(rows);
     }
 
+    // Build safe spawn spec (uses cmd.exe /d /s /c ONLY for Windows .cmd/.bat shims, never shell: true).
+    const spawnSpec = buildSafeCliSpawnSpec(command, args, { env: cleanedEnv });
+
+    // Spawn child BEFORE mutating or inserting session state so a synchronous spawn throw
+    // never leaves a ghost `alive: true, child: undefined` entry in `this.sessions`.
+    const child = spawn(spawnSpec.file, spawnSpec.args, {
+      cwd,
+      env: spawnSpec.env,
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+      windowsVerbatimArguments: spawnSpec.windowsVerbatimArguments,
+      ...(process.platform !== "win32" ? { detached: true } : {}),
+    });
+
     const state =
       existing !== undefined
         ? Object.assign(existing, {
@@ -524,15 +533,8 @@ export class PersistentPtyPool {
             cols,
             rows,
           });
-    this.sessions.set(ptyId, state);
-
-    const child = spawn(command, args, {
-      cwd,
-      env: cleanedEnv,
-      stdio: ["pipe", "pipe", "pipe"],
-      windowsHide: true,
-    });
     state.child = child;
+    this.sessions.set(ptyId, state);
 
     const stdoutDecoder = new StringDecoder("utf8");
     const stderrDecoder = new StringDecoder("utf8");
@@ -549,8 +551,32 @@ export class PersistentPtyPool {
       }
       finalized = true;
       state.child = undefined;
+      state.forceFinalize = undefined;
       this.markSessionDead(state);
       resolveClose?.();
+    };
+    state.forceFinalize = (): void => {
+      try {
+        child.stdin.destroy();
+      } catch {
+        // ignore stream destroy errors
+      }
+      try {
+        child.stdout.destroy();
+      } catch {
+        // ignore stream destroy errors
+      }
+      try {
+        child.stderr.destroy();
+      } catch {
+        // ignore stream destroy errors
+      }
+      try {
+        child.unref();
+      } catch {
+        // ignore unref errors
+      }
+      finalizeChild();
     };
 
     child.stdin.on("error", () => {
@@ -626,7 +652,7 @@ export class PersistentPtyPool {
 
     state.lastSeq += 1;
     const seq = state.lastSeq;
-    const timestamp = Date.now();
+    const timestamp = this.now();
     const rawBytes = Buffer.byteLength(data, "utf8");
     const limit = state.ringBufferBytes;
 
@@ -645,7 +671,11 @@ export class PersistentPtyPool {
       storedData = tailBuf.toString("utf8");
       storedBytes = tailBuf.length;
     } else {
-      while (state.bufferBytes + storedBytes > limit && state.frameHead < state.frames.length) {
+      while (
+        (state.bufferBytes + storedBytes > limit ||
+          state.frames.length - state.frameHead >= DEFAULT_MAX_PTY_RING_FRAMES) &&
+        state.frameHead < state.frames.length
+      ) {
         const oldest = state.frames[state.frameHead];
         state.frames[state.frameHead] = undefined as unknown as StoredPtyFrame;
         state.frameHead += 1;
@@ -679,13 +709,21 @@ export class PersistentPtyPool {
     if (state.subscribers.size === 1) {
       for (const subscriber of state.subscribers) {
         if (subscriber.active) {
-          subscriber.deliver({ ...frame });
+          try {
+            subscriber.deliver({ ...frame });
+          } catch {
+            // Isolate faulty subscriber errors from stdout/stderr pipe readers.
+          }
         }
       }
     } else if (state.subscribers.size > 1) {
       for (const subscriber of Array.from(state.subscribers)) {
         if (subscriber.active) {
-          subscriber.deliver({ ...frame });
+          try {
+            subscriber.deliver({ ...frame });
+          } catch {
+            // Isolate faulty subscriber errors from sibling subscribers and stdout reader.
+          }
         }
       }
     }
@@ -766,7 +804,11 @@ export class PersistentPtyPool {
         }
         if (frame.seq > lastDeliveredSeq) {
           lastDeliveredSeq = frame.seq;
-          listener(frame);
+          try {
+            listener(frame);
+          } catch {
+            // Isolate faulty listener errors.
+          }
         }
       },
     };
@@ -787,7 +829,11 @@ export class PersistentPtyPool {
       }
       if (frame.seq > lastDeliveredSeq) {
         lastDeliveredSeq = frame.seq;
-        listener(frame);
+        try {
+          listener(frame);
+        } catch {
+          // Isolate faulty listener errors during initial replay.
+        }
       }
     }
 
@@ -799,7 +845,11 @@ export class PersistentPtyPool {
       }
       if (queued.seq > lastDeliveredSeq) {
         lastDeliveredSeq = queued.seq;
-        listener(queued);
+        try {
+          listener(queued);
+        } catch {
+          // Isolate faulty listener errors during live queue drain.
+        }
       }
     }
 
@@ -816,13 +866,16 @@ export class PersistentPtyPool {
       child.killed ||
       child.exitCode !== null ||
       child.signalCode !== null ||
-      !child.stdin.writable
+      child.stdin.destroyed ||
+      child.stdin.writableEnded ||
+      !child.stdin.writable ||
+      child.stdin.writableLength > MAX_STDIN_BACKPRESSURE_BYTES
     ) {
       return false;
     }
     try {
       child.stdin.write(data, "utf8");
-      state.lastActivityAt = Date.now();
+      state.lastActivityAt = this.now();
       return true;
     } catch {
       return false;
@@ -840,6 +893,114 @@ export class PersistentPtyPool {
     state.cols = Math.floor(cols);
     state.rows = Math.floor(rows);
     return true;
+  }
+
+  private sendSignalToProcessTree(
+    child: ChildProcessWithoutNullStreams,
+    signal: NodeJS.Signals | number,
+    useTaskkillOnWin32: boolean,
+  ): void {
+    if (process.platform === "win32") {
+      if (useTaskkillOnWin32 && typeof child.pid === "number" && child.pid > 0) {
+        execFile(
+          "taskkill",
+          ["/pid", String(child.pid), "/T", "/F"],
+          {
+            windowsHide: true,
+            timeout: TASKKILL_TIMEOUT_MS,
+            env: sanitizeChildEnv(process.env),
+          },
+          (err) => {
+            if (err && child.exitCode === null && child.signalCode === null) {
+              try {
+                child.kill(signal);
+              } catch {
+                try {
+                  child.kill();
+                } catch {
+                  // Process may have exited concurrently.
+                }
+              }
+            }
+          },
+        );
+        return;
+      }
+      try {
+        child.kill(signal);
+      } catch {
+        try {
+          child.kill();
+        } catch {
+          // Process may have exited concurrently.
+        }
+      }
+      return;
+    }
+
+    // On POSIX, child was spawned with `detached: true` (its own process group).
+    if (typeof child.pid === "number" && child.pid > 0) {
+      try {
+        process.kill(-child.pid, signal);
+        return;
+      } catch {
+        // Fallback to direct child signal if process group no longer exists.
+      }
+    }
+    try {
+      child.kill(signal);
+    } catch {
+      try {
+        child.kill();
+      } catch {
+        // Process may have exited concurrently.
+      }
+    }
+  }
+
+  private async awaitCloseBounded(
+    state: PtySessionState,
+    child: ChildProcessWithoutNullStreams,
+    killTreeOnTimeout: boolean,
+  ): Promise<void> {
+    const closePromise = state.closePromise;
+    if (closePromise === undefined) {
+      state.forceFinalize?.();
+      return;
+    }
+    let forceCloseTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        closePromise,
+        new Promise<void>((resolveWait) => {
+          forceCloseTimer = setTimeout(() => {
+            if (killTreeOnTimeout) {
+              this.sendSignalToProcessTree(child, "SIGKILL", true);
+            }
+            if (state.forceFinalize !== undefined) {
+              state.forceFinalize();
+            } else {
+              try {
+                child.stdin.destroy();
+                child.stdout.destroy();
+                child.stderr.destroy();
+                child.unref();
+              } catch {
+                // ignore stream/unref cleanup failures
+              }
+              state.child = undefined;
+              this.markSessionDead(state);
+            }
+            resolveWait();
+          }, KILL_FORCE_CLOSE_TIMEOUT_MS);
+          forceCloseTimer.unref();
+        }),
+      ]);
+    } finally {
+      if (forceCloseTimer !== undefined) {
+        clearTimeout(forceCloseTimer);
+      }
+    }
   }
 
   async kill(
@@ -862,94 +1023,35 @@ export class PersistentPtyPool {
 
     const alreadyDead = child.exitCode !== null || child.signalCode !== null || !state.alive;
     if (alreadyDead) {
-      await state.closePromise;
+      // Parent exited, but grandchildren may still hold inherited stdio pipes open.
+      // Never unboundedly await `state.closePromise`: kill tree and race with a bounded timeout.
+      this.sendSignalToProcessTree(child, "SIGKILL", true);
+      await this.awaitCloseBounded(state, child, true);
       return false;
     }
 
     if (state.killInitiated) {
-      await state.closePromise;
+      await this.awaitCloseBounded(state, child, false);
       return false;
     }
     state.killInitiated = true;
 
-    const closePromise = state.closePromise ?? Promise.resolve();
-
     let graceTimer: ReturnType<typeof setTimeout> | undefined;
-    let forceCloseTimer: ReturnType<typeof setTimeout> | undefined;
 
     try {
-      if (process.platform === "win32" && typeof child.pid === "number" && child.pid > 0) {
-        execFile(
-          "taskkill",
-          ["/pid", String(child.pid), "/T", "/F"],
-          { windowsHide: true },
-          (err) => {
-            if (err && state.child !== undefined && state.alive) {
-              try {
-                child.kill(signal as NodeJS.Signals | number);
-              } catch {
-                try {
-                  child.kill();
-                } catch {
-                  // Process may have exited concurrently.
-                }
-              }
-            }
-          },
-        );
-      } else {
-        try {
-          child.kill(signal as NodeJS.Signals | number);
-        } catch {
-          child.kill();
-        }
-      }
+      this.sendSignalToProcessTree(child, signal as NodeJS.Signals | number, true);
 
       graceTimer = setTimeout(() => {
         if (state.child !== undefined && state.alive) {
-          if (
-            process.platform === "win32" &&
-            typeof state.child.pid === "number" &&
-            state.child.pid > 0
-          ) {
-            execFile(
-              "taskkill",
-              ["/pid", String(state.child.pid), "/T", "/F"],
-              { windowsHide: true },
-              () => {
-                // Best-effort process tree termination on grace escalation.
-              },
-            );
-          }
-          try {
-            state.child.kill("SIGKILL");
-          } catch {
-            // Process may have exited concurrently.
-          }
+          this.sendSignalToProcessTree(state.child, "SIGKILL", true);
         }
       }, KILL_GRACE_PERIOD_MS);
       graceTimer.unref();
 
-      await Promise.race([
-        closePromise,
-        new Promise<void>((resolveWait) => {
-          forceCloseTimer = setTimeout(() => {
-            child.stdin.destroy();
-            child.stdout.destroy();
-            child.stderr.destroy();
-            state.alive = false;
-            state.child = undefined;
-            resolveWait();
-          }, KILL_FORCE_CLOSE_TIMEOUT_MS);
-          forceCloseTimer.unref();
-        }),
-      ]);
+      await this.awaitCloseBounded(state, child, true);
     } finally {
       if (graceTimer !== undefined) {
         clearTimeout(graceTimer);
-      }
-      if (forceCloseTimer !== undefined) {
-        clearTimeout(forceCloseTimer);
       }
     }
 
@@ -1077,7 +1179,7 @@ export class PersistentPtyPool {
         subscriber.active = false;
       }
       state.subscribers.clear();
-      if (state.child !== undefined && state.alive) {
+      if (state.child !== undefined) {
         killTasks.push(this.kill(ptyId));
       } else {
         state.alive = false;

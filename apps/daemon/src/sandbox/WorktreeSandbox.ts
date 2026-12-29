@@ -1,11 +1,14 @@
 import { realpathSync } from "node:fs";
+import { realpath as realpathAsync } from "node:fs/promises";
 import http from "node:http";
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
+import https from "node:https";
 import net from "node:net";
 import type { AddressInfo, Socket } from "node:net";
 import path from "node:path";
 import process from "node:process";
 import type { Duplex } from "node:stream";
+import { setTimeout as delay } from "node:timers/promises";
 import { URL } from "node:url";
 import { sanitizeChildEnv } from "../core/CoreServerSupervisor.js";
 
@@ -189,6 +192,18 @@ function shouldCheckRealFilesystem(pathImpl: typeof path.posix | typeof path.win
   return pathImpl === path.posix;
 }
 
+const REALPATH_WIN32_RETRY_ATTEMPTS = 5;
+const REALPATH_WIN32_RETRY_DELAY_MS = 20;
+const AUDIT_LOG_COMPACT_HEAD = 1024;
+
+function getErrnoCode(err: unknown): string | undefined {
+  if (typeof err === "object" && err !== null && "code" in err) {
+    const code = (err as { code?: unknown }).code;
+    return typeof code === "string" ? code : undefined;
+  }
+  return undefined;
+}
+
 function resolveWithRealAncestors(resolvedPath: string): string {
   const pendingSegments: string[] = [];
   let current = resolvedPath;
@@ -200,6 +215,54 @@ function resolveWithRealAncestors(resolvedPath: string): string {
         ? realCurrent
         : path.resolve(realCurrent, ...pendingSegments.reverse());
     } catch {
+      const parent = path.dirname(current);
+      if (parent === current) {
+        return resolvedPath;
+      }
+      pendingSegments.push(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
+async function realpathWithBoundedWin32Retry(targetPath: string): Promise<string> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await realpathAsync(targetPath);
+    } catch (err) {
+      const code = getErrnoCode(err);
+      if (
+        process.platform === "win32" &&
+        (code === "EBUSY" || code === "EPERM") &&
+        attempt < REALPATH_WIN32_RETRY_ATTEMPTS
+      ) {
+        await delay(REALPATH_WIN32_RETRY_DELAY_MS * (attempt + 1));
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
+/**
+ * Resolves `resolvedPath` via `fs/promises.realpath`, walking parents ONLY on `ENOENT`/`ENOTDIR`.
+ * Retries transient Win32 `EBUSY`/`EPERM` and fails closed (`null`) on permission or loop errors.
+ */
+async function resolveWithRealAncestorsAsync(resolvedPath: string): Promise<string | null> {
+  const pendingSegments: string[] = [];
+  let current = resolvedPath;
+
+  while (true) {
+    try {
+      const realCurrent = await realpathWithBoundedWin32Retry(current);
+      return pendingSegments.length === 0
+        ? realCurrent
+        : path.resolve(realCurrent, ...pendingSegments.reverse());
+    } catch (err) {
+      const code = getErrnoCode(err);
+      if (code !== "ENOENT" && code !== "ENOTDIR") {
+        return null;
+      }
       const parent = path.dirname(current);
       if (parent === current) {
         return resolvedPath;
@@ -282,8 +345,73 @@ export function assertWriteTargetAllowed(policy: WorktreeSandboxPolicy, targetPa
   }
 }
 
+/**
+ * Asynchronous non-blocking counterpart to `isWriteTargetAllowed` using `fs/promises.realpath`.
+ * Only traverses parent directories on `ENOENT`/`ENOTDIR`, retries Win32 `EBUSY`/`EPERM`,
+ * and fails closed (`false`) on unexpected permission/IO errors.
+ */
+export async function isWriteTargetAllowedAsync(
+  policy: WorktreeSandboxPolicy,
+  targetPath: string,
+): Promise<boolean> {
+  if (targetPath.trim().length === 0 || targetPath.includes("\0")) {
+    return false;
+  }
+
+  const targetPlatform = inferPlatformFromPolicy(policy);
+  const allowedRoots = [policy.worktreePath, ...policy.writableTempDirs];
+  const { pathImpl, caseInsensitive } = getPathToolkit(targetPlatform, [
+    targetPath,
+    ...allowedRoots,
+  ]);
+
+  const resolvedTarget = resolvePlatformAwarePath(targetPath, targetPlatform);
+  const resolvedRoots = allowedRoots.map((root) => resolvePlatformAwarePath(root, targetPlatform));
+
+  const lexicalAllowed = resolvedRoots.some((root) =>
+    isPathInsideRoot(root, resolvedTarget, pathImpl, caseInsensitive),
+  );
+  if (!lexicalAllowed) {
+    return false;
+  }
+
+  if (!shouldCheckRealFilesystem(pathImpl)) {
+    return true;
+  }
+
+  const [realTarget, ...realRoots] = await Promise.all([
+    resolveWithRealAncestorsAsync(resolvedTarget),
+    ...resolvedRoots.map((root) => resolveWithRealAncestorsAsync(root)),
+  ]);
+  if (realTarget === null) {
+    return false;
+  }
+
+  return realRoots.some(
+    (realRoot) =>
+      realRoot !== null && isPathInsideRoot(realRoot, realTarget, pathImpl, caseInsensitive),
+  );
+}
+
+/**
+ * Asynchronous non-blocking counterpart to `assertWriteTargetAllowed`.
+ */
+export async function assertWriteTargetAllowedAsync(
+  policy: WorktreeSandboxPolicy,
+  targetPath: string,
+): Promise<void> {
+  if (!(await isWriteTargetAllowedAsync(policy, targetPath))) {
+    throw new Error(
+      `Sandbox write blocked: "${targetPath}" is outside allowed worktree "${policy.worktreePath}" and writableTempDirs [${policy.writableTempDirs.join(", ")}].`,
+    );
+  }
+}
+
 function escapeSbplString(value: string): string {
-  return value.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+  return value
+    .replace(/[\r\n\0]/g, "")
+    .replaceAll("\\", "\\\\")
+    .replaceAll('"', '\\"');
 }
 
 function extractProxyPort(policy: WorktreeSandboxPolicy, proxyUrl?: string): number | undefined {
@@ -693,7 +821,8 @@ export class SandboxEgressProxy {
 
   private readonly server: http.Server;
   private readonly activeSockets = new Set<Socket>();
-  private readonly auditLog: ProxyAuditEntry[] = [];
+  private auditLog: ProxyAuditEntry[] = [];
+  private auditHead = 0;
 
   private running = false;
   private stopping = false;
@@ -725,6 +854,9 @@ export class SandboxEgressProxy {
     this.server = http.createServer((req, res) => {
       this.handleHttpRequest(req, res);
     });
+    this.server.headersTimeout = Math.min(this.requestTimeoutMs, 60_000);
+    this.server.requestTimeout = this.requestTimeoutMs;
+    this.server.keepAliveTimeout = Math.min(this.requestTimeoutMs, 15_000);
 
     this.server.on("connect", (req, clientSocket, head) => {
       this.handleConnectRequest(req, clientSocket, head);
@@ -761,11 +893,19 @@ export class SandboxEgressProxy {
   }
 
   getAuditLog(): ProxyAuditEntry[] {
-    return this.auditLog.map((entry) => ({ ...entry }));
+    const out: ProxyAuditEntry[] = [];
+    for (let i = this.auditHead; i < this.auditLog.length; i += 1) {
+      const entry = this.auditLog[i];
+      if (entry !== undefined) {
+        out.push({ ...entry });
+      }
+    }
+    return out;
   }
 
   clearAuditLog(): void {
     this.auditLog.length = 0;
+    this.auditHead = 0;
   }
 
   async start(): Promise<string> {
@@ -874,8 +1014,23 @@ export class SandboxEgressProxy {
 
   private recordAudit(entry: ProxyAuditEntry): void {
     this.auditLog.push(entry);
-    while (this.auditLog.length > this.maxAuditEntries) {
-      this.auditLog.shift();
+    const activeLength = this.auditLog.length - this.auditHead;
+    if (activeLength > this.maxAuditEntries) {
+      const overflow = activeLength - this.maxAuditEntries;
+      for (let i = 0; i < overflow; i += 1) {
+        this.auditLog[this.auditHead] = undefined as unknown as ProxyAuditEntry;
+        this.auditHead += 1;
+      }
+      if (this.auditHead >= this.auditLog.length) {
+        this.auditLog.length = 0;
+        this.auditHead = 0;
+      } else if (
+        this.auditHead >= AUDIT_LOG_COMPACT_HEAD &&
+        this.auditHead * 2 >= this.auditLog.length
+      ) {
+        this.auditLog = this.auditLog.slice(this.auditHead);
+        this.auditHead = 0;
+      }
     }
   }
 
@@ -1033,7 +1188,8 @@ export class SandboxEgressProxy {
       url: req.url,
     });
 
-    const upstreamReq = http.request(
+    const transport = targetUrl.protocol === "https:" ? https : http;
+    const upstreamReq = transport.request(
       {
         hostname: evaluation.normalizedHost,
         port: targetPort,
@@ -1043,6 +1199,11 @@ export class SandboxEgressProxy {
         timeout: this.requestTimeoutMs,
       },
       (upstreamRes) => {
+        upstreamRes.on("error", () => {
+          if (!res.destroyed) {
+            res.destroy();
+          }
+        });
         if (res.destroyed || res.writableEnded) {
           upstreamRes.resume();
           return;
@@ -1145,6 +1306,7 @@ export class SandboxEgressProxy {
     this.trackSocket(upstreamSocket);
 
     const teardownBoth = () => {
+      clearTimeout(connectTimer);
       if (!clientSocket.destroyed) {
         clientSocket.destroy();
       }
@@ -1153,7 +1315,32 @@ export class SandboxEgressProxy {
       }
     };
 
+    const handleConnectTimeout = () => {
+      clearTimeout(connectTimer);
+      if (!upstreamSocket.destroyed) {
+        upstreamSocket.destroy();
+      }
+      if (!established && !clientSocket.destroyed) {
+        clientSocket.end(
+          "HTTP/1.1 504 Gateway Timeout\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        );
+      } else if (!clientSocket.destroyed) {
+        clientSocket.destroy();
+      }
+    };
+
+    // Enforce bounded upstream TCP connect timeout so blackholed targets never leak sockets.
+    const connectTimer = setTimeout(handleConnectTimeout, this.requestTimeoutMs);
+    connectTimer.unref?.();
+
+    // Enforce bounded idle timeout on both tunnel sockets.
+    upstreamSocket.setTimeout(this.requestTimeoutMs, handleConnectTimeout);
+    clientSocket.setTimeout(this.requestTimeoutMs, () => {
+      teardownBoth();
+    });
+
     upstreamSocket.once("connect", () => {
+      clearTimeout(connectTimer);
       if (this.stopping || clientSocket.destroyed) {
         teardownBoth();
         return;
@@ -1168,6 +1355,7 @@ export class SandboxEgressProxy {
     });
 
     upstreamSocket.on("error", () => {
+      clearTimeout(connectTimer);
       if (!established && !clientSocket.destroyed) {
         clientSocket.end(
           "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -1178,12 +1366,14 @@ export class SandboxEgressProxy {
     });
 
     upstreamSocket.once("close", () => {
+      clearTimeout(connectTimer);
       if (!clientSocket.destroyed) {
         clientSocket.end();
       }
     });
 
     clientSocket.once("close", () => {
+      clearTimeout(connectTimer);
       if (!upstreamSocket.destroyed) {
         upstreamSocket.destroy();
       }
@@ -1224,6 +1414,14 @@ export class WorktreeSandbox {
 
   assertWriteTargetAllowed(policy: WorktreeSandboxPolicy, targetPath: string): void {
     assertWriteTargetAllowed(policy, targetPath);
+  }
+
+  isWriteTargetAllowedAsync(policy: WorktreeSandboxPolicy, targetPath: string): Promise<boolean> {
+    return isWriteTargetAllowedAsync(policy, targetPath);
+  }
+
+  assertWriteTargetAllowedAsync(policy: WorktreeSandboxPolicy, targetPath: string): Promise<void> {
+    return assertWriteTargetAllowedAsync(policy, targetPath);
   }
 
   buildIsolationSpec(
