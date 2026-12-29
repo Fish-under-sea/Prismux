@@ -106,4 +106,26 @@ describe("attachTimelineViewport", () => {
     ]);
     viewport.dispose();
   });
+
+  it("tracks reference-counted programmatic scroll holds", async () => {
+    await using screen = await render(
+      <div data-testid="timeline" style={{ height: 300, overflowY: "auto" }}>
+        <div style={{ height: 1200 }} />
+      </div>,
+      { router: false },
+    );
+    const timeline = screen.getByTestId("timeline").element() as HTMLElement;
+    const viewport = attachTimelineViewport(timeline);
+
+    expect(viewport.isProgrammaticScrollHeld()).toBe(false);
+    const releaseFirst = viewport.holdProgrammaticScroll();
+    const releaseSecond = viewport.holdProgrammaticScroll();
+    expect(viewport.isProgrammaticScrollHeld()).toBe(true);
+    releaseFirst();
+    releaseFirst();
+    expect(viewport.isProgrammaticScrollHeld()).toBe(true);
+    releaseSecond();
+    expect(viewport.isProgrammaticScrollHeld()).toBe(false);
+    viewport.dispose();
+  });
 });
