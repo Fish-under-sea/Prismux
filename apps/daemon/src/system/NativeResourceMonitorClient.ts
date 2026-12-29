@@ -5,6 +5,7 @@ import * as NodeProcess from "node:process";
 import * as NodeStringDecoder from "node:string_decoder";
 import * as NodeURL from "node:url";
 import { sanitizeChildEnv } from "../core/CoreServerSupervisor.js";
+import { terminateProcessTreeBestEffort } from "../utils/processTreeKill.js";
 
 export const NATIVE_MONITOR_PROTOCOL_VERSION = 3;
 
@@ -14,7 +15,6 @@ const DEFAULT_MISSING_BINARY_COOLDOWN_MS = 60_000;
 const DEFAULT_INITIAL_FAILURE_BACKOFF_MS = 5_000;
 const DEFAULT_MAX_FAILURE_BACKOFF_MS = 60_000;
 const DEFAULT_SHUTDOWN_GRACE_MS = 500;
-const TASKKILL_TIMEOUT_MS = 5_000;
 const MAX_NDJSON_LINE_BYTES = 8 * 1024 * 1024;
 
 export interface OsProcessSnapshotEntry {
@@ -307,38 +307,11 @@ export function parseNativeSnapshotToProcessTree(
 }
 
 function forceKillChildProcess(child: NodeChildProcess.ChildProcess): void {
-  const pid = child.pid;
-  if (NodeProcess.platform === "win32" && typeof pid === "number" && pid > 0) {
-    try {
-      const killer = NodeChildProcess.execFile(
-        "taskkill",
-        ["/PID", String(pid), "/T", "/F"],
-        { timeout: TASKKILL_TIMEOUT_MS, windowsHide: true },
-        () => {
-          if (child.exitCode === null && child.signalCode === null) {
-            try {
-              child.kill("SIGKILL");
-            } catch {
-              // Ignore exit race
-            }
-          }
-        },
-      );
-      killer.unref();
-    } catch {
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        // Ignore exit race
-      }
-    }
-    return;
-  }
-  try {
-    child.kill("SIGKILL");
-  } catch {
-    // Ignore exit race
-  }
+  terminateProcessTreeBestEffort(child, {
+    posixSignal: "SIGKILL",
+    win32FallbackSignal: "SIGKILL",
+    killProcessGroup: false,
+  });
 }
 
 /**

@@ -598,6 +598,16 @@ export function makeThreadChanges({
         liveSessions,
         (session) =>
           Effect.gen(function* () {
+            const detachReason =
+              command.type === "thread.archive"
+                ? "Thread archived."
+                : command.type === "thread.settle"
+                  ? "Thread settled."
+                  : command.type === "thread.metadata.update"
+                    ? "Workspace changed."
+                    : command.type === "thread.runtime-mode.set"
+                      ? "Runtime mode changed."
+                      : "Provider or model selection changed.";
             yield* emit(
               events,
               command,
@@ -610,16 +620,7 @@ export function makeThreadChanges({
               payload: {
                 providerSessionId: session.id,
                 detachedAt: now,
-                reason:
-                  command.type === "thread.archive"
-                    ? "Thread archived."
-                    : command.type === "thread.settle"
-                      ? "Thread settled."
-                      : command.type === "thread.metadata.update"
-                        ? "Workspace changed."
-                        : command.type === "thread.runtime-mode.set"
-                          ? "Runtime mode changed."
-                          : "Provider or model selection changed.",
+                reason: detachReason,
               },
             });
             const pendingEffect = {
@@ -629,16 +630,7 @@ export function makeThreadChanges({
               request: {
                 type: "provider-session.detach",
                 providerSessionId: session.id,
-                detail:
-                  command.type === "thread.archive"
-                    ? "Thread archived."
-                    : command.type === "thread.settle"
-                      ? "Thread settled."
-                      : command.type === "thread.metadata.update"
-                        ? "Workspace changed."
-                        : command.type === "thread.runtime-mode.set"
-                          ? "Runtime mode changed."
-                          : "Provider or model selection changed.",
+                detail: detachReason,
                 // 终态解绑会撤销 MCP 凭据。需要重新绑定时应使用其他解绑原因来保留凭据。
                 ...(command.type === "thread.archive" ? { revokeMcpCredential: true } : {}),
               },

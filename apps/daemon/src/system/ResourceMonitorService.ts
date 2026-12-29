@@ -1057,6 +1057,14 @@ export class ResourceMonitorService {
   private readonly workspaceMemoryHistory = new Map<string, number[]>();
 
   private latestHostMetrics: CachedHostMetrics | null = null;
+  private cachedLegacyFallback: {
+    readonly entries: Map<number, ProcessUsageReading>;
+    readonly sampledAtMs: number;
+  } | null = null;
+  private inflightLegacyFallback: Promise<{
+    readonly entries: Map<number, ProcessUsageReading>;
+    readonly sampledAtMs: number;
+  }> | null = null;
 
   private cachedProcessTree: CachedProcessTree | null = null;
   private inflightProcessTree: Promise<ProcessTreeLookupResult> | null = null;
@@ -1650,22 +1658,50 @@ export class ResourceMonitorService {
       osSampledAtMs = treeLookup.sampledAtMs;
       osFromCache = treeLookup.fromCache;
       // Fallback to targeted Get-Process/ps if full tree came back empty (e.g. restricted WMI).
+      // 带独立冷却缓存与并发合并，避免原生/全树不可用且弹层 3s 轮询时在 Windows 高频拉起 PowerShell。
       if (osTree.size === 0 && !this.sampleProcessTreeFn) {
-        const fallbackPids = new Set<number>([NodeProcess.pid]);
-        if (mainPid !== null) fallbackPids.add(mainPid);
-        if (resolvedCoreHintPid !== null) fallbackPids.add(resolvedCoreHintPid);
-        for (const info of ptyInfos) {
-          if (info.alive && info.pid !== null && info.pid > 0) {
-            fallbackPids.add(info.pid);
+        const fallbackCooldownMs =
+          NodeProcess.platform === "win32"
+            ? Math.max(this.treeCacheTtlMs, FALLBACK_WIN32_TREE_CACHE_TTL_MS)
+            : this.treeCacheTtlMs;
+        if (
+          !forceRefresh &&
+          this.cachedLegacyFallback !== null &&
+          this.now() - this.cachedLegacyFallback.sampledAtMs < fallbackCooldownMs
+        ) {
+          legacySampledMap = this.cachedLegacyFallback.entries;
+          osSampledAtMs = this.cachedLegacyFallback.sampledAtMs;
+          osFromCache = true;
+        } else {
+          if (this.inflightLegacyFallback === null) {
+            const fallbackPids = new Set<number>([NodeProcess.pid]);
+            if (mainPid !== null) fallbackPids.add(mainPid);
+            if (resolvedCoreHintPid !== null) fallbackPids.add(resolvedCoreHintPid);
+            for (const info of ptyInfos) {
+              if (info.alive && info.pid !== null && info.pid > 0) {
+                fallbackPids.add(info.pid);
+              }
+            }
+            const task = defaultSampleProcesses(
+              [...fallbackPids],
+              this.sampleTimeoutMs,
+              cpuCores,
+            ).then((entries) => {
+              const snapshot = { entries, sampledAtMs: this.now() };
+              this.cachedLegacyFallback = snapshot;
+              return snapshot;
+            });
+            this.inflightLegacyFallback = task.finally(() => {
+              if (this.inflightLegacyFallback === task) {
+                this.inflightLegacyFallback = null;
+              }
+            });
           }
+          const resolvedFallback = await this.inflightLegacyFallback;
+          legacySampledMap = resolvedFallback.entries;
+          osSampledAtMs = resolvedFallback.sampledAtMs;
+          osFromCache = false;
         }
-        legacySampledMap = await defaultSampleProcesses(
-          [...fallbackPids],
-          this.sampleTimeoutMs,
-          cpuCores,
-        );
-        osSampledAtMs = this.now();
-        osFromCache = false;
       }
     }
 

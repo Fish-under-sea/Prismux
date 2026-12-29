@@ -326,6 +326,10 @@ export class OvernightPersistenceStore {
     }
   }
 
+  markStarted(): void {
+    this.stopped = false;
+  }
+
   markStopped(): void {
     this.stopped = true;
     if (this.persistRunsTimer !== undefined) {

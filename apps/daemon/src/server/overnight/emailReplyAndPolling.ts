@@ -979,7 +979,7 @@ export class OvernightEmailChannelManager {
         const chiefProvider = this.deps.chiefManager?.getSlot().activeProvider ?? effectiveProvider;
         const resolvedProvider = routeViaChief ? chiefProvider : effectiveProvider;
         const targetIsStrictPersonal =
-          this.deps.taskAndRunExecutor.requiresStrictPersonalSenderWhitelist(
+          await this.deps.taskAndRunExecutor.requiresStrictPersonalSenderWhitelistAsync(
             resolvedProvider,
             config.strategy.agentModel,
           );

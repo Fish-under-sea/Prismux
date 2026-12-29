@@ -1,6 +1,4 @@
-import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
-import * as NodeTimersPromises from "node:timers/promises";
 import {
   MEMORY_KINDS,
   isValidMemoryNamespace,
@@ -19,8 +17,8 @@ import type {
   SyncVaultPayload,
   WebDavSyncConfig,
 } from "@prismux/sync-vault";
-import { pathExistsAsync } from "@prismux/wallpaper/node";
 import { DaemonStateDb } from "../../storage/DaemonStateDb.js";
+import { readJsonProtectedAsync } from "../../storage/VersionedJsonStore.js";
 import { writeFileAtomic } from "../../utils/atomicWrite.js";
 import { BusinessRouteError, assertOwnerChief, hasSecret, isPlainRecord } from "./errors.js";
 import type {
@@ -100,48 +98,6 @@ function isSyncDomainKey(value: string): value is keyof SyncDomainMatrix {
     value === "appearancePresets" ||
     value === "usageLedger"
   );
-}
-
-async function renameWithRetryAsync(source: string, target: string): Promise<void> {
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      await NodeFSP.rename(source, target);
-      return;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code ?? "";
-      if (attempt >= 10 || (code !== "EBUSY" && code !== "EPERM" && code !== "EACCES")) {
-        throw error;
-      }
-      await NodeTimersPromises.setTimeout(50);
-    }
-  }
-}
-
-async function readJsonProtectedAsync(filePath: string): Promise<unknown> {
-  let text: string;
-  try {
-    text = await NodeFSP.readFile(filePath, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return undefined;
-    }
-    throw error;
-  }
-  try {
-    return JSON.parse(text) as unknown;
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) {
-      throw error;
-    }
-    let time = Date.now();
-    while (await pathExistsAsync(`${filePath}.corrupt-${time}`)) {
-      time += 1;
-    }
-    const backup = `${filePath}.corrupt-${time}`;
-    console.warn("JSON 文件损坏，正在备份到", backup);
-    await renameWithRetryAsync(filePath, backup);
-    return undefined;
-  }
 }
 
 export class SyncBusinessController {

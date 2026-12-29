@@ -55,6 +55,19 @@ export function writeFileAtomicSync(
   }
 }
 
+/** 异步原子发布临时文件至目标路径，并在 Windows 杀软/句柄暂占时退避重试。 */
+export async function publishFileAsync(source: string, target: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await fs.rename(source, target);
+      return;
+    } catch (error) {
+      if (!retry(error, attempt)) throw error;
+      await delay(50);
+    }
+  }
+}
+
 // 大文件复制保持异步，避免把整份壁纸读入内存。
 export async function writeFileAtomic(
   filePath: string,
@@ -72,15 +85,7 @@ export async function writeFileAtomic(
     } finally {
       await fd.close();
     }
-    for (let attempt = 0; ; attempt++) {
-      try {
-        await fs.rename(tmp, filePath);
-        return;
-      } catch (error) {
-        if (!retry(error, attempt)) throw error;
-        await delay(50);
-      }
-    }
+    await publishFileAsync(tmp, filePath);
   } finally {
     await fs.rm(tmp, { force: true });
   }

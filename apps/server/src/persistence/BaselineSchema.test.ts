@@ -6,7 +6,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { BASELINE_MIGRATION_ID } from "./BaselineSchema.ts";
+import { BASELINE_MIGRATION_ID, isFreshEmptyDatabase } from "./BaselineSchema.ts";
 import { BUILD_MIGRATION_HEAD, databaseMigrationHead } from "./databaseMigrationHead.ts";
 import { migrationManifest, runMigrations } from "./Migrations.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
@@ -532,5 +532,14 @@ describe("SQLite v1.1 基线快照与 001..112 增量迁移双轨等价性", () 
       assert.deepStrictEqual(snapshot.integrity, ["ok"]);
       assert.strictEqual(snapshot.fkViolations, 0);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("GLOB 'sqlite_*' 不会把以 sqlite 开头的用户表误判为空库，且纯空库确走基线直出", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      assert.strictEqual(yield* isFreshEmptyDatabase(sql), true);
+      yield* sql`CREATE TABLE sqlitefoo (id INTEGER PRIMARY KEY)`;
+      assert.strictEqual(yield* isFreshEmptyDatabase(sql), false);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });

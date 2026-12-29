@@ -13,6 +13,7 @@ import type {
   WorktreeSandboxPolicy,
 } from "../../sandbox/WorktreeSandbox.js";
 import { writeFileAtomic } from "../../utils/atomicWrite.js";
+import { terminateProcessTreeBestEffort } from "../../utils/processTreeKill.js";
 import {
   OvernightTaskCancelledError,
   type CodingAgentExecutionContext,
@@ -22,7 +23,6 @@ import {
 
 const DEFAULT_GIT_TIMEOUT_MS = 60_000;
 const GIT_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
-const TASKKILL_TIMEOUT_MS = 5_000;
 const WIN32_RM_RETRY_CODES = new Set(["EBUSY", "EPERM", "ENOTEMPTY", "EACCES"]);
 const WIN32_RM_MAX_ATTEMPTS = 8;
 const WIN32_RM_BASE_DELAY_MS = 100;
@@ -56,74 +56,11 @@ function killProcessTreeBestEffort(
   child: NodeChildProcess.ChildProcess,
   posixSignal: NodeJS.Signals = "SIGTERM",
 ): void {
-  const pid = child.pid;
-  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) {
-    try {
-      child.kill(posixSignal);
-    } catch {
-      // Process already exited.
-    }
-    return;
-  }
-
-  if (NodeProcess.platform === "win32") {
-    try {
-      const killer = NodeChildProcess.execFile(
-        "taskkill",
-        ["/pid", String(pid), "/T", "/F"],
-        {
-          windowsHide: true,
-          timeout: TASKKILL_TIMEOUT_MS,
-          env: sanitizeChildEnv(NodeProcess.env),
-        },
-        (err) => {
-          // Only fall back to direct child.kill AFTER taskkill finishes so taskkill /T
-          // can walk the full parent-child tree before the root process disappears.
-          if (err || (child.exitCode === null && child.signalCode === null)) {
-            try {
-              child.kill("SIGKILL");
-            } catch {
-              // Process already exited.
-            }
-          }
-        },
-      );
-      killer.unref?.();
-    } catch {
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        // Process already exited.
-      }
-    }
-    return;
-  }
-
-  // POSIX: kill entire process group (-pid) first, falling back to direct pid.
-  try {
-    NodeProcess.kill(-pid, posixSignal);
-  } catch {
-    try {
-      NodeProcess.kill(pid, posixSignal);
-    } catch {
-      // Process already exited.
-    }
-  }
-
-  if (posixSignal !== "SIGKILL") {
-    const escalateTimer = setTimeout(() => {
-      try {
-        NodeProcess.kill(-pid, "SIGKILL");
-      } catch {
-        try {
-          NodeProcess.kill(pid, "SIGKILL");
-        } catch {
-          // Process already exited.
-        }
-      }
-    }, 500);
-    escalateTimer.unref?.();
-  }
+  terminateProcessTreeBestEffort(child, {
+    posixSignal,
+    win32FallbackSignal: "SIGKILL",
+    escalateToSigkillAfterMs: posixSignal !== "SIGKILL" ? 500 : undefined,
+  });
 }
 
 async function rmWorktreeDirWithWin32Retry(worktreePath: string): Promise<void> {

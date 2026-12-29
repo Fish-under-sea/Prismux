@@ -297,6 +297,8 @@ export const make = Effect.gen(function* () {
           // LANGUAGE leaves LC_CTYPE, which hooks inherit, alone.
           ...(input.command === "git" ? { LANGUAGE: "C" } : {}),
           ...input.env,
+          // 确保调用方 env 合并后仍无法把 ELECTRON_RUN_AS_NODE 重新注入子进程。
+          ...unsetElectronEnv,
           ...bareRepoEnv,
           ...longPathEnv,
         },

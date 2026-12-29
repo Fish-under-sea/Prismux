@@ -77,7 +77,10 @@ export class DaemonBusinessService {
     return switchChief(this.ctx, rawBody, trustedCallerScope);
   }
 
-  updateChiefProfile(rawBody: unknown, trustedCallerScope: CallerScope): Record<string, unknown> {
+  updateChiefProfile(
+    rawBody: unknown,
+    trustedCallerScope: CallerScope,
+  ): Promise<Record<string, unknown>> {
     return updateChiefProfile(this.ctx, rawBody, trustedCallerScope);
   }
 

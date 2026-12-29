@@ -15,9 +15,10 @@ import {
 } from "../../chief/EmailGovernanceHelpers.js";
 import {
   OutboundAttachmentSecurityError,
-  validateOutboundAttachments,
+  validateOutboundAttachmentsAsync,
   type ResolvedOutboundAttachment,
 } from "../../chief/OutboundAttachmentGuard.js";
+import { isPathStrictlyInsideDirAsync } from "@prismux/wallpaper/node";
 import { writeFileAtomic } from "../../utils/atomicWrite.js";
 import {
   GmailOAuth2InboundAdapter,
@@ -76,7 +77,7 @@ export async function loadValidatedEmailAttachmentsAsync(
   }
   let resolved: ResolvedOutboundAttachment[];
   try {
-    resolved = validateOutboundAttachments(rawAttachments, { channel: "email" });
+    resolved = await validateOutboundAttachmentsAsync(rawAttachments, { channel: "email" });
   } catch (err: unknown) {
     if (err instanceof OutboundAttachmentSecurityError) {
       throw new BusinessRouteError(err.statusCode, err.code, err.message);
@@ -90,6 +91,384 @@ export async function loadValidatedEmailAttachmentsAsync(
       content: await NodeFSP.readFile(item.realPath),
     })),
   );
+}
+
+function createInboundStagingDirProvider(messageId: string): () => Promise<string> {
+  let stagingDir: string | null = null;
+  return async (): Promise<string> => {
+    if (stagingDir) return stagingDir;
+    const root = NodePath.join(NodeOS.tmpdir(), "prismux-mail-inbound");
+    try {
+      await NodeFSP.mkdir(root, { recursive: true });
+      const cutoffMs = Date.now() - 24 * 60 * 60_000;
+      const entries = await NodeFSP.readdir(root, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        const full = NodePath.join(root, entry.name);
+        try {
+          const stat = await NodeFSP.stat(full);
+          if (stat.mtimeMs < cutoffMs) {
+            await NodeFSP.rm(full, { recursive: true, force: true });
+          }
+        } catch {
+          // Ignore transient prune failures
+        }
+      }
+    } catch {
+      // Best-effort cleanup
+    }
+    const safeMsgKey = messageId.replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 64);
+    stagingDir = NodePath.join(
+      root,
+      `${safeMsgKey || "msg"}-${NodeCrypto.randomUUID().slice(0, 8)}`,
+    );
+    await NodeFSP.mkdir(stagingDir, { recursive: true });
+    return stagingDir;
+  };
+}
+
+/** 有界读取远端响应体，超过上限立即中止流，避免恶意外链撑爆内存。 */
+async function readBoundedResponseBytes(
+  resp: Response,
+  maxBytes: number,
+): Promise<Uint8Array | null> {
+  const contentLen = Number(resp.headers.get("content-length") ?? "NaN");
+  if (Number.isFinite(contentLen) && contentLen > maxBytes) {
+    return null;
+  }
+  if (!resp.body) {
+    const buf = new Uint8Array(await resp.arrayBuffer());
+    return buf.byteLength > 0 && buf.byteLength <= maxBytes ? buf : null;
+  }
+  const reader = resp.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  if (total === 0) return null;
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
+}
+
+async function hydrateAgentMailAttachment(
+  deps: MailChannelAdapterDeps,
+  cliPath: string,
+  messageId: string,
+  rawAtt: Record<string, unknown>,
+  attIdx: number,
+  ensureStagingDirAsync: () => Promise<string>,
+): Promise<InboundMediaAttachment> {
+  let attName =
+    (typeof rawAtt["filename"] === "string" && rawAtt["filename"].trim()) ||
+    (typeof rawAtt["name"] === "string" && rawAtt["name"].trim()) ||
+    `attachment-${attIdx + 1}.bin`;
+  let attMime =
+    (typeof rawAtt["content_type"] === "string" && rawAtt["content_type"].trim()) ||
+    (typeof rawAtt["mime_type"] === "string" && rawAtt["mime_type"].trim()) ||
+    (typeof rawAtt["mimeType"] === "string" && rawAtt["mimeType"].trim()) ||
+    "application/octet-stream";
+  const attUrl =
+    (typeof rawAtt["download_url"] === "string" && rawAtt["download_url"].trim()) ||
+    (typeof rawAtt["url"] === "string" && rawAtt["url"].trim()) ||
+    undefined;
+  const attBase64 =
+    (typeof rawAtt["content_base64"] === "string" && rawAtt["content_base64"].trim()) ||
+    (typeof rawAtt["base64"] === "string" && rawAtt["base64"].trim()) ||
+    undefined;
+  let attLocalPath =
+    (typeof rawAtt["local_path"] === "string" && rawAtt["local_path"].trim()) ||
+    (typeof rawAtt["path"] === "string" && rawAtt["path"].trim()) ||
+    undefined;
+  const attId =
+    (typeof rawAtt["attachment_id"] === "string" && rawAtt["attachment_id"].trim()) ||
+    (typeof rawAtt["attachmentId"] === "string" && rawAtt["attachmentId"].trim()) ||
+    (typeof rawAtt["id"] === "string" && rawAtt["id"].trim()) ||
+    undefined;
+  const rawSize = rawAtt["size"];
+  let attSizeBytes =
+    typeof rawSize === "number" && Number.isFinite(rawSize)
+      ? rawSize
+      : typeof rawSize === "string" && /^\d+$/.test(rawSize.trim())
+        ? Number.parseInt(rawSize.trim(), 10)
+        : undefined;
+
+  if (
+    !attLocalPath &&
+    !attBase64 &&
+    attId &&
+    (attSizeBytes === undefined || attSizeBytes <= MAX_DOWNLOAD_ATTACHMENT_BYTES)
+  ) {
+    try {
+      const baseDir = await ensureStagingDirAsync();
+      const relSubDir = `att-${attIdx + 1}`;
+      const absSubDir = NodePath.join(baseDir, relSubDir);
+      await NodeFSP.mkdir(absSubDir, { recursive: true });
+      const dlRes = await deps.agentMail.runCli(
+        cliPath,
+        [
+          "attachment",
+          "+download",
+          "--msg",
+          messageId,
+          "--att",
+          attId,
+          "--output",
+          `./${relSubDir}`,
+        ],
+        AGENT_MAIL_CLI_OP_TIMEOUT_MS,
+        { cwd: baseDir },
+      );
+      if (dlRes.exitCode === 0) {
+        const dlJson = extractJsonFromCliOutput(dlRes.stdout);
+        const dlData =
+          isPlainRecord(dlJson) && isPlainRecord(dlJson["data"])
+            ? dlJson["data"]
+            : isPlainRecord(dlJson)
+              ? dlJson
+              : null;
+        const savedTo =
+          dlData && typeof dlData["saved_to"] === "string" && dlData["saved_to"].trim()
+            ? NodePath.resolve(baseDir, dlData["saved_to"].trim())
+            : undefined;
+        // 严格 realpath 包含边界校验：拒绝越出本次暂存目录的 saved_to 路径。
+        if (
+          savedTo &&
+          (await pathExistsAsync(savedTo)) &&
+          (await isPathStrictlyInsideDirAsync(savedTo, baseDir))
+        ) {
+          attLocalPath = savedTo;
+        } else {
+          const entries = await NodeFSP.readdir(absSubDir, { withFileTypes: true });
+          const firstFile = entries.find((e) => e.isFile());
+          if (firstFile) {
+            attLocalPath = NodePath.join(absSubDir, firstFile.name);
+          }
+        }
+        if (attLocalPath && attSizeBytes === undefined) {
+          try {
+            attSizeBytes = (await NodeFSP.stat(attLocalPath)).size;
+          } catch {
+            // Ignore stat errors
+          }
+        }
+      }
+    } catch {
+      // Best-effort download; keep metadata fallback so user sees diagnostic note
+    }
+  }
+
+  if (attLocalPath && (!attMime || attMime.toLowerCase() === "application/octet-stream")) {
+    const detected = await sniffFileMagicImageAsync(attLocalPath);
+    if (detected) {
+      attMime = detected.mimeType;
+      if (!/\.(?:png|jpe?g|gif|webp)$/i.test(attName)) {
+        attName = `${attName}${detected.ext}`;
+      }
+    }
+  }
+
+  const kind: InboundMediaAttachment["kind"] = attMime.startsWith("image/")
+    ? "image"
+    : attMime.startsWith("video/")
+      ? "video"
+      : attMime.startsWith("audio/")
+        ? "audio"
+        : "file";
+  return {
+    kind,
+    name: attName,
+    mimeType: attMime,
+    ...(attSizeBytes !== undefined ? { sizeBytes: attSizeBytes } : {}),
+    ...(attLocalPath ? { localPath: attLocalPath } : {}),
+    ...(attBase64 ? { base64: attBase64 } : {}),
+    ...(attUrl ? { url: attUrl } : {}),
+  };
+}
+
+async function hydrateFreshHtmlInlineImages(
+  resolvedHtmlBody: string,
+  remainingSlots: number,
+  ensureStagingDirAsync: () => Promise<string>,
+): Promise<InboundMediaAttachment[]> {
+  if (remainingSlots <= 0) return [];
+  const inlineImages = extractFreshHtmlInlineImages(resolvedHtmlBody, remainingSlots);
+  const results: InboundMediaAttachment[] = [];
+
+  for (let inlineIdx = 0; inlineIdx < inlineImages.length; inlineIdx += 1) {
+    const inline = inlineImages[inlineIdx]!;
+    if (inline.kind === "data_uri" && inline.base64 && inline.mimeType) {
+      // 校验 data: URI 实际字节魔数，拒绝伪装为图片的非栅格载荷。
+      const decoded = Buffer.from(inline.base64, "base64");
+      if (decoded.byteLength === 0 || decoded.byteLength > MAX_INLINE_IMAGE_BYTES) {
+        continue;
+      }
+      const detected = detectRasterImageFromMagicBytes(decoded);
+      if (!detected) continue;
+      results.push({
+        kind: "image",
+        name: inline.suggestedName,
+        mimeType: detected.mimeType,
+        sizeBytes: decoded.byteLength,
+        base64: inline.base64,
+      });
+      continue;
+    }
+
+    if (inline.kind !== "url") continue;
+    try {
+      const resp = await fetch(inline.src, { signal: AbortSignal.timeout(10_000) });
+      if (!resp.ok) continue;
+      const bytes = await readBoundedResponseBytes(resp, MAX_INLINE_IMAGE_BYTES);
+      if (!bytes) continue;
+      const detected = detectRasterImageFromMagicBytes(bytes);
+      if (!detected) continue;
+      const baseDir = await ensureStagingDirAsync();
+      const safeBase =
+        inline.suggestedName.replace(/[\r\n\t/\\<>:"|?*]+/g, "_").trim() ||
+        `inline-image-${inlineIdx + 1}`;
+      const finalName = /\.(?:png|jpe?g|gif|webp)$/i.test(safeBase)
+        ? safeBase
+        : `${safeBase}${detected.ext}`;
+      const localPath = NodePath.join(baseDir, `inline-${inlineIdx + 1}-${finalName}`);
+      await writeFileAtomic(localPath, bytes);
+      results.push({
+        kind: "image",
+        name: finalName,
+        mimeType: detected.mimeType,
+        sizeBytes: bytes.byteLength,
+        localPath,
+      });
+    } catch {
+      // Best-effort inline image fetch; skip unreachable remote images silently
+    }
+  }
+  return results;
+}
+
+async function hydrateSingleAgentMailMessage(
+  deps: MailChannelAdapterDeps,
+  cliPath: string,
+  msg: InboundEmailMessage,
+): Promise<InboundEmailMessage> {
+  const readRes = await deps.agentMail.runCli(
+    cliPath,
+    ["message", "+read", "--id", msg.messageId],
+    AGENT_MAIL_CLI_OP_TIMEOUT_MS,
+  );
+  if (readRes.exitCode !== 0) return msg;
+  const parsedRead = extractJsonFromCliOutput(readRes.stdout);
+  if (!isPlainRecord(parsedRead)) return msg;
+
+  const data = isPlainRecord(parsedRead["data"]) ? parsedRead["data"] : parsedRead;
+  const bodyFmt =
+    typeof data["body_format"] === "string" ? data["body_format"].toUpperCase() : "PLAIN";
+  const explicitText =
+    typeof data["text"] === "string"
+      ? data["text"]
+      : typeof data["textBody"] === "string"
+        ? data["textBody"]
+        : typeof data["plain"] === "string"
+          ? data["plain"]
+          : undefined;
+  const explicitHtml =
+    typeof data["html"] === "string"
+      ? data["html"]
+      : typeof data["htmlBody"] === "string"
+        ? data["htmlBody"]
+        : undefined;
+  const rawBody = typeof data["body"] === "string" ? data["body"] : undefined;
+  const resolvedTextBody =
+    explicitText ?? (rawBody !== undefined && bodyFmt !== "HTML" ? rawBody : undefined);
+  const resolvedHtmlBody =
+    explicitHtml ?? (rawBody !== undefined && bodyFmt === "HTML" ? rawBody : undefined);
+  const fullTo = extractAgentMailAddressList(data["to"]);
+  const fullFrom = extractAgentMailAddressFromField(data["from"]);
+  const rawInReplyTo =
+    typeof data["in_reply_to"] === "string"
+      ? data["in_reply_to"].trim()
+      : typeof data["inReplyTo"] === "string"
+        ? data["inReplyTo"].trim()
+        : undefined;
+  const rawRefs = Array.isArray(data["references"])
+    ? data["references"].filter((r): r is string => typeof r === "string" && r.trim().length > 0)
+    : typeof data["references"] === "string"
+      ? data["references"].split(/\s+/).filter(Boolean)
+      : undefined;
+
+  const ensureStagingDirAsync = createInboundStagingDirProvider(msg.messageId);
+  const rawAtts = Array.isArray(data["attachments"]) ? data["attachments"] : [];
+  const parsedAtts: InboundMediaAttachment[] = [];
+  for (
+    let attIdx = 0;
+    attIdx < rawAtts.length && parsedAtts.length < MAX_INBOUND_MAIL_ATTACHMENTS;
+    attIdx += 1
+  ) {
+    const rawAtt = rawAtts[attIdx];
+    if (!isPlainRecord(rawAtt)) continue;
+    parsedAtts.push(
+      await hydrateAgentMailAttachment(
+        deps,
+        cliPath,
+        msg.messageId,
+        rawAtt,
+        attIdx,
+        ensureStagingDirAsync,
+      ),
+    );
+  }
+
+  if (resolvedHtmlBody && parsedAtts.length < MAX_INBOUND_MAIL_ATTACHMENTS) {
+    const inlineAtts = await hydrateFreshHtmlInlineImages(
+      resolvedHtmlBody,
+      MAX_INBOUND_MAIL_ATTACHMENTS - parsedAtts.length,
+      ensureStagingDirAsync,
+    );
+    parsedAtts.push(...inlineAtts);
+  }
+
+  const readReceivedAt = parseAgentMailTimestampMs(
+    data["created_at"] ??
+      data["received_at"] ??
+      data["receivedAt"] ??
+      data["sent_at"] ??
+      data["sentAt"] ??
+      data["date"] ??
+      data["send_time"] ??
+      data["receive_time"] ??
+      data["timestamp"] ??
+      data["time"],
+  );
+  return {
+    ...msg,
+    ...(fullFrom ? { from: fullFrom } : {}),
+    ...(fullTo.length > 0 ? { to: fullTo } : {}),
+    ...(resolvedTextBody !== undefined ? { textBody: resolvedTextBody } : {}),
+    ...(resolvedHtmlBody !== undefined ? { htmlBody: resolvedHtmlBody } : {}),
+    ...(parsedAtts.length > 0 ? { attachments: parsedAtts } : {}),
+    ...(rawInReplyTo ? { inReplyTo: rawInReplyTo } : {}),
+    ...(rawRefs && rawRefs.length > 0 ? { references: rawRefs } : {}),
+    ...(msg.receivedAt === undefined && Number.isFinite(readReceivedAt)
+      ? { receivedAt: readReceivedAt }
+      : {}),
+  } as InboundEmailMessage;
 }
 
 export interface MailChannelAdapterDeps {
@@ -461,333 +840,16 @@ export async function createInboundAdapterForConfig(
             hasRealMessageId &&
             !deps.persistence.isInboundEmailStaleOrProcessed(msg) &&
             (matchesFactoryTrigger(msg, triggerTag) || effectiveIntakeMode === "unified_chief");
-          if (shouldHydrate) {
-            try {
-              const readRes = await deps.agentMail.runCli(
-                cliPath,
-                ["message", "+read", "--id", msg.messageId],
-                AGENT_MAIL_CLI_OP_TIMEOUT_MS,
-              );
-              if (readRes.exitCode === 0) {
-                const parsedRead = extractJsonFromCliOutput(readRes.stdout);
-                if (isPlainRecord(parsedRead)) {
-                  const data = isPlainRecord(parsedRead["data"]) ? parsedRead["data"] : parsedRead;
-                  const bodyFmt =
-                    typeof data["body_format"] === "string"
-                      ? data["body_format"].toUpperCase()
-                      : "PLAIN";
-                  const explicitText =
-                    typeof data["text"] === "string"
-                      ? data["text"]
-                      : typeof data["textBody"] === "string"
-                        ? data["textBody"]
-                        : typeof data["plain"] === "string"
-                          ? data["plain"]
-                          : undefined;
-                  const explicitHtml =
-                    typeof data["html"] === "string"
-                      ? data["html"]
-                      : typeof data["htmlBody"] === "string"
-                        ? data["htmlBody"]
-                        : undefined;
-                  const rawBody = typeof data["body"] === "string" ? data["body"] : undefined;
-                  const resolvedTextBody =
-                    explicitText ??
-                    (rawBody !== undefined && bodyFmt !== "HTML" ? rawBody : undefined);
-                  const resolvedHtmlBody =
-                    explicitHtml ??
-                    (rawBody !== undefined && bodyFmt === "HTML" ? rawBody : undefined);
-                  const fullTo = extractAgentMailAddressList(data["to"]);
-                  const fullFrom = extractAgentMailAddressFromField(data["from"]);
-                  const rawInReplyTo =
-                    typeof data["in_reply_to"] === "string"
-                      ? data["in_reply_to"].trim()
-                      : typeof data["inReplyTo"] === "string"
-                        ? data["inReplyTo"].trim()
-                        : undefined;
-                  const rawRefs = Array.isArray(data["references"])
-                    ? data["references"].filter(
-                        (r): r is string => typeof r === "string" && r.trim().length > 0,
-                      )
-                    : typeof data["references"] === "string"
-                      ? data["references"].split(/\s+/).filter(Boolean)
-                      : undefined;
-                  const rawAtts = Array.isArray(data["attachments"]) ? data["attachments"] : [];
-                  const parsedAtts: InboundMediaAttachment[] = [];
-
-                  let stagingDir: string | null = null;
-                  const ensureStagingDirAsync = async (): Promise<string> => {
-                    if (stagingDir) return stagingDir;
-                    const root = NodePath.join(NodeOS.tmpdir(), "prismux-mail-inbound");
-                    try {
-                      await NodeFSP.mkdir(root, { recursive: true });
-                      // Opportunistically prune staging folders older than 24h
-                      const cutoffMs = Date.now() - 24 * 60 * 60_000;
-                      const entries = await NodeFSP.readdir(root, { withFileTypes: true });
-                      for (const entry of entries) {
-                        if (!entry.isDirectory()) continue;
-                        const full = NodePath.join(root, entry.name);
-                        try {
-                          const stat = await NodeFSP.stat(full);
-                          if (stat.mtimeMs < cutoffMs) {
-                            await NodeFSP.rm(full, { recursive: true, force: true });
-                          }
-                        } catch {
-                          // Ignore transient prune failures
-                        }
-                      }
-                    } catch {
-                      // Best-effort cleanup
-                    }
-                    const safeMsgKey = msg.messageId.replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 64);
-                    stagingDir = NodePath.join(
-                      root,
-                      `${safeMsgKey || "msg"}-${NodeCrypto.randomUUID().slice(0, 8)}`,
-                    );
-                    await NodeFSP.mkdir(stagingDir, { recursive: true });
-                    return stagingDir;
-                  };
-
-                  // 1. Hydrate normal attachments (download via `agently-cli attachment +download` when only `attachment_id` is returned)
-                  for (
-                    let attIdx = 0;
-                    attIdx < rawAtts.length && parsedAtts.length < MAX_INBOUND_MAIL_ATTACHMENTS;
-                    attIdx += 1
-                  ) {
-                    const rawAtt = rawAtts[attIdx];
-                    if (!isPlainRecord(rawAtt)) continue;
-                    let attName =
-                      (typeof rawAtt["filename"] === "string" && rawAtt["filename"].trim()) ||
-                      (typeof rawAtt["name"] === "string" && rawAtt["name"].trim()) ||
-                      `attachment-${attIdx + 1}.bin`;
-                    let attMime =
-                      (typeof rawAtt["content_type"] === "string" &&
-                        rawAtt["content_type"].trim()) ||
-                      (typeof rawAtt["mime_type"] === "string" && rawAtt["mime_type"].trim()) ||
-                      (typeof rawAtt["mimeType"] === "string" && rawAtt["mimeType"].trim()) ||
-                      "application/octet-stream";
-                    const attUrl =
-                      (typeof rawAtt["download_url"] === "string" &&
-                        rawAtt["download_url"].trim()) ||
-                      (typeof rawAtt["url"] === "string" && rawAtt["url"].trim()) ||
-                      undefined;
-                    const attBase64 =
-                      (typeof rawAtt["content_base64"] === "string" &&
-                        rawAtt["content_base64"].trim()) ||
-                      (typeof rawAtt["base64"] === "string" && rawAtt["base64"].trim()) ||
-                      undefined;
-                    let attLocalPath =
-                      (typeof rawAtt["local_path"] === "string" && rawAtt["local_path"].trim()) ||
-                      (typeof rawAtt["path"] === "string" && rawAtt["path"].trim()) ||
-                      undefined;
-                    const attId =
-                      (typeof rawAtt["attachment_id"] === "string" &&
-                        rawAtt["attachment_id"].trim()) ||
-                      (typeof rawAtt["attachmentId"] === "string" &&
-                        rawAtt["attachmentId"].trim()) ||
-                      (typeof rawAtt["id"] === "string" && rawAtt["id"].trim()) ||
-                      undefined;
-                    const rawSize = rawAtt["size"];
-                    let attSizeBytes =
-                      typeof rawSize === "number" && Number.isFinite(rawSize)
-                        ? rawSize
-                        : typeof rawSize === "string" && /^\d+$/.test(rawSize.trim())
-                          ? Number.parseInt(rawSize.trim(), 10)
-                          : undefined;
-
-                    // Download via `agently-cli attachment +download` when only `attachment_id` is available
-                    if (
-                      !attLocalPath &&
-                      !attBase64 &&
-                      attId &&
-                      (attSizeBytes === undefined || attSizeBytes <= MAX_DOWNLOAD_ATTACHMENT_BYTES)
-                    ) {
-                      try {
-                        const baseDir = await ensureStagingDirAsync();
-                        const relSubDir = `att-${attIdx + 1}`;
-                        const absSubDir = NodePath.join(baseDir, relSubDir);
-                        await NodeFSP.mkdir(absSubDir, { recursive: true });
-                        const dlRes = await deps.agentMail.runCli(
-                          cliPath,
-                          [
-                            "attachment",
-                            "+download",
-                            "--msg",
-                            msg.messageId,
-                            "--att",
-                            attId,
-                            "--output",
-                            `./${relSubDir}`,
-                          ],
-                          AGENT_MAIL_CLI_OP_TIMEOUT_MS,
-                          { cwd: baseDir },
-                        );
-                        if (dlRes.exitCode === 0) {
-                          const dlJson = extractJsonFromCliOutput(dlRes.stdout);
-                          const dlData =
-                            isPlainRecord(dlJson) && isPlainRecord(dlJson["data"])
-                              ? dlJson["data"]
-                              : isPlainRecord(dlJson)
-                                ? dlJson
-                                : null;
-                          const savedTo =
-                            dlData &&
-                            typeof dlData["saved_to"] === "string" &&
-                            dlData["saved_to"].trim()
-                              ? dlData["saved_to"].trim()
-                              : undefined;
-                          if (savedTo && (await pathExistsAsync(savedTo))) {
-                            attLocalPath = savedTo;
-                          } else {
-                            // Fallback: pick first file materialized inside relSubDir
-                            const entries = await NodeFSP.readdir(absSubDir, {
-                              withFileTypes: true,
-                            });
-                            const firstFile = entries.find((e) => e.isFile());
-                            if (firstFile) {
-                              attLocalPath = NodePath.join(absSubDir, firstFile.name);
-                            }
-                          }
-                          if (attLocalPath && attSizeBytes === undefined) {
-                            try {
-                              attSizeBytes = (await NodeFSP.stat(attLocalPath)).size;
-                            } catch {
-                              // Ignore stat errors
-                            }
-                          }
-                        }
-                      } catch {
-                        // Best-effort download; keep metadata fallback so user sees diagnostic note
-                      }
-                    }
-
-                    if (
-                      attLocalPath &&
-                      (!attMime || attMime.toLowerCase() === "application/octet-stream")
-                    ) {
-                      const detected = await sniffFileMagicImageAsync(attLocalPath);
-                      if (detected) {
-                        attMime = detected.mimeType;
-                        if (!/\.(?:png|jpe?g|gif|webp)$/i.test(attName)) {
-                          attName = `${attName}${detected.ext}`;
-                        }
-                      }
-                    }
-
-                    const kind: InboundMediaAttachment["kind"] = attMime.startsWith("image/")
-                      ? "image"
-                      : attMime.startsWith("video/")
-                        ? "video"
-                        : attMime.startsWith("audio/")
-                          ? "audio"
-                          : "file";
-                    parsedAtts.push({
-                      kind,
-                      name: attName,
-                      mimeType: attMime,
-                      ...(attSizeBytes !== undefined ? { sizeBytes: attSizeBytes } : {}),
-                      ...(attLocalPath ? { localPath: attLocalPath } : {}),
-                      ...(attBase64 ? { base64: attBase64 } : {}),
-                      ...(attUrl ? { url: attUrl } : {}),
-                    });
-                  }
-
-                  // 2. Hydrate inline images embedded directly inside fresh HTML body
-                  // (e.g. QQ Mail `<img src="https://wx.mail.qq.com/download/download?..." image-inside-content="1">`)
-                  if (resolvedHtmlBody && parsedAtts.length < MAX_INBOUND_MAIL_ATTACHMENTS) {
-                    const inlineImages = extractFreshHtmlInlineImages(
-                      resolvedHtmlBody,
-                      MAX_INBOUND_MAIL_ATTACHMENTS - parsedAtts.length,
-                    );
-                    for (let inlineIdx = 0; inlineIdx < inlineImages.length; inlineIdx += 1) {
-                      const inline = inlineImages[inlineIdx]!;
-                      if (inline.kind === "data_uri" && inline.base64 && inline.mimeType) {
-                        parsedAtts.push({
-                          kind: "image",
-                          name: inline.suggestedName,
-                          mimeType: inline.mimeType,
-                          base64: inline.base64,
-                        });
-                        continue;
-                      }
-                      if (inline.kind === "url") {
-                        try {
-                          const resp = await fetch(inline.src, {
-                            signal: AbortSignal.timeout(10_000),
-                          });
-                          if (!resp.ok) continue;
-                          const contentLen = Number(resp.headers.get("content-length") ?? "NaN");
-                          if (Number.isFinite(contentLen) && contentLen > MAX_INLINE_IMAGE_BYTES) {
-                            continue;
-                          }
-                          const bytes = new Uint8Array(await resp.arrayBuffer());
-                          if (bytes.byteLength === 0 || bytes.byteLength > MAX_INLINE_IMAGE_BYTES) {
-                            continue;
-                          }
-                          const detected = detectRasterImageFromMagicBytes(bytes);
-                          if (!detected) {
-                            // Skip non-image responses (e.g. auth HTML pages or SVG icons)
-                            continue;
-                          }
-                          const baseDir = await ensureStagingDirAsync();
-                          const safeBase =
-                            inline.suggestedName.replace(/[\r\n\t/\\<>:"|?*]+/g, "_").trim() ||
-                            `inline-image-${inlineIdx + 1}`;
-                          const finalName = /\.(?:png|jpe?g|gif|webp)$/i.test(safeBase)
-                            ? safeBase
-                            : `${safeBase}${detected.ext}`;
-                          const localPath = NodePath.join(
-                            baseDir,
-                            `inline-${inlineIdx + 1}-${finalName}`,
-                          );
-                          await writeFileAtomic(localPath, bytes);
-                          parsedAtts.push({
-                            kind: "image",
-                            name: finalName,
-                            mimeType: detected.mimeType,
-                            sizeBytes: bytes.byteLength,
-                            localPath,
-                          });
-                        } catch {
-                          // Best-effort inline image fetch; skip unreachable remote images silently
-                        }
-                      }
-                    }
-                  }
-                  const readReceivedAt = parseAgentMailTimestampMs(
-                    data["created_at"] ??
-                      data["received_at"] ??
-                      data["receivedAt"] ??
-                      data["sent_at"] ??
-                      data["sentAt"] ??
-                      data["date"] ??
-                      data["send_time"] ??
-                      data["receive_time"] ??
-                      data["timestamp"] ??
-                      data["time"],
-                  );
-                  const hydratedMsg = {
-                    ...msg,
-                    ...(fullFrom ? { from: fullFrom } : {}),
-                    ...(fullTo.length > 0 ? { to: fullTo } : {}),
-                    ...(resolvedTextBody !== undefined ? { textBody: resolvedTextBody } : {}),
-                    ...(resolvedHtmlBody !== undefined ? { htmlBody: resolvedHtmlBody } : {}),
-                    ...(parsedAtts.length > 0 ? { attachments: parsedAtts } : {}),
-                    ...(rawInReplyTo ? { inReplyTo: rawInReplyTo } : {}),
-                    ...(rawRefs && rawRefs.length > 0 ? { references: rawRefs } : {}),
-                    ...(msg.receivedAt === undefined && Number.isFinite(readReceivedAt)
-                      ? { receivedAt: readReceivedAt }
-                      : {}),
-                  } as InboundEmailMessage;
-                  hydrated.push(hydratedMsg);
-                  continue;
-                }
-              }
-            } catch {
-              // Fall back to snippet when `+read` fails
-            }
+          if (!shouldHydrate) {
+            hydrated.push(msg);
+            continue;
           }
-          hydrated.push(msg);
+          try {
+            hydrated.push(await hydrateSingleAgentMailMessage(deps, cliPath, msg));
+          } catch {
+            // Fall back to snippet when `+read` fails
+            hydrated.push(msg);
+          }
         }
         return {
           messages: hydrated,

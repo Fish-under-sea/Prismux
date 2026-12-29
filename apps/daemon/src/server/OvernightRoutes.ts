@@ -426,6 +426,7 @@ export class OvernightRouteService {
   }
 
   startSchedulerIfEnabled(): void {
+    this.persistence.markStarted();
     this.emailChannel.reconfigurePollTimer();
   }
 
@@ -434,6 +435,15 @@ export class OvernightRouteService {
     this.taskAndRunExecutor.abortAllActiveRuns();
     this.agentMail.stopActiveLogin();
     this.gmailOAuth.clearPendingStates();
+    this.persistence.markStopped();
+  }
+
+  async stopAndFlush(): Promise<void> {
+    this.emailChannel.stopTimers();
+    this.taskAndRunExecutor.abortAllActiveRuns();
+    this.agentMail.stopActiveLogin();
+    this.gmailOAuth.clearPendingStates();
+    await this.persistence.flushAll();
     this.persistence.markStopped();
   }
 
@@ -728,10 +738,10 @@ export class OvernightRouteService {
         next.strategy.agentModel,
       );
       if (
-        this.taskAndRunExecutor.requiresStrictPersonalSenderWhitelist(
+        (await this.taskAndRunExecutor.requiresStrictPersonalSenderWhitelistAsync(
           effectiveProviderAfterUpdate,
           next.strategy.agentModel,
-        ) &&
+        )) &&
         next.strategy.allowedSenders.some((entry) => entry.includes("*"))
       ) {
         throw new BusinessRouteError(

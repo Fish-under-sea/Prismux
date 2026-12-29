@@ -528,7 +528,7 @@ export function makeGitCommandExecutor(deps: GitCommandExecutorDeps): GitCommand
         );
         const hostEnv = yield* HostProcess.Environment;
         const sanitizedHostEnv = stripElectronRunAsNodeFromEnv(hostEnv, hostPlatform);
-        const baseEnv: NodeJS.ProcessEnv = {
+        const mergedEnv: NodeJS.ProcessEnv = {
           ...sanitizedHostEnv,
           ...unsetInheritedRepositoryEnv(sanitizedHostEnv, hostPlatform),
           // English diagnostics without overriding LC_CTYPE or LC_ALL, which hooks inherit.
@@ -538,6 +538,7 @@ export function makeGitCommandExecutor(deps: GitCommandExecutorDeps): GitCommand
           ...input.env,
           ...trace2Monitor.env,
         };
+        const baseEnv = stripElectronRunAsNodeFromEnv(mergedEnv, hostPlatform);
         const env = { ...baseEnv, ...explicitBareRepositoryEnv(baseEnv, hostPlatform) };
         const spawnEnv = { ...env, ...windowsLongPathConfigEnv(hostPlatform, env) };
         const resolved = yield* resolveSpawnCommand("git", commandInput.args, { env: spawnEnv });

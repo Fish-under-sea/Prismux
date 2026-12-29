@@ -970,10 +970,17 @@ export class DaemonRpcServer {
     this.activeSockets.add(ws);
     this.socketCleanups.set(ws, cleanupSubscriptions);
 
+    // 端到端背压上限：单连接待发缓冲超 8 MiB 时丢弃高吞吐实时 PTY 帧并通知客户端按序号重同步，防慢消费者 OOM。
+    const MAX_WS_PTY_BUFFERED_BYTES = 8 * 1024 * 1024;
     const sendJson = (payload: unknown): void => {
       if (ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify(payload));
       }
+    };
+    const sendPtyFrame = (payload: unknown): void => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      if (ws.bufferedAmount > MAX_WS_PTY_BUFFERED_BYTES) return;
+      ws.send(JSON.stringify(payload));
     };
 
     ws.on("message", (rawData: WebSocket.RawData) => {
@@ -1024,7 +1031,7 @@ export class DaemonRpcServer {
               ptyId,
               (frame) => {
                 if (!isSyncReplay) {
-                  sendJson({ type: "pty.frame", frame });
+                  sendPtyFrame({ type: "pty.frame", frame });
                   return;
                 }
                 const frameBytes = Buffer.byteLength(frame.data, "utf8");

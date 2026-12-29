@@ -3,9 +3,8 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodeHttps from "node:https";
-import * as NodeProcess from "node:process";
-import * as NodeTimersPromises from "node:timers/promises";
 import { DEFAULT_APP_VERSION } from "@prismux/protocol";
+import { publishFileAsync } from "../utils/atomicWrite.js";
 import { stripSensitiveRedirectHeaders } from "../utils/httpHeaders.js";
 import {
   GITEE_SUBDOMAIN_RE,
@@ -16,7 +15,7 @@ import {
   type UpdaterHttpSecurityOptions,
 } from "./updaterTypes.js";
 
-const RETRYABLE_WIN32_RENAME_CODES = new Set(["EBUSY", "EPERM", "EACCES"]);
+export { publishFileAsync };
 
 export const UPDATER_ALLOWED_EXACT_HOSTS: ReadonlySet<string> = new Set([
   "api.github.com",
@@ -256,27 +255,6 @@ export async function getFileSizeIfExistsAsync(filePath: string): Promise<number
     return st.isFile() ? st.size : null;
   } catch {
     return null;
-  }
-}
-
-/** 异步发布临时文件至目标路径，并在 Windows 上针对杀软/句柄暂占执行 `EBUSY`/`EPERM`/`EACCES` 退避重试。 */
-export async function publishFileAsync(source: string, target: string): Promise<void> {
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      await NodeFSP.rename(source, target);
-      return;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code ?? "";
-      if (
-        NodeProcess.platform === "win32" &&
-        attempt < 20 &&
-        RETRYABLE_WIN32_RENAME_CODES.has(code)
-      ) {
-        await NodeTimersPromises.setTimeout(50);
-        continue;
-      }
-      throw error;
-    }
   }
 }
 

@@ -12,6 +12,7 @@ import {
   AntigravityPolicyGuard,
 } from "../security/AntigravityPolicyGuard.js";
 import { sanitizeChildEnv } from "../core/CoreServerSupervisor.js";
+import { terminateProcessTreeBestEffort } from "../utils/processTreeKill.js";
 
 const GIT_INSPECTION_TIMEOUT_MS = 15_000;
 const GIT_INSPECTION_MAX_BUFFER_BYTES = 8 * 1024 * 1024;
@@ -42,8 +43,6 @@ interface GitDiffSnapshot {
   diffStats: DispatchArtifactDiffStats;
 }
 
-const TASKKILL_TIMEOUT_MS = 5_000;
-
 function buildGitInspectionEnv(): Record<string, string> {
   return {
     ...sanitizeChildEnv(NodeProcess.env),
@@ -53,58 +52,10 @@ function buildGitInspectionEnv(): Record<string, string> {
 }
 
 function killGitProcessTreeBestEffort(child: NodeChildProcess.ChildProcess): void {
-  const pid = child.pid;
-  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) {
-    try {
-      child.kill("SIGKILL");
-    } catch {
-      // Process already exited.
-    }
-    return;
-  }
-  if (NodeProcess.platform === "win32") {
-    try {
-      const killer = NodeChildProcess.execFile(
-        "taskkill",
-        ["/pid", String(pid), "/T", "/F"],
-        {
-          windowsHide: true,
-          timeout: TASKKILL_TIMEOUT_MS,
-          env: sanitizeChildEnv(NodeProcess.env),
-        },
-        (err) => {
-          if (err || (child.exitCode === null && child.signalCode === null)) {
-            try {
-              child.kill("SIGKILL");
-            } catch {
-              // Process already exited.
-            }
-          }
-        },
-      );
-      killer.unref?.();
-    } catch {
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        // Process already exited.
-      }
-    }
-    return;
-  }
-  if (pid > 1 && pid !== NodeProcess.pid) {
-    try {
-      NodeProcess.kill(-pid, "SIGKILL");
-      return;
-    } catch {
-      // Process group may already have exited; fall back to direct pid.
-    }
-  }
-  try {
-    child.kill("SIGKILL");
-  } catch {
-    // Process already exited.
-  }
+  terminateProcessTreeBestEffort(child, {
+    posixSignal: "SIGKILL",
+    win32FallbackSignal: "SIGKILL",
+  });
 }
 
 function runGitSafe(cwd: string, args: string[]): string | null {

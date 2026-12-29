@@ -1,4 +1,5 @@
 import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import type { OutboundFileAttachment, OutboundFileAttachmentKind } from "@prismux/protocol";
 
@@ -451,6 +452,151 @@ export function validateOutboundAttachments(
         }
       } catch {
         headBytes = undefined;
+      }
+    }
+
+    const mimeType = item.mimeType?.trim() || inferAttachmentMimeType(realPath, headBytes);
+    const kind = inferAttachmentKind(mimeType, realPath, item.kind);
+    const name = sanitizeOutboundAttachmentFilename(
+      item.name ?? NodePath.basename(absPath),
+      `attachment-${idx + 1}`,
+    );
+
+    resolvedList.push({
+      path: absPath,
+      realPath,
+      name,
+      mimeType,
+      kind,
+      sizeBytes: stat.size,
+    });
+  }
+
+  return resolvedList;
+}
+
+/**
+ * 异步版外发附件安全守卫，与 `validateOutboundAttachments` 执行完全一致的
+ * 通道权限、数量上限、敏感路径（含软链接 realpath 逃逸）、常规文件、总大小与魔数探测校验，
+ * 且全程零同步 FS 阻塞，供 Daemon 邮件与消息热路径调用。
+ */
+export async function validateOutboundAttachmentsAsync(
+  rawAttachments: unknown,
+  options: {
+    readonly channel: "email" | "qq_private" | "qq_group";
+    readonly ownerVerified?: boolean;
+    readonly maxTotalBytes?: number;
+    readonly maxCount?: number;
+  },
+): Promise<ResolvedOutboundAttachment[]> {
+  const list = parseRawOutboundAttachments(rawAttachments);
+  if (list.length === 0) {
+    return [];
+  }
+
+  if (options.channel === "qq_group" && options.ownerVerified !== true) {
+    throw new OutboundAttachmentSecurityError(
+      "ATTACHMENT_CHANNEL_FORBIDDEN",
+      "安全红线：未通过宿主主人身份核验的 QQ 群聊禁止外发本机文件附件。",
+      403,
+    );
+  }
+
+  const maxCount = Math.max(1, options.maxCount ?? MAX_OUTBOUND_ATTACHMENTS);
+  if (list.length > maxCount) {
+    throw new OutboundAttachmentSecurityError(
+      "ATTACHMENT_COUNT_EXCEEDED",
+      `单次最多允许发送 ${maxCount} 个附件（当前传入 ${list.length} 个）。`,
+      400,
+    );
+  }
+
+  const maxTotalBytes =
+    options.maxTotalBytes ??
+    (options.channel === "email"
+      ? MAX_EMAIL_ATTACHMENTS_TOTAL_BYTES
+      : MAX_QQ_ATTACHMENTS_TOTAL_BYTES);
+
+  let totalBytes = 0;
+  const resolvedList: ResolvedOutboundAttachment[] = [];
+
+  for (let idx = 0; idx < list.length; idx += 1) {
+    const item = list[idx]!;
+    const rawPath = item.path.trim();
+    if (!rawPath || rawPath.includes("\0")) {
+      throw new OutboundAttachmentSecurityError(
+        "ATTACHMENT_PATH_INVALID",
+        `第 ${idx + 1} 个附件路径非法。`,
+        400,
+      );
+    }
+
+    const absPath = NodePath.resolve(rawPath);
+    const preCheck = isSensitiveAttachmentPath(absPath);
+    if (preCheck.blocked) {
+      throw new OutboundAttachmentSecurityError(
+        "ATTACHMENT_SENSITIVE_BLOCKED",
+        `已拒绝发送敏感文件「${NodePath.basename(absPath) || rawPath}」：${preCheck.reason}`,
+        403,
+      );
+    }
+
+    let realPath: string;
+    let stat: NodeFS.Stats;
+    try {
+      realPath = await NodeFSP.realpath(absPath);
+      stat = await NodeFSP.stat(realPath);
+    } catch (err: unknown) {
+      const code = (err as NodeJS.ErrnoException | null)?.code;
+      throw new OutboundAttachmentSecurityError(
+        "ATTACHMENT_NOT_FOUND",
+        code === "ENOENT"
+          ? `附件文件不存在：${absPath}`
+          : `无法读取附件文件「${absPath}」：${err instanceof Error ? err.message : String(err)}`,
+        400,
+      );
+    }
+
+    const realCheck = isSensitiveAttachmentPath(realPath);
+    if (realCheck.blocked) {
+      throw new OutboundAttachmentSecurityError(
+        "ATTACHMENT_SENSITIVE_BLOCKED",
+        `已拒绝发送指向敏感路径的文件「${NodePath.basename(absPath)}」：${realCheck.reason}`,
+        403,
+      );
+    }
+
+    if (!stat.isFile()) {
+      throw new OutboundAttachmentSecurityError(
+        "ATTACHMENT_NOT_REGULAR_FILE",
+        `附件路径必须是常规文件（不能是目录或设备文件）：${absPath}`,
+        400,
+      );
+    }
+
+    totalBytes += stat.size;
+    if (totalBytes > maxTotalBytes) {
+      const limitMb = Math.round(maxTotalBytes / (1024 * 1024));
+      const actualMb = (totalBytes / (1024 * 1024)).toFixed(2);
+      throw new OutboundAttachmentSecurityError(
+        "ATTACHMENT_SIZE_EXCEEDED",
+        `附件总大小（${actualMb} MB）超出 ${options.channel === "email" ? "邮件" : options.channel === "qq_group" ? "QQ 群聊" : "QQ 私聊"} 通道上限（${limitMb} MB）。`,
+        413,
+      );
+    }
+
+    let headBytes: Buffer | undefined;
+    if (stat.size > 0) {
+      let handle: NodeFSP.FileHandle | null = null;
+      try {
+        handle = await NodeFSP.open(realPath, "r");
+        const buf = Buffer.alloc(Math.min(32, stat.size));
+        await handle.read(buf, 0, buf.length, 0);
+        headBytes = buf;
+      } catch {
+        headBytes = undefined;
+      } finally {
+        await handle?.close().catch(() => undefined);
       }
     }
 

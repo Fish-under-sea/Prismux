@@ -76,6 +76,102 @@ export const makePiEventLoop = Effect.fnUntraced(function* ({
     }),
   );
 
+  const handleCompactResponse = Effect.fnUntraced(function* (
+    event: PiRpcRecord,
+    state: PiSession["threadState"],
+    turn: NonNullable<PiSession["threadState"]>["activeTurn"],
+  ) {
+    const pendingCompact = session.pendingCompactResponses.shift();
+    const compactTurn = pendingCompact?.providerTurnId === turn?.providerTurn.id ? turn : null;
+    if (compactTurn !== null) compactTurn.manualCompactInFlight = false;
+
+    if (event["success"] === true) {
+      if (compactTurn === null) return;
+      const data = recordField(event, "data");
+      const summary = recordString(data, "summary");
+      const beforeTokenCount = metrics.nonNegativeInteger(data, "tokensBefore");
+      const afterTokenCount = metrics.nonNegativeInteger(data, "estimatedTokensAfter");
+      compactTurn.compactedThisTurn = true;
+      if (afterTokenCount !== undefined) {
+        compactTurn.latestCompactionAfterTokens = afterTokenCount;
+      }
+      if (!compactTurn.completedCompactionEmitted) {
+        const observedAt = yield* DateTime.now;
+        const compaction = compactTurn.activeCompaction ?? {
+          nativeItemId: stream.compactionNativeItemId(compactTurn),
+          startedAt: compactTurn.startedAt ?? observedAt,
+        };
+        compactTurn.activeCompaction = null;
+        compactTurn.completedCompactionEmitted = true;
+        yield* stream.emitCompaction(compactTurn, compaction, "completed", {
+          ...(summary === undefined ? {} : { summary }),
+          ...(beforeTokenCount === undefined ? {} : { beforeTokenCount }),
+          ...(afterTokenCount === undefined ? {} : { afterTokenCount }),
+        });
+        if (state !== null) {
+          const knownMaxTokens =
+            state.providerThread.contextUsage?.maxTokens ??
+            updates.getModelContextWindow(compactTurn.turnInput.modelSelection);
+          const postCompactionContextUsage: ThreadTokenUsageSnapshot | null =
+            afterTokenCount !== undefined
+              ? {
+                  usedTokens: afterTokenCount,
+                  ...(knownMaxTokens != null && knownMaxTokens > 0
+                    ? { maxTokens: knownMaxTokens }
+                    : {}),
+                }
+              : null;
+          if (
+            state.providerThread.contextUsage !== postCompactionContextUsage &&
+            (state.providerThread.contextUsage !== null || postCompactionContextUsage !== null)
+          ) {
+            yield* updates.updateProviderThread(state, {
+              contextUsage: postCompactionContextUsage,
+            });
+          }
+        }
+      }
+      if (
+        compactTurn.settleWhenIdle ||
+        (compactTurn.promptMayBeCommandOnly && !compactTurn.sawAgentActivity)
+      ) {
+        yield* settlement.scheduleSettleProbe(compactTurn, compactTurn.settleWhenIdle);
+      }
+      return;
+    }
+
+    if (
+      event["success"] !== false ||
+      compactTurn === null ||
+      compactTurn.activeCompaction !== null
+    ) {
+      return;
+    }
+    if (pendingCompact?.kind === "steer") {
+      yield* Effect.logWarning("Pi rejected a compact steer.", {
+        errorLength: recordString(event, "error")?.length,
+      });
+      if (
+        compactTurn.settleWhenIdle ||
+        (compactTurn.promptMayBeCommandOnly && !compactTurn.sawAgentActivity)
+      ) {
+        yield* settlement.scheduleSettleProbe(compactTurn, compactTurn.settleWhenIdle);
+      }
+      return;
+    }
+    if (!compactTurn.compactionCancelled) {
+      compactTurn.failure = makeProviderFailure({
+        message: recordString(event, "error") ?? "Pi compact failed.",
+        class: "provider_error",
+      });
+      if (state !== null) yield* settlement.finalizeTurn(state);
+      return;
+    }
+    if (!compactTurn.sawAgentActivity) {
+      yield* settlement.scheduleSettleProbe(compactTurn);
+    }
+  });
+
   const handleSessionEvent = Effect.fnUntraced(function* (event: PiRpcRecord) {
     if (event["type"] === "prismux.extension_status_reset") {
       const reset = session.extensionStatusReset;
@@ -524,93 +620,7 @@ export const makePiEventLoop = Effect.fnUntraced(function* ({
       case "response": {
         const command = recordString(event, "command");
         if (command === "compact") {
-          const pendingCompact = session.pendingCompactResponses.shift();
-          const compactTurn =
-            pendingCompact?.providerTurnId === turn?.providerTurn.id ? turn : null;
-          if (compactTurn !== null) compactTurn.manualCompactInFlight = false;
-          if (event["success"] === true) {
-            if (compactTurn !== null) {
-              const data = recordField(event, "data");
-              const summary = recordString(data, "summary");
-              const beforeTokenCount = metrics.nonNegativeInteger(data, "tokensBefore");
-              const afterTokenCount = metrics.nonNegativeInteger(data, "estimatedTokensAfter");
-              compactTurn.compactedThisTurn = true;
-              if (afterTokenCount !== undefined) {
-                compactTurn.latestCompactionAfterTokens = afterTokenCount;
-              }
-              if (!compactTurn.completedCompactionEmitted) {
-                const observedAt = yield* DateTime.now;
-                const compaction = compactTurn.activeCompaction ?? {
-                  nativeItemId: stream.compactionNativeItemId(compactTurn),
-                  startedAt: compactTurn.startedAt ?? observedAt,
-                };
-                compactTurn.activeCompaction = null;
-                compactTurn.completedCompactionEmitted = true;
-                yield* stream.emitCompaction(compactTurn, compaction, "completed", {
-                  ...(summary === undefined ? {} : { summary }),
-                  ...(beforeTokenCount === undefined ? {} : { beforeTokenCount }),
-                  ...(afterTokenCount === undefined ? {} : { afterTokenCount }),
-                });
-                if (state !== null) {
-                  const knownMaxTokens =
-                    state.providerThread.contextUsage?.maxTokens ??
-                    updates.getModelContextWindow(compactTurn.turnInput.modelSelection);
-                  const postCompactionContextUsage: ThreadTokenUsageSnapshot | null =
-                    afterTokenCount !== undefined
-                      ? {
-                          usedTokens: afterTokenCount,
-                          ...(knownMaxTokens != null && knownMaxTokens > 0
-                            ? { maxTokens: knownMaxTokens }
-                            : {}),
-                        }
-                      : null;
-                  if (
-                    state.providerThread.contextUsage !== postCompactionContextUsage &&
-                    (state.providerThread.contextUsage !== null ||
-                      postCompactionContextUsage !== null)
-                  ) {
-                    yield* updates.updateProviderThread(state, {
-                      contextUsage: postCompactionContextUsage,
-                    });
-                  }
-                }
-              }
-            }
-            if (
-              compactTurn !== null &&
-              (compactTurn.settleWhenIdle ||
-                (compactTurn.promptMayBeCommandOnly && !compactTurn.sawAgentActivity))
-            ) {
-              yield* settlement.scheduleSettleProbe(compactTurn, compactTurn.settleWhenIdle);
-            }
-            return;
-          }
-          if (event["success"] !== false) return;
-          if (compactTurn === null) return;
-          if (compactTurn.activeCompaction !== null) return;
-          if (pendingCompact?.kind === "steer") {
-            yield* Effect.logWarning("Pi rejected a compact steer.", {
-              errorLength: recordString(event, "error")?.length,
-            });
-            if (
-              compactTurn.settleWhenIdle ||
-              (compactTurn.promptMayBeCommandOnly && !compactTurn.sawAgentActivity)
-            ) {
-              yield* settlement.scheduleSettleProbe(compactTurn, compactTurn.settleWhenIdle);
-            }
-            return;
-          }
-          if (!compactTurn.compactionCancelled) {
-            compactTurn.failure = makeProviderFailure({
-              message: recordString(event, "error") ?? "Pi compact failed.",
-              class: "provider_error",
-            });
-            if (state !== null) yield* settlement.finalizeTurn(state);
-            return;
-          }
-          if (!compactTurn.sawAgentActivity) {
-            yield* settlement.scheduleSettleProbe(compactTurn);
-          }
+          yield* handleCompactResponse(event, state, turn);
           return;
         }
         const responseId = recordString(event, "id");

@@ -862,6 +862,7 @@ export class PersistentPtyPool {
       return false;
     }
     const child = state.child;
+    const incomingBytes = Buffer.byteLength(data, "utf8");
     if (
       child.killed ||
       child.exitCode !== null ||
@@ -869,7 +870,7 @@ export class PersistentPtyPool {
       child.stdin.destroyed ||
       child.stdin.writableEnded ||
       !child.stdin.writable ||
-      child.stdin.writableLength > MAX_STDIN_BACKPRESSURE_BYTES
+      child.stdin.writableLength + incomingBytes > MAX_STDIN_BACKPRESSURE_BYTES
     ) {
       return false;
     }

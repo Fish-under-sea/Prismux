@@ -3,71 +3,16 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
-import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
+import { pathExistsAsync } from "@prismux/wallpaper/node";
 import { daemonCollection } from "../storage/DaemonStateDb.js";
+import { readJsonProtectedAsync as readJsonProtectedSharedAsync } from "../storage/VersionedJsonStore.js";
 import { writeFileAtomic } from "../utils/atomicWrite.js";
 
 const execFileAsync = NodeUtil.promisify(NodeChildProcess.execFile);
 
-async function pathExistsAsync(targetPath: string): Promise<boolean> {
-  try {
-    await NodeFSP.access(targetPath);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function renameWithWinRetryAsync(source: string, target: string): Promise<void> {
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      await NodeFSP.rename(source, target);
-      return;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code ?? "";
-      if (
-        NodeProcess.platform === "win32" &&
-        attempt < 20 &&
-        (code === "EBUSY" || code === "EPERM" || code === "EACCES")
-      ) {
-        await NodeTimersPromises.setTimeout(50);
-        continue;
-      }
-      throw error;
-    }
-  }
-}
-
-async function readJsonProtectedAsync(file: string): Promise<unknown> {
-  let text: string;
-  try {
-    text = await NodeFSP.readFile(file, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return undefined;
-    }
-    throw error;
-  }
-  try {
-    return JSON.parse(text) as unknown;
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) {
-      throw error;
-    }
-    let time = Date.now();
-    while (await pathExistsAsync(`${file}.corrupt-${time}`)) {
-      time += 1;
-    }
-    const backup = `${file}.corrupt-${time}`;
-    console.warn("JSON 文件损坏，正在备份到", backup);
-    try {
-      await renameWithWinRetryAsync(file, backup);
-    } catch {
-      // Best-effort backup move on corrupt JSON.
-    }
-    return undefined;
-  }
+function readJsonProtectedAsync(file: string): Promise<unknown> {
+  return readJsonProtectedSharedAsync(file, { ignoreBackupError: true });
 }
 
 export type StorageScope = "prismux" | "agent" | "project";

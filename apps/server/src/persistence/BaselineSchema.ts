@@ -22,7 +22,7 @@ export const isFreshEmptyDatabase = Effect.fn("BaselineSchema.isFreshEmptyDataba
   const userObjects = yield* sql<{ readonly name: string }>`
     SELECT name FROM sqlite_master
     WHERE type IN ('table', 'view', 'trigger')
-      AND name NOT LIKE 'sqlite_%'
+      AND name NOT GLOB 'sqlite_*'
       AND name <> 'effect_sql_migrations'
     LIMIT 1
   `;

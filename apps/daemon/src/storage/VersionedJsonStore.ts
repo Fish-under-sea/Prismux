@@ -1,7 +1,13 @@
 import * as NodeProcess from "node:process";
 import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
-import { publishFileSync, writeJsonAtomicSync, writeFileAtomicSync } from "../utils/atomicWrite.js";
+import {
+  publishFileAsync,
+  publishFileSync,
+  writeJsonAtomicSync,
+  writeFileAtomicSync,
+} from "../utils/atomicWrite.js";
 
 export function readJsonProtected(
   file: string,
@@ -53,6 +59,48 @@ export function readJsonProtected(
 }
 
 const pending = new Map<string, Promise<void>>();
+
+async function pathExistsAsync(filePath: string): Promise<boolean> {
+  try {
+    await NodeFSP.access(filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 异步受保护 JSON 读取：遇到损坏 JSON 时先留存唯一时间戳备份，再返回 `undefined` 防静默覆盖。 */
+export async function readJsonProtectedAsync(
+  file: string,
+  options?: { readonly ignoreBackupError?: boolean },
+): Promise<unknown> {
+  let text: string;
+  try {
+    text = await NodeFSP.readFile(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+  try {
+    return JSON.parse(text) as unknown;
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    let time = Date.now();
+    while (await pathExistsAsync(`${file}.corrupt-${time}`)) {
+      time += 1;
+    }
+    const backup = `${file}.corrupt-${time}`;
+    console.warn("JSON 文件损坏，正在备份到", backup);
+    try {
+      await publishFileAsync(file, backup);
+    } catch (backupError) {
+      if (options?.ignoreBackupError !== true) {
+        throw backupError;
+      }
+    }
+    return undefined;
+  }
+}
 export class VersionedJsonStore {
   private readonly file: string;
   private readonly version: number;

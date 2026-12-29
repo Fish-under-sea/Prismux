@@ -2,7 +2,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 import { CANONICAL_PROVIDER_DISPLAY_NAMES, isAntigravityProvider } from "@prismux/protocol";
-import { sanitizeChildEnv } from "../../core/CoreServerSupervisor.js";
+import { terminateProcessTreeBestEffort } from "../../utils/processTreeKill.js";
 import {
   findPackagedAntigravityCliAsync,
   getDefaultCliExtraDirs,
@@ -21,8 +21,6 @@ import {
   type FactoryCommandResult,
   type OvernightCliAgentPlan,
 } from "./types.js";
-
-const TASKKILL_TIMEOUT_MS = 5_000;
 
 const DEFAULT_PLACEHOLDER_MODELS = new Set([
   "",
@@ -55,69 +53,11 @@ function normalizeExecutorProvider(raw: string | undefined): string {
 }
 
 function killAgentProcessTreeBestEffort(child: NodeChildProcess.ChildProcess): void {
-  const pid = child.pid;
-  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) {
-    try {
-      child.kill("SIGTERM");
-    } catch {
-      // Ignore kill failure.
-    }
-    return;
-  }
-
-  if (NodeProcess.platform === "win32") {
-    try {
-      const killer = NodeChildProcess.execFile(
-        "taskkill",
-        ["/pid", String(pid), "/T", "/F"],
-        {
-          windowsHide: true,
-          timeout: TASKKILL_TIMEOUT_MS,
-          env: sanitizeChildEnv(NodeProcess.env),
-        },
-        (err) => {
-          // Defer direct child.kill until taskkill completes so taskkill /T sees the entire tree.
-          if (err || (child.exitCode === null && child.signalCode === null)) {
-            try {
-              child.kill("SIGTERM");
-            } catch {
-              // Process already exited.
-            }
-          }
-        },
-      );
-      killer.unref?.();
-    } catch {
-      try {
-        child.kill("SIGTERM");
-      } catch {
-        // Process already exited.
-      }
-    }
-    return;
-  }
-
-  try {
-    NodeProcess.kill(-pid, "SIGTERM");
-  } catch {
-    try {
-      NodeProcess.kill(pid, "SIGTERM");
-    } catch {
-      // Process already exited.
-    }
-  }
-  const escalateTimer = setTimeout(() => {
-    try {
-      NodeProcess.kill(-pid, "SIGKILL");
-    } catch {
-      try {
-        NodeProcess.kill(pid, "SIGKILL");
-      } catch {
-        // Process already exited.
-      }
-    }
-  }, 500);
-  escalateTimer.unref?.();
+  terminateProcessTreeBestEffort(child, {
+    posixSignal: "SIGTERM",
+    win32FallbackSignal: "SIGTERM",
+    escalateToSigkillAfterMs: 500,
+  });
 }
 
 export function buildOvernightCliAgentPlan(

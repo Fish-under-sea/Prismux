@@ -90,7 +90,7 @@ export const chiefRoutes: RouteHandler = async (ctx, req, res, method, requestUr
       );
     }
     const rawBody = await readJsonBody(req);
-    const result = ctx.businessService.updateChiefProfile(rawBody, trustedCallerScope);
+    const result = await ctx.businessService.updateChiefProfile(rawBody, trustedCallerScope);
     ctx.diagnosticsService?.clearCache();
     writeJsonResponse(res, 200, result);
     return true;

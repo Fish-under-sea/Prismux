@@ -99,6 +99,21 @@ export class OvernightTaskAndRunExecutor {
     return raw;
   }
 
+  async requiresStrictPersonalSenderWhitelistAsync(
+    provider: string,
+    model?: string,
+  ): Promise<boolean> {
+    if (isAntigravityProvider(provider)) return true;
+    if (!this.deps.policyGuard) return false;
+    const decision = await this.deps.policyGuard.evaluateDispatchAsync({
+      callerKind: "secretary_gmail",
+      targetProvider: provider,
+      ...(model ? { targetModelId: model } : {}),
+      ownerVerified: false,
+    });
+    return !decision.allowed;
+  }
+
   requiresStrictPersonalSenderWhitelist(provider: string, model?: string): boolean {
     if (isAntigravityProvider(provider)) return true;
     if (!this.deps.policyGuard) return false;

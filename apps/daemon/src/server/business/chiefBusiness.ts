@@ -70,13 +70,13 @@ function parseDialMode(value: unknown): DialMode {
   );
 }
 
-function parseQqGroupFallback(
+async function parseQqGroupFallbackAsync(
   ctx: DaemonBusinessContext,
   rawBody: Record<string, unknown>,
-): {
+): Promise<{
   qqGroupFallbackProvider: ChiefProviderKind | null | undefined;
   qqGroupFallbackModel: string | null | undefined;
-} {
+}> {
   let qqGroupFallbackProvider: ChiefProviderKind | null | undefined;
   if ("qqGroupFallbackProvider" in rawBody) {
     const rawFallback = rawBody["qqGroupFallbackProvider"];
@@ -92,7 +92,7 @@ function parseQqGroupFallback(
         );
       }
       if (ctx.policyGuard) {
-        const decision = ctx.policyGuard.evaluateDispatch({
+        const decision = await ctx.policyGuard.evaluateDispatchAsync({
           callerKind: "secretary_qq",
           callerScope: "qq_group:config",
           targetProvider: parsedFallback,
@@ -187,7 +187,10 @@ export async function switchChief(
       : rawBody["defaultEffort"],
   );
   const secretaryName = parseSecretaryName(rawBody["secretaryName"]);
-  const { qqGroupFallbackProvider, qqGroupFallbackModel } = parseQqGroupFallback(ctx, rawBody);
+  const { qqGroupFallbackProvider, qqGroupFallbackModel } = await parseQqGroupFallbackAsync(
+    ctx,
+    rawBody,
+  );
 
   if (isAntigravityProvider(provider) && isAntigravityThirdPartyModel(model)) {
     const waiver = ctx.policyGuard?.getWaiver();
@@ -236,11 +239,11 @@ export async function switchChief(
   };
 }
 
-export function updateChiefProfile(
+export async function updateChiefProfile(
   ctx: DaemonBusinessContext,
   rawBody: unknown,
   trustedCallerScope: CallerScope,
-): Record<string, unknown> {
+): Promise<Record<string, unknown>> {
   assertOwnerChief(trustedCallerScope, "/v1/chief/profile");
   if (!ctx.chiefManager) {
     throw new BusinessRouteError(
@@ -253,7 +256,10 @@ export function updateChiefProfile(
     throw new BusinessRouteError(400, "INVALID_PARAMS", "Request body must be a JSON object.");
   }
   const secretaryName = parseSecretaryName(rawBody["secretaryName"]);
-  const { qqGroupFallbackProvider, qqGroupFallbackModel } = parseQqGroupFallback(ctx, rawBody);
+  const { qqGroupFallbackProvider, qqGroupFallbackModel } = await parseQqGroupFallbackAsync(
+    ctx,
+    rawBody,
+  );
   const slot = ctx.chiefManager.updateProfile({
     ...(secretaryName !== undefined ? { secretaryName } : {}),
     ...(qqGroupFallbackProvider !== undefined ? { qqGroupFallbackProvider } : {}),

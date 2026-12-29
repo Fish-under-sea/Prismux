@@ -134,8 +134,9 @@ const make = Effect.gen(function* () {
       // Read `freelist_count` once up front instead of per page (eliminates 1,024 redundant
       // PRAGMA queries per pass and short-circuits immediately when idle).
       const initialFree =
-        (yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`)[0]
-          ?.freelist_count ?? 0;
+        (yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`.pipe(
+          NodeSqliteClient.readOnly,
+        ))[0]?.freelist_count ?? 0;
       if (initialFree === 0) return;
       const targetPages = Math.min(initialFree, RECLAIM_PAGES_PER_PASS);
       // The SQLite driver calls `statement.run()` for 0-column PRAGMAs (1 page per step), so
