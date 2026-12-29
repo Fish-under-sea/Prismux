@@ -4,13 +4,34 @@ import type {
   EnvironmentMachineKind,
 } from "@prismux/core-contracts";
 import { ChevronDownIcon, GripVerticalIcon } from "lucide-react";
-import { memo, type DragEvent as ReactDragEvent } from "react";
+import { memo, type ComponentProps, type DragEvent as ReactDragEvent } from "react";
 
 import { cn } from "~/lib/utils";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { useOrcaProjectsCopy } from "./orcaProjects/orcaProjectsCopy";
 import type { SidebarDropPlacement } from "./sidebarWorkspaceGrouping";
+
+const capsuleSurface =
+  "flex h-7 w-full items-center gap-2 rounded-lg border border-sidebar-border/55 bg-sidebar-control-surface/35 px-2.5 text-left text-xs transition-[background-color,border-color,box-shadow,scale,opacity] duration-150 ease-out motion-reduce:transition-none outline-none [[data-pmx-glass='1']_&]:border-white/12 [[data-pmx-glass='1']_&]:bg-white/4";
+
+export const sidebarCapsuleCountClass =
+  "inline-flex h-4.5 min-w-4.5 shrink-0 items-center justify-center rounded-full border border-sidebar-border/70 px-1 text-3xs leading-none font-medium text-sidebar-muted-foreground tabular-nums [[data-pmx-glass='1']_&]:border-white/14";
+
+/** 主机与秘书分组共用外框，图标、标题和操作仍由各自的分组提供。 */
+export function SidebarGroupCapsuleTrigger({ className, ...props }: ComponentProps<"button">) {
+  return (
+    <button
+      type="button"
+      className={cn(
+        capsuleSurface,
+        "cursor-pointer hover:border-sidebar-border/85 hover:bg-sidebar-control-surface/60 active:scale-[0.985] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [[data-pmx-glass='1']_&]:hover:border-white/20 [[data-pmx-glass='1']_&]:hover:bg-white/8",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
 
 export interface SidebarHostGroupCapsuleProps {
   readonly hostKey?: string | undefined;
@@ -102,20 +123,14 @@ export const SidebarHostGroupCapsule = memo(function SidebarHostGroupCapsule({
             )}
           />
         ) : null}
-        <span
-          data-testid="sidebar-host-count"
-          className="inline-flex h-4.5 min-w-4.5 shrink-0 items-center justify-center rounded-full border border-sidebar-border/70 px-1 text-3xs leading-none font-medium text-sidebar-muted-foreground tabular-nums [[data-pmx-glass='1']_&]:border-white/14"
-        >
+        <span data-testid="sidebar-host-count" className={sidebarCapsuleCountClass}>
           {workspaceCount}
         </span>
       </span>
     </>
   );
 
-  const capsuleClassName = cn(
-    "flex h-7 w-full items-center gap-2 rounded-lg border border-sidebar-border/55 bg-sidebar-control-surface/35 px-2.5 text-left text-xs transition-[background-color,border-color,box-shadow,scale,opacity] duration-150 ease-out motion-reduce:transition-none outline-none [[data-pmx-glass='1']_&]:border-white/12 [[data-pmx-glass='1']_&]:bg-white/4",
-    onToggle &&
-      "cursor-pointer hover:border-sidebar-border/85 hover:bg-sidebar-control-surface/60 active:scale-[0.985] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [[data-pmx-glass='1']_&]:hover:border-white/20 [[data-pmx-glass='1']_&]:hover:bg-white/8",
+  const dragClassName = cn(
     canReorder && "cursor-grab active:cursor-grabbing",
     isDragging && "opacity-45 scale-[0.985]",
   );
@@ -170,19 +185,22 @@ export const SidebarHostGroupCapsule = memo(function SidebarHostGroupCapsule({
         </span>
       ) : null}
       {onToggle ? (
-        <button
-          type="button"
+        <SidebarGroupCapsuleTrigger
           aria-expanded={!collapsed}
           aria-label={`${label} (${workspaceCount}): ${copy.toggleHostGroupTooltip}`}
           onClick={onToggle}
-          className={capsuleClassName}
+          className={dragClassName}
           {...dragHandlers}
           {...contextMenuHandler}
         >
           {content}
-        </button>
+        </SidebarGroupCapsuleTrigger>
       ) : (
-        <div className={capsuleClassName} {...dragHandlers} {...contextMenuHandler}>
+        <div
+          className={cn(capsuleSurface, dragClassName)}
+          {...dragHandlers}
+          {...contextMenuHandler}
+        >
           {content}
         </div>
       )}

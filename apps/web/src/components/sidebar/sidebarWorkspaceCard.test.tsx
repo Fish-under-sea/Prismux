@@ -448,6 +448,39 @@ describe("Orca Compact Sidebar UI components & Split Anything HTML5 drag bridge"
     expect(html).toContain(">3<");
   });
 
+  it("秘书与本地主机共用分组外框，保留秘书头像和自定义名称", () => {
+    const host = wrap(
+      <SidebarHostGroupCapsule
+        environmentId={LOCAL_ENV}
+        label="本地 Windows"
+        machine="windows"
+        workspaceCount={1}
+        onToggle={vi.fn()}
+      />,
+    );
+    const chief = wrap(
+      <SidebarChiefWorkspaceCapsule
+        activeThreadId="main"
+        onNavigateToThread={vi.fn()}
+        initialStatusOverride={{
+          secretaryName: "区区",
+          provider: "codex",
+          model: "gpt-6",
+          serverEnvironmentId: LOCAL_ENV,
+          serverProjectId: "chief",
+          serverThreadId: "main",
+          activeSubagents: [],
+        }}
+      />,
+    );
+    const triggerClass = (html: string) => html.match(/<button\b[^>]* class="([^"]+)"/)?.[1];
+    expect(triggerClass(host)).toBeTruthy();
+    expect(triggerClass(chief)).toBe(triggerClass(host));
+    expect(chief).toContain('data-pmx-chief-avatar="true"');
+    expect(chief).toContain('alt="区区头像"');
+    expect(chief).toContain(">区区的工作区<");
+  });
+
   it("renders selected vs unselected SidebarWorkspaceCard as a compact single-line sub-header without duplicate running spinner", () => {
     const selectedZh = wrap(
       <ul>

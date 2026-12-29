@@ -21,6 +21,7 @@ import {
   type ChiefSubagentsBroadcastDetail,
 } from "../../prismux/PrismuxChiefStatusPill";
 import { useOptionalPrismuxRuntime } from "../../prismux/PrismuxRuntimeProvider";
+import { sidebarCapsuleCountClass, SidebarGroupCapsuleTrigger } from "./SidebarHostGroupCapsule";
 import { formatChiefWorkspaceCapsuleTitle } from "./sidebarWorkspaceGrouping";
 
 export const CHIEF_SIDEBAR_EXPANDED_STORAGE_KEY = "prismux:sidebar:chief-expanded" as const;
@@ -441,20 +442,13 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
       draggable={false}
       className="mt-1 mb-1 list-none"
     >
-      <button
-        type="button"
+      <SidebarGroupCapsuleTrigger
         draggable={false}
         data-testid="sidebar-chief-workspace-trigger"
         aria-expanded={expanded}
         aria-label={`${title} (${totalThreadCount})：点击展开或收起`}
         onClick={handleToggleExpanded}
         title={`点击展开或收起${title}`}
-        className={cn(
-          "flex h-7 w-full cursor-pointer items-center gap-2 rounded-lg border px-2.5 text-left text-xs transition-[background-color,border-color,box-shadow,scale] duration-150 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none outline-none active:scale-[0.985] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          isChiefMainActive && !expanded
-            ? "border-primary/45 bg-primary/12 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
-            : "border-sidebar-border/60 bg-sidebar-control-surface/35 hover:border-sidebar-border/90 hover:bg-sidebar-control-surface/60",
-        )}
       >
         <span className="relative flex size-4 shrink-0 items-center justify-center">
           <ChiefSecretaryAvatar
@@ -478,15 +472,14 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
         <span
           data-testid="sidebar-chief-workspace-count"
           className={cn(
-            "ml-auto inline-flex h-4.5 min-w-4.5 shrink-0 items-center justify-center rounded-full border px-1 text-3xs leading-none font-medium tabular-nums",
-            activeSubagentCount > 0
-              ? "border-primary/45 bg-primary/14 text-primary"
-              : "border-sidebar-border/70 text-sidebar-muted-foreground",
+            sidebarCapsuleCountClass,
+            "ml-auto",
+            activeSubagentCount > 0 && "border-primary/45 bg-primary/14 text-primary",
           )}
         >
           {totalThreadCount}
         </span>
-      </button>
+      </SidebarGroupCapsuleTrigger>
 
       <ContinuityDisclosure open={expanded}>
         <div data-testid="sidebar-chief-workspace-children" className="mt-1 py-0.5">
