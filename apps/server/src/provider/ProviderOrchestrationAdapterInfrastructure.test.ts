@@ -47,7 +47,7 @@ it.effect("subagent threads stored under a legacy id keep it when re-derived", (
   }),
 );
 
-it.live("spawns the __cursor-sdk-worker CLI fast path and shuts down cleanly on close", () =>
+it.live("CLI 拒绝已退役的 Cursor Worker 命令，不建立后台会话", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -56,24 +56,22 @@ it.live("spawns the __cursor-sdk-worker CLI fast path and shuts down cleanly on 
       const entry = yield* path.fromFileUrl(new URL("../bin.ts", import.meta.url));
       const handle = yield* spawner.spawn(
         ChildProcess.make(executable, [entry, "__cursor-sdk-worker"], {
-          stdin: { stream: "pipe", endOnDone: false },
+          stdin: "ignore",
           stdout: "pipe",
           stderr: "pipe",
         }),
       );
-      yield* Stream.run(
-        Stream.encodeText(Stream.make(`${JSON.stringify({ id: 1, type: "close" })}\n`)),
-        handle.stdin,
+      const [stdout, stderr, exitCode] = yield* Effect.all(
+        [
+          handle.stdout.pipe(Stream.decodeText(), Stream.mkString),
+          handle.stderr.pipe(Stream.decodeText(), Stream.mkString),
+          handle.exitCode,
+        ],
+        { concurrency: "unbounded" },
       );
-      const stdout = yield* handle.stdout.pipe(Stream.decodeText(), Stream.mkString);
-      const exitCode = Number(yield* handle.exitCode);
-      assert.strictEqual(exitCode, 0);
-      assert.deepStrictEqual(JSON.parse(stdout.trim()), {
-        type: "response",
-        id: 1,
-        ok: true,
-        result: null,
-      });
+      assert.strictEqual(Number(exitCode), 1);
+      assert.strictEqual(stdout, "");
+      assert.include(stderr, 'Unknown command "__cursor-sdk-worker"');
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
 );
