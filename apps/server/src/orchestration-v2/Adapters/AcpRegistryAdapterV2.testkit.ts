@@ -11,6 +11,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as TestProviderHost from "@prismux/provider-testing/TestProviderHost";
 import * as IdAllocator from "@prismux/provider-core/server/IdAllocator";
+import { resolveWorkspaceArtifactLocation } from "../../workspaceArtifactsDirectory.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import type { ProviderReplayGate } from "@prismux/provider-testing/replayGate";
 import type { OrchestratorV2ProviderReplayHarness } from "../testkit/ProviderReplayHarness.ts";
@@ -71,7 +72,27 @@ function layerAcpRegistryProviderAdapterRegistryReplay(
         }),
         assertComplete: makeAcpReplayCompletenessAssertion(fileSystem, statusPath, transcript),
       });
-      return [adapter];
+      // 回放子进程在打开会话时读取预期帧，而 RunExecutionService 到启动轮次才补齐目录。
+      // 提前按测试工作区和真实线程标识计算路径，回退目录也限定在本次回放内。
+      const openSession: typeof adapter.openSession = (input) => {
+        const policy = input.runtimePolicy;
+        if (policy.interactionMode !== "plan" || policy.managedArtifactRoots?.length) {
+          return adapter.openSession(input);
+        }
+        const { threadDir } = resolveWorkspaceArtifactLocation({
+          artifactsDirectory: "",
+          defaultDir: replayDir,
+          projectRoot: policy.cwd,
+          threadId: input.threadId,
+          path,
+          home: replayDir,
+        });
+        return adapter.openSession({
+          ...input,
+          runtimePolicy: { ...policy, managedArtifactRoots: [threadDir] },
+        });
+      };
+      return [{ ...adapter, openSession }];
     }),
   ).pipe(
     Layer.provide(
