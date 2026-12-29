@@ -596,14 +596,7 @@ function cloneAndValidateJsonSafeValue(
   }
 }
 
-/**
- * Validates that `props` is a strictly JSON-safe plain record free of functions,
- * symbols, BigInts, non-finite numbers, class instances, circular references,
- * prototype pollution keys (`__proto__`/`constructor`/`prototype`), and raw
- * HTML/SVG/CSS/script/event-handler injection keys.
- *
- * Returns a clean defensive clone.
- */
+/** 校验后返回独立副本，防止调用方在跨线程传递前再次改写属性。 */
 export function assertJsonSafeProps(
   props: unknown,
   path = "$.props",

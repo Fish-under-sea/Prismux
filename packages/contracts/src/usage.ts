@@ -64,13 +64,8 @@ function canonicalHarnessToUsageProvider(
 }
 
 /**
- * Canonical single-source-of-truth mapping from Prismux driver / instanceId / ACP agentId
- * into a schema-valid `UsageProviderKind`:
- * - Built-in drivers and ACP wrappers of native families (`claude-code-acp`, `codex-acp`,
- *   `antigravity-acp`, `opencode-acp`, `pi-acp`) resolve to their native family.
- * - DeepSeek Harness (`dsh` / `deepseek-harness`) resolves to `"dsh"`.
- * - All other ACP Registry agents (Gemini CLI, Kimi, GLM, Qwen, Devin, Copilot, etc.)
- *   resolve to `"acp"` instead of polluting `"dsh"`.
+ * 按驱动、实例或 ACP 代理标识归并用量。内置驱动及其 ACP 包装归入原生系列，
+ * DeepSeek Harness 单独计入 dsh，其余注册表代理统一计入 acp。
  */
 export function resolveUsageProviderKind(input: {
   readonly driver?: string | null | undefined;

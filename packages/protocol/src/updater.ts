@@ -222,9 +222,7 @@ export interface UpdaterSseEventPayload {
   status: UpdaterStatusSnapshot;
 }
 
-// ---------------------------------------------------------------------------
-// Service Diagnostics Protocol (GET /v1/diagnostics/services)
-// ---------------------------------------------------------------------------
+// 服务诊断（GET /v1/diagnostics/services）
 
 export const DIAGNOSTIC_CATEGORIES = [
   "host_core",
@@ -279,9 +277,7 @@ export interface ServiceDiagnosticsResponse {
   items: DiagnosticCheckItem[];
 }
 
-// ---------------------------------------------------------------------------
-// System Port Scanner Protocol (GET /v1/system/ports, POST /v1/system/ports/kill)
-// ---------------------------------------------------------------------------
+// 系统端口（GET /v1/system/ports、POST /v1/system/ports/kill）
 
 export type ListeningPortScope = "workspace" | "external";
 
@@ -348,9 +344,7 @@ export interface KillSystemPortResponse {
   message: string;
 }
 
-// ---------------------------------------------------------------------------
-// System Resource Monitor Protocol (GET /v1/system/resources, POST /v1/system/pty/kill)
-// ---------------------------------------------------------------------------
+// 资源监控（GET /v1/system/resources、POST /v1/system/pty/kill）
 
 export type ProcessMemoryMetric = "rss" | "working-set" | "footprint";
 
@@ -442,9 +436,7 @@ export interface KillSystemPtyResponse {
   message: string;
 }
 
-// ---------------------------------------------------------------------------
-// Sync Operations & Memory Retrieval Mode Protocol
-// ---------------------------------------------------------------------------
+// 同步操作与记忆检索模式
 
 export type MemoryRetrievalMode = "fts5+sqlite-vec" | "fts5-only";
 
