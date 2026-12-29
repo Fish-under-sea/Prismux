@@ -4230,6 +4230,26 @@ html[data-pmx-glass="1"] [data-slot="popover-popup"]:has([data-turn-usage-popove
   margin: 0;
 }
 
+.chat-draft-heading {
+  padding-inline-end: calc(6 * var(--spacing) + var(--pmx-chat-collision-inset-end, 0px));
+}
+
+/* 窄窗格中的输入框保留全宽，分诊草稿标题里的项目选择器仍需避开悬浮概览。 */
+html.electron [data-draft-overview="true"] {
+  container: draft-overview / inline-size;
+  --pmx-draft-overview-width: min(var(--thread-details-panel-width), 60%);
+}
+
+@container draft-overview (width < 42rem) {
+  [data-overview-floating-shell="true"] {
+    width: var(--pmx-draft-overview-width);
+  }
+
+  .chat-draft-heading {
+    padding-inline-end: calc(6 * var(--spacing) + var(--pmx-draft-overview-width));
+  }
+}
+
 /* 独立置顶队列覆盖时间线，只有这块面板需要采样。嵌入已有玻璃的队列复用外层。 */
 [data-chat-pinned-queue="true"] [data-queue-dock-panel="true"] {
   backdrop-filter: blur(var(--blur-md));

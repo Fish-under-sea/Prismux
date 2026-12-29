@@ -645,6 +645,7 @@ export default function ChatView(props: ChatViewProps) {
     />
   );
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
+  const showFloatingOverview = !embedded && threadPanelOpen && !rightPanelMaximized;
   const panelLayoutControls = (
     <WorkspaceTitlebarControls
       showMaximizeControl={!shouldUsePlanSidebarSheet}
@@ -750,6 +751,9 @@ export default function ChatView(props: ChatViewProps) {
         detailsCardTopInset={isThreadFindActive ? THREAD_FIND_BAR_RESERVED_HEIGHT : 0}
         composerOverlayElement={isDraftHeroState ? null : composerOverlayElement}
         data-chat-workspace-drop-target="true"
+        data-draft-overview={
+          isDraftHeroState && isTriageDraftPrompt && showFloatingOverview ? "true" : undefined
+        }
         onDragEnter={workspaceFileDropHandlers.onDragEnter}
         onDragOver={workspaceFileDropHandlers.onDragOver}
         onDragLeave={workspaceFileDropHandlers.onDragLeave}
@@ -974,10 +978,8 @@ export default function ChatView(props: ChatViewProps) {
         >
           {isDraftHeroState ? (
             <div
-              className="pointer-events-none flex min-h-0 flex-1 flex-col items-center justify-center ps-6 pt-8 pb-4"
+              className="chat-draft-heading pointer-events-none flex min-h-0 flex-1 flex-col items-center justify-center ps-6 pt-8 pb-4"
               style={{
-                paddingInlineEnd:
-                  "calc(6 * var(--spacing) + var(--pmx-chat-collision-inset-end, 0px))",
                 viewTransitionName: forceExpandedMobileComposer
                   ? MOBILE_DRAFT_HEADLINE_VIEW_TRANSITION_NAME
                   : undefined,
@@ -1388,7 +1390,7 @@ export default function ChatView(props: ChatViewProps) {
               onConfirm={chatWorkspace.handleSwitchCheckoutToThreadStable}
             />
 
-            {threadPanelOpen && !rightPanelMaximized ? (
+            {showFloatingOverview ? (
               <Suspense fallback={null}>
                 <SessionOverviewPanel
                   key={`${activeThread.environmentId}:${activeThread.id}`}
@@ -1516,7 +1518,7 @@ export default function ChatView(props: ChatViewProps) {
         stageRef={mainCanvasStageRef}
         widthPx={chatWidthController.widthPx}
         settingMode={settings.chatWidth}
-        overviewOpen={threadPanelOpen && !rightPanelMaximized}
+        overviewOpen={showFloatingOverview}
         onCommitWidthPx={chatWidthController.commitWidthPx}
         disabled={embedded || rightPanelMaximized}
       />
