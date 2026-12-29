@@ -26,13 +26,14 @@ import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
+import { toastManager } from "~/components/ui/toast";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { selectThreadDiffPanelSelection, useDiffPanelStore } from "~/diffPanelStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import stylesheet from "~/index.css?inline";
 import { environmentContextRecord } from "~/lib/composerContextRecords";
 import { startWorkspaceFocus } from "~/lib/workspaceFocus";
-import { usePromptStashStore } from "~/promptStashStore";
+import { type PromptStashEntry, usePromptStashStore } from "~/promptStashStore";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -53,6 +54,7 @@ import {
   type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { act, fakeTimers, render } from "../../test/render";
+import { MOVED_ROW_PRESS_DELAY_MS } from "./Sidebar.shiftGuard";
 
 const PNG = Uint8Array.from(
   atob(
@@ -291,6 +293,8 @@ it("a machine chip stashed in one thread restores with its machine in another", 
     // AppRoot brings its own router.
     router: false,
   });
+  // 卸载前关闭提示，防止下一个用例的同名提示被合并到旧页面。
+  using _toasts = { [Symbol.dispose]: () => toastManager.close() };
   const editor = page.getByTestId("composer-editor");
   const pressStashShortcut = async () => {
     await userEvent.click(editor);
@@ -337,7 +341,7 @@ it("a question that opens while a stashed file is checked keeps a machine stash"
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-  usePromptStashStore.getState().stashEntry({
+  const entry = {
     id: "stash-late-question",
     createdAt: "2026-01-01T00:00:00.000Z",
     prompt: "Deploy on ",
@@ -354,7 +358,13 @@ it("a question that opens while a stashed file is checked keeps a machine stash"
     ],
     droppedImageNames: [],
     records: [environmentContextRecord(EnvironmentId.make("environment-build"), "Build box")],
-  });
+  } satisfies PromptStashEntry;
+  usePromptStashStore.getState().stashEntry(entry);
+  using _stash = {
+    [Symbol.dispose]() {
+      usePromptStashStore.getState().takeEntry(entry.id);
+    },
+  };
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
   );
@@ -363,6 +373,7 @@ it("a question that opens while a stashed file is checked keeps a machine stash"
     // AppRoot brings its own router.
     router: false,
   });
+  using _toasts = { [Symbol.dispose]: () => toastManager.close() };
   await expect.element(page.getByText("Answer 0 for thread-stash-late-question.")).toBeVisible();
   await userEvent.click(page.getByRole("button", { name: /^Stashed prompts/ }));
   await userEvent.click(page.getByRole("button", { name: /^Restore stashed prompt/ }));
@@ -377,8 +388,7 @@ it("a question that opens while a stashed file is checked keeps a machine stash"
   await vi.waitFor(() =>
     expect(document.body.textContent).toContain("Stashed machines can't go in an answer"),
   );
-  expect(usePromptStashStore.getState().entries).toHaveLength(1);
-  usePromptStashStore.getState().takeEntry("stash-late-question");
+  expect(usePromptStashStore.getState().entries).toEqual([entry]);
 });
 
 it("a new draft does not load its reserved thread before the server lists it", async () => {
@@ -514,6 +524,21 @@ it.each(["new", "existing"] as const)(
     await expect.element(waitingButton).toBeDisabled();
     await expect.element(waitingButton).toHaveAttribute("aria-busy", "true");
 
+    // 中文候选框先消费 Escape。Windows 在合成结束边界可能只报告键码 229。
+    for (const composition of [{ isComposing: true }, { keyCode: 229 }]) {
+      await act(() => {
+        editor.element().dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Escape",
+            bubbles: true,
+            cancelable: true,
+            ...composition,
+          }),
+        );
+      });
+      await expect.element(page.getByText("Sending once image is ready")).toBeVisible();
+    }
+
     // Typing disarms the queued send and keeps the edit.
     await userEvent.keyboard(" now");
     await expect.element(page.getByText("Sending once image is ready")).not.toBeInTheDocument();
@@ -550,6 +575,7 @@ it.each(["new", "existing"] as const)(
 );
 
 it("opens the thread actions menu for an older settled thread the shell leaves out", async () => {
+  await page.viewport(1400, 900);
   const thread = { ...threadWithHistory("older-settled", 1), olderSettled: true as const };
   using _environment = installFakeEnvironment([thread]);
   __setClientSettingsForTests({
@@ -569,6 +595,12 @@ it("opens the thread actions menu for an older settled thread the shell leaves o
 
   // 分屏工作区使用紧凑侧栏的会话菜单，独立标题栏仅在没有工作区时挂载。
   const row = page.getByRole("button", { name: `Thread ${thread.id}, render` });
+  await expect.element(row).toBeVisible();
+  // 列表在首屏之后补入结算会话。越过行位移保护期，再对稳定的行执行真实右键。
+  const now = performance.now.bind(performance);
+  using _clock = vi
+    .spyOn(performance, "now")
+    .mockImplementation(() => now() + MOVED_ROW_PRESS_DELAY_MS);
   await userEvent.click(row, { button: "right" });
   // Without a bound the poll runs to the test deadline and reports a bare timeout.
   await expect
@@ -667,11 +699,15 @@ it("a stashed prompt ending in a file chip restores with the chip", async () => 
   await userEvent.click(editor);
   await userEvent.keyboard("{ControlOrMeta>}s{/ControlOrMeta}");
   await expect.element(chip).not.toBeInTheDocument();
+  expect(usePromptStashStore.getState().entries).toMatchObject([
+    { prompt: "Check [package.json](package.json) " },
+  ]);
   await userEvent.keyboard("{ControlOrMeta>}s{/ControlOrMeta}");
 
   await vi.waitFor(() => expect(editor.element().textContent).toContain("Check"));
   expect(editor.element().textContent).not.toContain("[package.json](package.json)");
   await expect.element(chip).toBeVisible();
+  expect(usePromptStashStore.getState().entries).toHaveLength(0);
 });
 
 it("a rejected send leaves the timeline when a new draft was typed meanwhile", async () => {

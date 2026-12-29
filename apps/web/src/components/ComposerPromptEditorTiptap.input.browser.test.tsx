@@ -896,13 +896,24 @@ describe("Markdown markers around styled text", () => {
     await act(async () => {
       editor.commands.undo();
     });
-    // Undo puts the caret back inside the styled text.
+    // prosemirror-history 1.5.2 按编辑位置恢复选区。撤销行尾的感叹号后，光标留在行尾。
+    expect(editor.state.selection.empty).toBe(true);
+    expect(editor.state.selection.head).toBe(end());
+    expect(editor.state.doc.textContent).toBe("bold after");
+    expect(value()).toBe("**bold** after");
+    const pendingRedo = redoDepth(editor.state);
+    expect(pendingRedo).toBeGreaterThan(0);
+    await act(async () => {
+      editor.commands.setTextSelection(3);
+    });
     expect(editor.state.doc.textContent).toBe("**bold** after");
+    expect(textWithMark(editor, "markdownSource")).toEqual(["**bold**"]);
     await act(async () => {
       editor.commands.setTextSelection(end());
     });
     expect(editor.state.doc.textContent).toBe("bold after");
     expect(textWithMark(editor, "bold")).toEqual(["bold"]);
+    expect(redoDepth(editor.state)).toBe(pendingRedo);
     // After a completed redo, markers still follow the caret, and Delete edits the opening one.
     await userEvent.keyboard("?");
     await act(async () => {
