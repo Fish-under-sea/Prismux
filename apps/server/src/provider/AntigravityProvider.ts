@@ -11,6 +11,7 @@ import {
   type ServerProviderUsageLimits,
 } from "@prismux/core-contracts";
 import { createModelCapabilities } from "@prismux/core-shared/model";
+import * as HostProcess from "@prismux/core-shared/HostProcess";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -46,22 +47,12 @@ import {
   antigravitySessionTierName,
   antigravityThinkingConfig,
 } from "./acp/AntigravityAcpSupport.ts";
+import { isSameWorkspaceSnapshotCwd } from "./providerStatusCache.ts";
 
 const EMPTY_MODEL_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
 const MAX_WORKSPACE_SNAPSHOTS = 32;
 const HEALTH_CHECK_TIMEOUT_MS = 90_000;
 
-function normalizeWorkspaceCwd(cwd: string): string {
-  const trimmed = cwd.trim();
-  if (process.platform === "win32") {
-    return trimmed.replaceAll("/", "\\").replace(/\\+$/, "").toLowerCase();
-  }
-  return trimmed.replace(/\/+$/, "");
-}
-
-function isSameWorkspaceCwd(left: string, right: string): boolean {
-  return left === right || normalizeWorkspaceCwd(left) === normalizeWorkspaceCwd(right);
-}
 const SIGN_IN_MESSAGE =
   "Local agy CLI is not signed in. Run 'agy' or 'agy acp --login' in a terminal, then sync models.";
 const AUTH_UNCHECKED_MESSAGE =
@@ -222,6 +213,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   settings: AntigravitySettings,
   options: AntigravityProviderOptions,
 ) {
+  const platform = yield* HostProcess.Platform;
+  const isSameWorkspaceCwd = (left: string, right: string) =>
+    isSameWorkspaceSnapshotCwd(left, right, platform);
   const authType = "local-cli";
   const baseAuthLabel = options.auth?.label ?? "Local agy CLI";
   const signInMessage = SIGN_IN_MESSAGE;

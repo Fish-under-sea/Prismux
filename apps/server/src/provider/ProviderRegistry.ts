@@ -39,6 +39,7 @@ import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMuta
 import {
   hydrateCachedProvider,
   isCachedProviderCorrelated,
+  isSameWorkspaceSnapshotCwd,
   orderProviderSnapshots,
   readProviderStatusCache,
   resolveProviderStatusCachePath,
@@ -154,20 +155,6 @@ const hasModelCapabilities = (model: ServerProvider["models"][number]): boolean 
   (model.capabilities?.optionDescriptors?.length ?? 0) > 0;
 
 const MAX_WORKSPACE_SNAPSHOTS_PER_PROVIDER = 16;
-
-function normalizeWorkspaceSnapshotCwd(cwd: string): string {
-  const trimmed = cwd.trim();
-  if (process.platform === "win32") {
-    return trimmed.replaceAll("/", "\\").replace(/\\+$/, "").toLowerCase();
-  }
-  return trimmed.replace(/\/+$/, "");
-}
-
-function isSameWorkspaceSnapshotCwd(left: string, right: string): boolean {
-  return (
-    left === right || normalizeWorkspaceSnapshotCwd(left) === normalizeWorkspaceSnapshotCwd(right)
-  );
-}
 
 function dropProviderWorkspaceSnapshot(provider: ServerProvider, cwd: string): ServerProvider {
   return provider.workspaceSnapshots?.some((snapshot) =>

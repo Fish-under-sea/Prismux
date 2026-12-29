@@ -4,6 +4,7 @@ import {
   ServerProvider as ServerProviderSchema,
 } from "@prismux/core-contracts";
 import { causeErrorTag } from "@prismux/core-shared/observability";
+import * as HostProcess from "@prismux/core-shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -14,6 +15,22 @@ import { writeFileStringAtomically } from "@prismux/core-shared/atomicWrite";
 const decodeProviderStatusCache = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ServerProviderSchema),
 );
+
+// 工作区快照按宿主平台比较原始目录，避免把相对目录解析到服务进程的工作区。
+export function isSameWorkspaceSnapshotCwd(
+  left: string,
+  right: string,
+  platform: NodeJS.Platform = HostProcess.Platform.defaultValue(),
+): boolean {
+  if (left === right) return true;
+  const normalize = (cwd: string) => {
+    const trimmed = cwd.trim();
+    return platform === "win32"
+      ? trimmed.replaceAll("/", "\\").replace(/\\+$/, "").toLowerCase()
+      : trimmed.replace(/\/+$/, "");
+  };
+  return normalize(left) === normalize(right);
+}
 
 const mergeProviderModels = (
   fallbackModels: ReadonlyArray<ServerProvider["models"][number]>,
