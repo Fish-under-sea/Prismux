@@ -553,7 +553,7 @@ export interface RouteContext {
     allowQueryToken?: boolean,
   ): CallerScope | null;
   getHttpUrl(): string;
-  executeUpdaterSetPolicy(params: unknown): unknown;
+  executeUpdaterSetPolicy(params: unknown): Promise<unknown>;
 }
 export type RouteHandler = (
   ctx: RouteContext,

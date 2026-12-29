@@ -1,5 +1,5 @@
 import { parseRawOutboundAttachments } from "../../chief/OutboundAttachmentGuard.js";
-import { BusinessRouteError } from "../DaemonBusinessRoutes.js";
+import { BusinessRouteError } from "../business/errors.js";
 
 import { type RouteHandler, isRecord, readJsonBody, writeJsonResponse } from "./routeContext.js";
 export const overnightRouteDelegate: RouteHandler = async (ctx, req, res, method, requestUrl) => {
@@ -146,6 +146,7 @@ export const overnightRouteDelegate: RouteHandler = async (ctx, req, res, method
         decodeURIComponent(overnightEmailInboxDeleteMatch[1]),
         trustedCallerScope,
       );
+      await ctx.overnightService.flushPersistence();
       writeJsonResponse(res, 200, result);
       return true;
     }
@@ -157,6 +158,7 @@ export const overnightRouteDelegate: RouteHandler = async (ctx, req, res, method
     }
     if (method === "POST" && pathname === "/v1/overnight/circuit-breaker/reset") {
       const result = ctx.overnightService.resetCircuitBreaker(trustedCallerScope);
+      await ctx.overnightService.flushPersistence();
       writeJsonResponse(res, 200, result);
       return true;
     }
@@ -168,6 +170,7 @@ export const overnightRouteDelegate: RouteHandler = async (ctx, req, res, method
     if (method === "POST" && pathname === "/v1/overnight/tasks") {
       const rawBody = await readJsonBody(req);
       const result = ctx.overnightService.createTask(rawBody, trustedCallerScope);
+      await ctx.overnightService.flushPersistence();
       writeJsonResponse(res, 201, result);
       return true;
     }
@@ -188,11 +191,13 @@ export const overnightRouteDelegate: RouteHandler = async (ctx, req, res, method
       if (method === "PUT") {
         const rawBody = await readJsonBody(req);
         const result = ctx.overnightService.updateTask(taskId, rawBody, trustedCallerScope);
+        await ctx.overnightService.flushPersistence();
         writeJsonResponse(res, 200, result);
         return true;
       }
       if (method === "DELETE") {
         const result = ctx.overnightService.deleteTask(taskId, trustedCallerScope);
+        await ctx.overnightService.flushPersistence();
         writeJsonResponse(res, 200, result);
         return true;
       }
@@ -215,6 +220,7 @@ export const overnightRouteDelegate: RouteHandler = async (ctx, req, res, method
       const runId = decodeURIComponent(runActionMatch[1]);
       if (runActionMatch[2] === "cancel") {
         const result = ctx.overnightService.cancelRun(runId, trustedCallerScope);
+        await ctx.overnightService.flushPersistence();
         writeJsonResponse(res, 200, result);
         return true;
       }
@@ -233,6 +239,7 @@ export const overnightRouteDelegate: RouteHandler = async (ctx, req, res, method
       }
       if (method === "DELETE") {
         const result = ctx.overnightService.deleteRun(runId, trustedCallerScope);
+        await ctx.overnightService.flushPersistence();
         writeJsonResponse(res, 200, result);
         return true;
       }
@@ -285,6 +292,7 @@ export const overnightRouteDelegate: RouteHandler = async (ctx, req, res, method
         decodeURIComponent(emailInboxDeleteMatch[1]),
         trustedCallerScope,
       );
+      await ctx.overnightService.flushPersistence();
       writeJsonResponse(res, 200, result);
       return true;
     }

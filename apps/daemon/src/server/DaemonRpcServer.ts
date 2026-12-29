@@ -1676,7 +1676,7 @@ export class DaemonRpcServer {
         }
 
         case "updater.setPolicy": {
-          const policy = this.executeUpdaterSetPolicy(params);
+          const policy = await this.executeUpdaterSetPolicy(params);
           return {
             response: {
               id: envelope.id,
@@ -1856,7 +1856,7 @@ export class DaemonRpcServer {
     });
   }
 
-  private executeUpdaterSetPolicy(rawParams: unknown) {
+  private async executeUpdaterSetPolicy(rawParams: unknown) {
     const updater = this.requireAppUpdater();
     if (!isRecord(rawParams)) {
       throw new RpcDispatchError("invalid_params", "Updater policy payload must be a JSON object.");
@@ -1903,7 +1903,7 @@ export class DaemonRpcServer {
     }
 
     try {
-      return updater.setPolicy(patch);
+      return await updater.setPolicyAsync(patch);
     } catch (error) {
       throw new RpcDispatchError(
         "invalid_params",
