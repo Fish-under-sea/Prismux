@@ -9,6 +9,7 @@ import { act as reactAct, createContext, use, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { vi } from "vite-plus/test";
 import { page, utils, type Locator, type LocatorSelectors } from "vite-plus/test/browser";
+import type { StoreApi } from "zustand";
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -108,6 +109,15 @@ export async function render(
     throw error;
   }
   return screen;
+}
+
+/** 同源测试页可能读到上一页保留的草稿。用例从初始状态开始，卸载后也不留下夹具。 */
+export function isolateStore<State>(
+  store: Pick<StoreApi<State>, "getInitialState" | "setState">,
+): Disposable {
+  const reset = () => store.setState(store.getInitialState(), true);
+  reset();
+  return { [Symbol.dispose]: reset };
 }
 
 /** Fake timers for one test: `using _timers = fakeTimers()`. */

@@ -53,7 +53,7 @@ import {
   threadWithQuestion,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
-import { act, fakeTimers, render } from "../../test/render";
+import { act, fakeTimers, isolateStore, render } from "../../test/render";
 import { MOVED_ROW_PRESS_DELAY_MS } from "./Sidebar.shiftGuard";
 
 const PNG = Uint8Array.from(
@@ -279,6 +279,7 @@ it("a machine chip stashed in one thread restores with its machine in another", 
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
+  using _drafts = isolateStore(useComposerDraftStore);
   const draftId = DraftId.make("draft-stash-machine");
   const machine = environmentContextRecord(EnvironmentId.make("environment-build"), "Build box");
   const drafts = useComposerDraftStore.getState();
@@ -398,6 +399,7 @@ it("a new draft does not load its reserved thread before the server lists it", a
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
+  using _drafts = isolateStore(useComposerDraftStore);
   const draftId = DraftId.make("draft-27443");
   const threadId = ThreadId.make("thread-27443");
   useComposerDraftStore
@@ -427,6 +429,7 @@ it("a failed image-only first send of a new thread keeps the new draft", async (
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
+  using _drafts = isolateStore(useComposerDraftStore);
   const draftId = DraftId.make("draft-image-only-interrupted");
   useComposerDraftStore
     .getState()
@@ -481,6 +484,7 @@ it.each(["new", "existing"] as const)(
       ...DEFAULT_CLIENT_SETTINGS,
       onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
     });
+    using _drafts = isolateStore(useComposerDraftStore);
     const draftId = DraftId.make(`draft-upload-wait-${kind}`);
     if (kind === "new") {
       useComposerDraftStore
@@ -678,6 +682,7 @@ it("a stashed prompt ending in a file chip restores with the chip", async () => 
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
+  using _drafts = isolateStore(useComposerDraftStore);
   const draftId = DraftId.make("draft-28338");
   const drafts = useComposerDraftStore.getState();
   drafts.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
