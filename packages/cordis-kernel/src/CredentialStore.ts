@@ -1,16 +1,6 @@
-import * as NodeOS from "node:os";
-import {
-  createCipheriv,
-  createDecipheriv,
-  getCiphers,
-  hkdfSync,
-  randomBytes,
-  randomUUID,
-} from "node:crypto";
-import { chmodSync, existsSync, readFileSync } from "node:fs";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { basename, dirname, resolve } from "node:path";
 import type { PluginCredentialsHandle } from "@prismux/protocol";
 
 const SAFE_PLUGIN_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
@@ -28,7 +18,7 @@ const CREDENTIAL_CIPHER_V2 = "aes-256-gcm" as const;
 let chacha20SupportedCache: boolean | null = null;
 function isChaCha20Supported(): boolean {
   if (chacha20SupportedCache === null) {
-    chacha20SupportedCache = getCiphers().includes(CREDENTIAL_CIPHER_V1);
+    chacha20SupportedCache = NodeCrypto.getCiphers().includes(CREDENTIAL_CIPHER_V1);
   }
   return chacha20SupportedCache;
 }
@@ -102,7 +92,7 @@ export class EncryptedPluginCredentialStore implements PluginCredentialStore {
       throw new PluginCredentialError("masterKey must not be empty.");
     }
 
-    this.credentialsDir = resolve(options.dataDir, "credentials");
+    this.credentialsDir = NodePath.resolve(options.dataDir, "credentials");
     this.masterKey = keyBuf;
   }
 
@@ -112,8 +102,11 @@ export class EncryptedPluginCredentialStore implements PluginCredentialStore {
 
   getCredentialFilePath(pluginId: string): string {
     const safeId = validateCredentialPluginId(pluginId);
-    const resolved = resolve(this.credentialsDir, `${safeId}.enc`);
-    if (dirname(resolved) !== this.credentialsDir || basename(resolved) !== `${safeId}.enc`) {
+    const resolved = NodePath.resolve(this.credentialsDir, `${safeId}.enc`);
+    if (
+      NodePath.dirname(resolved) !== this.credentialsDir ||
+      NodePath.basename(resolved) !== `${safeId}.enc`
+    ) {
       throw new PluginCredentialError(
         `Credential file path escaped credentials directory for "${pluginId}".`,
       );
@@ -161,7 +154,7 @@ export class EncryptedPluginCredentialStore implements PluginCredentialStore {
           );
         }
         return this.enqueue(safeId, () => {
-          if (!existsSync(filePath)) {
+          if (!NodeFS.existsSync(filePath)) {
             return;
           }
           const map = this.readPluginMap(safeId, filePath);
@@ -222,14 +215,14 @@ export class EncryptedPluginCredentialStore implements PluginCredentialStore {
       const aad = Buffer.from(`${CREDENTIAL_HKDF_INFO}:${safeId}`, "utf8");
       let plaintext: string;
       if (cipherAlgorithm === CREDENTIAL_CIPHER_V1) {
-        const decipher = createDecipheriv(CREDENTIAL_CIPHER_V1, pluginKey, iv, {
+        const decipher = NodeCrypto.createDecipheriv(CREDENTIAL_CIPHER_V1, pluginKey, iv, {
           authTagLength: CREDENTIAL_AUTH_TAG_BYTES,
         });
         decipher.setAAD(aad, { plaintextLength: ciphertext.byteLength });
         decipher.setAuthTag(authTag);
         plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
       } else {
-        const decipher = createDecipheriv(CREDENTIAL_CIPHER_V2, pluginKey, iv, {
+        const decipher = NodeCrypto.createDecipheriv(CREDENTIAL_CIPHER_V2, pluginKey, iv, {
           authTagLength: CREDENTIAL_AUTH_TAG_BYTES,
         });
         decipher.setAAD(aad);
@@ -258,7 +251,7 @@ export class EncryptedPluginCredentialStore implements PluginCredentialStore {
   }
 
   private derivePluginKey(pluginId: string): Buffer {
-    const derived = hkdfSync(
+    const derived = NodeCrypto.hkdfSync(
       "sha256",
       this.masterKey,
       pluginId,
@@ -271,10 +264,10 @@ export class EncryptedPluginCredentialStore implements PluginCredentialStore {
   private encryptMapForPlugin(pluginId: string, map: Record<string, string>): Buffer {
     const pluginKey = this.derivePluginKey(pluginId);
     try {
-      const iv = randomBytes(CREDENTIAL_IV_BYTES);
+      const iv = NodeCrypto.randomBytes(CREDENTIAL_IV_BYTES);
       const plaintext = Buffer.from(JSON.stringify(map), "utf8");
       const aad = Buffer.from(`${CREDENTIAL_HKDF_INFO}:${pluginId}`, "utf8");
-      const cipher = createCipheriv(CREDENTIAL_CIPHER_V2, pluginKey, iv, {
+      const cipher = NodeCrypto.createCipheriv(CREDENTIAL_CIPHER_V2, pluginKey, iv, {
         authTagLength: CREDENTIAL_AUTH_TAG_BYTES,
       });
       cipher.setAAD(aad);
@@ -289,16 +282,16 @@ export class EncryptedPluginCredentialStore implements PluginCredentialStore {
   }
 
   private readPluginMap(pluginId: string, filePath: string): Record<string, string> {
-    if (!existsSync(filePath)) {
+    if (!NodeFS.existsSync(filePath)) {
       return {};
     }
-    const raw = readFileSync(filePath);
+    const raw = NodeFS.readFileSync(filePath);
     return this.decryptRawForPlugin(pluginId, raw);
   }
 
   private writePluginMap(pluginId: string, filePath: string, map: Record<string, string>): void {
     NodeFS.mkdirSync(this.credentialsDir, { recursive: true, mode: 0o700 });
-    if (NodePath.sep === "/") chmodSync(this.credentialsDir, 0o700);
+    if (NodePath.sep === "/") NodeFS.chmodSync(this.credentialsDir, 0o700);
     writePrivateFileAtomicSync(filePath, this.encryptMapForPlugin(pluginId, map));
   }
   private enqueue<T>(pluginId: string, task: () => T): Promise<T> {
@@ -325,7 +318,7 @@ export function writePrivateFileAtomicSync(targetPath: string, content: string |
   const dir = NodePath.dirname(targetPath);
   NodeFS.mkdirSync(dir, { recursive: true, mode: 0o700 });
 
-  const temp = NodePath.join(dir, `.tmp-${randomUUID()}.tmp`);
+  const temp = NodePath.join(dir, `.tmp-${NodeCrypto.randomUUID()}.tmp`);
   const fd = NodeFS.openSync(temp, "wx", 0o600);
   let published = false;
   try {
@@ -342,7 +335,7 @@ export function writePrivateFileAtomicSync(targetPath: string, content: string |
         break;
       } catch (error) {
         if (
-          NodeOS.platform() !== "win32" ||
+          NodePath.sep !== "\\" ||
           attempt >= 5 ||
           !["EBUSY", "EPERM", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")
         )

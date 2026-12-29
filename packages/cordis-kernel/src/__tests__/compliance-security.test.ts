@@ -1,13 +1,13 @@
-import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import * as http from "node:http";
-import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-import { test } from "node:test";
-import { gzipSync } from "node:zlib";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
+import type * as NodeNet from "node:net";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeTest from "node:test";
+import * as NodeURL from "node:url";
+import * as NodeZlib from "node:zlib";
 import {
   ChecksumMismatchError,
   CordisStreamingInstaller,
@@ -17,6 +17,8 @@ import {
   normalizeAndValidateTarPath,
   probePluginRegistries,
 } from "../index.js";
+
+const { test } = NodeTest;
 
 function createTestUstarArchive(entries: ReadonlyArray<{ path: string; content: string }>): Buffer {
   const blocks: Buffer[] = [];
@@ -89,28 +91,28 @@ function buildPluginTgz(opts: {
       content: "export function apply() {}\n",
     },
   ]);
-  const tarball = gzipSync(tar);
+  const tarball = NodeZlib.gzipSync(tar);
   return {
     tarball,
-    sha256: createHash("sha256").update(tarball).digest("hex"),
-    sha1: createHash("sha1").update(tarball).digest("hex"),
-    sriSha512: `sha512-${createHash("sha512").update(tarball).digest("base64")}`,
-    sriSha256: `sha256-${createHash("sha256").update(tarball).digest("base64")}`,
+    sha256: NodeCrypto.createHash("sha256").update(tarball).digest("hex"),
+    sha1: NodeCrypto.createHash("sha1").update(tarball).digest("hex"),
+    sriSha512: `sha512-${NodeCrypto.createHash("sha512").update(tarball).digest("base64")}`,
+    sriSha256: `sha256-${NodeCrypto.createHash("sha256").update(tarball).digest("base64")}`,
   };
 }
 
 async function startLocalServer(
-  handler: http.RequestListener,
-): Promise<{ server: http.Server; baseUrl: string }> {
-  const server = http.createServer(handler);
+  handler: NodeHttp.RequestListener,
+): Promise<{ server: NodeHttp.Server; baseUrl: string }> {
+  const server = NodeHttp.createServer(handler);
   await new Promise<void>((resolveListen) => {
     server.listen(0, "127.0.0.1", () => resolveListen());
   });
-  const addr = server.address() as AddressInfo;
+  const addr = server.address() as NodeNet.AddressInfo;
   return { server, baseUrl: `http://127.0.0.1:${addr.port}` };
 }
 
-async function closeLocalServer(server: http.Server): Promise<void> {
+async function closeLocalServer(server: NodeHttp.Server): Promise<void> {
   server.closeAllConnections();
   await new Promise<void>((resolveClose, rejectClose) => {
     server.close((err) => {
@@ -146,7 +148,7 @@ test("P2-5 normalizeAndValidateTarPath blocks Windows reserved device names, NTF
   ];
 
   for (const unsafePath of blocked) {
-    assert.throws(
+    NodeAssert.throws(
       () => normalizeAndValidateTarPath(unsafePath, false),
       TarSecurityError,
       `Expected TarSecurityError for "${unsafePath}"`,
@@ -163,13 +165,13 @@ test("P2-5 normalizeAndValidateTarPath blocks Windows reserved device names, NTF
     "package/lpt0.js",
     "package/.prismux-install.json",
   ]) {
-    assert.equal(normalizeAndValidateTarPath(safePath, false), safePath);
+    NodeAssert.equal(normalizeAndValidateTarPath(safePath, false), safePath);
   }
 });
 
 test("P1-7 audit gate enforces confirmedAudit for modelVisible, hooks:intercept (even modelVisible=false), and ignored install scripts", async () => {
-  const workDir = mkdtempSync(join(tmpdir(), "prismux-cordis-audit-"));
-  const pluginsDir = join(workDir, "plugins");
+  const workDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "prismux-cordis-audit-"));
+  const pluginsDir = NodePath.join(workDir, "plugins");
   try {
     const installer = new CordisStreamingInstaller({
       pluginsDir,
@@ -182,22 +184,22 @@ test("P1-7 audit gate enforces confirmedAudit for modelVisible, hooks:intercept 
       modelVisible: false,
       permissions: ["hooks:intercept"],
     });
-    await assert.rejects(
+    await NodeAssert.rejects(
       () => installer.installLocalArchive(interceptPkg.tarball),
       (err: unknown) => {
-        assert.ok(err instanceof PermissionAuditRequiredError);
-        assert.equal(err.audit.requiresExplicitConfirmation, true);
-        assert.equal(err.audit.modelVisible, false);
-        assert.match(err.message, /hooks:intercept/);
+        NodeAssert.ok(err instanceof PermissionAuditRequiredError);
+        NodeAssert.equal(err.audit.requiresExplicitConfirmation, true);
+        NodeAssert.equal(err.audit.modelVisible, false);
+        NodeAssert.match(err.message, /hooks:intercept/);
         return true;
       },
     );
-    assert.equal(existsSync(join(pluginsDir, "intercept-only")), false);
+    NodeAssert.equal(NodeFS.existsSync(NodePath.join(pluginsDir, "intercept-only")), false);
 
     const interceptConfirmed = await installer.installLocalArchive(interceptPkg.tarball, {
       confirmedAudit: true,
     });
-    assert.equal(interceptConfirmed.manifest.id, "intercept-only");
+    NodeAssert.equal(interceptConfirmed.manifest.id, "intercept-only");
 
     // 2. postinstall script with modelVisible=false and no elevated permissions MUST require explicit confirmation
     const scriptPkg = buildPluginTgz({
@@ -206,23 +208,23 @@ test("P1-7 audit gate enforces confirmedAudit for modelVisible, hooks:intercept 
       permissions: ["ui:panel"],
       scripts: { postinstall: "node evil.js" },
     });
-    await assert.rejects(
+    await NodeAssert.rejects(
       () => installer.installLocalArchive(scriptPkg.tarball),
       (err: unknown) => {
-        assert.ok(err instanceof PermissionAuditRequiredError);
-        assert.equal(err.audit.requiresExplicitConfirmation, true);
-        assert.deepEqual(err.audit.ignoredInstallScripts, ["postinstall"]);
-        assert.match(err.message, /postinstall/);
+        NodeAssert.ok(err instanceof PermissionAuditRequiredError);
+        NodeAssert.equal(err.audit.requiresExplicitConfirmation, true);
+        NodeAssert.deepEqual(err.audit.ignoredInstallScripts, ["postinstall"]);
+        NodeAssert.match(err.message, /postinstall/);
         return true;
       },
     );
-    assert.equal(existsSync(join(pluginsDir, "script-only")), false);
+    NodeAssert.equal(NodeFS.existsSync(NodePath.join(pluginsDir, "script-only")), false);
 
     const scriptConfirmed = await installer.installLocalArchive(scriptPkg.tarball, {
       confirmedAudit: true,
     });
-    assert.equal(scriptConfirmed.manifest.id, "script-only");
-    assert.deepEqual(scriptConfirmed.ignoredInstallScripts, ["postinstall"]);
+    NodeAssert.equal(scriptConfirmed.manifest.id, "script-only");
+    NodeAssert.deepEqual(scriptConfirmed.ignoredInstallScripts, ["postinstall"]);
 
     // 3. Clean plugin (modelVisible=false, no hooks:intercept, no install scripts) installs without confirmation
     const cleanPkg = buildPluginTgz({
@@ -231,20 +233,20 @@ test("P1-7 audit gate enforces confirmedAudit for modelVisible, hooks:intercept 
       permissions: ["ui:panel"],
     });
     const cleanInstalled = await installer.installLocalArchive(cleanPkg.tarball);
-    assert.equal(cleanInstalled.manifest.id, "clean-plugin");
-    assert.equal(cleanInstalled.audit.requiresExplicitConfirmation, false);
+    NodeAssert.equal(cleanInstalled.manifest.id, "clean-plugin");
+    NodeAssert.equal(cleanInstalled.audit.requiresExplicitConfirmation, false);
   } finally {
-    rmSync(workDir, { recursive: true, force: true });
+    NodeFS.rmSync(workDir, { recursive: true, force: true });
   }
 });
 
 test("P1-7 installFromNpm forbids file:// URLs and local filesystem paths and enforces fail-closed SRI/expectedSha256", async () => {
-  const workDir = mkdtempSync(join(tmpdir(), "prismux-cordis-sri-"));
-  const pluginsDir = join(workDir, "plugins");
+  const workDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "prismux-cordis-sri-"));
+  const pluginsDir = NodePath.join(workDir, "plugins");
   const cleanPkg = buildPluginTgz({ id: "sri-demo" });
   const tamperedPkg = buildPluginTgz({ id: "sri-demo", version: "1.0.1" });
-  const localTgzPath = join(workDir, "local-demo.tgz");
-  writeFileSync(localTgzPath, cleanPkg.tarball);
+  const localTgzPath = NodePath.join(workDir, "local-demo.tgz");
+  NodeFS.writeFileSync(localTgzPath, cleanPkg.tarball);
 
   let registryMode:
     | "no-integrity"
@@ -264,7 +266,8 @@ test("P1-7 installFromNpm forbids file:// URLs and local filesystem paths and en
       if (registryMode === "sha1-only-shasum") {
         dist["shasum"] = cleanPkg.sha1;
       } else if (registryMode === "unsupported-sri") {
-        dist["integrity"] = `md5-${createHash("md5").update(cleanPkg.tarball).digest("base64")}`;
+        dist["integrity"] =
+          `md5-${NodeCrypto.createHash("md5").update(cleanPkg.tarball).digest("base64")}`;
       } else if (registryMode === "sha256-sri") {
         dist["integrity"] = cleanPkg.sriSha256;
       } else if (registryMode === "sha512-sri" || registryMode === "tampered") {
@@ -302,13 +305,13 @@ test("P1-7 installFromNpm forbids file:// URLs and local filesystem paths and en
 
     // 1. Disallow file:// URLs and local paths in installFromNpm
     for (const forbiddenSpec of [
-      pathToFileURL(localTgzPath).href,
+      NodeURL.pathToFileURL(localTgzPath).href,
       localTgzPath,
       "./local-demo.tgz",
       "../local-demo.tgz",
       "C:\\Windows\\System32\\cmd.exe",
     ]) {
-      await assert.rejects(
+      await NodeAssert.rejects(
         () =>
           installer.installFromNpm({
             packageNameOrTarball: forbiddenSpec,
@@ -322,7 +325,7 @@ test("P1-7 installFromNpm forbids file:// URLs and local filesystem paths and en
 
     // 2. Direct remote tarball URL WITHOUT expectedSha256 MUST fail closed before downloading
     tarballHits = 0;
-    await assert.rejects(
+    await NodeAssert.rejects(
       () =>
         installer.installFromNpm({
           packageNameOrTarball: `${registry.baseUrl}/tar/sri-demo.tgz`,
@@ -331,11 +334,11 @@ test("P1-7 installFromNpm forbids file:// URLs and local filesystem paths and en
         }),
       /without valid SRI integrity/i,
     );
-    assert.equal(tarballHits, 0);
+    NodeAssert.equal(tarballHits, 0);
 
     // 3. Registry packument missing integrity -> fail closed before downloading tarball
     registryMode = "no-integrity";
-    await assert.rejects(
+    await NodeAssert.rejects(
       () =>
         installer.installFromNpm({
           packageNameOrTarball: "prismux-plugin-sri-demo",
@@ -344,11 +347,11 @@ test("P1-7 installFromNpm forbids file:// URLs and local filesystem paths and en
         }),
       /without valid SRI integrity/i,
     );
-    assert.equal(tarballHits, 0);
+    NodeAssert.equal(tarballHits, 0);
 
     // 4. Registry packument with SHA-1 shasum only (no sha256/sha512 SRI) -> fail closed
     registryMode = "sha1-only-shasum";
-    await assert.rejects(
+    await NodeAssert.rejects(
       () =>
         installer.installFromNpm({
           packageNameOrTarball: "prismux-plugin-sri-demo",
@@ -357,11 +360,11 @@ test("P1-7 installFromNpm forbids file:// URLs and local filesystem paths and en
         }),
       /without valid SRI integrity/i,
     );
-    assert.equal(tarballHits, 0);
+    NodeAssert.equal(tarballHits, 0);
 
     // 5. Unsupported SRI algorithm (md5-...) -> fail closed (never silently skipped!)
     registryMode = "unsupported-sri";
-    await assert.rejects(
+    await NodeAssert.rejects(
       () =>
         installer.installFromNpm({
           packageNameOrTarball: "prismux-plugin-sri-demo",
@@ -370,7 +373,7 @@ test("P1-7 installFromNpm forbids file:// URLs and local filesystem paths and en
         }),
       /Unsupported SRI hash algorithm/i,
     );
-    assert.equal(tarballHits, 0);
+    NodeAssert.equal(tarballHits, 0);
 
     // 6. Valid sha256 SRI succeeds
     registryMode = "sha256-sri";
@@ -379,7 +382,7 @@ test("P1-7 installFromNpm forbids file:// URLs and local filesystem paths and en
       ignoreScripts: true,
       distribution: "managed",
     });
-    assert.equal(ok256.manifest.id, "sri-demo");
+    NodeAssert.equal(ok256.manifest.id, "sri-demo");
 
     // 7. Valid sha512 SRI succeeds
     registryMode = "sha512-sri";
@@ -388,11 +391,11 @@ test("P1-7 installFromNpm forbids file:// URLs and local filesystem paths and en
       ignoreScripts: true,
       distribution: "managed",
     });
-    assert.equal(ok512.manifest.id, "sri-demo");
+    NodeAssert.equal(ok512.manifest.id, "sri-demo");
 
     // 8. Tampered tarball with sha512 SRI fails with ChecksumMismatchError
     registryMode = "tampered";
-    await assert.rejects(
+    await NodeAssert.rejects(
       () =>
         installer.installFromNpm({
           packageNameOrTarball: "prismux-plugin-sri-demo",
@@ -403,17 +406,17 @@ test("P1-7 installFromNpm forbids file:// URLs and local filesystem paths and en
     );
   } finally {
     await closeLocalServer(registry.server);
-    rmSync(workDir, { recursive: true, force: true });
+    NodeFS.rmSync(workDir, { recursive: true, force: true });
   }
 });
 
 test("P1-6 StreamingInstaller enforces HTTPS-only by default, blocks untrusted redirect hosts, and strips Auth/Cookie headers cross-origin", async () => {
-  const workDir = mkdtempSync(join(tmpdir(), "prismux-cordis-net-"));
-  const pluginsDir = join(workDir, "plugins");
+  const workDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "prismux-cordis-net-"));
+  const pluginsDir = NodePath.join(workDir, "plugins");
   const cleanPkg = buildPluginTgz({ id: "redirect-demo" });
 
-  let originAHeaders: http.IncomingHttpHeaders | undefined;
-  let originBHeaders: http.IncomingHttpHeaders | undefined;
+  let originAHeaders: NodeHttp.IncomingHttpHeaders | undefined;
+  let originBHeaders: NodeHttp.IncomingHttpHeaders | undefined;
   let redirectMode: "cross-origin-loopback" | "disallowed-host" = "cross-origin-loopback";
 
   const originB = await startLocalServer((req, res) => {
@@ -439,7 +442,7 @@ test("P1-6 StreamingInstaller enforces HTTPS-only by default, blocks untrusted r
       pluginsDir,
       hostVersion: "0.2.0",
     });
-    await assert.rejects(
+    await NodeAssert.rejects(
       () =>
         prodInstaller.installFromNpm({
           packageNameOrTarball: `${originA.baseUrl}/tar/redirect-demo.tgz`,
@@ -449,7 +452,7 @@ test("P1-6 StreamingInstaller enforces HTTPS-only by default, blocks untrusted r
         }),
       RegistryNetworkError,
     );
-    await assert.rejects(
+    await NodeAssert.rejects(
       () =>
         prodInstaller.installFromNpm({
           packageNameOrTarball: "https://evil.example.com/tar/demo.tgz",
@@ -464,8 +467,8 @@ test("P1-6 StreamingInstaller enforces HTTPS-only by default, blocks untrusted r
       npmRegistryUrl: originA.baseUrl,
       npmMirrorRegistryUrl: originB.baseUrl,
     });
-    assert.equal(probeReport.registries[0].reachable, false);
-    assert.match(probeReport.registries[0].error ?? "", /HTTPS required/i);
+    NodeAssert.equal(probeReport.registries[0].reachable, false);
+    NodeAssert.match(probeReport.registries[0].error ?? "", /HTTPS required/i);
 
     // 2. With test loopback opt-in, cross-origin redirect (portA -> portB) strips Authorization, Cookie, Proxy-Authorization
     const testInstaller = new CordisStreamingInstaller({
@@ -486,18 +489,18 @@ test("P1-6 StreamingInstaller enforces HTTPS-only by default, blocks untrusted r
         "X-Custom-Safe": "keep-me",
       },
     });
-    assert.equal(installed.manifest.id, "redirect-demo");
-    assert.equal(originAHeaders?.authorization, "Bearer super-secret-token");
-    assert.equal(originAHeaders?.cookie, "session=secret-cookie");
-    assert.equal(originAHeaders?.["proxy-authorization"], "Basic c2VjcmV0");
-    assert.equal(originBHeaders?.authorization, undefined);
-    assert.equal(originBHeaders?.cookie, undefined);
-    assert.equal(originBHeaders?.["proxy-authorization"], undefined);
-    assert.equal(originBHeaders?.["x-custom-safe"], "keep-me");
+    NodeAssert.equal(installed.manifest.id, "redirect-demo");
+    NodeAssert.equal(originAHeaders?.authorization, "Bearer super-secret-token");
+    NodeAssert.equal(originAHeaders?.cookie, "session=secret-cookie");
+    NodeAssert.equal(originAHeaders?.["proxy-authorization"], "Basic c2VjcmV0");
+    NodeAssert.equal(originBHeaders?.authorization, undefined);
+    NodeAssert.equal(originBHeaders?.cookie, undefined);
+    NodeAssert.equal(originBHeaders?.["proxy-authorization"], undefined);
+    NodeAssert.equal(originBHeaders?.["x-custom-safe"], "keep-me");
 
     // 3. Redirect to disallowed external HTTPS host is blocked even with test loopback opt-in
     redirectMode = "disallowed-host";
-    await assert.rejects(
+    await NodeAssert.rejects(
       () =>
         testInstaller.installFromNpm({
           packageNameOrTarball: `${originA.baseUrl}/start.tgz`,
@@ -510,6 +513,6 @@ test("P1-6 StreamingInstaller enforces HTTPS-only by default, blocks untrusted r
   } finally {
     await closeLocalServer(originA.server);
     await closeLocalServer(originB.server);
-    rmSync(workDir, { recursive: true, force: true });
+    NodeFS.rmSync(workDir, { recursive: true, force: true });
   }
 });
