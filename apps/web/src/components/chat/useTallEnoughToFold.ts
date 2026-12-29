@@ -16,13 +16,13 @@ export function useTallEnoughToFold(enabled = true) {
   useLayoutEffect(() => {
     const content = ref.current;
     if (!enabled || !content) return;
-    const measure = () => {
+    // 共享观察器在绘制前同步提交折叠状态，避免新挂载的每条消息都强制浏览器计算布局。
+    return observeResize(content, ([entry]) => {
+      if (!entry) return;
       const remPx = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-      setTallEnough(content.offsetHeight >= FOLDED_HEIGHT_REM * 2 * remPx);
-    };
-    // Measured here too: waiting for the observer would paint one unfolded frame.
-    measure();
-    return observeResize(content, measure);
+      const height = entry.borderBoxSize[0]?.blockSize ?? entry.contentRect.height;
+      setTallEnough(Math.round(height) >= FOLDED_HEIGHT_REM * 2 * remPx);
+    });
   }, [enabled]);
   return { ref, tallEnough: enabled && tallEnough };
 }

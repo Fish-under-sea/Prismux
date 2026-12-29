@@ -538,6 +538,7 @@ describe("MessagesTimeline messages", () => {
 
   it("folds a user message only when the fold hides at least as much as it shows", async () => {
     setup();
+    using height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get");
     const lines = (count: number) =>
       Array.from({ length: count }, (_, index) => `Line ${index}`).join("\n");
     await using screen = await renderTimeline([
@@ -549,6 +550,8 @@ describe("MessagesTimeline messages", () => {
       ...screen.container.querySelectorAll<HTMLElement>("[data-user-message-body]"),
     ];
     expect(medium!.dataset.userMessageCollapsible).toBe("false");
+    expect(height.mock.instances).not.toContain(medium!.firstElementChild);
+    expect(height.mock.instances).not.toContain(long!.firstElementChild);
     expect(medium!.textContent).toContain("Line 11");
     const foldedHeight = long!.offsetHeight;
     await click(screen.button("Show full message"));
