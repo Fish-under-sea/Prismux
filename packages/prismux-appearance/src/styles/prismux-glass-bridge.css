@@ -310,7 +310,7 @@ html[data-pmx-glass="1"] [data-pmx-inner-stage="1"] {
 }
 
 /* Pure-CSS automatic fallback when a `[data-pmx-stage-frame='1']` omits explicit corner spans. */
-[data-pmx-stage-frame="1"]:not(:has(> [data-pmx-stage-corner]))::before {
+[data-pmx-stage-frame="1"]:not([data-pmx-has-corners="1"])::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -467,10 +467,7 @@ html:not(.dark):is(
 html:is([data-pmx-wallpaper="1"], [data-pmx-wallpaper-visible="1"])[data-pmx-glass="0"]:not(
     [data-pmx-gpu="0"]
   ):not([data-prismux-gpu="0"]):not([data-pmx-reduced-transparency="1"])
-  main[data-slot="sidebar-inset"]:has(
-    [data-pmx-glass-zone="mainCanvas"],
-    [data-pmx-glass-zone="workPanels"]
-  ) {
+  main[data-slot="sidebar-inset"][data-pmx-has-canvas="1"] {
   background-color: transparent;
   background-image: none;
 }
@@ -479,9 +476,7 @@ html:is([data-pmx-wallpaper="1"], [data-pmx-wallpaper-visible="1"])[data-pmx-gla
     [data-pmx-gpu="0"]
   ):not([data-prismux-gpu="0"]):not([data-pmx-reduced-transparency="1"])
   :is(
-    main[data-slot="sidebar-inset"]:not(:has([data-pmx-glass-zone="mainCanvas"])):not(
-        :has([data-pmx-glass-zone="workPanels"])
-      ),
+    main[data-slot="sidebar-inset"]:not([data-pmx-has-canvas="1"]),
     [data-pmx-glass-zone="mainCanvas"]
   ) {
   background-color: var(--pmx-wallpaper-veil);
@@ -1011,12 +1006,8 @@ html[data-pmx-glass="1"]:is([data-pmx-wallpaper="1"], [data-pmx-wallpaper-visibl
  * When a dedicated `[data-pmx-glass-zone='mainCanvas']` or `[data-pmx-glass-zone='workPanels']` child
  * exists inside it, keep outer `main[data-slot='sidebar-inset']` completely transparent with zero
  * backdrop-filter so it NEVER creates a Chromium Backdrop Root that darkens or blurs siblings! */
-html[data-pmx-glass="1"] main[data-slot="sidebar-inset"]:has([data-pmx-glass-zone="mainCanvas"]),
-html[data-pmx-glass="1"] main[data-slot="sidebar-inset"]:has([data-pmx-glass-zone="workPanels"]),
-html[data-pmx-glass="1"][data-theme-id]
-  main[data-slot="sidebar-inset"]:has([data-pmx-glass-zone="mainCanvas"]),
-html[data-pmx-glass="1"][data-theme-id]
-  main[data-slot="sidebar-inset"]:has([data-pmx-glass-zone="workPanels"]) {
+html[data-pmx-glass="1"] main[data-slot="sidebar-inset"][data-pmx-has-canvas="1"],
+html[data-pmx-glass="1"][data-theme-id] main[data-slot="sidebar-inset"][data-pmx-has-canvas="1"] {
   background-color: transparent !important;
   background-image: none !important;
   -webkit-backdrop-filter: none;
@@ -1056,14 +1047,9 @@ html[data-pmx-glass="1"][data-theme-id]
  * users can still dial custom blur/opacity or solid in 8-zone settings (`--pmx-glass-zone-main-canvas-backdrop`). */
 html[data-pmx-glass="1"] [data-pmx-glass-zone="mainCanvas"],
 html[data-pmx-glass="1"][data-theme-id] [data-pmx-glass-zone="mainCanvas"],
-html[data-pmx-glass="1"]
-  main[data-slot="sidebar-inset"]:not(:has([data-pmx-glass-zone="mainCanvas"])):not(
-    :has([data-pmx-glass-zone="workPanels"])
-  ),
+html[data-pmx-glass="1"] main[data-slot="sidebar-inset"]:not([data-pmx-has-canvas="1"]),
 html[data-pmx-glass="1"][data-theme-id]
-  main[data-slot="sidebar-inset"]:not(:has([data-pmx-glass-zone="mainCanvas"])):not(
-    :has([data-pmx-glass-zone="workPanels"])
-  ) {
+  main[data-slot="sidebar-inset"]:not([data-pmx-has-canvas="1"]) {
   background-color: var(--pmx-glass-zone-main-canvas-bg, var(--pmx-canvas-bg));
   background-image: var(--pmx-glass-zone-main-canvas-sheen, none);
   background-size: 100% 100%;
@@ -1967,13 +1953,11 @@ html[data-pmx-glass="1"]
 html[data-pmx-glass="1"]
   [data-preview-panel-mode="inline"]:is(
     :has([data-pmx-glass-zone="rightSidebar"]),
-    [data-preview-panel-maximized="true"][data-pmx-has-stage="1"],
     [data-preview-panel-maximized="true"]
   ),
 html[data-pmx-glass="1"][data-theme-id]
   [data-preview-panel-mode="inline"]:is(
     :has([data-pmx-glass-zone="rightSidebar"]),
-    [data-preview-panel-maximized="true"][data-pmx-has-stage="1"],
     [data-preview-panel-maximized="true"]
   ) {
   background-color: transparent;
@@ -2330,17 +2314,16 @@ html[data-pmx-glass="1"][data-theme-id] [data-pmx-shell-backdrop="1"] {
 /* While single-layer shell cutout is active, keep outer layout wrappers and all 4 outer chrome
  * bars strictly transparent with zero backdrop-filter/border/shadow so the single continuous
  * backdrop sheet owns 100% of shell fill & blur (preserving floating peek drawer & mobile sheet). */
+html[data-pmx-shell-cutout="1"][data-pmx-has-stage="1"]
+  :is(
+    main[data-slot="sidebar-inset"],
+    [data-workspace-split-container="true"],
+    [data-preview-panel-mode="inline"][data-preview-panel-maximized="true"]
+  ),
+html[data-pmx-shell-cutout="1"][data-pmx-has-split="1"]
+  :is(main[data-slot="sidebar-inset"], [data-workspace-split-container="true"]),
 html[data-pmx-shell-cutout="1"]
   :is(
-    main[data-slot="sidebar-inset"][data-pmx-has-stage="1"],
-    main[data-slot="sidebar-inset"]:root[data-pmx-has-split="1"],
-    [data-workspace-split-container="true"][data-pmx-has-stage="1"],
-    [data-workspace-split-container="true"]:has(
-      [data-workspace-split-grid="true"][data-split-active="1"]
-    ),
-    [data-preview-panel-mode="inline"][data-preview-panel-maximized="true"]:has(
-        [data-pmx-stage-frame="1"]
-      ),
     [data-slot="sidebar"][data-side="left"]:not([data-variant="floating"])
       [data-slot="sidebar-container"],
     [data-slot="sidebar"][data-side="left"]:not([data-variant="floating"])
@@ -2386,8 +2369,7 @@ html[data-pmx-shell-cutout="1"]
 
 /* Hide legacy stitched 14x14 corner fillets & radial fallback; only `::after` 1px ring remains. */
 html[data-pmx-shell-cutout="1"] [data-pmx-stage-frame="1"] > [data-pmx-stage-corner],
-html[data-pmx-shell-cutout="1"]
-  [data-pmx-stage-frame="1"]:not(:has(> [data-pmx-stage-corner]))::before {
+html[data-pmx-shell-cutout="1"] [data-pmx-stage-frame="1"]:not([data-pmx-has-corners="1"])::before {
   display: none !important;
 }
 
@@ -4209,10 +4191,7 @@ html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not([data-pmx-wallpa
 html[data-pmx-glass="0"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not(
     [data-pmx-wallpaper="1"]
   ):not([data-pmx-wallpaper-visible="1"])
-  main[data-slot="sidebar-inset"]:has(
-    [data-pmx-glass-zone="mainCanvas"],
-    [data-pmx-glass-zone="workPanels"]
-  ) {
+  main[data-slot="sidebar-inset"][data-pmx-has-canvas="1"] {
   background-color: transparent;
   background-image: none;
 }
@@ -4221,9 +4200,7 @@ html[data-pmx-glass="0"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):
     [data-pmx-wallpaper="1"]
   ):not([data-pmx-wallpaper-visible="1"])
   :is(
-    main[data-slot="sidebar-inset"]:not(:has([data-pmx-glass-zone="mainCanvas"])):not(
-        :has([data-pmx-glass-zone="workPanels"])
-      ),
+    main[data-slot="sidebar-inset"]:not([data-pmx-has-canvas="1"]),
     [data-pmx-glass-zone="mainCanvas"],
     [data-pmx-glass-zone="workPanels"],
     [data-pmx-work-panel="1"]
@@ -5244,7 +5221,7 @@ html[data-pmx-theme="light"][data-pmx-glass-base="gilded-lunar"][data-theme-id]:
   html[data-pmx-glass="1"] [data-pmx-shell-backdrop="1"],
   html[data-pmx-glass="1"] [data-pmx-right-frame-edge="1"],
   html[data-pmx-glass="1"] [data-pmx-stage-frame="1"] > [data-pmx-stage-corner],
-  html[data-pmx-glass="1"] [data-pmx-stage-frame="1"]:not(:has(> [data-pmx-stage-corner]))::before {
+  html[data-pmx-glass="1"] [data-pmx-stage-frame="1"]:not([data-pmx-has-corners="1"])::before {
     background-color: var(--pmx-glass-tint, #0d1524) !important;
     background-image: none;
   }
@@ -5565,7 +5542,7 @@ html[data-pmx-theme="light"][data-pmx-glass-base="gilded-lunar"][data-theme-id]:
   html[data-pmx-glass="1"] [data-pmx-shell-backdrop="1"],
   html[data-pmx-glass="1"] [data-pmx-right-frame-edge="1"],
   html[data-pmx-glass="1"] [data-pmx-stage-frame="1"] > [data-pmx-stage-corner],
-  html[data-pmx-glass="1"] [data-pmx-stage-frame="1"]:not(:has(> [data-pmx-stage-corner]))::before {
+  html[data-pmx-glass="1"] [data-pmx-stage-frame="1"]:not([data-pmx-has-corners="1"])::before {
     background-color: var(--pmx-glass-tint, #0d1524) !important;
     background-image: none;
     -webkit-backdrop-filter: none !important;
@@ -5868,7 +5845,7 @@ html:is([data-pmx-gpu="0"], [data-prismux-gpu="0"], [data-pmx-reduced-transparen
       [data-pmx-right-frame-edge="1"],
       [data-pmx-stage-frame="1"] > [data-pmx-stage-corner]
     ),
-  &[data-pmx-glass="1"] [data-pmx-stage-frame="1"]:not(:has(> [data-pmx-stage-corner]))::before {
+  &[data-pmx-glass="1"] [data-pmx-stage-frame="1"]:not([data-pmx-has-corners="1"])::before {
     background-color: var(--pmx-glass-tint, #0d1524) !important;
     background-image: none;
     -webkit-backdrop-filter: none !important;
@@ -6423,7 +6400,7 @@ html:is([data-pmx-occluded="1"], [data-pmx-window-blurred="1"])
   [data-pmx-shell-backdrop="1"],
   [data-pmx-right-frame-edge="1"],
   [data-pmx-stage-frame="1"] > [data-pmx-stage-corner],
-  [data-pmx-stage-frame="1"]:not(:has(> [data-pmx-stage-corner]))::before {
+  [data-pmx-stage-frame="1"]:not([data-pmx-has-corners="1"])::before {
     background: Canvas !important;
     background-image: none !important;
     -webkit-backdrop-filter: none !important;

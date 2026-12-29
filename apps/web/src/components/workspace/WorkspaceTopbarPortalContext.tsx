@@ -163,6 +163,7 @@ export function PrismuxStageFrame(props: PrismuxStageFrameProps) {
     >
       <div
         data-pmx-stage-frame="1"
+        data-pmx-has-corners="1"
         data-pmx-right-open={rightPanelOpen ? "1" : "0"}
         className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
       >

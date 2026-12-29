@@ -15,8 +15,14 @@ const SPLIT_ARENA_HEADER_SELECTOR = '[data-split-arena-header="1"]';
 export const DEFAULT_RIGHT_SIDEBAR_SELECTOR =
   '[data-preview-panel-mode="inline"]:not([data-preview-panel-maximized="true"])';
 const SIDEBAR_GAP_SELECTOR = '[data-slot="sidebar-gap"], [data-slot="sidebar-container"]';
+const SIDEBAR_INSET_SELECTOR = 'main[data-slot="sidebar-inset"]';
+const CANVAS_ZONE_SELECTOR =
+  '[data-pmx-glass-zone="mainCanvas"], [data-pmx-glass-zone="workPanels"]';
+const STAGE_CORNER_SELECTOR = "[data-pmx-stage-corner]";
 const HAS_STAGE_ATTR = "data-pmx-has-stage";
 const HAS_SPLIT_ATTR = "data-pmx-has-split";
+const HAS_CANVAS_ATTR = "data-pmx-has-canvas";
+const HAS_CORNERS_ATTR = "data-pmx-has-corners";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const MIN_VISIBLE_EXTENT_PX = 1;
@@ -641,17 +647,31 @@ export function installPrismuxShellCutout(
     }
   };
 
-  // 沿用遮罩的结构扫描，避免消息增删触发 html:has(...) 对整棵文档的样式重算。
+  // 沿用遮罩的结构扫描，避免消息增删触发 html:has(...) / main:has(...) 对整棵文档的样式重算。
   // 节点即使暂时隐藏也仍然匹配，不能用可见遮罩的 active 状态代替。
-  const syncPresence = (attribute: string, present: boolean) => {
-    if ((html.getAttribute(attribute) === "1") === present) return;
-    if (present) html.setAttribute(attribute, "1");
-    else html.removeAttribute(attribute);
+  const syncElementPresence = (
+    el: {
+      getAttribute?: (name: string) => string | null;
+      setAttribute?: (name: string, value: string) => void;
+      removeAttribute?: (name: string) => void;
+    },
+    attribute: string,
+    present: boolean,
+  ) => {
+    if ((el.getAttribute?.(attribute) === "1") === present) return;
+    if (present) el.setAttribute?.(attribute, "1");
+    else el.removeAttribute?.(attribute);
   };
+  const syncPresence = (attribute: string, present: boolean) => {
+    syncElementPresence(html, attribute, present);
+  };
+  const managedCanvasInsets = new Set<ShellCutoutElementLike>();
+  const managedCornerStages = new Set<ShellCutoutElementLike>();
 
   // 只在结构变化时重建静态节点集合。过渡期间位置仍逐帧读取，分屏内部的拖拽也会触发观察器。
   const collectTargets = () => {
     const stages = targetDoc.querySelectorAll(stageSelector);
+    const insets = targetDoc.querySelectorAll(SIDEBAR_INSET_SELECTOR);
     const right = Array.from(targetDoc.querySelectorAll(rightSelector));
     const resizeTargets = Array.from(stages);
     const grids = Array.from(targetDoc.querySelectorAll(DEFAULT_SPLIT_GRID_SELECTOR), (grid) => {
@@ -667,7 +687,7 @@ export function installPrismuxShellCutout(
       right,
       Array.from(targetDoc.querySelectorAll(SIDEBAR_GAP_SELECTOR)),
     );
-    return { stages, right, grids };
+    return { stages, insets, right, grids };
   };
   let targets: ReturnType<typeof collectTargets> | null = null;
 
@@ -759,9 +779,29 @@ export function installPrismuxShellCutout(
   const syncInternal = (forceRefresh: boolean): ShellCutoutGeometry => {
     if (disposed || isHidden()) return lastGeometry;
     if (forceRefresh || !targets || !bodyTreeObserver) targets = collectTargets();
-    const { stages, grids, right } = targets;
+    const { stages, insets, grids, right } = targets;
     syncPresence(HAS_STAGE_ATTR, stages.length > 0);
     syncPresence(HAS_SPLIT_ATTR, grids.length > 0);
+    for (let i = 0; i < insets.length; i++) {
+      const inset = insets[i]!;
+      const hasCanvas =
+        typeof inset.querySelector === "function"
+          ? inset.querySelector(CANVAS_ZONE_SELECTOR) !== null
+          : inset.getAttribute?.(HAS_CANVAS_ATTR) === "1";
+      syncElementPresence(inset, HAS_CANVAS_ATTR, hasCanvas);
+      if (hasCanvas) managedCanvasInsets.add(inset);
+      else managedCanvasInsets.delete(inset);
+    }
+    for (let i = 0; i < stages.length; i++) {
+      const stage = stages[i]!;
+      const hasCorners =
+        typeof stage.querySelector === "function"
+          ? stage.querySelector(STAGE_CORNER_SELECTOR) !== null
+          : stage.getAttribute?.(HAS_CORNERS_ATTR) === "1";
+      syncElementPresence(stage, HAS_CORNERS_ATTR, hasCorners);
+      if (hasCorners) managedCornerStages.add(stage);
+      else managedCornerStages.delete(stage);
+    }
 
     const { width: viewportWidth, height: viewportHeight } = readViewportSize();
     const stageRects: ShellCutoutRect[] = [];
@@ -1084,6 +1124,8 @@ export function installPrismuxShellCutout(
       html.removeAttribute(HAS_STAGE_ATTR);
       html.removeAttribute(HAS_SPLIT_ATTR);
       html.removeAttribute(PMX_SHELL_CUTOUT_ROOT_ATTR);
+      managedCanvasInsets.clear();
+      managedCornerStages.clear();
       lastGeometry = EMPTY_GEOMETRY;
     },
   };

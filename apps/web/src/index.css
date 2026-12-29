@@ -4332,11 +4332,13 @@ html.electron [data-draft-overview="true"] {
   outline: none;
 }
 [data-workspace-keyboard-focus]:focus,
-[data-workspace-area="conversation"]:has(
-  .messages-timeline-scroll[data-workspace-keyboard-focus]:focus
-) {
+[data-workspace-area="conversation"][data-workspace-keyboard-focus-ring] {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
+}
+
+.messages-timeline-scroll {
+  contain: style;
 }
 
 .messages-timeline-scroll:focus-visible {

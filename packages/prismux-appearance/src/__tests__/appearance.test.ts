@@ -2826,7 +2826,7 @@ describe("Unified 5-zone liquid-glass architecture (shellFrame + rightSidebar), 
     assert.match(bridgeCss, /\[data-pmx-right-frame-edge=['"]1['"]\]/);
     assert.match(
       bridgeCss,
-      /main\[data-slot=['"]sidebar-inset['"]\]:has\(\[data-pmx-glass-zone=['"]mainCanvas['"]\]\)/,
+      /main\[data-slot=['"]sidebar-inset['"]\]\[data-pmx-has-canvas=['"]1['"]\]/,
     );
     assert.match(bridgeCss, /\[data-slot=['"]composer-host['"]\]::before/);
     assert.match(bridgeCss, /\[data-chat-composer-main-surface=['"]true['"]\]/);
@@ -3099,7 +3099,7 @@ describe("Arc / AGY 2.0 monolithic outer frame, 4 concave corners & clear mainCa
     }
     assert.match(
       bridgeCss,
-      /\[data-pmx-stage-frame=['"]1['"]\]:not\(:has\(>\s*\[data-pmx-stage-corner\]\)\)::before[\s\S]*?radial-gradient/,
+      /\[data-pmx-stage-frame=['"]1['"]\]:not\(\[data-pmx-has-corners=['"]1['"]\]\)::before[\s\S]*?radial-gradient/,
     );
     assert.match(bridgeCss, /\[data-pmx-stage-frame=['"]1['"]\]::after[\s\S]*?inset 0 0 0 1px/);
     assert.match(bridgeCss, /\[data-pmx-stage-frame=['"]1['"]\]\[data-pmx-right-open=['"]1['"]\]/);
@@ -4450,7 +4450,7 @@ describe("Single-layer viewport SVG <mask> shell cutout backdrop (#468)", () => 
     );
     assert.match(
       bridgeCss,
-      /\[data-preview-panel-mode=['"]inline['"]\]\[data-preview-panel-maximized=['"]true['"]\]:has\(/,
+      /html\[data-pmx-shell-cutout=['"]1['"]\]\[data-pmx-has-stage=['"]1['"]\][\s\S]*?\[data-preview-panel-mode=['"]inline['"]\]\[data-preview-panel-maximized=['"]true['"]\]/,
     );
     assert.match(bridgeCss, /\[data-right-panel-maximized-stage=['"]1['"]\]/);
 
@@ -4865,7 +4865,7 @@ describe("6th glass zone `workPanels` (Tasks / Workspace Board / Scheduled Tasks
     );
     assert.match(
       bridgeCss,
-      /main\[data-slot=['"]sidebar-inset['"]\]:has\(\[data-pmx-glass-zone=['"]workPanels['"]\]\)/,
+      /main\[data-slot=['"]sidebar-inset['"]\]\[data-pmx-has-canvas=['"]1['"]\]/,
     );
 
     const fallbackSection = bridgeCss.slice(

@@ -413,4 +413,29 @@ describe("workspace area focus", () => {
     expect(document.activeElement).toBe(home);
     expect(outline(), "F6 onto the only, already focused area shows no ring").toBe("solid");
   });
+
+  it("syncs data-workspace-keyboard-focus-ring on the conversation area without :has()", async () => {
+    using fixture = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    const sidebar = fixture.area("sidebar", 0);
+    const conversation = fixture.area("conversation", 1);
+    conversation.button.remove();
+    const timeline = conversationScroller(200);
+    timeline.className = "messages-timeline-scroll";
+    conversation.element.append(timeline);
+
+    sidebar.button.focus();
+    await userEvent.keyboard("{F6}");
+    fixture.controller.move(1);
+    expect(document.activeElement).toBe(timeline);
+    expect(timeline).toHaveAttribute("data-workspace-keyboard-focus");
+    expect(conversation.element).toHaveAttribute("data-workspace-keyboard-focus-ring");
+    expect(getComputedStyle(conversation.element).outlineStyle).toBe("solid");
+
+    sidebar.button.focus();
+    expect(conversation.element).not.toHaveAttribute("data-workspace-keyboard-focus-ring");
+  });
 });

@@ -211,6 +211,7 @@ export function ThreadRouteView({
   return (
     <SidebarInset
       className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
+      data-pmx-has-canvas={view ? "1" : undefined}
       inert={background}
     >
       <BackgroundThreadContext value={background}>

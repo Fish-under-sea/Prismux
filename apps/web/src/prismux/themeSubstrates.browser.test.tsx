@@ -123,6 +123,7 @@ function SubstrateShellHarness() {
           >
             <main
               data-slot="sidebar-inset"
+              data-pmx-has-canvas="1"
               style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}
             >
               <div

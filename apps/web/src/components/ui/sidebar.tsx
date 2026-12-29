@@ -294,37 +294,47 @@ function SidebarProvider({
     (settings) => settings.panelAnimationDurationMs,
   );
   const reducedMotion = prefersReducedMotion || panelAnimationDurationMs <= 0;
-  const [motionPhase, setMotionPhase] = React.useState<SidebarCollapseMotionPhase>(() =>
-    open ? "expanded" : "collapsed",
-  );
-  const motionPhaseRef = React.useRef<SidebarCollapseMotionPhase>(motionPhase);
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- keeps motionPhaseRef synchronized before the collapse transition effect reads it
-  React.useInsertionEffect(() => {
-    motionPhaseRef.current = motionPhase;
-  }, [motionPhase]);
+  const [motionState, setMotionState] = React.useState<{
+    readonly targetOpen: boolean;
+    readonly phase: SidebarCollapseMotionPhase;
+    readonly delayedPhase: SidebarCollapseMotionPhase | null;
+    readonly delayMs: number;
+  }>(() => ({
+    targetOpen: open,
+    phase: open ? "expanded" : "collapsed",
+    delayedPhase: null,
+    delayMs: 0,
+  }));
+  if (!isMobile && motionState.targetOpen !== open) {
+    const plan = planSidebarMotionTransition({
+      targetOpen: open,
+      currentPhase: motionState.phase,
+      reducedMotion,
+    });
+    setMotionState({
+      targetOpen: open,
+      phase: plan.immediatePhase,
+      delayedPhase: plan.delayedPhase,
+      delayMs: plan.delayMs,
+    });
+  }
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- choreographs Spec 2 two-stage icon-rail collapse (text fade -> width narrow) and expand (width widen -> text fade-in)
   React.useEffect(() => {
-    if (isMobile) {
-      setMotionPhase(open ? "expanded" : "collapsed");
-      return;
-    }
-    const plan = planSidebarMotionTransition({
-      targetOpen: open,
-      currentPhase: motionPhaseRef.current,
-      reducedMotion,
-    });
-    setMotionPhase(plan.immediatePhase);
-    if (plan.delayedPhase === null || plan.delayMs <= 0) return;
-    const delayed = plan.delayedPhase;
+    if (isMobile || motionState.delayedPhase === null || motionState.delayMs <= 0) return;
+    const delayed = motionState.delayedPhase;
     const timer = window.setTimeout(() => {
-      setMotionPhase(delayed);
-    }, plan.delayMs);
+      setMotionState((current) =>
+        current.delayedPhase === delayed
+          ? { ...current, phase: delayed, delayedPhase: null, delayMs: 0 }
+          : current,
+      );
+    }, motionState.delayMs);
     return () => window.clearTimeout(timer);
-  }, [isMobile, open, reducedMotion]);
+  }, [isMobile, motionState.delayedPhase, motionState.delayMs]);
 
   const visualMotion = resolveSidebarMotionVisualState(
-    isMobile ? (open ? "expanded" : "collapsed") : motionPhase,
+    isMobile ? (open ? "expanded" : "collapsed") : motionState.phase,
   );
 
   // oxlint-disable-next-line prismux/no-manual-memo -- SidebarProvider bails out of React Compiler, so explicit useMemo prevents context-value cascade rerenders
@@ -644,7 +654,8 @@ function SidebarRail({
     if (!wrapper || !sidebarRoot || !sidebarContainer) return null;
 
     const side = sidebarInstance?.side ?? "left";
-    let width = clampSidebarWidth(sidebarContainer.getBoundingClientRect().width, options);
+    const initialWidth = clampSidebarWidth(sidebarContainer.getBoundingClientRect().width, options);
+    const dragState = { width: initialWidth };
     // Write width only to gap/container during drag; inherited --sidebar-width restyles the whole app, so
     // update it at commit.
     const widthTargets = [
@@ -659,16 +670,16 @@ function SidebarRail({
     widthTargets.forEach((element) => {
       element.style.setProperty("transition-duration", "0ms");
     });
-    setTargetWidth(width);
+    setTargetWidth(initialWidth);
 
     return {
-      width,
+      width: initialWidth,
       edge: side === "left" ? "right" : "left",
       bounds: { min: options.minWidth, max: options.maxWidth },
       resize(nextWidth) {
         const accepted =
           options.shouldAcceptWidth?.({
-            currentWidth: width,
+            currentWidth: dragState.width,
             nextWidth,
             rail,
             side,
@@ -677,9 +688,9 @@ function SidebarRail({
           }) ?? true;
         if (accepted) {
           setTargetWidth(nextWidth);
-          width = nextWidth;
+          dragState.width = nextWidth;
         }
-        return width;
+        return dragState.width;
       },
       finish(finalWidth, moved) {
         wrapper.style.setProperty("--sidebar-width", `${finalWidth}px`);
@@ -803,9 +814,9 @@ function SidebarInset({ className, ...props }: React.ComponentProps<"main">) {
     <main
       className={cn(
         "relative flex min-w-0 w-full flex-1 flex-col bg-background surface-grain",
-        "[[data-pmx-glass='1']_&:has([data-pmx-glass-zone=mainCanvas])]:bg-transparent [[data-pmx-glass='1']_&:has([data-pmx-glass-zone=mainCanvas])]:[background-image:none] [[data-pmx-glass='1']_&:has([data-pmx-glass-zone=mainCanvas])]:[backdrop-filter:none] [[data-pmx-glass='1']_&:has([data-pmx-glass-zone=mainCanvas])]:[-webkit-backdrop-filter:none]",
-        "[[data-pmx-wallpaper='1']_&:has([data-pmx-glass-zone=mainCanvas])]:bg-transparent [[data-pmx-wallpaper='1']_&:has([data-pmx-glass-zone=mainCanvas])]:[background-image:none]",
-        "[[data-pmx-wallpaper-visible='1']_&:has([data-pmx-glass-zone=mainCanvas])]:bg-transparent [[data-pmx-wallpaper-visible='1']_&:has([data-pmx-glass-zone=mainCanvas])]:[background-image:none]",
+        "[[data-pmx-glass='1']_&[data-pmx-has-canvas='1']]:bg-transparent [[data-pmx-glass='1']_&[data-pmx-has-canvas='1']]:[background-image:none] [[data-pmx-glass='1']_&[data-pmx-has-canvas='1']]:[backdrop-filter:none] [[data-pmx-glass='1']_&[data-pmx-has-canvas='1']]:[-webkit-backdrop-filter:none]",
+        "[[data-pmx-wallpaper='1']_&[data-pmx-has-canvas='1']]:bg-transparent [[data-pmx-wallpaper='1']_&[data-pmx-has-canvas='1']]:[background-image:none]",
+        "[[data-pmx-wallpaper-visible='1']_&[data-pmx-has-canvas='1']]:bg-transparent [[data-pmx-wallpaper-visible='1']_&[data-pmx-has-canvas='1']]:[background-image:none]",
         "md:peer-data-[variant=inset]:peer-data-[state=collapsed]:ms-2 md:peer-data-[variant=inset]:m-2 md:peer-data-[variant=inset]:ms-0 md:peer-data-[variant=inset]:rounded-xl md:peer-data-[variant=inset]:shadow-sm/5",
         className,
       )}

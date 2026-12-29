@@ -103,18 +103,28 @@ export function createWorkspaceFocusController(doc: Document) {
   // conversation's scroller) standing in for it. Chromium's :focus-visible also matches a
   // clicked area after any later key press, so the ring and window return read this mark.
   let keyboardArea: HTMLElement | undefined;
+  let keyboardRingHost: HTMLElement | undefined;
   let previousTarget: EventTarget | null = null;
   const unmarkKeyboardArea = () => {
     keyboardArea?.removeAttribute("data-workspace-keyboard-focus");
+    keyboardRingHost?.removeAttribute("data-workspace-keyboard-focus-ring");
     keyboardArea = undefined;
+    keyboardRingHost = undefined;
   };
   const standsInFor = (element: HTMLElement, area: HTMLElement) =>
     element === area ||
     (element.tabIndex < 0 && element.hasAttribute("data-workspace-focus-default"));
-  const markKeyboardArea = (target: HTMLElement) => {
+  const markKeyboardArea = (target: HTMLElement, area: HTMLElement) => {
     if (!target.matches(":focus-visible")) return;
     keyboardArea = target;
     target.setAttribute("data-workspace-keyboard-focus", "");
+    if (
+      area.dataset.workspaceArea === "conversation" &&
+      target.matches(".messages-timeline-scroll")
+    ) {
+      keyboardRingHost = area;
+      area.setAttribute("data-workspace-keyboard-focus-ring", "");
+    }
   };
   const remember = (event: FocusEvent) => {
     if (event.target !== keyboardArea) unmarkKeyboardArea();
@@ -124,7 +134,7 @@ export function createWorkspaceFocusController(doc: Document) {
     if (!(event.target instanceof HTMLElement)) return;
     const area = workspaceArea(event.target);
     if (!area?.dataset.workspaceArea) return;
-    if (arrived && standsInFor(event.target, area)) markKeyboardArea(event.target);
+    if (arrived && standsInFor(event.target, area)) markKeyboardArea(event.target, area);
     lastArea = area.dataset.workspaceArea;
     const key = area.dataset.workspaceFocusKey ?? lastArea;
     lastFocused.delete(key);
@@ -202,7 +212,7 @@ export function createWorkspaceFocusController(doc: Document) {
       if (active === target || (active && target.contains(active))) {
         if (target !== area && !isConversation) revealInScrollers(target);
         // Focusing the already focused area fires no focusin, as when F6 has nowhere else to go.
-        if (standsInFor(target, area)) markKeyboardArea(target);
+        if (standsInFor(target, area)) markKeyboardArea(target, area);
         return true;
       }
     }
@@ -290,6 +300,10 @@ export function createWorkspaceFocusController(doc: Document) {
   // returns to a remounted control, else its area, or the composer for a finished timeline prompt.
   const recover = (event: FocusEvent) => {
     const lost = event.target;
+    if (lost === keyboardArea && event.relatedTarget !== keyboardArea) {
+      keyboardRingHost?.removeAttribute("data-workspace-keyboard-focus-ring");
+      keyboardRingHost = undefined;
+    }
     if (!(lost instanceof HTMLElement) || event.relatedTarget) return;
     const areaName = workspaceArea(lost)?.dataset.workspaceArea;
     const recoveryArea = areaName === "conversation" ? "composer" : areaName;
