@@ -1,8 +1,8 @@
-import { execFile } from "node:child_process";
-import os from "node:os";
-import { basename, resolve } from "node:path";
-import process from "node:process";
-import { promisify } from "node:util";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeProcess from "node:process";
+import * as NodeUtil from "node:util";
 import {
   CANONICAL_PROVIDER_DISPLAY_NAMES,
   type KillSystemPtyResponse,
@@ -14,12 +14,21 @@ import {
 } from "@prismux/protocol";
 import type { PersistentPtyPool, PtySessionRuntimeInfo } from "../pty/PersistentPtyPool.js";
 import type { CoreRpcClient } from "../core/CoreRpcClient.js";
-import type { CoreServerSupervisor } from "../core/CoreServerSupervisor.js";
+import { sanitizeChildEnv, type CoreServerSupervisor } from "../core/CoreServerSupervisor.js";
+import {
+  NativeResourceMonitorClient,
+  type NativeResourceMonitorClientLike,
+  type OsProcessSnapshotEntry,
+} from "./NativeResourceMonitorClient.js";
 
-const execFileAsync = promisify(execFile);
+export type { OsProcessSnapshotEntry };
+
+const execFileAsync = NodeUtil.promisify(NodeChildProcess.execFile);
 
 const DEFAULT_SAMPLE_TIMEOUT_MS = 5_000;
-const DEFAULT_TREE_CACHE_TTL_MS = 10_000;
+const DEFAULT_TREE_CACHE_TTL_MS = 5_000;
+const FALLBACK_WIN32_TREE_CACHE_TTL_MS = 15_000;
+const STALE_TREE_FALLBACK_MAX_AGE_MS = 60_000;
 const DEFAULT_BACKGROUND_SAMPLE_INTERVAL_MS = 5_000;
 const HOST_METRICS_FRESH_TTL_MS = 15_000;
 const STALE_IDLE_THRESHOLD_MS = 30 * 60 * 1000;
@@ -39,21 +48,6 @@ export interface ProcessUsageReading {
   privateWorkingSetBytes?: number | null;
   /** Raw cumulative CPU seconds (used internally on Windows to derive CPU% deltas). */
   cpuSeconds?: number | null;
-}
-
-export interface OsProcessSnapshotEntry {
-  pid: number;
-  parentPid: number | null;
-  processName: string;
-  commandLine: string | null;
-  memoryBytes: number | null;
-  privateMemoryBytes: number | null;
-  /** Windows Task Manager "Memory (Private Working Set)" in bytes when queried from PerfProc. */
-  privateWorkingSetBytes?: number | null;
-  cpuSeconds: number | null;
-  cpuPercent: number | null;
-  /** Exact wall-clock epoch ms when OS process CPU counters were captured (immune to post-query overhead). */
-  sampledAtMs?: number;
 }
 
 export interface HostElectronProcessMetric {
@@ -185,6 +179,14 @@ export interface ResourceMonitorServiceOptions {
   sampleProcesses?: (pids: number[]) => Promise<Map<number, ProcessUsageReading>>;
   /** Injectable full OS process tree sampler for deterministic unit tests. */
   sampleProcessTree?: () => Promise<Map<number, OsProcessSnapshotEntry>>;
+  /** Optional native sidecar client override for deterministic unit/integration tests. */
+  nativeMonitorClient?: NativeResourceMonitorClientLike;
+  /** Optional explicit path to the native `prismux-resource-monitor` binary. */
+  nativeMonitorBinaryPath?: string;
+  /** Disables the native `prismux-resource-monitor` sidecar and uses OS fallback directly. */
+  disableNativeMonitor?: boolean;
+  /** Optional wall-clock override for deterministic unit tests. */
+  now?: () => number;
 }
 
 interface CpuTotals {
@@ -215,6 +217,7 @@ interface CachedProcessTree {
   entries: Map<number, OsProcessSnapshotEntry>;
   sampledAtMs: number;
   cpuSampledAtMs: number;
+  source: "injected" | "native" | "fallback";
 }
 
 interface ProcessTreeLookupResult {
@@ -223,8 +226,21 @@ interface ProcessTreeLookupResult {
   fromCache: boolean;
 }
 
+function readOsCpus(): NodeOS.CpuInfo[] {
+  const defaultExport: unknown = Reflect.get(NodeOS, "default");
+  if (
+    typeof defaultExport === "object" &&
+    defaultExport !== null &&
+    "cpus" in defaultExport &&
+    typeof (defaultExport as { cpus?: unknown }).cpus === "function"
+  ) {
+    return (defaultExport as { cpus: () => NodeOS.CpuInfo[] }).cpus();
+  }
+  return NodeOS.cpus();
+}
+
 function readHostCpuTotals(): CpuTotals {
-  const cpus = os.cpus();
+  const cpus = readOsCpus();
   let idle = 0;
   let total = 0;
   for (const cpu of cpus) {
@@ -312,7 +328,7 @@ function appendBoundedHistory(history: number[], value: number): number[] {
 }
 
 function normalizeProcessStem(name: string): string {
-  return basename(name.trim())
+  return NodePath.basename(name.trim())
     .toLowerCase()
     .replace(/\.exe$/i, "");
 }
@@ -386,7 +402,7 @@ export function parseWindowsProcessTreeTsv(stdout: string): Map<number, OsProces
  */
 export function parseUnixProcessTreeOutput(
   stdout: string,
-  cpuCores: number = Math.max(1, os.cpus().length),
+  cpuCores: number = Math.max(1, readOsCpus().length),
 ): Map<number, OsProcessSnapshotEntry> {
   const map = new Map<number, OsProcessSnapshotEntry>();
   const cores = Math.max(1, cpuCores);
@@ -474,7 +490,7 @@ async function defaultSampleProcessTree(
   familyRootPids: readonly number[],
   cpuCores: number,
 ): Promise<Map<number, OsProcessSnapshotEntry>> {
-  if (process.platform === "win32") {
+  if (NodeProcess.platform === "win32") {
     // Fast Win32_Process dump + filtered Win32_PerfRawData_PerfProc_Process.WorkingSetPrivate
     // ONLY for Prismux family PIDs (exact Task Manager Memory column without Chromium/Electron
     // shared-page double counting, ~4x faster than scanning all system PerfProc counters).
@@ -482,7 +498,7 @@ async function defaultSampleProcessTree(
       ...new Set(familyRootPids.filter((pid) => Number.isInteger(pid) && pid > 0)),
     ];
     const rootInit =
-      sanitizedRoots.length > 0 ? `@(${sanitizedRoots.join(",")})` : `@(${process.pid})`;
+      sanitizedRoots.length > 0 ? `@(${sanitizedRoots.join(",")})` : `@(${NodeProcess.pid})`;
     const psScript = [
       `<# ${SELF_PROBE_MARKER} #>`,
       "$ErrorActionPreference='SilentlyContinue'",
@@ -505,12 +521,17 @@ async function defaultSampleProcessTree(
       "}",
       "$pwsMap = @{}",
       "if ($family.Count -gt 0) {",
-      "  try {",
-      "    $filter = (@($family) | Select-Object -First 96 | ForEach-Object { \"IDProcess=$_\" }) -join ' OR '",
-      "    Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter $filter -Property IDProcess,WorkingSetPrivate | ForEach-Object {",
-      "      if ($_.IDProcess -gt 0 -and $_.WorkingSetPrivate -ge 0) { $pwsMap[[int]$_.IDProcess] = [int64]$_.WorkingSetPrivate }",
-      "    }",
-      "  } catch {}",
+      "  $familyList = @($family)",
+      "  for ($offset = 0; $offset -lt $familyList.Count; $offset += 64) {",
+      "    try {",
+      "      $end = [Math]::Min($offset + 63, $familyList.Count - 1)",
+      "      $chunk = $familyList[$offset..$end]",
+      "      $filter = ($chunk | ForEach-Object { \"IDProcess=$_\" }) -join ' OR '",
+      "      Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter $filter -Property IDProcess,WorkingSetPrivate | ForEach-Object {",
+      "        if ($_.IDProcess -gt 0 -and $_.WorkingSetPrivate -ge 0) { $pwsMap[[int]$_.IDProcess] = [int64]$_.WorkingSetPrivate }",
+      "      }",
+      "    } catch {}",
+      "  }",
       "}",
       '"#TS`t$sampleTsMs"',
       "foreach ($p in $procs) {",
@@ -531,6 +552,7 @@ async function defaultSampleProcessTree(
           timeout: timeoutMs,
           windowsHide: true,
           maxBuffer: 8 * 1024 * 1024,
+          env: sanitizeChildEnv(NodeProcess.env),
         },
       );
       return parseWindowsProcessTreeWithPrivateWsTsv(stdout);
@@ -543,6 +565,7 @@ async function defaultSampleProcessTree(
     const { stdout } = await execFileAsync("ps", ["-eo", "pid=,ppid=,pcpu=,rss=,comm=,args="], {
       timeout: timeoutMs,
       maxBuffer: 8 * 1024 * 1024,
+      env: sanitizeChildEnv(NodeProcess.env),
     });
     return parseUnixProcessTreeOutput(stdout, cpuCores);
   } catch {
@@ -561,18 +584,23 @@ async function defaultSampleProcesses(
     return map;
   }
 
-  if (process.platform === "win32") {
+  if (NodeProcess.platform === "win32") {
     const idList = uniquePids.join(",");
-    const filter = uniquePids.map((pid) => `IDProcess=${pid}`).join(" OR ");
     const psScript = [
       `<# ${SELF_PROBE_MARKER} #>`,
       "$ErrorActionPreference='SilentlyContinue'",
+      `$targetIds = @(${idList})`,
       "$pwsMap = @{}",
-      "try {",
-      `  Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter '${filter}' -Property IDProcess,WorkingSetPrivate | ForEach-Object {`,
-      "    if ($_.IDProcess -gt 0 -and $_.WorkingSetPrivate -ge 0) { $pwsMap[[int]$_.IDProcess] = [int64]$_.WorkingSetPrivate }",
-      "  }",
-      "} catch {}",
+      "for ($offset = 0; $offset -lt $targetIds.Count; $offset += 64) {",
+      "  try {",
+      "    $end = [Math]::Min($offset + 63, $targetIds.Count - 1)",
+      "    $chunk = $targetIds[$offset..$end]",
+      "    $filter = ($chunk | ForEach-Object { \"IDProcess=$_\" }) -join ' OR '",
+      "    Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter $filter -Property IDProcess,WorkingSetPrivate | ForEach-Object {",
+      "      if ($_.IDProcess -gt 0 -and $_.WorkingSetPrivate -ge 0) { $pwsMap[[int]$_.IDProcess] = [int64]$_.WorkingSetPrivate }",
+      "    }",
+      "  } catch {}",
+      "}",
       `Get-Process -Id ${idList} -ErrorAction SilentlyContinue | ForEach-Object {`,
       "  $pws = if ($pwsMap.ContainsKey($_.Id)) { $pwsMap[$_.Id] } else { $null }",
       "  [PSCustomObject]@{ Id = $_.Id; WorkingSet64 = $_.WorkingSet64; PrivateWorkingSet64 = $pws; PrivateMemorySize64 = $_.PrivateMemorySize64; CPU = $_.CPU }",
@@ -586,6 +614,7 @@ async function defaultSampleProcesses(
           timeout: timeoutMs,
           windowsHide: true,
           maxBuffer: 4 * 1024 * 1024,
+          env: sanitizeChildEnv(NodeProcess.env),
         },
       );
       const trimmed = stdout.trim();
@@ -633,7 +662,7 @@ async function defaultSampleProcesses(
     const { stdout } = await execFileAsync(
       "ps",
       ["-o", "pid=,%cpu=,rss=", "-p", uniquePids.join(",")],
-      { timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024 },
+      { timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024, env: sanitizeChildEnv(NodeProcess.env) },
     );
     for (const line of stdout.split(/\r?\n/)) {
       const match = /^\s*(\d+)\s+([\d.]+)\s+(\d+)\s*$/.exec(line);
@@ -838,6 +867,9 @@ export function classifyOsProcessEntry(
   }
 
   const stem = normalizeProcessStem(entry.processName);
+  if (stem === "prismux-resource-monitor") {
+    return { role: "daemon", category: "core", name: "Prismux Resource Monitor" };
+  }
   const haystack = `${stem} ${entry.commandLine ?? ""}`;
   for (const candidate of AGENT_PATTERNS) {
     if (candidate.regex.test(haystack)) {
@@ -988,14 +1020,8 @@ export function normalizeHostMetricsReport(raw: unknown): HostMetricsReport | nu
 }
 
 /**
- * Aggregates host, Electron desktop process family, T3 Server, Daemon,
- * PersistentPtyPool, and live descendant terminal/agent CPU & RAM metrics.
- *
- * Uses a continuous sliding-window CPU sampler for Daemon, real-time pushed
- * Electron `app.getAppMetrics()` + `DesktopBackendPool` T3 Server PID telemetry,
- * and a fast cached (2s TTL, zero-window `windowsHide: true`) OS process tree
- * walk so every Prismux workbench process is truthfully attributed with consistent
- * Windows Task Manager (`0–100%` of total machine CPU) normalization.
+ * Aggregates host, Electron, Prismux Server, Daemon, PTY, and descendant CPU/RAM metrics
+ * normalized to Windows Task Manager's 0–100% total-machine CPU scale.
  */
 export class ResourceMonitorService {
   private readonly ptyPool: PersistentPtyPool;
@@ -1006,6 +1032,7 @@ export class ResourceMonitorService {
   private readonly configuredCoreServerPid: number | null;
   private readonly sampleTimeoutMs: number;
   private readonly treeCacheTtlMs: number;
+  private readonly hasExplicitTreeCacheTtl: boolean;
   private readonly backgroundSampleIntervalMs: number;
   private readonly customSampleProcessesFn:
     | ((pids: number[]) => Promise<Map<number, ProcessUsageReading>>)
@@ -1013,6 +1040,9 @@ export class ResourceMonitorService {
   private readonly sampleProcessTreeFn:
     | (() => Promise<Map<number, OsProcessSnapshotEntry>>)
     | undefined;
+  private readonly nativeMonitorClient: NativeResourceMonitorClientLike | undefined;
+  private readonly hasExplicitNativeMonitorClient: boolean;
+  private readonly now: () => number;
 
   private lastHostCpu: CpuTotals | null = null;
   private lastHostCpuPercent: number | null = null;
@@ -1029,12 +1059,13 @@ export class ResourceMonitorService {
   private latestHostMetrics: CachedHostMetrics | null = null;
 
   private cachedProcessTree: CachedProcessTree | null = null;
-  private inflightProcessTree: Promise<CachedProcessTree> | null = null;
+  private inflightProcessTree: Promise<ProcessTreeLookupResult> | null = null;
 
   private backgroundTimer: NodeJS.Timeout | undefined;
 
   constructor(options: ResourceMonitorServiceOptions) {
     this.sampleTimeoutMs = options.sampleTimeoutMs ?? DEFAULT_SAMPLE_TIMEOUT_MS;
+    this.hasExplicitTreeCacheTtl = options.treeCacheTtlMs !== undefined;
     this.treeCacheTtlMs = options.treeCacheTtlMs ?? DEFAULT_TREE_CACHE_TTL_MS;
     this.backgroundSampleIntervalMs =
       options.backgroundSampleIntervalMs ?? DEFAULT_BACKGROUND_SAMPLE_INTERVAL_MS;
@@ -1045,37 +1076,47 @@ export class ResourceMonitorService {
     this.configuredMainPid =
       options.mainPid !== undefined
         ? parsePositiveInt(options.mainPid)
-        : parsePositiveInt(process.env["PRISMUX_MAIN_PID"]);
+        : parsePositiveInt(NodeProcess.env["PRISMUX_MAIN_PID"]);
     this.configuredCoreServerPid =
       options.coreServerPid !== undefined
         ? parsePositiveInt(options.coreServerPid)
-        : (parsePositiveInt(process.env["PRISMUX_SERVER_PID"]) ??
-          parsePositiveInt(process.env["PRISMUX_CORE_SERVER_PID"]));
+        : (parsePositiveInt(NodeProcess.env["PRISMUX_SERVER_PID"]) ??
+          parsePositiveInt(NodeProcess.env["PRISMUX_CORE_SERVER_PID"]));
     this.customSampleProcessesFn = options.sampleProcesses;
     this.sampleProcessTreeFn = options.sampleProcessTree;
+    this.now = options.now ?? (() => Date.now());
+    this.hasExplicitNativeMonitorClient = options.nativeMonitorClient !== undefined;
+    if (options.nativeMonitorClient !== undefined) {
+      this.nativeMonitorClient = options.nativeMonitorClient;
+    } else if (
+      options.disableNativeMonitor !== true &&
+      options.sampleProcessTree === undefined &&
+      options.sampleProcesses === undefined
+    ) {
+      this.nativeMonitorClient = new NativeResourceMonitorClient(
+        options.nativeMonitorBinaryPath !== undefined
+          ? { binaryPath: options.nativeMonitorBinaryPath, now: this.now }
+          : { now: this.now },
+      );
+    }
 
     // Prime initial CPU baselines immediately at construction so the first query
     // already measures a real elapsed interval instead of returning hardcoded 0.0%.
     this.lastHostCpu = readHostCpuTotals();
-    this.lastDaemonCpuUsage = process.cpuUsage();
-    this.lastDaemonSampleAt = Date.now();
+    this.lastDaemonCpuUsage = NodeProcess.cpuUsage();
+    this.lastDaemonSampleAt = this.now();
   }
 
   /**
-   * Starts the lightweight unref'd background CPU sliding-window ticker using
-   * zero-subprocess `os.cpus()` and `process.cpuUsage()`.
-   *
-   * Note: Does NOT spawn startup PowerShell WMI process-tree warmups on Windows;
-   * desktop metrics arrive via Electron `ingestHostMetrics()` and OS tree queries
-   * run strictly on demand when cache expired without fresh Electron metrics or
-   * when `forceRefresh: true`.
+   * Starts the unref'd zero-subprocess CPU sliding-window ticker (`os.cpus()` and `process.cpuUsage()`).
+   * OS process-tree sampling remains lazy on demand via the native sidecar or throttled fallback.
    */
   start(): void {
     if (this.backgroundTimer !== undefined) {
       return;
     }
     this.backgroundTimer = setInterval(() => {
-      const now = Date.now();
+      const now = this.now();
       const cpu = readHostCpuTotals();
       this.sampleHostCpuPercent(cpu);
       this.sampleDaemonCpuPercent(now, cpu.cpuCores);
@@ -1088,22 +1129,18 @@ export class ResourceMonitorService {
       clearInterval(this.backgroundTimer);
       this.backgroundTimer = undefined;
     }
+    this.nativeMonitorClient?.dispose();
   }
 
   /**
-   * Ingests a real-time host process snapshot pushed by the Electron desktop host
-   * (`app.getAppMetrics()` + `DesktopBackendPool` primary T3 Server PID).
-   *
-   * Derives per-PID total-system CPU% from monotonic `cumulativeCpuSeconds` deltas
-   * whenever available (100% immune to competing `app.getAppMetrics()` interval resets
-   * from T3 DesktopTelemetryPublisher), falling back to `cpuPercent` normalized by
-   * `report.cpuScale` without ever double-dividing by logical CPU cores.
+   * Ingests Electron `app.getAppMetrics()` and desktop-hosted server PID telemetry,
+   * deriving total-system CPU% from monotonic `cumulativeCpuSeconds` deltas when available.
    */
   ingestHostMetrics(report: HostMetricsReport): HostMetricsIngestResult {
-    const receivedAt = Date.now();
+    const receivedAt = this.now();
     this.latestHostMetrics = { report, receivedAt };
 
-    const effectiveCores = Math.max(1, report.cpuCores ?? os.cpus().length);
+    const effectiveCores = Math.max(1, report.cpuCores ?? readOsCpus().length);
     const reportTimeMs =
       Number.isFinite(report.collectedAt) && report.collectedAt > 0
         ? report.collectedAt
@@ -1206,7 +1243,7 @@ export class ResourceMonitorService {
     if (this.configuredMainPid !== null) {
       return this.configuredMainPid;
     }
-    return parsePositiveInt(process.env["PRISMUX_MAIN_PID"]);
+    return parsePositiveInt(NodeProcess.env["PRISMUX_MAIN_PID"]);
   }
 
   private resolveDerivedCpuPercent(
@@ -1286,7 +1323,7 @@ export class ResourceMonitorService {
     if (elapsedMs < MIN_CPU_DELTA_MS && this.lastDaemonCpuPercent !== null) {
       return this.lastDaemonCpuPercent;
     }
-    const currentUsage = process.cpuUsage();
+    const currentUsage = NodeProcess.cpuUsage();
     const deltaCpuMicros = Math.max(
       0,
       currentUsage.user -
@@ -1317,7 +1354,7 @@ export class ResourceMonitorService {
   }
 
   private collectKnownRootPids(ptyInfos: readonly PtySessionRuntimeInfo[]): number[] {
-    const roots = new Set<number>([process.pid]);
+    const roots = new Set<number>([NodeProcess.pid]);
     const mainPid = this.resolveEffectiveMainPid();
     if (mainPid !== null) roots.add(mainPid);
     const coreStatus = this.coreSupervisor?.getStatus();
@@ -1325,8 +1362,8 @@ export class ResourceMonitorService {
       parsePositiveInt(coreStatus?.pid) ??
       parsePositiveInt(this.latestHostMetrics?.report.coreServer?.pid) ??
       this.configuredCoreServerPid ??
-      parsePositiveInt(process.env["PRISMUX_SERVER_PID"]) ??
-      parsePositiveInt(process.env["PRISMUX_CORE_SERVER_PID"]);
+      parsePositiveInt(NodeProcess.env["PRISMUX_SERVER_PID"]) ??
+      parsePositiveInt(NodeProcess.env["PRISMUX_CORE_SERVER_PID"]);
     if (corePid !== null) roots.add(corePid);
     if (this.latestHostMetrics) {
       for (const proc of this.latestHostMetrics.report.electronProcesses) {
@@ -1341,16 +1378,29 @@ export class ResourceMonitorService {
     return [...roots];
   }
 
+  private resolveEffectiveTreeCacheTtlMs(forceRefresh: boolean, hasHostReport: boolean): number {
+    return !this.hasExplicitTreeCacheTtl &&
+      !forceRefresh &&
+      hasHostReport &&
+      NodeProcess.platform === "win32" &&
+      this.cachedProcessTree?.source === "fallback"
+      ? FALLBACK_WIN32_TREE_CACHE_TTL_MS
+      : this.treeCacheTtlMs;
+  }
+
   private async getProcessTree(
     forceRefresh: boolean,
     ptyInfos: readonly PtySessionRuntimeInfo[],
     cpuCores: number,
+    hasHostReport: boolean,
   ): Promise<ProcessTreeLookupResult> {
-    const now = Date.now();
+    const now = this.now();
+    const effectiveTtlMs = this.resolveEffectiveTreeCacheTtlMs(forceRefresh, hasHostReport);
+
     if (
       !forceRefresh &&
       this.cachedProcessTree !== null &&
-      now - this.cachedProcessTree.sampledAtMs < this.treeCacheTtlMs
+      now - this.cachedProcessTree.sampledAtMs < effectiveTtlMs
     ) {
       return {
         entries: this.cachedProcessTree.entries,
@@ -1359,26 +1409,73 @@ export class ResourceMonitorService {
       };
     }
     if (this.inflightProcessTree !== null) {
-      const snapshot = await this.inflightProcessTree;
-      return {
-        entries: snapshot.entries,
-        sampledAtMs: snapshot.cpuSampledAtMs,
-        fromCache: false,
-      };
+      return await this.inflightProcessTree;
     }
 
-    const fetcher = this.sampleProcessTreeFn
-      ? () => this.sampleProcessTreeFn!()
-      : () =>
-          defaultSampleProcessTree(
-            this.sampleTimeoutMs,
-            this.collectKnownRootPids(ptyInfos),
-            cpuCores,
-          );
+    const fetchTree = async (): Promise<{
+      entries: Map<number, OsProcessSnapshotEntry>;
+      source: CachedProcessTree["source"];
+    }> => {
+      const rootPids = this.collectKnownRootPids(ptyInfos);
 
-    const run = fetcher()
-      .then((entries) => {
-        const completedAtMs = Date.now();
+      // Priority 1: Injected deterministic process-tree sampler (unit tests without native sidecar)
+      if (this.sampleProcessTreeFn && !this.nativeMonitorClient) {
+        return {
+          entries: await this.sampleProcessTreeFn(),
+          source: "injected",
+        };
+      }
+
+      // Priority 2: Persistent native Rust sidecar (`prismux-resource-monitor`, ~2ms, zero PowerShell)
+      if (this.nativeMonitorClient) {
+        const nativeEntries = await this.nativeMonitorClient.sampleProcessTree(
+          rootPids,
+          this.sampleTimeoutMs,
+        );
+        if (nativeEntries !== null) {
+          const hasWarmCache =
+            this.cachedProcessTree !== null &&
+            this.cachedProcessTree.entries.size > 0 &&
+            this.now() - this.cachedProcessTree.sampledAtMs < STALE_TREE_FALLBACK_MAX_AGE_MS;
+          if (nativeEntries.size > 0 || hasWarmCache) {
+            return {
+              entries: nativeEntries,
+              source: "native",
+            };
+          }
+        }
+      }
+
+      // Priority 3: Fallback OS sampler (injected fallback in tests, or PowerShell CIM / Unix `ps`)
+      if (this.sampleProcessTreeFn) {
+        return {
+          entries: await this.sampleProcessTreeFn(),
+          source: "fallback",
+        };
+      }
+      return {
+        entries: await defaultSampleProcessTree(this.sampleTimeoutMs, rootPids, cpuCores),
+        source: "fallback",
+      };
+    };
+
+    const run = fetchTree()
+      .then(({ entries, source }): ProcessTreeLookupResult => {
+        const completedAtMs = this.now();
+        const prevCache = this.cachedProcessTree;
+        if (
+          entries.size === 0 &&
+          prevCache !== null &&
+          prevCache.entries.size > 0 &&
+          completedAtMs - prevCache.sampledAtMs < STALE_TREE_FALLBACK_MAX_AGE_MS
+        ) {
+          return {
+            entries: prevCache.entries,
+            sampledAtMs: prevCache.cpuSampledAtMs,
+            fromCache: true,
+          };
+        }
+
         let cpuSampledAtMs = completedAtMs;
         for (const entry of entries.values()) {
           if (typeof entry.sampledAtMs === "number" && entry.sampledAtMs > 0) {
@@ -1390,19 +1487,34 @@ export class ResourceMonitorService {
           entries,
           sampledAtMs: completedAtMs,
           cpuSampledAtMs,
+          source,
         };
         this.cachedProcessTree = snapshot;
-        return snapshot;
+        return {
+          entries: snapshot.entries,
+          sampledAtMs: snapshot.cpuSampledAtMs,
+          fromCache: false,
+        };
       })
-      .catch(() => {
-        const fallbackAtMs = Date.now();
-        return (
-          this.cachedProcessTree ?? {
-            entries: new Map<number, OsProcessSnapshotEntry>(),
-            sampledAtMs: fallbackAtMs,
-            cpuSampledAtMs: fallbackAtMs,
-          }
-        );
+      .catch((): ProcessTreeLookupResult => {
+        const fallbackAtMs = this.now();
+        const prevCache = this.cachedProcessTree;
+        if (
+          prevCache !== null &&
+          prevCache.entries.size > 0 &&
+          fallbackAtMs - prevCache.sampledAtMs < STALE_TREE_FALLBACK_MAX_AGE_MS
+        ) {
+          return {
+            entries: prevCache.entries,
+            sampledAtMs: prevCache.cpuSampledAtMs,
+            fromCache: true,
+          };
+        }
+        return {
+          entries: new Map<number, OsProcessSnapshotEntry>(),
+          sampledAtMs: fallbackAtMs,
+          fromCache: false,
+        };
       })
       .finally(() => {
         if (this.inflightProcessTree === run) {
@@ -1411,12 +1523,7 @@ export class ResourceMonitorService {
       });
 
     this.inflightProcessTree = run;
-    const snapshot = await run;
-    return {
-      entries: snapshot.entries,
-      sampledAtMs: snapshot.cpuSampledAtMs,
-      fromCache: false,
-    };
+    return await run;
   }
 
   private resolveElectronCpuPercent(
@@ -1447,24 +1554,24 @@ export class ResourceMonitorService {
 
   async getResources(options: GetResourcesOptions = {}): Promise<ExtendedSystemResourcesResponse> {
     const forceRefresh = options.forceRefresh === true;
-    const now = Date.now();
-    const hostTotalMem = os.totalmem();
-    const hostFreeMem = os.freemem();
+    const now = this.now();
+    const hostTotalMem = NodeOS.totalmem();
+    const hostFreeMem = NodeOS.freemem();
     const hostUsedMem = Math.max(0, hostTotalMem - hostFreeMem);
     const cpu = readHostCpuTotals();
     const { cpuCores } = cpu;
     const hostCpuPercent = this.sampleHostCpuPercent(cpu);
     const daemonCpuPercent = this.sampleDaemonCpuPercent(now, cpuCores);
-    const daemonRssBytes = process.memoryUsage.rss();
+    const daemonRssBytes = NodeProcess.memoryUsage.rss();
 
     const processMemoryMetric: ProcessMemoryMetric =
-      process.platform === "win32"
+      NodeProcess.platform === "win32"
         ? "working-set"
-        : process.platform === "darwin"
+        : NodeProcess.platform === "darwin"
           ? "footprint"
           : "rss";
     const processCommitMetric: ProcessCommitMetric | undefined =
-      process.platform === "win32" ? "private-bytes" : undefined;
+      NodeProcess.platform === "win32" ? "private-bytes" : undefined;
 
     const freshHost = this.getFreshHostMetrics(now);
     const hostReport = freshHost?.report ?? null;
@@ -1478,22 +1585,44 @@ export class ResourceMonitorService {
     let osSampledAtMs = now;
     let osFromCache = false;
 
+    const resolvedCoreHintPid =
+      parsePositiveInt(coreSupervisorStatus?.pid) ??
+      parsePositiveInt(hostReport?.coreServer?.pid) ??
+      parsePositiveInt(this.latestHostMetrics?.report.coreServer?.pid) ??
+      this.configuredCoreServerPid ??
+      parsePositiveInt(NodeProcess.env["PRISMUX_SERVER_PID"]) ??
+      parsePositiveInt(NodeProcess.env["PRISMUX_CORE_SERVER_PID"]);
+    const hasTrackedExternalTree =
+      this.coreSupervisor !== undefined ||
+      resolvedCoreHintPid !== null ||
+      hostReport?.coreServer !== undefined ||
+      this.coreRpcClient !== undefined ||
+      Boolean(this.coreServerUrl) ||
+      Boolean(NodeProcess.env["PRISMUX_SERVER_URL"]) ||
+      Boolean(NodeProcess.env["PRISMUX_CORE_SERVER_URL"]) ||
+      ptyInfos.some((info) => info.alive && info.pid !== null && info.pid > 0);
+    const hasFreshCachedTree =
+      this.cachedProcessTree !== null &&
+      now - this.cachedProcessTree.sampledAtMs <
+        this.resolveEffectiveTreeCacheTtlMs(forceRefresh, hostReport !== null);
+    const shouldUseElectronPushOnly =
+      !forceRefresh &&
+      hostReport !== null &&
+      !hasFreshCachedTree &&
+      !this.sampleProcessTreeFn &&
+      !this.hasExplicitNativeMonitorClient &&
+      !hasTrackedExternalTree;
+
     if (this.customSampleProcessesFn && !this.sampleProcessTreeFn) {
       const pidsToSample: number[] = [];
-      if (process.platform === "win32") {
-        pidsToSample.push(process.pid);
+      if (NodeProcess.platform === "win32") {
+        pidsToSample.push(NodeProcess.pid);
       }
       if (mainPid !== null) {
         pidsToSample.push(mainPid);
       }
-      const hintCorePid =
-        parsePositiveInt(coreSupervisorStatus?.pid) ??
-        parsePositiveInt(hostReport?.coreServer?.pid) ??
-        this.configuredCoreServerPid ??
-        parsePositiveInt(process.env["PRISMUX_SERVER_PID"]) ??
-        parsePositiveInt(process.env["PRISMUX_CORE_SERVER_PID"]);
-      if (hintCorePid !== null) {
-        pidsToSample.push(hintCorePid);
+      if (resolvedCoreHintPid !== null) {
+        pidsToSample.push(resolvedCoreHintPid);
       }
       for (const info of ptyInfos) {
         if (info.alive && info.pid !== null && info.pid > 0) {
@@ -1502,56 +1631,48 @@ export class ResourceMonitorService {
       }
       legacySampledMap =
         pidsToSample.length > 0 ? await this.customSampleProcessesFn(pidsToSample) : new Map();
-      osSampledAtMs = Date.now();
+      osSampledAtMs = this.now();
       osFromCache = false;
+    } else if (shouldUseElectronPushOnly) {
+      // Isolated Electron-only mode (no Core Server, no active PTYs, no explicit tree sampler):
+      // return fresh Electron host metrics immediately without cold-spawning OS probes.
+      osTree = new Map();
+      osSampledAtMs = now;
+      osFromCache = true;
     } else {
-      // Prefer Electron-pushed hostMetrics + lightweight os.cpus()/process.cpuUsage()
-      // without spawning PowerShell WMI unless `forceRefresh: true`, a test sampler is
-      // injected, or no fresh Electron host metrics exist AND the 10s tree cache expired.
-      const hasFreshCachedTree =
-        this.cachedProcessTree !== null &&
-        now - this.cachedProcessTree.sampledAtMs < this.treeCacheTtlMs;
-      const shouldSkipOsTreeSpawn =
-        !forceRefresh && !this.sampleProcessTreeFn && hostReport !== null && !hasFreshCachedTree;
-
-      if (shouldSkipOsTreeSpawn) {
-        osTree = new Map();
-        osSampledAtMs = now;
-        osFromCache = true;
-      } else {
-        const treeLookup = await this.getProcessTree(forceRefresh, ptyInfos, cpuCores);
-        osTree = treeLookup.entries;
-        osSampledAtMs = treeLookup.sampledAtMs;
-        osFromCache = treeLookup.fromCache;
-        // Fallback to targeted Get-Process/ps if full tree came back empty (e.g. restricted WMI).
-        if (osTree.size === 0 && !this.sampleProcessTreeFn) {
-          const fallbackPids = new Set<number>([process.pid]);
-          if (mainPid !== null) fallbackPids.add(mainPid);
-          const hintCore =
-            parsePositiveInt(coreSupervisorStatus?.pid) ??
-            parsePositiveInt(hostReport?.coreServer?.pid) ??
-            this.configuredCoreServerPid;
-          if (hintCore !== null) fallbackPids.add(hintCore);
-          for (const info of ptyInfos) {
-            if (info.alive && info.pid !== null && info.pid > 0) {
-              fallbackPids.add(info.pid);
-            }
+      const treeLookup = await this.getProcessTree(
+        forceRefresh,
+        ptyInfos,
+        cpuCores,
+        hostReport !== null,
+      );
+      osTree = treeLookup.entries;
+      osSampledAtMs = treeLookup.sampledAtMs;
+      osFromCache = treeLookup.fromCache;
+      // Fallback to targeted Get-Process/ps if full tree came back empty (e.g. restricted WMI).
+      if (osTree.size === 0 && !this.sampleProcessTreeFn) {
+        const fallbackPids = new Set<number>([NodeProcess.pid]);
+        if (mainPid !== null) fallbackPids.add(mainPid);
+        if (resolvedCoreHintPid !== null) fallbackPids.add(resolvedCoreHintPid);
+        for (const info of ptyInfos) {
+          if (info.alive && info.pid !== null && info.pid > 0) {
+            fallbackPids.add(info.pid);
           }
-          legacySampledMap = await defaultSampleProcesses(
-            [...fallbackPids],
-            this.sampleTimeoutMs,
-            cpuCores,
-          );
-          osSampledAtMs = Date.now();
-          osFromCache = false;
         }
+        legacySampledMap = await defaultSampleProcesses(
+          [...fallbackPids],
+          this.sampleTimeoutMs,
+          cpuCores,
+        );
+        osSampledAtMs = this.now();
+        osFromCache = false;
       }
     }
 
     // Build parent -> children adjacency index over the OS process table.
     const childrenByParent = new Map<number, OsProcessSnapshotEntry[]>();
     for (const entry of osTree.values()) {
-      if (isTransientSelfProbe(entry, process.pid)) continue;
+      if (isTransientSelfProbe(entry, NodeProcess.pid)) continue;
       if (entry.parentPid !== null) {
         const list = childrenByParent.get(entry.parentPid);
         if (list) list.push(entry);
@@ -1565,8 +1686,8 @@ export class ResourceMonitorService {
       parsePositiveInt(hostReport?.coreServer?.pid) ??
       parsePositiveInt(this.latestHostMetrics?.report.coreServer?.pid) ??
       this.configuredCoreServerPid ??
-      parsePositiveInt(process.env["PRISMUX_SERVER_PID"]) ??
-      parsePositiveInt(process.env["PRISMUX_CORE_SERVER_PID"]);
+      parsePositiveInt(NodeProcess.env["PRISMUX_SERVER_PID"]) ??
+      parsePositiveInt(NodeProcess.env["PRISMUX_CORE_SERVER_PID"]);
     let coreHostedBy: ExtendedCoreServerResources["hostedBy"] =
       coreSupervisorStatus !== undefined
         ? "daemon-supervisor"
@@ -1583,7 +1704,7 @@ export class ResourceMonitorService {
     if (corePid === null && mainPid !== null && osTree.size > 0) {
       const mainChildren = childrenByParent.get(mainPid) ?? [];
       const detected = mainChildren.find((child) =>
-        detectCoreServerFromOsEntry(child, process.pid, mainPid),
+        detectCoreServerFromOsEntry(child, NodeProcess.pid, mainPid),
       );
       if (detected) {
         corePid = detected.pid;
@@ -1604,6 +1725,7 @@ export class ResourceMonitorService {
           cpuPercent: treeRow.cpuPercent,
           memoryBytes: treeRow.memoryBytes,
           privateMemoryBytes: treeRow.privateMemoryBytes,
+          privateWorkingSetBytes: treeRow.privateWorkingSetBytes ?? null,
           cpuSeconds: treeRow.cpuSeconds,
         };
       }
@@ -1626,7 +1748,7 @@ export class ResourceMonitorService {
     }
 
     // Walk full Prismux family tree (Electron Main + Electron helpers + T3 Server + Daemon + PTYs + descendants).
-    const familyPids = new Set<number>([process.pid]);
+    const familyPids = new Set<number>([NodeProcess.pid]);
     if (mainPid !== null) familyPids.add(mainPid);
     if (corePid !== null) familyPids.add(corePid);
     for (const pid of electronByPid.keys()) familyPids.add(pid);
@@ -1646,7 +1768,7 @@ export class ResourceMonitorService {
       const children = childrenByParent.get(current.pid);
       if (!children) continue;
       for (const child of children) {
-        if (familyPids.has(child.pid) || isTransientSelfProbe(child, process.pid)) continue;
+        if (familyPids.has(child.pid) || isTransientSelfProbe(child, NodeProcess.pid)) continue;
         familyPids.add(child.pid);
         bfsQueue.push({ pid: child.pid, depth: current.depth + 1 });
         if (familyPids.size >= MAX_ATTRIBUTED_PROCESSES) break;
@@ -1679,7 +1801,7 @@ export class ResourceMonitorService {
     // Resolve the single authoritative CPU% per PID once so cards, sections, and totals agree 100%.
     const resolvedCpuByPid = new Map<number, number | null>();
     for (const pid of familyPids) {
-      if (pid === process.pid) {
+      if (pid === NodeProcess.pid) {
         resolvedCpuByPid.set(pid, daemonCpuPercent);
         continue;
       }
@@ -1700,7 +1822,7 @@ export class ResourceMonitorService {
     }
 
     // Build Daemon self metrics.
-    const daemonOsReading = getOsReading(process.pid);
+    const daemonOsReading = getOsReading(NodeProcess.pid);
     const daemonMemBytes = daemonOsReading?.memoryBytes ?? daemonRssBytes;
     const daemonPrivateMemBytes = daemonOsReading?.privateMemoryBytes ?? undefined;
 
@@ -1718,7 +1840,7 @@ export class ResourceMonitorService {
         : undefined);
     const coreChildCount =
       corePid !== null && corePid !== mainPid
-        ? (childrenByParent.get(corePid)?.filter((c) => c.pid !== process.pid).length ?? 0)
+        ? (childrenByParent.get(corePid)?.filter((c) => c.pid !== NodeProcess.pid).length ?? 0)
         : 0;
 
     const hasCorePresence =
@@ -1727,9 +1849,8 @@ export class ResourceMonitorService {
       hostReport?.coreServer !== undefined ||
       this.coreRpcClient !== undefined ||
       Boolean(this.coreServerUrl) ||
-      Boolean(process.env["PRISMUX_SERVER_URL"]) ||
-      Boolean(process.env["PRISMUX_CORE_SERVER_URL"]) ||
-      Boolean(process.env["PRISMUX_CORE_SERVER_URL"]);
+      Boolean(NodeProcess.env["PRISMUX_SERVER_URL"]) ||
+      Boolean(NodeProcess.env["PRISMUX_CORE_SERVER_URL"]);
 
     const coreServer: ExtendedCoreServerResources | null = hasCorePresence
       ? {
@@ -1763,12 +1884,12 @@ export class ResourceMonitorService {
       const cpuPercent = info.pid !== null ? (resolvedCpuByPid.get(info.pid) ?? null) : null;
       const memoryBytes = sample?.memoryBytes ?? null;
       const idleMs = Math.max(0, now - info.lastActivityAt);
-      const normalizedCwd = resolve(info.cwd);
+      const normalizedCwd = NodePath.resolve(info.cwd);
       const stale = !info.alive || idleMs >= STALE_IDLE_THRESHOLD_MS;
       const title =
         info.worktreeBranch && info.worktreeBranch.trim().length > 0
-          ? `${basename(normalizedCwd)} (${info.worktreeBranch})`
-          : basename(normalizedCwd) || info.ptyId;
+          ? `${NodePath.basename(normalizedCwd)} (${info.worktreeBranch})`
+          : NodePath.basename(normalizedCwd) || info.ptyId;
 
       return {
         sessionId: info.ptyId,
@@ -1799,7 +1920,7 @@ export class ResourceMonitorService {
       const electronMetric = electronByPid.get(pid);
 
       // Skip ghost PIDs that have neither live OS reading, Electron metric, nor Daemon self identity.
-      if (pid !== process.pid && !osRow && !legacyRow && !electronMetric) {
+      if (pid !== NodeProcess.pid && !osRow && !legacyRow && !electronMetric) {
         continue;
       }
 
@@ -1808,8 +1929,8 @@ export class ResourceMonitorService {
 
       const processName =
         osRow?.processName ??
-        (pid === process.pid
-          ? basename(process.execPath)
+        (pid === NodeProcess.pid
+          ? NodePath.basename(NodeProcess.execPath)
           : electronMetric
             ? `Electron (${electronMetric.type})`
             : (ptyEntry?.command ?? `pid-${pid}`));
@@ -1821,7 +1942,7 @@ export class ResourceMonitorService {
           commandLine: osRow?.commandLine ?? ptyEntry?.command ?? null,
         },
         {
-          daemonPid: process.pid,
+          daemonPid: NodeProcess.pid,
           mainPid,
           corePid,
           ...(electronMetric !== undefined ? { electronMetric } : {}),
@@ -1834,7 +1955,7 @@ export class ResourceMonitorService {
       let privateMemoryBytes: number | null | undefined;
       let source: ProcessAttributionEntry["source"];
 
-      if (pid === process.pid) {
+      if (pid === NodeProcess.pid) {
         memoryBytes = daemonMemBytes;
         privateMemoryBytes = daemonPrivateMemBytes;
         source = "daemon-self";
@@ -1845,7 +1966,7 @@ export class ResourceMonitorService {
         const osPrivateWsBytes =
           osRow?.privateWorkingSetBytes ?? legacyRow?.privateWorkingSetBytes ?? null;
         memoryBytes =
-          process.platform === "win32" && osPrivateWsBytes !== null && osPrivateWsBytes >= 0
+          NodeProcess.platform === "win32" && osPrivateWsBytes !== null && osPrivateWsBytes >= 0
             ? osPrivateWsBytes
             : electronMetric.workingSetBytes > 0
               ? electronMetric.workingSetBytes
@@ -1944,7 +2065,7 @@ export class ResourceMonitorService {
 
         return {
           workspace: workspacePath,
-          label: basename(workspacePath) || workspacePath,
+          label: NodePath.basename(workspacePath) || workspacePath,
           cpuPercent: hasCpu ? clampPercent(cpuSum) : null,
           memoryBytes: hasMem ? memSum : null,
           ...(hasPriv ? { privateMemoryBytes: privSum } : {}),
@@ -2058,7 +2179,7 @@ export class ResourceMonitorService {
       orphanCount,
       history: [...this.appMemoryHistory],
       host: {
-        platform: process.platform,
+        platform: NodeProcess.platform,
         cpuCores,
         cpuPercent: hostCpuPercent,
         memoryBytes: hostUsedMem,
@@ -2067,11 +2188,11 @@ export class ResourceMonitorService {
         availableMemoryBytes: hostFreeMem,
         memoryUsedPercent:
           hostTotalMem > 0 ? roundOneDecimal((hostUsedMem / hostTotalMem) * 100) : 0,
-        loadAvg: os.loadavg().map((n) => roundOneDecimal(n)),
-        uptimeSec: Math.round(os.uptime()),
+        loadAvg: NodeOS.loadavg().map((n) => roundOneDecimal(n)),
+        uptimeSec: Math.round(NodeOS.uptime()),
       },
       daemon: {
-        pid: process.pid,
+        pid: NodeProcess.pid,
         cpuPercent: daemonCpuPercent,
         memoryBytes: daemonMemBytes,
         ...(daemonPrivateMemBytes !== undefined && daemonPrivateMemBytes !== null
