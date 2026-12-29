@@ -83,11 +83,8 @@ export interface TurnStepTimingTracker {
 }
 
 /**
- * Lightweight, monotonic per-turn LLM step timing tracker shared by native streaming adapters
- * (Claude Code, Codex, OpenCode v1/v2, Pi, ACP). Records true per-step TTFT, post-TTFT decode
- * duration (excluding tool execution waits and multi-step TTFT gaps), matched partial-coverage
- * `decodedOutputTokens`, and latest-step decode speed while emitting zero fields on instant (0ms)
- * synthetic mock fixtures.
+ * 各流式适配器共用的单调时钟计时器。按步记录首字延迟、有效解码时长、对应输出量与最新步速率。
+ * 解码时长排除工具等待和跨步首字延迟。瞬时回放没有实际耗时，省略计时字段。
  */
 export function createTurnStepTimingTracker(): TurnStepTimingTracker {
   const orderedSteps: Array<TrackedStep> = [];

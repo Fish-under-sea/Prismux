@@ -20,11 +20,8 @@ export interface DshAvailableCommands {
 }
 
 /**
- * `@deepseek-ai/dsh-acp` v0.0.1 sends `session/prompt` straight to `agent.followup()` without
- * dispatching CLI `ctx.commands` (`/plan`, `/goal`, `/permission`, `/feedback`), and never emits
- * `available_commands_update`. Advertising fake built-in commands here masks Prismux's working
- * `/plan` command and presents dead entries in the menu, so keep the fallback list empty and
- * rely on live ACP `available_commands_update` whenever upstream DSH starts supporting them.
+ * `@deepseek-ai/dsh-acp` v0.0.1 的 `session/prompt` 直达 `agent.followup()`，不分发 CLI 命令。
+ * 仅采用实时 `available_commands_update`，避免无效的兜底项遮蔽 Prismux 的 `/plan`。
  */
 export const DSH_BUILTIN_SLASH_COMMANDS: ReadonlyArray<ServerProviderSlashCommand> = [];
 
