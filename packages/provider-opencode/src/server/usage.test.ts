@@ -1,3 +1,5 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off - Effect 的 symlink 不能指定 Windows 目录联接类型。
+import * as NodeFS from "node:fs";
 import type * as NodeWorkerThreads from "node:worker_threads";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -23,6 +25,7 @@ import {
 import { openCodeUsageReader, readOpenCodeUsage } from "./usage.ts";
 
 const readerWorkers = vi.hoisted(() => ({ started: 0, enabled: false }));
+const directoryLink = HostProcess.Platform.defaultValue() === "win32" ? "junction" : "dir";
 
 // Statement spies only see the main thread, so reader workers fail to start unless a test enables them.
 vi.mock("node:worker_threads", async (importOriginal) => {
@@ -693,8 +696,8 @@ describe("readOpenCodeUsage", () => {
       const stale = yield* write(outside, "msg-stale", sinceMs - 60_000);
       yield* fileSystem.symlink(target, path.join(session, "msg-linked.json"));
       yield* fileSystem.symlink(stale, path.join(session, "msg-stale.json"));
-      yield* fileSystem.symlink(outside, path.join(store, "session-linked"));
-      yield* fileSystem.symlink(store, path.join(session, "cycle"));
+      NodeFS.symlinkSync(outside, path.join(store, "session-linked"), directoryLink);
+      NodeFS.symlinkSync(store, path.join(session, "cycle"), directoryLink);
       yield* fileSystem.symlink(path.join(outside, "gone.json"), path.join(session, "gone.json"));
       yield* fileSystem.symlink(path.join(session, "loop.json"), path.join(session, "loop.json"));
 
@@ -808,7 +811,7 @@ describe("openCodeUsageReader", () => {
       for (const root of [defaultRoot, instanceRoot, xdgRoot]) {
         yield* fileSystem.makeDirectory(root, { recursive: true });
       }
-      yield* fileSystem.symlink(defaultRoot, alias);
+      NodeFS.symlinkSync(defaultRoot, alias, directoryLink);
       const instances = [
         { id: "opencode", environment: {}, configured: false },
         {

@@ -1064,15 +1064,7 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
       const instance = yield* OpenCodeDriver.create({
         instanceId: ProviderInstanceId.make("opencode-usage-recovery"),
         displayName: undefined,
-        environment: [
-          {
-            name: "OPENCODE_AUTH_CONTENT",
-            sensitive: true,
-            value: JSON.stringify({
-              "opencode-go": { type: "api", key: "test-go-key" },
-            }),
-          },
-        ],
+        environment: [{ name: "OPENCODE_API_KEY", sensitive: true, value: "test-go-key" }],
         enabled: scenario.enabled,
         config: OpenCodeDriver.defaultConfig(),
       }).pipe(
@@ -1149,7 +1141,10 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
     }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
 
-  it.effect("reads Go usage from a stored key when the local server has no Console workspace", () =>
+  it.effect.each([
+    { name: "显式 API Key 可查询 Go 用量", key: "test-go-key" },
+    { name: "仅有历史凭据时禁止查询 Go 用量", key: "" },
+  ])("本地服务没有 Console 工作区时，$name", ({ key }) =>
     Effect.gen(function* () {
       let goUsageReads = 0;
       const usageStarted = yield* Deferred.make<void>();
@@ -1199,9 +1194,9 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
           {
             name: "OPENCODE_AUTH_CONTENT",
             sensitive: true,
-            value: JSON.stringify({ "opencode-go": { type: "api", key: "test-go-key" } }),
+            value: JSON.stringify({ "opencode-go": { type: "api", key: "legacy-key" } }),
           },
-          { name: "OPENCODE_API_KEY", sensitive: true, value: "" },
+          { name: "OPENCODE_API_KEY", sensitive: true, value: key },
         ],
         enabled: true,
         config: OpenCodeDriver.defaultConfig(),
@@ -1219,6 +1214,12 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
       yield* Deferred.await(usageStarted);
       yield* TestClock.adjust("5 seconds");
       const [snapshot] = Array.from(yield* Fiber.join(initial));
+      if (!key) {
+        assert.strictEqual(goUsageReads, 0);
+        assert.strictEqual(snapshot?.usageLimits?.unavailable?.reason, "unsupported");
+        assert.deepStrictEqual(snapshot?.usageLimits?.windows, []);
+        return;
+      }
       assert.strictEqual(snapshot?.usageLimits?.unavailable, undefined);
       assert.deepStrictEqual(
         snapshot?.usageLimits?.windows.map((window) => window.kind),
