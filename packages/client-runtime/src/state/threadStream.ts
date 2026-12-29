@@ -52,7 +52,13 @@ export function applyThreadStreamItem(
       historyCursor: item.hasMoreHistory === true ? (item.historyCursor ?? null) : null,
     };
   }
-  if (item.kind === "synchronized" || item.sequence <= state.sequence) return state;
+  // 只读链接未协商延后摘要。这类辅助帧不参与事件游标。
+  if (
+    item.kind === "synchronized" ||
+    item.kind === "context-summary" ||
+    item.sequence <= state.sequence
+  )
+    return state;
   if (item.kind === "unknown-event") return { ...state, sequence: item.sequence };
   const projection =
     applyOrchestrationV2ProjectionEvent(

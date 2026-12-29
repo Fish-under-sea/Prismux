@@ -25,6 +25,8 @@ const decodePayload = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Un
 const MAX_BREAKDOWN_ITEMS = 40;
 const MAX_TOOL_OUTPUT_CHARS = 120_000;
 const MAX_CONTENT_CHARS = 160_000;
+// 工具正文单条可能达到 MiB 级。按稳定键分页，避免单条读请求跨 Worker 复制整段记录。
+const SUMMARY_BATCH_SIZE = 32;
 
 const BUCKET_ORDER: ReadonlyArray<OrchestrationV2ContextBreakdownBucketKey> = [
   "system_prompt",
@@ -322,9 +324,28 @@ export function buildContextBreakdownSummaryFromItems(input: {
     firstItemOrdinalOfLastFreshContextRun,
   );
 
+  const summary = makeContextAccumulator({
+    activeProviderThreadId,
+    activeBoundaryOrdinal,
+    rolledBackRunIds,
+    fullHistoryTurnCount,
+    compactionCount,
+  });
+  for (const item of items) summary.include(item, messageTextById);
+  return summary.finish();
+}
+
+function makeContextAccumulator(input: {
+  readonly activeProviderThreadId: ProviderThreadId | null;
+  readonly activeBoundaryOrdinal: number;
+  readonly rolledBackRunIds: ReadonlySet<string>;
+  readonly fullHistoryTurnCount: number;
+  readonly compactionCount: number;
+}) {
+  const { activeProviderThreadId, activeBoundaryOrdinal, rolledBackRunIds } = input;
   const aggregatedById = new Map<string, MutableAggregatedItem>();
   const deleteItemsByPrefix = (prefix: string): void => {
-    for (const key of [...aggregatedById.keys()]) {
+    for (const key of aggregatedById.keys()) {
       if (key.startsWith(prefix)) {
         aggregatedById.delete(key);
       }
@@ -365,19 +386,19 @@ export function buildContextBreakdownSummaryFromItems(input: {
   let lastIncludedItemId: TurnItemId | null = null;
   let encounteredStreamingItem = false;
 
-  for (const item of items) {
-    if (item.ordinal < activeBoundaryOrdinal) continue;
-    if (item.runId !== null && rolledBackRunIds.has(item.runId)) continue;
-    if (!isItemInActiveProviderThread(item, activeProviderThreadId)) continue;
+  const include = (item: RawContextTurnItemRow, messageTextById?: ReadonlyMap<string, string>) => {
+    if (item.ordinal < activeBoundaryOrdinal) return;
+    if (item.runId !== null && rolledBackRunIds.has(item.runId)) return;
+    if (!isItemInActiveProviderThread(item, activeProviderThreadId)) return;
 
     // Stop advancing the immutable completed baseline once any in-progress / streaming item
     // is reached so the frontend live incremental scan re-reads final streaming text & outputs.
     if (item.status === "in_progress" || item.status === "running" || item.status === "pending") {
       encounteredStreamingItem = true;
-      continue;
+      return;
     }
     if (encounteredStreamingItem) {
-      continue;
+      return;
     }
 
     if (item.ordinal >= lastIncludedOrdinal) {
@@ -854,8 +875,26 @@ export function buildContextBreakdownSummaryFromItems(input: {
       default:
         break;
     }
-  }
+  };
+  return {
+    include,
+    finish: () =>
+      finishContextSummary(aggregatedById, {
+        activeProviderThreadId,
+        activeBoundaryOrdinal,
+        lastIncludedOrdinal,
+        lastIncludedItemId,
+        activeWindowTurnCount,
+        fullHistoryTurnCount: input.fullHistoryTurnCount,
+        compactionCount: input.compactionCount,
+      }),
+  };
+}
 
+function finishContextSummary(
+  aggregatedById: Map<string, MutableAggregatedItem>,
+  counters: Omit<OrchestrationV2ContextBreakdownSummary, "categories" | "items">,
+): OrchestrationV2ContextBreakdownSummary {
   // Synthesize one bounded static schema entry per observed MCP server when active MCP calls exist
   // without an explicit `context_injection(sourceKind: "mcp")` frame, keeping `MCP 工具`/`系统` visible.
   const hasExplicitMcpCatalog = [...aggregatedById.values()].some(
@@ -878,14 +917,15 @@ export function buildContextBreakdownSummaryFromItems(input: {
       tools.add(toolName || "tool");
     }
     for (const [serverName, tools] of observedToolsByServer.entries()) {
-      upsertItem({
-        id: `mcp:server:${serverName.toLowerCase()}`,
+      const id = `mcp:server:${serverName.toLowerCase()}`;
+      aggregatedById.set(id, {
+        id,
         bucket: "mcp",
         label: serverName,
+        path: null,
         badge: "mcp",
-        tokens: estimateInferredMcpServerSchemaTokens(serverName, tools.size),
-        replace: true,
-        incrementCount: tools.size,
+        estimatedTokens: estimateInferredMcpServerSchemaTokens(serverName, tools.size),
+        count: tools.size,
       });
     }
   }
@@ -950,13 +990,7 @@ export function buildContextBreakdownSummaryFromItems(input: {
     }));
 
   return {
-    activeProviderThreadId,
-    activeBoundaryOrdinal,
-    lastIncludedOrdinal,
-    lastIncludedItemId,
-    activeWindowTurnCount,
-    fullHistoryTurnCount,
-    compactionCount,
+    ...counters,
     categories,
     items: sortedItems,
   };
@@ -1072,8 +1106,15 @@ export const computeThreadContextBreakdownSummarySql = Effect.fn(
     firstItemOrdinalOfLastFreshContextRun,
   );
 
-  // Pass 2: Read full unstripped payloads ONLY for active window items (ordinal >= activeBoundaryOrdinal).
-  const rows = yield* sql<{
+  // 在同一读事务中按窗口顺序增量汇总。一批的正文与补查消息只保留到该批结束。
+  const summary = makeContextAccumulator({
+    activeProviderThreadId,
+    activeBoundaryOrdinal,
+    rolledBackRunIds,
+    fullHistoryTurnCount,
+    compactionCount,
+  });
+  type SummaryRow = {
     readonly turn_item_id: string;
     readonly run_id: string | null;
     readonly provider_thread_id: string | null;
@@ -1081,77 +1122,77 @@ export const computeThreadContextBreakdownSummarySql = Effect.fn(
     readonly type: string;
     readonly status: string;
     readonly payload_json: string;
-  }>`
-    SELECT
-      turn_item_id,
-      run_id,
-      provider_thread_id,
-      ordinal,
-      type,
-      status,
-      payload_json
-    FROM orchestration_v2_projection_turn_items
-    WHERE thread_id = ${threadId}
-      AND ordinal >= ${activeBoundaryOrdinal}
-      AND type IN ${sql.in(CONTEXT_RELEVANT_ITEM_TYPES)}
-    ORDER BY ordinal ASC, turn_item_id ASC
-  `;
-
-  const parsedItems: Array<RawContextTurnItemRow> = [];
-  const missingMessageIds = new Set<string>();
-  for (const row of rows) {
-    const payload = Option.getOrNull(decodePayload(row.payload_json));
-    if (!Predicate.isObject(payload)) continue;
-    if (
-      (row.type === "user_message" || row.type === "assistant_message") &&
-      (typeof payload.text !== "string" || payload.text.length === 0)
-    ) {
-      const messageId = asNonEmptyString(payload.messageId);
-      if (messageId) missingMessageIds.add(messageId);
-    }
-    parsedItems.push({
-      id: row.turn_item_id,
-      runId: row.run_id,
-      providerThreadId: row.provider_thread_id,
-      ordinal: row.ordinal,
-      type: row.type,
-      status: row.status,
-      payload,
-    });
-  }
-
-  let messageTextById: Map<string, string> | undefined;
-  if (missingMessageIds.size > 0) {
-    const messageRows = yield* sql<{
-      readonly message_id: string;
-      readonly text: string | null;
-    }>`
+  };
+  let cursor: Pick<SummaryRow, "ordinal" | "turn_item_id"> | undefined;
+  for (;;) {
+    const rows: ReadonlyArray<SummaryRow> = yield* sql<SummaryRow>`
       SELECT
-        message_id,
-        json_extract(payload_json, '$.text') AS text
-      FROM orchestration_v2_projection_messages
+        turn_item_id,
+        run_id,
+        provider_thread_id,
+        ordinal,
+        type,
+        status,
+        payload_json
+      FROM orchestration_v2_projection_turn_items
+      INDEXED BY orchestration_v2_projection_turn_items_thread_ordinal_idx
       WHERE thread_id = ${threadId}
-        AND message_id IN ${sql.in([...missingMessageIds])}
+        AND ordinal >= ${cursor?.ordinal ?? activeBoundaryOrdinal}
+        ${cursor === undefined ? sql`` : sql`AND (ordinal, turn_item_id) > (${cursor.ordinal}, ${cursor.turn_item_id})`}
+        AND type IN ${sql.in(CONTEXT_RELEVANT_ITEM_TYPES)}
+      ORDER BY ordinal ASC, turn_item_id ASC
+      LIMIT ${SUMMARY_BATCH_SIZE}
     `;
-    messageTextById = new Map();
-    for (const msg of messageRows) {
-      if (typeof msg.text === "string" && msg.text.length > 0) {
-        messageTextById.set(msg.message_id, msg.text);
+
+    const parsedItems: Array<RawContextTurnItemRow> = [];
+    const missingMessageIds = new Set<string>();
+    for (const row of rows) {
+      const payload = Option.getOrNull(decodePayload(row.payload_json));
+      if (!Predicate.isObject(payload)) continue;
+      if (
+        (row.type === "user_message" || row.type === "assistant_message") &&
+        (typeof payload.text !== "string" || payload.text.length === 0)
+      ) {
+        const messageId = asNonEmptyString(payload.messageId);
+        if (messageId) missingMessageIds.add(messageId);
+      }
+      parsedItems.push({
+        id: row.turn_item_id,
+        runId: row.run_id,
+        providerThreadId: row.provider_thread_id,
+        ordinal: row.ordinal,
+        type: row.type,
+        status: row.status,
+        payload,
+      });
+    }
+
+    let messageTextById: Map<string, string> | undefined;
+    if (missingMessageIds.size > 0) {
+      const messageRows = yield* sql<{
+        readonly message_id: string;
+        readonly text: string | null;
+      }>`
+        SELECT
+          message_id,
+          json_extract(payload_json, '$.text') AS text
+        FROM orchestration_v2_projection_messages
+        WHERE thread_id = ${threadId}
+          AND message_id IN ${sql.in([...missingMessageIds])}
+      `;
+      messageTextById = new Map();
+      for (const msg of messageRows) {
+        if (typeof msg.text === "string" && msg.text.length > 0) {
+          messageTextById.set(msg.message_id, msg.text);
+        }
       }
     }
+
+    for (const item of parsedItems) summary.include(item, messageTextById);
+    if (rows.length < SUMMARY_BATCH_SIZE) break;
+    const { ordinal, turn_item_id } = rows[rows.length - 1]!;
+    cursor = { ordinal, turn_item_id };
+    yield* Effect.yieldNow;
   }
-
-  const activeSummary = buildContextBreakdownSummaryFromItems({
-    activeProviderThreadId,
-    runs: projection.runs,
-    items: parsedItems,
-    messageTextById,
-  });
-
-  return {
-    ...activeSummary,
-    activeBoundaryOrdinal,
-    fullHistoryTurnCount,
-    compactionCount,
-  };
+  return summary.finish();
 });

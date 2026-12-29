@@ -2375,7 +2375,7 @@ it.effect.each(["thread", "shell"] as const)(
 // a snapshot. The shell cases are a client that just loaded the HTTP snapshot of a pruned
 // database: it gets the marker, and the project identities only when it does not name them.
 it.effect.each([
-  { scope: "thread", knowsIdentities: false, isRepository: true, kinds: [] },
+  { scope: "thread", knowsIdentities: false, isRepository: true, kinds: ["synchronized"] },
   {
     scope: "shell",
     knowsIdentities: false,
@@ -2433,10 +2433,22 @@ it.effect.each([
       } satisfies OrchestrationProjectShell;
       const subscription = Effect.gen(function* () {
         if (scope === "thread") {
-          return yield* subscribeOrchestrationV2Thread({
+          const queries: string[] = [];
+          const stream = yield* subscribeOrchestrationV2Thread({
             threadId,
             afterSequence: last!.sequence,
-          }).pipe(Effect.as([]));
+            requestCompletionMarker: true,
+          }).pipe(
+            Effect.provideService(Statement.CurrentTransformer, (statement) => {
+              queries.push(statement.compile()[0]);
+              return Effect.succeed(statement);
+            }),
+          );
+          assert.lengthOf(queries, 1);
+          return yield* stream.pipe(
+            Stream.map((item) => item.kind),
+            Stream.runCollect,
+          );
         }
         const stream = yield* subscribeOrchestrationV2Shell({
           afterSequence: last!.sequence,

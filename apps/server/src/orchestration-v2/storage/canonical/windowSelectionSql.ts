@@ -68,7 +68,9 @@ export function makeWindowSelectionSql(
               )
             )
           )
-          AND json_extract(item.payload_json, '$.inputIntent') = 'queued_turn'
+          -- SQLite 在 NOT 下不保证 AND 短路，须显式阻止它解析每一条工具输出。
+          AND CASE WHEN item.type = 'user_message'
+            THEN json_extract(item.payload_json, '$.inputIntent') END = 'queued_turn'
         )
         AND (
           ${window.requiredRunId ?? null} IS NULL

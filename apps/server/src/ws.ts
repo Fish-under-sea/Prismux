@@ -78,6 +78,8 @@ import {
   type OrchestrationProjectShell,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
+  type OrchestrationV2SubscribeThreadInput,
+  type OrchestrationV2ThreadDetailSnapshot,
   type OrchestrationV2ThreadStreamItem,
   type ApplicationStoredEvent,
   type ProjectEntriesFailure,
@@ -167,6 +169,7 @@ import {
   buildBoundedThreadStreamSnapshot,
   decideThreadResume,
   isThreadReplayRawPayloadSafe,
+  streamDeferredThreadSnapshot,
   threadReplayEncodedBytes,
   THREAD_RESUME_MAX_REPLAY_EVENTS,
 } from "./orchestration-v2/ThreadStream.ts";
@@ -928,16 +931,7 @@ const enrichProjectShells = Effect.fn("ws.orchestrationV2.enrichProjectShells")(
 );
 
 export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subscribeThread")(
-  function* (input: {
-    readonly threadId: ThreadId;
-    readonly afterSequence?: number;
-    readonly requestCompletionMarker?: boolean;
-    readonly acceptBoundedSnapshot?: boolean;
-    readonly acceptDeferredWork?: boolean;
-    readonly acceptCompactTurnItems?: boolean;
-    readonly acceptDedupedBodies?: boolean;
-    readonly acceptCompactIds?: boolean;
-  }) {
+  function* (input: OrchestrationV2SubscribeThreadInput) {
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const dedupeBodies = input.acceptDedupedBodies === true;
     // Replay, snapshot, and live tail share one deduper: it must see every delivered record.
@@ -1013,32 +1007,48 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
 
     const snapshotThenLive = Effect.fn("ws.orchestrationV2.threadSnapshotThenLive")(function* () {
       const useBoundedSnapshot = shouldUseBoundedThreadSnapshot(input);
-      const snapshot = yield* (
-        useBoundedSnapshot
+      const load = (
+        onContextSummaryPending?: (
+          snapshot: OrchestrationV2ThreadDetailSnapshot,
+        ) => Effect.Effect<void>,
+      ) =>
+        (useBoundedSnapshot
           ? threadManagement.getThreadSnapshotWindow(input.threadId, {
               rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
               deferWork: input.acceptDeferredWork === true,
               userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+              ...(onContextSummaryPending ? { onContextSummaryPending } : {}),
             })
           : threadManagement.getThreadSnapshot(input.threadId)
-      ).pipe(
-        Effect.mapError(
-          (cause) =>
-            new OrchestrationV2GetThreadProjectionError({
-              threadId: input.threadId,
-              message: `Failed to load orchestration V2 thread ${input.threadId}`,
-              cause,
-            }),
-        ),
-      );
+        ).pipe(
+          Effect.mapError(
+            (cause) =>
+              new OrchestrationV2GetThreadProjectionError({
+                threadId: input.threadId,
+                message: `Failed to load orchestration V2 thread ${input.threadId}`,
+                cause,
+              }),
+          ),
+        );
+      const project = (snapshot: OrchestrationV2ThreadDetailSnapshot) =>
+        buildBoundedThreadStreamSnapshot({
+          ...snapshot,
+          compactTurnItems: input.acceptCompactTurnItems === true,
+          dedupeBodies,
+          compactIds: input.acceptCompactIds === true,
+        });
+      if (useBoundedSnapshot && input.acceptDeferredContextSummary === true) {
+        return streamDeferredThreadSnapshot({
+          load,
+          project,
+          completionMarker,
+          liveFrom: eventStreamFrom,
+        }).pipe(withLiveDedupe);
+      }
+      const snapshot = yield* load();
       const { snapshotSequence } = snapshot;
       const snapshotItem = useBoundedSnapshot
-        ? buildBoundedThreadStreamSnapshot({
-            ...snapshot,
-            compactTurnItems: input.acceptCompactTurnItems === true,
-            dedupeBodies,
-            compactIds: input.acceptCompactIds === true,
-          })
+        ? project(snapshot)
         : (() => {
             const projection = projectThreadProjectionForWire(snapshot.projection);
             return {
@@ -1066,6 +1076,10 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
             }),
         ),
       );
+      // 游标已经追平，裁剪边界、重放统计和事件查询都不可能产生新事件。
+      if (input.afterSequence === highWater) {
+        return completionMarker.pipe(Stream.concat(eventStreamFrom(highWater)), withLiveDedupe);
+      }
       const prunedThrough = yield* applicationEvents.prunedThroughSequence.pipe(
         Effect.mapError(
           (cause) =>
@@ -1076,11 +1090,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
             }),
         ),
       );
-      // An idle thread's cursor sits at its own high-water: nothing was missed, so replay nothing.
-      if (
-        input.afterSequence > highWater ||
-        (input.afterSequence < highWater && input.afterSequence < prunedThrough)
-      ) {
+      if (input.afterSequence > highWater || input.afterSequence < prunedThrough) {
         return yield* snapshotThenLive();
       }
       const stats = yield* applicationEvents
@@ -1124,18 +1134,17 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       const replayed = yield* loadReplayThrough(input.afterSequence, highWater);
       // Pruning publishes its boundary before deleting, so a pass during the read shows up here.
       if (
-        input.afterSequence < highWater &&
         input.afterSequence <
-          (yield* applicationEvents.prunedThroughSequence.pipe(
-            Effect.mapError(
-              (cause) =>
-                new OrchestrationV2GetThreadProjectionError({
-                  threadId: input.threadId,
-                  message: `Failed to prepare orchestration V2 thread ${input.threadId} replay`,
-                  cause,
-                }),
-            ),
-          ))
+        (yield* applicationEvents.prunedThroughSequence.pipe(
+          Effect.mapError(
+            (cause) =>
+              new OrchestrationV2GetThreadProjectionError({
+                threadId: input.threadId,
+                message: `Failed to prepare orchestration V2 thread ${input.threadId} replay`,
+                cause,
+              }),
+          ),
+        ))
       ) {
         return yield* snapshotThenLive();
       }

@@ -15,6 +15,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@prismux/core-contracts";
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -128,6 +129,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   readonly saveThread?: Persistence.EnvironmentCacheStore["Service"]["saveThread"];
   readonly historyPaging?: "enabled" | "no-http" | "no-controller";
   readonly socketSnapshots?: true;
+  readonly disconnected?: boolean;
   readonly initialConfig?: Effect.Effect<object>;
   readonly historyHttpClient?: HttpClient.HttpClient;
   readonly getTurnItem?: (input: {
@@ -147,6 +149,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   const lastRequestCompletionMarker = yield* Ref.make(false);
   const lastAcceptBoundedSnapshot = yield* Ref.make<true | undefined>(undefined);
   const lastAcceptCompactTurnItems = yield* Ref.make<true | undefined>(undefined);
+  const lastAcceptDeferredContextSummary = yield* Ref.make<true | undefined>(undefined);
   const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
   const savedThreads = yield* Ref.make<ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>>([]);
   const removedThreads = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
@@ -169,6 +172,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
       readonly requestCompletionMarker?: true;
       readonly acceptBoundedSnapshot?: true;
       readonly acceptCompactTurnItems?: true;
+      readonly acceptDeferredContextSummary?: true;
     }) =>
       Stream.unwrap(
         Effect.all([
@@ -176,6 +180,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
           Ref.set(lastRequestCompletionMarker, input.requestCompletionMarker === true),
           Ref.set(lastAcceptBoundedSnapshot, input.acceptBoundedSnapshot),
           Ref.set(lastAcceptCompactTurnItems, input.acceptCompactTurnItems),
+          Ref.set(lastAcceptDeferredContextSummary, input.acceptDeferredContextSummary),
         ]).pipe(
           Effect.andThen(SubscriptionRef.updateAndGet(subscriptionCount, (count) => count + 1)),
           Effect.map(
@@ -194,7 +199,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     options?.initialConfig ??
     Effect.succeed(options?.socketSnapshots ? { threadSnapshotPagination: true } : {});
   const supervisorSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
-    Option.some(testSession(client, sessionConfig)),
+    options?.disconnected ? Option.none() : Option.some(testSession(client, sessionConfig)),
   );
   const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
     Option.some(PREPARED),
@@ -309,6 +314,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     lastRequestCompletionMarker,
     lastAcceptBoundedSnapshot,
     lastAcceptCompactTurnItems,
+    lastAcceptDeferredContextSummary,
     supervisorState,
     supervisorSession,
     savedThreads,
@@ -340,6 +346,25 @@ const snapshot = (
 });
 
 const synchronized = (): OrchestrationV2ThreadStreamItem => ({ kind: "synchronized" });
+
+const contextSummary = {
+  activeProviderThreadId: null,
+  activeBoundaryOrdinal: 0,
+  lastIncludedOrdinal: 3,
+  lastIncludedItemId: null,
+  activeWindowTurnCount: 2,
+  fullHistoryTurnCount: 3,
+  compactionCount: 1,
+  categories: [],
+  items: [],
+};
+
+const pendingSnapshot = (sequence: number): OrchestrationV2ThreadStreamItem => ({
+  ...snapshot(BASE_PROJECTION, sequence),
+  contextSummaryPending: true,
+  historyCursor: "earlier",
+  hasMoreHistory: true,
+});
 
 const PENDING_QUESTION = {
   id: RuntimeRequestId.make("question"),
@@ -422,6 +447,144 @@ const deleted = (sequence = 3): OrchestrationV2ThreadStreamItem => {
 };
 
 describe("EnvironmentThreads", () => {
+  it.effect("摘要晚于实时事件时只补全该快照，保持游标、标题、分页与持久化一致", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ socketSnapshots: true, completionMarker: true });
+      yield* awaitSubscriptionCount(h, 1);
+      expect(yield* Ref.get(h.lastAcceptDeferredContextSummary)).toBe(true);
+      yield* Queue.offerAll(h.inputs, [pendingSnapshot(20), synchronized()]);
+      const published: string[] = [];
+      const first = yield* awaitThreadState(h.observed, (s) => {
+        if (Option.isSome(s.data)) published.push(s.status);
+        return s.status === "live";
+      });
+      expect(published).toEqual(["live"]);
+      expect(first.sequence).toBe(20);
+      yield* Queue.offerAll(h.inputs, [
+        { kind: "context-summary", snapshotSequence: 19, summary: contextSummary },
+        titleUpdated("后续事件", 22),
+      ]);
+      const advanced = yield* awaitThreadState(h.observed, (s) => s.sequence === 22);
+      expect(Option.getOrThrow(advanced.data).contextBreakdownSummary).toBeUndefined();
+      yield* TestClock.adjust(1_000);
+      expect(yield* Ref.get(h.savedThreads)).toEqual([]);
+      yield* Queue.offer(h.inputs, {
+        kind: "context-summary",
+        snapshotSequence: 20,
+        summary: contextSummary,
+      });
+      const complete = yield* awaitThreadState(h.observed, (s) =>
+        Option.exists(s.data, (p) => p.contextBreakdownSummary === contextSummary),
+      );
+      expect(complete.sequence).toBe(22);
+      expect(complete.history).toEqual(first.history);
+      expect(Option.getOrThrow(complete.data).thread.title).toBe("后续事件");
+      yield* TestClock.adjust(500);
+      expect(yield* Ref.get(h.savedThreads)).toMatchObject([
+        { snapshotSequence: 22, projection: { contextBreakdownSummary: contextSummary } },
+      ]);
+      yield* h.replaceSession;
+      yield* awaitSubscriptionCount(h, 2);
+      expect(yield* Ref.get(h.lastSubscribeAfterSequence)).toBe(22);
+    }),
+  );
+
+  it.effect("摘要未送达时切走不落盘，返回可首帧读内存，重新请求快照后恢复续传", () =>
+    Effect.gen(function* () {
+      const resumeCache: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {
+        snapshot: undefined,
+        owner: undefined,
+      };
+      const scope = yield* Scope.make();
+      const options = { socketSnapshots: true, completionMarker: true, resumeCache } as const;
+      const h = yield* makeHarness(options).pipe(Effect.provideService(Scope.Scope, scope));
+      yield* Queue.offerAll(h.inputs, [pendingSnapshot(20), synchronized()]);
+      yield* awaitThreadState(h.observed, (s) => s.status === "live");
+      yield* TestClock.adjust(500);
+      yield* Scope.close(scope, Exit.void);
+      expect(yield* Ref.get(h.savedThreads)).toEqual([]);
+      const next = yield* makeHarness(options);
+      expect((yield* SubscriptionRef.get(next.threadState)).sequence).toBe(20);
+      yield* awaitSubscriptionCount(next, 1);
+      expect(yield* Ref.get(next.lastSubscribeAfterSequence)).toBeUndefined();
+      yield* Queue.offerAll(next.inputs, [
+        pendingSnapshot(25),
+        synchronized(),
+        { kind: "context-summary", snapshotSequence: 20, summary: contextSummary },
+        { kind: "context-summary", snapshotSequence: 25, summary: null },
+        titleUpdated("完成", 26),
+      ]);
+      const complete = yield* awaitThreadState(next.observed, (s) => s.sequence === 26);
+      expect(Option.getOrThrow(complete.data).contextBreakdownSummary).toBeUndefined();
+      yield* next.replaceSession;
+      yield* awaitSubscriptionCount(next, 2);
+      expect(yield* Ref.get(next.lastSubscribeAfterSequence)).toBe(26);
+    }),
+  );
+
+  it.effect.each([true, false])(
+    "在线首次订阅不会被一秒的缓存读取阻塞，服务端支持分页快照为 %s",
+    (socketSnapshots) =>
+      Effect.gen(function* () {
+        const start = yield* Clock.currentTimeMillis;
+        const load = yield* Effect.gen(function* () {
+          const h = yield* makeHarness({
+            ...(socketSnapshots ? { socketSnapshots: true } : {}),
+            loadCached: Effect.sleep(1_000).pipe(
+              Effect.as(Option.some({ snapshotSequence: 7, projection: BASE_PROJECTION })),
+            ),
+            httpSnapshot: { _tag: "present", snapshot: snapshot(BASE_PROJECTION, 10) },
+            completionMarker: true,
+          });
+          yield* awaitSubscriptionCount(h, 1);
+          if (socketSnapshots) yield* Queue.offer(h.inputs, snapshot(BASE_PROJECTION, 10));
+          yield* Queue.offer(h.inputs, synchronized());
+          const live = yield* awaitThreadState(h.observed, (value) => value.status === "live");
+          return { h, live, elapsed: (yield* Clock.currentTimeMillis) - start };
+        }).pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* TestClock.adjust(1_000);
+        const { h, live, elapsed } = yield* Fiber.join(load);
+        expect(elapsed).toBeLessThanOrEqual(16);
+        expect(live.sequence).toBe(10);
+        expect(yield* Ref.get(h.lastSubscribeAfterSequence)).toBe(socketSnapshots ? undefined : 10);
+        expect(yield* Ref.get(h.loaderCalls)).toBe(socketSnapshots ? 0 : 1);
+        expect(yield* SubscriptionRef.get(h.subscriptionCount)).toBe(1);
+      }),
+  );
+
+  it.effect("离线时始终等候慢缓存，连接就绪后从原游标续传", () =>
+    Effect.gen(function* () {
+      const load = yield* makeHarness({
+        disconnected: true,
+        loadCached: Effect.sleep(1_000).pipe(
+          Effect.as(Option.some({ snapshotSequence: 7, projection: BASE_PROJECTION })),
+        ),
+      }).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* TestClock.adjust(1_000);
+      const h = yield* Fiber.join(load);
+      expect((yield* SubscriptionRef.get(h.threadState)).sequence).toBe(7);
+      yield* h.replaceSession;
+      yield* awaitSubscriptionCount(h, 1);
+      expect(yield* Ref.get(h.lastSubscribeAfterSequence)).toBe(7);
+      expect(yield* Ref.get(h.loaderCalls)).toBe(0);
+    }),
+  );
+
+  it.effect("预热在收到快照前取消时，空内存状态不会遮住可续传的磁盘快照", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({
+        cached: BASE_PROJECTION,
+        resumeCache: {
+          owner: undefined,
+          snapshot: { state: EMPTY_ENVIRONMENT_THREAD_STATE, sequence: 0, persisted: false },
+        },
+      });
+      yield* awaitSubscriptionCount(h, 1);
+      expect(yield* Ref.get(h.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE);
+      expect(yield* Ref.get(h.loaderCalls)).toBe(0);
+    }),
+  );
+
   it.effect.each([
     ["disk", false],
     ["retained", false],

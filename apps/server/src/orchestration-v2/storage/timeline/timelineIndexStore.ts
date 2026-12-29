@@ -11,12 +11,14 @@ import {
 import { createOrchestrationV2TurnItemVisibility } from "@prismux/core-shared/orchestrationV2Timeline";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
+import { EVENT_LOG_PRUNED_THROUGH } from "../../../persistence/OrchestrationEventStore.js";
 import { computeThreadContextBreakdownSummarySql } from "../../contextBreakdownSummary.ts";
 import {
   ProjectionStoreReadError,
   type ProjectionStoreV2Error,
 } from "../../ProjectionStoreErrors.ts";
 import type { makeCanonicalProjectionRepository } from "../CanonicalProjectionRepository.ts";
+import type { ProjectionWindow } from "../ProjectionContracts.js";
 import type { makeProjectionQueries } from "../ProjectionQueries.ts";
 import {
   isProjectionStoreReadError,
@@ -83,7 +85,25 @@ export function makeTimelineIndexStore(
     return (yield* latestThreadEventSequence(threadId, cached.index.threadIds)) === cached.sequence;
   });
 
-  const makeSnapshot = Effect.fnUntraced(function* (projection: OrchestrationV2ThreadProjection) {
+  // 并发读可能在写入失效后才放回旧摘要。必须在当前快照事务里证明中间没有内容变更，
+  // 且区间未被裁剪，才能跨已读回执复用。不能仅检查最新一条事件。
+  const onlyVisitsSince = (threadId: ThreadId, sequence: number) =>
+    sql<{ readonly unchanged: number }>`
+      SELECT NOT EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_metadata
+        WHERE projection_name = ${EVENT_LOG_PRUNED_THROUGH} AND last_sequence > ${sequence}
+      ) AND NOT EXISTS (
+        SELECT 1 FROM orchestration_events INDEXED BY idx_orchestration_events_agent_stream_sequence
+        WHERE application_event_version = 2 AND aggregate_kind = 'thread'
+          AND stream_id = ${threadId} AND sequence > ${sequence}
+          AND event_type <> 'thread.visit-recorded'
+      ) AS unchanged
+    `.pipe(Effect.map((rows) => rows[0]?.unchanged === 1));
+
+  const makeSnapshot = Effect.fnUntraced(function* (
+    projection: OrchestrationV2ThreadProjection,
+    onContextSummaryPending?: ProjectionWindow["onContextSummaryPending"],
+  ) {
     const threadId = projection.thread.id;
     const sequence = yield* latestThreadEventSequence(threadId, [threadId]);
     // 分页和完整快照的运行集合可能不同；只有回滚和重开上下文的运行影响统计边界。
@@ -93,17 +113,23 @@ export function makeTimelineIndexStore(
       else if (run.freshContext === true) scope.push("fresh", run.id);
     }
     const cached = contextSummaries.get(threadId);
-    const summary =
+    const reusable =
       cached !== undefined &&
-      cached.sequence === sequence &&
       cached.scope.length === scope.length &&
-      scope.every((value, index) => cached.scope[index] === value)
-        ? cached.summary
-        : yield* computeThreadContextBreakdownSummarySql(
-            sql,
-            projection,
-            CONVERSATION_INDEX_EXCLUDED_TYPES,
-          );
+      scope.every((value, index) => cached.scope[index] === value) &&
+      (cached.sequence === sequence ||
+        (cached.sequence < sequence && (yield* onlyVisitsSince(threadId, cached.sequence))));
+    if (!reusable && onContextSummaryPending !== undefined) {
+      yield* onContextSummaryPending({ projection, snapshotSequence: sequence });
+      yield* Effect.yieldNow;
+    }
+    const summary = reusable
+      ? cached.summary
+      : yield* computeThreadContextBreakdownSummarySql(
+          sql,
+          projection,
+          CONVERSATION_INDEX_EXCLUDED_TYPES,
+        );
     if (sequence > 0) {
       contextSummaries.delete(threadId);
       contextSummaries.set(threadId, { sequence, scope, summary });

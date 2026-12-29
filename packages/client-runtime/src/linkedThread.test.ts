@@ -48,6 +48,21 @@ const retitled = (sequence: number, title: string): OrchestrationV2ThreadStreamI
 const failure = (reason: string) => ({ _tag: "PeerLinkThreadReadError", reason });
 const titleOf = (view: LinkedThreadView) => view.thread.projection?.thread.title ?? null;
 
+it.effect("只读链接忽略未协商的上下文摘要，不改变消息序号", () =>
+  Effect.gen(function* () {
+    const views = yield* followLinkedThread({
+      items: Stream.make(
+        snapshot(7),
+        { kind: "context-summary" as const, snapshotSequence: 7, summary: null },
+        retitled(8, "更新"),
+      ),
+      historyPage: () => Effect.die("未请求历史"),
+    }).pipe(Stream.runCollect);
+    expect(views.map((view) => view.thread.sequence)).toEqual([7, 7, 8]);
+    expect(titleOf(views[2]!)).toBe("更新");
+  }),
+);
+
 it.effect("keeps what it read while a linked environment is out of reach, and asks it again", () =>
   Effect.gen(function* () {
     const attempts = [

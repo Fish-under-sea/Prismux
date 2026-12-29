@@ -2,6 +2,7 @@ import {
   EnvironmentId,
   EventId,
   ORCHESTRATION_V2_WS_METHODS,
+  ThreadId,
   TurnItemId,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadProjection,
@@ -27,6 +28,7 @@ import {
   PrimaryConnectionTarget,
   type NetworkStatus,
   type PreparedConnection,
+  type SupervisorConnectionState,
 } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as Persistence from "../platform/persistence.ts";
@@ -54,6 +56,7 @@ const SNAPSHOT: OrchestrationV2ThreadDetailSnapshot = { snapshotSequence: 7, pro
 const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?: {
   readonly snapshot?: OrchestrationV2ThreadDetailSnapshot;
   readonly socketSnapshot?: false;
+  readonly connected?: boolean;
 }) {
   const subscriptions = yield* Queue.unbounded<{
     readonly afterSequence: number | undefined;
@@ -71,7 +74,10 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
   let opened = 0;
   let active = 0;
   const client = {
-    [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: { readonly afterSequence?: number }) =>
+    [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: {
+      readonly threadId: ThreadId;
+      readonly afterSequence?: number;
+    }) =>
       Stream.unwrap(
         Effect.gen(function* () {
           const events = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
@@ -89,7 +95,15 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
           yield* Queue.offer(subscriptions, { afterSequence: input.afterSequence, events, closed });
           // Like a paging server, a fresh subscribe opens with the bounded snapshot.
           if (input.afterSequence === undefined && options?.socketSnapshot !== false) {
-            yield* Queue.offer(events, { kind: "snapshot", ...snapshot });
+            const { projection } = snapshot;
+            yield* Queue.offer(events, {
+              kind: "snapshot",
+              ...snapshot,
+              projection: {
+                ...projection,
+                thread: { ...projection.thread, id: input.threadId },
+              },
+            });
           }
           return Stream.fromQueue(events);
         }),
@@ -109,7 +123,11 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
   };
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: TARGET,
-    state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
+    state: yield* SubscriptionRef.make<SupervisorConnectionState>(
+      options?.connected
+        ? { ...AVAILABLE_CONNECTION_STATE, desired: true, phase: "connected" }
+        : AVAILABLE_CONNECTION_STATE,
+    ),
     session: yield* SubscriptionRef.make(Option.some(session)),
     prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
       Option.some({
@@ -261,6 +279,98 @@ describe("createEnvironmentThreadStateAtoms", () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
+
+  it.effect("同步返回时复用已就绪状态，空续传不会重复通知首屏", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ connected: true });
+      const unmount = h.registry.mount(h.stateAtom);
+      const first = yield* Queue.take(h.subscriptions);
+      yield* Queue.offer(first.events, { kind: "synchronized" });
+      const previous = yield* observeState(h.registry, h.stateAtom, (s) => s.status === "live");
+      unmount();
+      yield* Deferred.await(first.closed);
+      const observed: EnvironmentThreadState[] = [];
+      const release = h.registry.subscribe(h.stateAtom, (s) => observed.push(s), {
+        immediate: true,
+      });
+      const firstFrame = h.registry.get(h.stateAtom);
+      const next = yield* Queue.take(h.subscriptions);
+      yield* Queue.offer(next.events, { kind: "synchronized" });
+      yield* Queue.offer(next.events, {
+        kind: "event",
+        sequence: 8,
+        event: {
+          id: EventId.make("after-resume"),
+          type: "thread.metadata-updated",
+          threadId: THREAD_ID,
+          occurredAt: THREAD.thread.updatedAt,
+          payload: { ...THREAD.thread, title: "更新" },
+        },
+      });
+      yield* observeState(h.registry, h.stateAtom, (s) => s.sequence === 8);
+      expect(observed.map((s) => s.sequence)).toEqual([7, 8]);
+      expect(firstFrame).toBe(previous);
+      release();
+      yield* Deferred.await(next.closed);
+    }),
+  );
+
+  it.effect("空闲会话只保留最近的十二份快照，重新读取会刷新淘汰顺序", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const visit = Effect.fnUntraced(function* (index: number) {
+        const ref = { ...h.ref, threadId: ThreadId.make(`thread-${index}`) };
+        const atom = h.details.stateAtom(ref);
+        const unmount = h.registry.mount(atom);
+        const firstFrame = Option.isSome(h.registry.get(atom).data);
+        const session = yield* Queue.take(h.subscriptions);
+        yield* Queue.offer(session.events, { kind: "synchronized" });
+        const current = yield* observeState(h.registry, atom, (s) => s.status === "live");
+        expect(Option.getOrThrow(current.data).thread.id).toBe(ref.threadId);
+        unmount();
+        yield* Deferred.await(session.closed);
+        // WS 关闭通知会在注册表其余清理回调之前唤醒当前协程。
+        yield* Effect.yieldNow;
+        return { firstFrame, afterSequence: session.afterSequence };
+      });
+      for (let index = 0; index < 12; index++) yield* visit(index);
+      expect(yield* visit(0)).toEqual({ firstFrame: true, afterSequence: 7 });
+      yield* visit(12);
+      expect(yield* visit(0)).toEqual({ firstFrame: true, afterSequence: 7 });
+      expect(yield* visit(1)).toEqual({ firstFrame: false, afterSequence: undefined });
+      expect(h.counts()).toEqual({ diskLoads: 14, httpLoads: 0, opened: 16, active: 0 });
+    }),
+  );
+
+  it.effect("环境清理仅清除该注册表与环境下的快照，挂载中的旧订阅不会写回", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const other = yield* h.makeRegistry;
+      const visit = Effect.fnUntraced(function* (registry: AtomRegistry.AtomRegistry) {
+        const unmount = registry.mount(h.stateAtom);
+        const session = yield* Queue.take(h.subscriptions);
+        yield* Queue.offer(session.events, { kind: "synchronized" });
+        yield* observeState(registry, h.stateAtom, (s) => s.status === "live");
+        unmount();
+        yield* Deferred.await(session.closed);
+        return session.afterSequence;
+      });
+      yield* visit(other);
+      const release = h.registry.mount(h.stateAtom);
+      const first = yield* Queue.take(h.subscriptions);
+      yield* Queue.offer(first.events, { kind: "synchronized" });
+      yield* observeState(h.registry, h.stateAtom, (s) => s.status === "live");
+      h.rawAtoms.clearRetained(h.registry, TARGET.environmentId);
+      release();
+      yield* Deferred.await(first.closed);
+      expect(yield* visit(h.registry)).toBeUndefined();
+      expect(yield* visit(other)).toBe(7);
+      h.rawAtoms.clearRetained(h.registry, EnvironmentId.make("other"));
+      expect(yield* visit(h.registry)).toBe(7);
+      h.rawAtoms.clearRetained(h.registry, TARGET.environmentId);
+      expect(yield* visit(h.registry)).toBeUndefined();
+    }),
+  );
 
   it.effect("keeps warm data and resumes a completed cursor without loading another snapshot", () =>
     Effect.gen(function* () {

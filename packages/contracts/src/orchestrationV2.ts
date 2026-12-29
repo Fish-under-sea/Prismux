@@ -4543,6 +4543,8 @@ export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
   /** The client restores `*Omitted` bodies from records it already holds. */
   acceptDedupedBodies: Schema.optionalKey(Schema.Boolean),
   acceptCompactIds: Schema.optionalKey(Schema.Boolean),
+  /** 允许有界快照先同步时间线，再用原快照序号补齐上下文统计。 */
+  acceptDeferredContextSummary: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2SubscribeThreadInput = typeof OrchestrationV2SubscribeThreadInput.Type;
 
@@ -4652,9 +4654,15 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
       kind: Schema.Literal("synchronized"),
     }),
     Schema.Struct({
+      kind: Schema.Literal("context-summary"),
+      snapshotSequence: NonNegativeInt,
+      summary: Schema.NullOr(OrchestrationV2ContextBreakdownSummary),
+    }),
+    Schema.Struct({
       kind: Schema.Literal("snapshot"),
       snapshotSequence: NonNegativeInt,
       projection: OrchestrationV2ThreadProjection,
+      contextSummaryPending: Schema.optionalKey(Schema.Literal(true)),
       historyCursor: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
       hasMoreHistory: Schema.optionalKey(Schema.Boolean),
       latestLocalTurnOrdinal: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),

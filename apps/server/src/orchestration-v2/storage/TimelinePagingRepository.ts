@@ -124,7 +124,7 @@ export const makeTimelinePagingRepository = Effect.fn("ProjectionStore.makeTimel
                       left.ordinal - right.ordinal || left.id.localeCompare(right.id),
                   ),
                 };
-          return yield* makeSnapshot(windowProjectionBase);
+          return yield* makeSnapshot(windowProjectionBase, options.onContextSummaryPending);
         }),
       )
       .pipe(

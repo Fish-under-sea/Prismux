@@ -32,17 +32,28 @@ import {
 import { boundedSnapshotProjection } from "@prismux/core-shared/orchestrationV2BoundedSnapshot";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
+import * as Statement from "effect/sql/Statement";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { Etag, HttpRouter } from "effect/http";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { layerReaderDatabase, traceSqlRouting } from "../persistence/testkit/SqliteRouting.js";
+import { buildBoundedThreadStreamSnapshot } from "./ThreadStream.js";
+import {
+  THREAD_HISTORY_PAGE_POLICY,
+  THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+} from "./threadHistoryPaging.js";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import { subscribeOrchestrationV2Thread } from "../ws.ts";
@@ -447,6 +458,80 @@ function itemIds(projection: OrchestrationV2ThreadProjection): string[] {
 }
 
 it.layer(TestLayer)("compact bounded snapshot transport", (it) => {
+  it.effect("只消费首帧后取消订阅会中断未完成的摘要读取", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const interrupted = yield* Deferred.make<void>();
+      const stream = yield* subscribeOrchestrationV2Thread({
+        threadId: BODIES,
+        acceptBoundedSnapshot: true,
+        acceptDeferredContextSummary: true,
+      });
+      yield* stream.pipe(
+        Stream.tap(() => Deferred.await(started)),
+        Stream.runHead,
+        Effect.provideService(Statement.CurrentTransformer, (statement) =>
+          statement.compile()[0].includes("AS to_provider_thread_id")
+            ? Deferred.succeed(started, undefined).pipe(
+                Effect.andThen(Effect.never),
+                Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+              )
+            : Effect.succeed(statement),
+        ),
+      );
+      assert.isTrue(yield* Deferred.isDone(interrupted));
+    }),
+  );
+
+  it.effect("延迟摘要先发完整首屏和同步标记，实时消息不等统计完成", () =>
+    Effect.gen(function* () {
+      const load = {
+        threadId: BODIES,
+        acceptBoundedSnapshot: true,
+        acceptCompactTurnItems: true,
+        acceptCompactIds: true,
+        acceptDedupedBodies: true,
+        requestCompletionMarker: true,
+      };
+      const reference = yield* firstSnapshot(load);
+      const deferred = yield* subscribeOrchestrationV2Thread({
+        ...load,
+        acceptDeferredContextSummary: true,
+      });
+      const allowSummary = yield* Deferred.make<void>();
+      const frames = yield* deferred.pipe(
+        Stream.map((frame) =>
+          decodeStreamItem(JSON.parse(JSON.stringify(encodeStreamItem(frame)))),
+        ),
+        Stream.tap((frame) =>
+          frame.kind === "event" ? Deferred.succeed(allowSummary, undefined) : Effect.void,
+        ),
+        Stream.runCollect,
+        Effect.provideService(Statement.CurrentTransformer, (statement) =>
+          statement.compile()[0].includes("AS to_provider_thread_id")
+            ? Deferred.await(allowSummary).pipe(Effect.as(statement))
+            : Effect.succeed(statement),
+        ),
+      );
+      const [snapshot, marker, live] = frames;
+      if (snapshot?.kind !== "snapshot") throw new Error("首帧必须是快照");
+      assert.isTrue(snapshot.contextSummaryPending);
+      assert.strictEqual(marker?.kind, "synchronized");
+      assert.strictEqual(live?.kind, "event");
+      assert.isUndefined(snapshot.projection.contextBreakdownSummary);
+      const summaries = frames.filter((frame) => frame.kind === "context-summary");
+      assert.lengthOf(summaries, 1);
+      assert.strictEqual(summaries[0]?.snapshotSequence, snapshot.snapshotSequence);
+      assert.deepEqual(
+        {
+          ...boundedSnapshotProjection(snapshot),
+          contextBreakdownSummary: summaries[0]?.summary ?? undefined,
+        },
+        boundedSnapshotProjection(reference.decoded),
+      );
+    }),
+  );
+
   describe.each([
     ["fork", FORK],
     ["long run with a retained interrupt request", LONG],
@@ -649,3 +734,180 @@ it.layer(TestLayer)("compact bounded snapshot transport", (it) => {
     );
   });
 });
+
+const large = process.env.SNAPSHOT_BENCH_LARGE === "1";
+
+const readerLayer = Layer.mergeAll(ProjectionStore.layer, OrchestrationEventStore.layer).pipe(
+  Layer.provideMerge(layerReaderDatabase),
+);
+
+const commit = Effect.fnUntraced(function* (event: OrchestrationV2DomainEvent) {
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql.withTransaction(
+    events.appendAgentEvents({ events: [event] }).pipe(Effect.andThen(projections.apply(event))),
+  );
+});
+
+it.live("暂停摘要的读事务不阻塞写入，同一快照不混入并发写入的工具记录", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const at = DateTime.makeUnsafe("2026-10-01T00:00:00.000Z");
+    for (const event of bodiesEvents(at)) yield* commit(event);
+    const pending = yield* Deferred.make<void>();
+    const committed = yield* Deferred.make<void>();
+    const options = { rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT };
+    const read = yield* projections
+      .getThreadSnapshotWindow(BODIES, {
+        ...options,
+        onContextSummaryPending: () =>
+          Deferred.succeed(pending, undefined).pipe(Effect.andThen(Deferred.await(committed))),
+      })
+      .pipe(Effect.forkScoped);
+    yield* Deferred.await(pending);
+    yield* commit(itemUpdated(BODIES, bodiesRun, "parallel", 5, at));
+    yield* Deferred.succeed(committed, undefined);
+    const original = yield* Fiber.join(read);
+    yield* commit({
+      id: EventId.make("event:visited-after-write"),
+      type: "thread.visit-recorded",
+      threadId: BODIES,
+      occurredAt: at,
+      payload: { lastVisitedAt: at },
+    });
+    const latest = yield* projections.getThreadSnapshotWindow(BODIES, options);
+    assert.isAbove(latest.snapshotSequence, original.snapshotSequence);
+    // 第 4 项是检查点，不计入上下文。
+    assert.strictEqual(original.projection.contextBreakdownSummary?.lastIncludedOrdinal, 3);
+    assert.strictEqual(latest.projection.contextBreakdownSummary?.lastIncludedOrdinal, 5);
+  }).pipe(Effect.provide(readerLayer), Effect.timeout("10 seconds")),
+);
+
+it.live("已读回执推进快照序号但不重新扫描全量上下文", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const at = DateTime.makeUnsafe("2026-10-01T00:00:00.000Z");
+    const count = large ? 2048 : 160;
+    const output = "x".repeat(large ? 65_536 : 128);
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        for (const event of bodiesEvents(at)) yield* projections.apply(event);
+        for (let n = 0; n < count; n++) {
+          // 跨批次同序号时仍需使用 turn_item_id 作为稳定次序。
+          const ordinal = !large && n >= 26 && n <= 30 ? 32 : n + 5;
+          const event = itemUpdated(BODIES, bodiesRun, "tool-" + n, ordinal, at);
+          if (event.type !== "turn-item.updated" || event.payload.type !== "command_execution")
+            throw new Error("期望命令");
+          yield* projections.apply({ ...event, payload: { ...event.payload, output } });
+        }
+      }),
+    );
+    yield* commit(itemUpdated(BODIES, bodiesRun, "tail", count + 5, at));
+    const read = Effect.gen(function* () {
+      const { queries, trace } = traceSqlRouting();
+      const clock = yield* Clock.Clock;
+      const start = clock.monotonicTimeNanosUnsafe();
+      const elapsed = () => Number(clock.monotonicTimeNanosUnsafe() - start) / 1_000_000;
+      let firstMs: number | undefined;
+      let firstQueries: number | undefined;
+      let encodedMs = 0;
+      let bytes = 0;
+      const encode = (
+        snapshot: Parameters<typeof buildBoundedThreadStreamSnapshot>[0],
+        pending: boolean,
+      ) => {
+        firstMs = elapsed();
+        firstQueries = queries.length;
+        const wire = buildBoundedThreadStreamSnapshot({
+          ...snapshot,
+          compactTurnItems: true,
+          compactIds: true,
+          dedupeBodies: true,
+        });
+        const encoded = JSON.stringify(
+          encodeStreamItem(pending ? { ...wire, contextSummaryPending: true } : wire),
+        );
+        encodedMs = elapsed() - firstMs;
+        bytes = Buffer.byteLength(encoded);
+      };
+      const snapshot = yield* projections
+        .getThreadSnapshotWindow(BODIES, {
+          rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+          userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+          deferWork: true,
+          onContextSummaryPending: (window) => Effect.sync(() => encode(window, true)),
+        })
+        .pipe(trace);
+      const pending = firstMs !== undefined;
+      if (!pending) encode(snapshot, false);
+      if (large) {
+        yield* Effect.logInfo(
+          JSON.stringify({
+            count,
+            firstMs,
+            encodedMs,
+            bytes,
+            firstQueries,
+            totalMs: elapsed(),
+            queries: queries.length,
+            rows: snapshot.projection.turnItems.length,
+          }),
+        );
+      }
+      assert.deepEqual([...new Set(queries.map((row) => row.connection))], ["reader"]);
+      return { snapshot, queries, pending };
+    });
+    // 被折叠的工具正文不会出现在快照中。用非法 JSON 检查窗口查询是否仍会解析它的 inputIntent。
+    if (!large) {
+      yield* sql`UPDATE orchestration_v2_projection_turn_items SET payload_json = '{'
+        WHERE thread_id = ${BODIES} AND ordinal = 8`;
+    }
+    const first = yield* read;
+    const summaryReads = first.queries.filter(
+      ({ query }) =>
+        query.includes("AND type IN (") &&
+        query.includes("provider_thread_id,") &&
+        query.includes("AND ordinal >="),
+    );
+    assert.isAbove(summaryReads.length, 1);
+    assert.strictEqual(
+      first.snapshot.projection.contextBreakdownSummary?.items.find(
+        (entry) => entry.id === "tool_calls:cmd:echo",
+      )?.count,
+      count + (large ? 1 : 0),
+    );
+    const cached = yield* read;
+    assert.isTrue(first.pending);
+    assert.isFalse(cached.pending);
+    const visit: OrchestrationV2DomainEvent = {
+      id: EventId.make("event:visit"),
+      type: "thread.visit-recorded",
+      threadId: BODIES,
+      occurredAt: at,
+      payload: { lastVisitedAt: at },
+    };
+    yield* commit(visit);
+    const visited = yield* read;
+    assert.isFalse(visited.pending);
+    assert.isAbove(visited.snapshot.snapshotSequence, first.snapshot.snapshotSequence);
+    assert.deepEqual(visited.snapshot.projection.thread.lastVisitedAt, at);
+    assert.isDefined(first.snapshot.projection.contextBreakdownSummary);
+    assert.strictEqual(
+      cached.snapshot.projection.contextBreakdownSummary,
+      first.snapshot.projection.contextBreakdownSummary,
+    );
+    assert.strictEqual(
+      visited.snapshot.projection.contextBreakdownSummary,
+      first.snapshot.projection.contextBreakdownSummary,
+    );
+    yield* commit(itemUpdated(BODIES, bodiesRun, "next", count + 6, at));
+    const changed = yield* read;
+    assert.isTrue(changed.pending);
+    assert.notDeepEqual(
+      changed.snapshot.projection.contextBreakdownSummary,
+      first.snapshot.projection.contextBreakdownSummary,
+    );
+  }).pipe(Effect.provide(readerLayer)),
+);

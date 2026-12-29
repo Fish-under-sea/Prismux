@@ -28,7 +28,8 @@ export function makeProjectionWriter(
     /* 逐条事件写入由外层编排操作持有 Span，避免为每条事件制造冗余追踪节点。 */
     Effect.fnUntraced(
       function* (event) {
-        invalidate(event.threadId);
+        // 已读回执只更新访问时间与打开次数。读端仍用事件序号核验缓存版本。
+        if (event.type !== "thread.visit-recorded") invalidate(event.threadId);
         let updatedCurrentThread = false;
         const batch = yield* ProviderBatchProjectionState;
         // 重写线程行的事件依赖读取到的最新状态，因此须先把延后的时间戳触碰落库。

@@ -5,6 +5,7 @@ import type {
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
   OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2ThreadDetailSnapshot,
 } from "@prismux/core-contracts";
 import type {
   OrchestrationV2AppThread,
@@ -746,6 +747,10 @@ export interface ProjectionStoreV2Shape {
       readonly rowLimit: number;
       readonly userTurnLimit?: number | undefined;
       readonly deferWork?: boolean | undefined;
+      /** 仅通知内存中的订阅者，不能在读事务内等待网络。 */
+      readonly onContextSummaryPending?: (
+        snapshot: OrchestrationV2ThreadDetailSnapshot,
+      ) => Effect.Effect<void>;
       readonly anchorItemId?: TurnItemId | undefined;
       readonly anchorThreadId?: ThreadId | undefined;
       readonly requiredRunId?: RunId | undefined;
