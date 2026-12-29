@@ -21,6 +21,7 @@ const state = vi.hoisted(() => ({
   granted: new Set<string>(),
   effects: [] as string[],
   completed: deferred<void>(),
+  addToast: vi.fn(),
   show: vi.fn<
     (
       items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>>,
@@ -42,7 +43,8 @@ vi.mock("react", async (importOriginal) => ({
 vi.mock("@tanstack/react-router", () => ({
   useRouter: () => ({ navigate: async () => recordEffect("project-settings") }),
 }));
-vi.mock("../state/session", () => ({
+vi.mock("../state/session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../state/session")>()),
   readEnvironmentScope: (environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope && state.granted.has(environmentId),
 }));
@@ -62,10 +64,10 @@ vi.mock("../state/entities", () => ({
   useProjects: () => [{ id: "project", environmentId: "secondary" }],
 }));
 vi.mock("../state/environments", () => ({ usePrimaryEnvironmentId: () => "primary" }));
-vi.mock("../state/threads", () => ({ threadEnvironment: { updateMetadata: "metadata" } }));
+vi.mock("../state/threads", () => ({ threadEnvironment: { regenerateTitle: "regenerate-title" } }));
 vi.mock("../state/use-atom-command", () => ({
-  useAtomCommand: () => async () => {
-    recordEffect("metadata");
+  useAtomCommand: (command: string) => async () => {
+    recordEffect(command);
     return AsyncResult.success(undefined);
   },
 }));
@@ -96,7 +98,7 @@ vi.mock("../uiStateStore", () => ({
 }));
 vi.mock("../components/ui/toast", () => ({
   stackedThreadToast: (toast: unknown) => toast,
-  toastManager: { add: () => state.completed.resolve() },
+  toastManager: { add: state.addToast },
 }));
 vi.mock("./useCopyToClipboard", () => ({
   useCopyToClipboard: () => ({ copyToClipboard: () => recordEffect("copy") }),
@@ -154,6 +156,7 @@ beforeEach(() => {
   state.granted = new Set(["primary"]);
   state.effects = [];
   state.completed = deferred<void>();
+  state.addToast.mockReset().mockImplementation(() => state.completed.resolve());
   state.show.mockReset().mockResolvedValue(null);
 });
 
@@ -165,10 +168,16 @@ describe("thread menu permissions", () => {
       const choice = deferred<ThreadActionMenuId | null>();
       state.show.mockReturnValue(choice.promise);
       createMenu().openMenu(position);
+      const item = state.show.mock.calls[0]![0].find((entry) => entry.id === action);
+      expect(item).toBeDefined();
+      expect(item?.disabled).not.toBe(true);
       state.granted.delete("secondary");
       choice.resolve(action);
       await state.completed.promise;
       expect(state.effects).toEqual([]);
+      expect(state.addToast).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ type: "error", title: "Thread action unavailable" }),
+      );
     },
   );
 

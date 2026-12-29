@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { toastManager } from "../components/ui/toast";
 import { announce, cancelAnnouncement } from "../lib/announce";
 import {
+  THREAD_UNDO_NOTICE_TTL_MS,
   dismissThreadUndoNotice,
   pauseThreadUndoExpiry,
   releaseThreadUndoShortcut,
@@ -70,7 +71,9 @@ describe("thread undo notice", () => {
     await notice().undo();
     expect(threadUndoClaimsShortcut()).toBe(false);
     showThreadUndoNotice({ ...options, claim: ThreadUndo.begin("pin", "env/expiring") });
-    vi.advanceTimersByTime(5_000);
+    vi.advanceTimersByTime(THREAD_UNDO_NOTICE_TTL_MS - 1);
+    expect(threadUndoClaimsShortcut()).toBe(true);
+    vi.advanceTimersByTime(1);
     expect(threadUndoClaimsShortcut()).toBe(false);
   });
 
@@ -158,8 +161,10 @@ describe("thread undo notice", () => {
     });
     const earlyInitialRevision = useThreadUndoNotice.getState().notices[0]!.revision;
 
-    // 3s later, a second card arrives: early card has 2s left and MUST keep its revision unchanged.
-    vi.advanceTimersByTime(3_000);
+    // 两张卡错开出现，确保首张卡的剩余时长与两次通知的时间差不同。
+    const staggerMs = 2_500;
+    const earlyRemainingMs = THREAD_UNDO_NOTICE_TTL_MS - staggerMs;
+    vi.advanceTimersByTime(staggerMs);
     showThreadUndoNotice({
       ...options,
       action: "Settled",
@@ -168,24 +173,32 @@ describe("thread undo notice", () => {
     const afterSecond = useThreadUndoNotice.getState().notices;
     expect(afterSecond).toHaveLength(2);
     expect(afterSecond[1]!.revision).toBe(earlyInitialRevision);
-    expect(afterSecond[1]!.remainingMs).toBe(2_000);
-    expect(afterSecond[0]!.remainingMs).toBe(5_000);
+    expect(afterSecond[1]!.remainingMs).toBe(earlyRemainingMs);
+    expect(afterSecond[0]!.remainingMs).toBe(THREAD_UNDO_NOTICE_TTL_MS);
 
-    // Pause for 10s while user hovers/expands: neither card expires and revisions stay intact.
     pauseThreadUndoExpiry();
     vi.advanceTimersByTime(10_000);
-    expect(useThreadUndoNotice.getState().notices).toHaveLength(2);
-    expect(useThreadUndoNotice.getState().notices[1]!.paused).toBe(true);
-    expect(useThreadUndoNotice.getState().notices[1]!.remainingMs).toBe(2_000);
+    const paused = useThreadUndoNotice.getState().notices;
+    expect(paused).toHaveLength(2);
+    expect(paused[1]!.paused).toBe(true);
+    expect(paused[1]!.revision).toBe(earlyInitialRevision);
+    expect(paused[1]!.remainingMs).toBe(earlyRemainingMs);
+    expect(paused[0]!.paused).toBe(true);
+    expect(paused[0]!.revision).toBe(afterSecond[0]!.revision);
+    expect(paused[0]!.remainingMs).toBe(THREAD_UNDO_NOTICE_TTL_MS);
 
-    // Resume: early card expires after its remaining 2s while late card still has 3s left.
     resumeThreadUndoExpiry();
-    vi.advanceTimersByTime(2_000);
-    expect(useThreadUndoNotice.getState().notices).toHaveLength(1);
-    expect(useThreadUndoNotice.getState().notices[0]!.remainingMs).toBe(3_000);
+    vi.advanceTimersByTime(earlyRemainingMs - 1);
+    expect(useThreadUndoNotice.getState().notices).toHaveLength(2);
+    vi.advanceTimersByTime(1);
+    const remaining = useThreadUndoNotice.getState().notices;
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0]!.id).toBe(afterSecond[0]!.id);
+    expect(remaining[0]!.remainingMs).toBe(staggerMs);
 
-    // Remaining 3s passes -> late card expires cleanly.
-    vi.advanceTimersByTime(3_000);
+    vi.advanceTimersByTime(staggerMs - 1);
+    expect(useThreadUndoNotice.getState().notices).toHaveLength(1);
+    vi.advanceTimersByTime(1);
     expect(useThreadUndoNotice.getState().notices).toHaveLength(0);
   });
 });

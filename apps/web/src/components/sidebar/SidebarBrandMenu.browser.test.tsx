@@ -9,6 +9,7 @@ import { prismuxDaemonClient } from "../../prismux/daemonClient";
 import { PrismuxAutoUpdateHost } from "../../prismux/updates/PrismuxAutoUpdateHost";
 import { prismuxUpdateNotifierStore } from "../../prismux/updates/updateNotifierStore";
 import { SidebarProvider } from "../ui/sidebar";
+import { ToastProvider } from "../ui/toast";
 import { TooltipProvider } from "../ui/tooltip";
 import { SidebarBrandMenu } from "./SidebarChrome";
 
@@ -39,7 +40,9 @@ function BrandMenuHarness() {
         <SidebarProvider defaultOpen>
           <div className="p-4">
             <SidebarBrandMenu onBackdrop={false} isElectron defaultOpen />
-            <PrismuxAutoUpdateHost />
+            <ToastProvider>
+              <PrismuxAutoUpdateHost />
+            </ToastProvider>
           </div>
         </SidebarProvider>
       </TooltipProvider>
