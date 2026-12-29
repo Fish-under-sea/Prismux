@@ -1051,13 +1051,19 @@ function layerClaudeProviderAdapterRegistryReplay(
             {
               instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
               displayName: undefined,
-              environment: [{ name: "CLAUDE_CODE_TMPDIR", value: tmpRoot, sensitive: false }],
+              // 在独立回放环境显式启用工具搜索，使 SDK 打开帧与不带设置覆盖的录制一致。
+              environment: [
+                { name: "CLAUDE_CODE_TMPDIR", value: tmpRoot, sensitive: false },
+                { name: "ENABLE_TOOL_SEARCH", value: "true", sensitive: false },
+              ],
               enabled: true,
               config: DEFAULT_CLAUDE_SETTINGS,
             },
             {},
           ).pipe(
             Effect.provideService(HostProcess.UserId, CLAUDE_REPLAY_UID),
+            Effect.provideService(HostProcess.HomeDirectory, tmpRoot),
+            Effect.provideService(HostProcess.Environment, {}),
             Effect.map((adapter) => [adapter]),
           ),
         ),
