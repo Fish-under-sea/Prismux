@@ -31,12 +31,12 @@ describe("AndroidClipboard", () => {
     expect(decodeEmulatorClipData(encodeEmulatorClipData(unicode))).toBe(unicode);
   });
 
-  it("parses emulator serials and discovers grpc port & token from pid ini files", () => {
+  it("parses emulator serials and discovers grpc port & token from pid ini files", async () => {
     expect(parseAndroidEmulatorConsolePort("emulator-5554")).toBe("5554");
     expect(parseAndroidEmulatorConsolePort("emulator-5556")).toBe("5556");
     expect(parseAndroidEmulatorConsolePort("R58M123456A")).toBeNull();
 
-    const found = findAndroidEmulatorGrpcEndpoint("emulator-5554", {
+    const found = await findAndroidEmulatorGrpcEndpoint("emulator-5554", {
       discoveryDirs: () => ["/fake/avd/running"],
       readDirectory: () => ["pid_1001.ini", "pid_1002.ini", "ignored.txt"],
       processIsAlive: (name) => name === "pid_1002.ini",
@@ -44,6 +44,15 @@ describe("AndroidClipboard", () => {
       modifiedMs: () => 12345,
     });
     expect(found).toEqual({ port: 8554, token: "secret-tok" });
+
+    const foundAsync = await findAndroidEmulatorGrpcEndpoint("emulator-5554", {
+      discoveryDirs: async () => ["/fake/avd/running"],
+      readDirectory: async () => ["pid_2001.ini"],
+      processIsAlive: async () => true,
+      readText: async () => "port.serial=5554\ngrpc.port=8556\ngrpc.token=async-tok\n",
+      modifiedMs: async () => 99999,
+    });
+    expect(foundAsync).toEqual({ port: 8556, token: "async-tok" });
   });
 
   it("roundtrips setClipboard and getClipboard over live HTTP/2 gRPC with bearer auth", async () => {

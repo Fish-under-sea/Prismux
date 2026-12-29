@@ -7,6 +7,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
+import * as NodeVM from "node:vm";
 import { quoteRemoteArg, remoteDeviceEnvironment, remoteDeviceScript } from "./sshDeviceScript.ts";
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
@@ -159,7 +160,7 @@ it.effect("stops a daemon left for its owner when starting without agent tools",
     yield* Effect.promise(async () => {
       const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-start-"));
       try {
-        const state = NodePath.join(home, ".t3/device/hosts/owner");
+        const state = NodePath.join(home, ".prismux/device/hosts/owner");
         const daemonFile = NodePath.join(state, "daemon.json");
         const calls = NodePath.join(home, "calls");
         const failMarker = NodePath.join(home, "fail-stop");
@@ -206,7 +207,7 @@ it.effect("keeps a daemon record its missing agent CLI cannot stop", () =>
     yield* Effect.promise(async () => {
       const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-start-"));
       try {
-        const state = NodePath.join(home, ".t3/device/hosts/owner");
+        const state = NodePath.join(home, ".prismux/device/hosts/owner");
         const daemonFile = NodePath.join(state, "daemon.json");
         await NodeFSP.mkdir(NodePath.join(home, "bin"));
         await NodeFSP.mkdir(state, { recursive: true });
@@ -239,3 +240,15 @@ it.effect("keeps a daemon record its missing agent CLI cannot stop", () =>
     });
   }),
 );
+
+it("generates syntactically valid async remote scripts with zero sync FS/process calls and verbatim owner/mode declarations", () => {
+  for (const mode of ["probe", "start", "agent-start", "stop-agent", "stop"] as const) {
+    const script = remoteDeviceScript("owner-123", mode);
+    expect(script).toContain('const owner = "owner-123";');
+    expect(script).toContain(`const mode = "${mode}";`);
+    expect(script).not.toMatch(/\b(?:spawnSync|execSync|execFileSync)\b/);
+    expect(script).not.toMatch(/\b\w+Sync\s*\(/);
+    expect(script).not.toContain("require('node:fs')");
+    expect(() => new NodeVM.Script(script)).not.toThrow();
+  }
+});

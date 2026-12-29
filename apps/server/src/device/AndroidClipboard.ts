@@ -1,5 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off
-import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp2 from "node:http2";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
@@ -15,11 +15,11 @@ export interface EmulatorGrpcEndpoint {
 }
 
 export interface EmulatorGrpcDiscoveryDeps {
-  readonly discoveryDirs?: () => ReadonlyArray<string>;
-  readonly readDirectory?: (dir: string) => ReadonlyArray<string>;
-  readonly processIsAlive?: (fileName: string) => boolean;
-  readonly readText?: (filePath: string) => string;
-  readonly modifiedMs?: (filePath: string) => number;
+  readonly discoveryDirs?: () => ReadonlyArray<string> | Promise<ReadonlyArray<string>>;
+  readonly readDirectory?: (dir: string) => ReadonlyArray<string> | Promise<ReadonlyArray<string>>;
+  readonly processIsAlive?: (fileName: string) => boolean | Promise<boolean>;
+  readonly readText?: (filePath: string) => string | Promise<string>;
+  readonly modifiedMs?: (filePath: string) => number | Promise<number>;
 }
 
 function defaultDiscoveryDirs(): ReadonlyArray<string> {
@@ -58,18 +58,19 @@ export function parseAndroidEmulatorConsolePort(serial: string): string | null {
  * Discovers the running Android Emulator's local gRPC endpoint (`grpc.port` + optional `grpc.token`)
  * from standard AVD `pid_<pid>.ini` runtime discovery files.
  */
-export function findAndroidEmulatorGrpcEndpoint(
+export async function findAndroidEmulatorGrpcEndpoint(
   serial: string,
   deps: EmulatorGrpcDiscoveryDeps = {},
-): EmulatorGrpcEndpoint | null {
+): Promise<EmulatorGrpcEndpoint | null> {
   const consolePort = parseAndroidEmulatorConsolePort(serial);
   if (!consolePort) return null;
 
-  const dirs = (deps.discoveryDirs ?? defaultDiscoveryDirs)();
-  const readDir = deps.readDirectory ?? ((dir: string) => NodeFS.readdirSync(dir));
+  const dirs = await (deps.discoveryDirs ?? defaultDiscoveryDirs)();
+  const readDir = deps.readDirectory ?? ((dir: string) => NodeFSP.readdir(dir));
   const isAlive = deps.processIsAlive ?? defaultProcessIsAlive;
-  const readText = deps.readText ?? ((filePath: string) => NodeFS.readFileSync(filePath, "utf8"));
-  const readMtime = deps.modifiedMs ?? ((filePath: string) => NodeFS.statSync(filePath).mtimeMs);
+  const readText = deps.readText ?? ((filePath: string) => NodeFSP.readFile(filePath, "utf8"));
+  const readMtime =
+    deps.modifiedMs ?? (async (filePath: string) => (await NodeFSP.stat(filePath)).mtimeMs);
 
   const candidates: Array<{
     readonly port: number;
@@ -80,16 +81,16 @@ export function findAndroidEmulatorGrpcEndpoint(
   for (const dir of dirs) {
     let files: ReadonlyArray<string>;
     try {
-      files = readDir(dir).filter((file) => /^pid_\d+(?:_info)?\.ini$/u.test(file));
+      files = (await readDir(dir)).filter((file) => /^pid_\d+(?:_info)?\.ini$/u.test(file));
     } catch {
       continue;
     }
     for (const file of files) {
-      if (!isAlive(file)) continue;
+      if (!(await isAlive(file))) continue;
       const fullPath = NodePath.join(dir, file);
       let text: string;
       try {
-        text = readText(fullPath);
+        text = await readText(fullPath);
       } catch {
         continue;
       }
@@ -104,7 +105,7 @@ export function findAndroidEmulatorGrpcEndpoint(
       if (!Number.isInteger(port) || port <= 0 || port > 65_535) continue;
       let modifiedMs = 0;
       try {
-        modifiedMs = readMtime(fullPath);
+        modifiedMs = await readMtime(fullPath);
       } catch {
         // ignore stat errors
       }

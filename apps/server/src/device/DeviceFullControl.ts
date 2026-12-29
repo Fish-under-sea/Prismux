@@ -93,7 +93,7 @@ const resolveLocalEmulatorGrpcEndpoint = Effect.fn(
   if (parseAndroidEmulatorConsolePort(device.id) === null) {
     return null;
   }
-  const existing = findAndroidEmulatorGrpcEndpoint(device.id);
+  const existing = yield* Effect.promise(() => findAndroidEmulatorGrpcEndpoint(device.id));
   if (existing !== null) {
     return existing;
   }
@@ -111,7 +111,7 @@ const resolveLocalEmulatorGrpcEndpoint = Effect.fn(
     return null;
   }
   for (let probe = 0; probe < 12; probe += 1) {
-    const activated = findAndroidEmulatorGrpcEndpoint(device.id);
+    const activated = yield* Effect.promise(() => findAndroidEmulatorGrpcEndpoint(device.id));
     if (activated !== null) {
       return activated;
     }

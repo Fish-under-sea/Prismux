@@ -75,9 +75,9 @@ describe("AndroidAvdManager", () => {
     const playDir = NodePath.join(sdkRoot, ...playImage.split(";"));
     await NodeFSP.mkdir(NodePath.join(playDir, ".installer"), { recursive: true });
 
-    expect(isAndroidSystemImageComplete(sdkRoot, rootImage)).toBe(true);
-    expect(isAndroidSystemImageComplete(sdkRoot, playImage)).toBe(false);
-    expect(listInstalledAndroidImageVariants(sdkRoot, 35, "x64")).toEqual(["root"]);
+    expect(await isAndroidSystemImageComplete(sdkRoot, rootImage)).toBe(true);
+    expect(await isAndroidSystemImageComplete(sdkRoot, playImage)).toBe(false);
+    expect(await listInstalledAndroidImageVariants(sdkRoot, 35, "x64")).toEqual(["root"]);
 
     expect(await cleanIncompleteSystemImageDir(sdkRoot, rootImage)).toBe(false);
     expect(await cleanIncompleteSystemImageDir(sdkRoot, playImage)).toBe(true);
