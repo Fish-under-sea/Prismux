@@ -3487,7 +3487,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
               ...(hostPlatform === "darwin" ? { type: "panel" as const } : {}),
               webPreferences: {
                 preload: pictureInPicturePreloadPath,
-                backgroundThrottling: false,
+                backgroundThrottling: true,
                 contextIsolation: true,
                 nodeIntegration: false,
                 sandbox: true,

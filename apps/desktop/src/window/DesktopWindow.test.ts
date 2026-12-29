@@ -9,9 +9,11 @@ import {
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -19,6 +21,8 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as Electron from "electron";
 import { expect, vi } from "vite-plus/test";
+
+const displayListeners = vi.hoisted(() => new Map<string, () => void>());
 
 vi.mock("electron", async (importOriginal) => ({
   ...(await importOriginal<typeof import("electron")>()),
@@ -30,6 +34,10 @@ vi.mock("electron", async (importOriginal) => ({
     })),
   },
   screen: {
+    on: (event: string, listener: () => void) => displayListeners.set(event, listener),
+    off: (event: string, listener: () => void) => {
+      if (displayListeners.get(event) === listener) displayListeners.delete(event);
+    },
     getAllDisplays: vi.fn(() => [
       {
         bounds: { x: 0, y: 0, width: 1920, height: 1080 },
@@ -62,6 +70,7 @@ import { isLinuxTilingWindowManagerEnv } from "../ipc/methods/window.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 import {
+  makePreviewPopoutPlacement,
   previewPopoutOptions,
   resolvePreviewPopoutBounds,
   restrictPreviewPopout,
@@ -143,6 +152,7 @@ function makeFakeBrowserWindow() {
     }),
     restore: vi.fn(),
     setBackgroundColor: vi.fn(),
+    setBounds: vi.fn(),
     setAutoHideCursor: vi.fn(),
     setFullScreen: vi.fn(),
     setOpacity: vi.fn(),
@@ -228,12 +238,13 @@ const layerElectronTheme = Layer.succeed(ElectronTheme.ElectronTheme, {
   onUpdated: () => Effect.void,
 } satisfies ElectronTheme.ElectronTheme["Service"]);
 
-const layerDesktopEnvironmentFor = (platform: NodeJS.Platform) =>
+const layerDesktopEnvironmentFor = (platform: NodeJS.Platform, home?: string) =>
   DesktopEnvironment.layer({ ...environmentInput, platform }).pipe(
     Layer.provide(
       Layer.mergeAll(
         NodeServices.layer,
         DesktopConfig.layerTest({
+          ...(home ? { PRISMUX_HOME: home } : {}),
           PRISMUX_PORT: "3773",
           VITE_DEV_SERVER_URL: "http://127.0.0.1:5733",
         }),
@@ -248,6 +259,7 @@ const desktopWindowBoundsEquivalence = Schema.toEquivalence(
 );
 
 function layerTest(input: {
+  readonly home?: string;
   readonly window: Electron.BrowserWindow;
   readonly createCount: Ref.Ref<number>;
   readonly mainWindow: Ref.Ref<Option.Option<Electron.BrowserWindow>>;
@@ -351,15 +363,16 @@ function layerTest(input: {
   return DesktopWindow.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        NodeServices.layer,
         layerDesktopAssets,
         Layer.succeed(DesktopRendererHistory.DesktopRendererHistory, {
           register: () => Effect.void,
           recordMetrics: () => Effect.void,
           shutdown: Effect.void,
         }),
-        input.platform === undefined
+        input.platform === undefined && input.home === undefined
           ? layerDesktopEnvironment
-          : layerDesktopEnvironmentFor(input.platform),
+          : layerDesktopEnvironmentFor(input.platform ?? environmentInput.platform, input.home),
         layerDesktopAppSettings,
         resolvedClientSettingsLayer,
         layerDesktopServerExposure,
@@ -476,6 +489,7 @@ const makeSplashScenario = (createOutcomes: readonly (Electron.BrowserWindow | n
     const layer = DesktopWindow.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
+          NodeServices.layer,
           layerDesktopAssets,
           Layer.succeed(DesktopRendererHistory.DesktopRendererHistory, {
             register: () => Effect.void,
@@ -636,7 +650,7 @@ describe("DesktopWindow", () => {
     assert.deepEqual(open.mock.calls[0]![0](), { action: "deny" });
   });
 
-  it("置顶浏览器窗口自动匹配 Prismux 主窗尺寸，主窗最大化时采用工作区并最大化展示", () => {
+  it("置顶浏览器默认靠右让出聊天区，主窗最大化也不再遮住整屏", () => {
     const origin = "prismux://app/";
     const blank = {
       url: origin + "preview-window.html",
@@ -651,18 +665,15 @@ describe("DesktopWindow", () => {
       fullScreen: false,
       workArea: { x: 0, y: 0, width: 1920, height: 1040 },
     });
-    assert.equal(normal?.x, 140);
-    assert.equal(normal?.y, 70);
-    assert.equal(normal?.width, 1480);
-    assert.equal(normal?.height, 920);
+    expect(normal).toMatchObject({ x: 1238, y: 86, width: 666, height: 570 });
 
-    // Windows 最大化窗口 bounds 带 -8px DWM 边框，必须改用 workArea 并同步 maximize()。
+    // Windows 最大化窗口有额外的 DWM 边框，计算时使用系统工作区。
     const maximized = resolvePreviewPopoutBounds({
       bounds: { x: -8, y: -8, width: 1936, height: 1056 },
       maximized: true,
       workArea: { x: 0, y: 0, width: 1920, height: 1040 },
     });
-    assert.deepEqual(maximized, { x: 0, y: 0, width: 1920, height: 1040 });
+    assert.deepEqual(maximized, { x: 1040, y: 16, width: 864, height: 645 });
 
     const readyHandlers: Array<() => void> = [];
     const popup = {
@@ -674,11 +685,172 @@ describe("DesktopWindow", () => {
       maximize: vi.fn(),
       show: vi.fn(),
     };
-    restrictPreviewPopout(popup as never, blank.url, { maximize: true });
+    restrictPreviewPopout(popup as never, blank.url);
     readyHandlers[0]!();
-    expect(popup.maximize).toHaveBeenCalledTimes(1);
+    expect(popup.maximize).not.toHaveBeenCalled();
     expect(popup.show).toHaveBeenCalledTimes(1);
   });
+
+  it("窄主窗旁有足够空间时不重叠，无效窗口坐标与小工作区也能安全回退", () => {
+    const workArea = { x: -1600, y: 0, width: 1600, height: 860 };
+    const beside = resolvePreviewPopoutBounds({
+      bounds: { x: -1560, y: 60, width: 900, height: 710 },
+      workArea,
+    });
+    expect(beside.x).toBeGreaterThanOrEqual(-660);
+    expect(beside.x! + beside.width).toBeLessThanOrEqual(0);
+    const left = resolvePreviewPopoutBounds({
+      bounds: { x: -900, y: 60, width: 900, height: 710 },
+      workArea,
+    });
+    expect(left.x! + left.width).toBeLessThanOrEqual(-900);
+    const tiny = resolvePreviewPopoutBounds({
+      bounds: { x: Number.NaN, y: -32000, width: 0, height: 0 },
+      workArea: { x: 20, y: -270, width: 320, height: 220 },
+    });
+    expect(tiny).toEqual({ x: 20, y: -270, width: 320, height: 220 });
+  });
+
+  it.effect("重启后恢复置顶窗的普通边界，忽略最小化坐标并在原显示器断开时保持默认布局", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "prismux-preview-" });
+      const stored = { x: -1536, y: 40, width: 710, height: 552 };
+      const workArea = { x: -1600, y: 0, width: 1600, height: 960 };
+      const displays = vi.mocked(Electron.screen.getAllDisplays);
+      const primary = displays();
+      const reopen = (action?: "adjust" | "unplug" | "minimized" | "stale") =>
+        Effect.gen(function* () {
+          const main = makeFakeBrowserWindow();
+          const popup = makeFakeBrowserWindow();
+          if (action === "stale") popup.getBounds.mockReturnValue(stored);
+          const shown = Promise.withResolvers<void>();
+          vi.mocked(popup.window.show).mockImplementationOnce(() => shown.resolve());
+          const layer = layerTest({
+            home,
+            window: main.window,
+            mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+            createCount: yield* Ref.make(0),
+          });
+          yield* Effect.gen(function* () {
+            const service = yield* DesktopWindow.DesktopWindow;
+            yield* service.createMain;
+            main.webContentsListeners.get("did-create-window")?.(popup.window, {
+              url: "prismux-dev://app/preview-window.html",
+            });
+            popup.windowListeners.get("ready-to-show")?.();
+            yield* Effect.promise(() => shown.promise);
+            if (action === "adjust") {
+              popup.getBounds.mockReturnValue(stored);
+              popup.windowListeners.get("move")?.();
+              popup.isMinimized.mockReturnValue(true);
+              popup.getBounds.mockReturnValue({ x: -32000, y: -32000, width: 160, height: 32 });
+              popup.windowListeners.get("resize")?.();
+            } else if (action === "unplug" || action === "minimized") {
+              popup.getBounds.mockReturnValue(stored);
+              popup.isMinimized.mockReturnValue(action === "minimized");
+              displays.mockReturnValue(primary);
+              displayListeners.get("display-removed")?.();
+              if (action === "minimized") {
+                expect(popup.window.setBounds).toHaveBeenCalledTimes(1);
+                popup.isMinimized.mockReturnValue(false);
+                popup.windowListeners.get("restore")?.();
+              }
+              popup.getBounds.mockReturnValue({ x: 1116, y: 16, width: 495, height: 484 });
+              popup.windowListeners.get("move")?.();
+            }
+            popup.windowListeners.get("closed")?.();
+            expect(displayListeners.size).toBe(0);
+            yield* service.flushMainWindowBounds;
+          }).pipe(Effect.provide(layer));
+          return vi.mocked(popup.window.setBounds).mock.calls;
+        });
+      try {
+        const extended = [...primary, { bounds: workArea, workArea } as Electron.Display];
+        const fallback = { x: 1116, y: 16, width: 495, height: 484 };
+        displays.mockReturnValue(extended);
+        expect(yield* reopen("adjust")).toHaveLength(0);
+        expect(yield* reopen("unplug")).toEqual([[stored], [fallback]]);
+        displays.mockReturnValue(extended);
+        expect(yield* reopen("minimized")).toEqual([[stored], [fallback]]);
+        expect(yield* reopen()).toHaveLength(0);
+        expect(yield* reopen("stale")).toEqual([[fallback]]);
+        // 缩屏后尺寸恰巧相同但原点错开，直接钳制会让辅助窗意外铺满新工作区。
+        const shifted = { ...stored, x: workArea.x, y: workArea.y };
+        displays.mockReturnValue([
+          ...primary,
+          { bounds: shifted, workArea: shifted } as Electron.Display,
+        ]);
+        expect(yield* reopen()).toEqual([[resolvePreviewPopoutBounds({ bounds: shifted })]]);
+        displays.mockReturnValue([
+          ...primary,
+          { bounds: stored, workArea: stored } as Electron.Display,
+        ]);
+        expect(yield* reopen()).toEqual([[stored]]);
+        const smaller = { ...workArea, width: 640, height: 680 };
+        displays.mockReturnValue([
+          ...primary,
+          { bounds: smaller, workArea: smaller } as Electron.Display,
+        ]);
+        expect(yield* reopen()).toEqual([[{ ...stored, x: smaller.x, width: smaller.width }]]);
+        const compact = { ...smaller, height: 500 };
+        displays.mockReturnValue([
+          ...primary,
+          { bounds: compact, workArea: compact } as Electron.Display,
+        ]);
+        expect(yield* reopen()).toEqual([[{ x: -1316, y: 16, width: 340, height: 310 }]]);
+        displays.mockReturnValue(extended);
+        expect(yield* reopen()).toEqual([[stored]]);
+      } finally {
+        displays.mockReset();
+      }
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("置顶窗关闭后立即重开沿用最新位置，退出时冲刷仍打开的窗口且不被旧写入覆盖", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "prismux-preview-race-" });
+      const file = path.join(dir, "bounds.json");
+      const placement = yield* makePreviewPopoutPlacement(file);
+      const main = makeFakeBrowserWindow();
+      const url = "prismux-dev://app/preview-window.html";
+      const open = (service: typeof placement) =>
+        Effect.gen(function* () {
+          const popup = makeFakeBrowserWindow();
+          const shown = Promise.withResolvers<void>();
+          vi.mocked(popup.window.show).mockImplementationOnce(() => shown.resolve());
+          service.attach(main.window, popup.window, url);
+          popup.windowListeners.get("ready-to-show")?.();
+          yield* Effect.promise(() => shown.promise);
+          return popup;
+        });
+      const cancelled = makeFakeBrowserWindow();
+      placement.attach(main.window, cancelled.window, url);
+      cancelled.isDestroyed.mockReturnValueOnce(false).mockReturnValue(true);
+      cancelled.windowListeners.get("ready-to-show")?.();
+      const first = yield* open(placement);
+      expect(cancelled.window.show).not.toHaveBeenCalled();
+      const initial = { x: 600, y: 110, width: 500, height: 470 };
+      first.getBounds.mockReturnValue(initial);
+      first.windowListeners.get("move")?.();
+      expect(yield* fs.exists(file)).toBe(false);
+      first.windowListeners.get("closed")?.();
+
+      const second = yield* open(placement);
+      expect(second.window.setBounds).toHaveBeenCalledWith(initial);
+      const latest = { ...initial, width: 695, height: 520 };
+      second.getBounds.mockReturnValue(latest);
+      second.windowListeners.get("resize")?.();
+      yield* placement.flush;
+      const restored = yield* open(yield* makePreviewPopoutPlacement(file));
+      expect(restored.window.setBounds).toHaveBeenCalledWith(latest);
+      restored.windowListeners.get("closed")?.();
+      second.windowListeners.get("closed")?.();
+      yield* placement.flush;
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 
   it("rejects renderer navigations whose origin only serializes as null", () => {
     for (const applicationUrl of ["prismux://app/", "prismux-dev://app/"]) {
@@ -786,10 +958,12 @@ describe("DesktopWindow", () => {
         const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
         const reveal = vi.fn();
         const painted = Promise.withResolvers<void>();
+        const options: Electron.BrowserWindowConstructorOptions[] = [];
         yield* Effect.gen(function* () {
           const windows = yield* DesktopWindow.DesktopWindow;
           yield* windows.ensureMain;
           assert.equal(fake.loadURL.mock.calls.length, 1);
+          expect(options[0]?.webPreferences?.backgroundThrottling).toBe(true);
           yield* windows.activate;
           yield* windows.revealOrCreateMain;
           yield* windows.dispatchMenuAction("open-settings");
@@ -800,6 +974,7 @@ describe("DesktopWindow", () => {
           }
           fake.windowListeners.get("ready-to-show")?.();
           yield* Effect.promise(() => painted.promise);
+          expect(fake.setBackgroundThrottling).not.toHaveBeenCalled();
           assert.equal(reveal.mock.calls.length, 1);
           yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
           assert.equal(yield* Ref.get(createCount), 1);
@@ -813,6 +988,7 @@ describe("DesktopWindow", () => {
               window: fake.window,
               createCount,
               mainWindow,
+              createdWindowOptions: options,
               onReveal: () => {
                 reveal();
                 painted.resolve();

@@ -302,7 +302,7 @@ describe("DesktopPreReadyPlatform", () => {
   );
 
   it.effect(
-    "enables PlatformHEVCDecoderSupport and disables DirectComposition video overlays on Windows, caps disk-cache-size, and raises V8 heap ceiling without clobbering existing switches",
+    "Windows 保留硬件解码、禁用视频叠加层并限制磁盘缓存，使用 V8 默认堆策略且不改写用户参数",
     () =>
       Effect.gen(function* () {
         // Case 1: no existing enable-features, dcomp overlay switch, disk-cache-size, or js-flags switch
@@ -313,7 +313,6 @@ describe("DesktopPreReadyPlatform", () => {
           ["enable-features", "PlatformHEVCDecoderSupport"],
           ["disable-direct-composition-video-overlays"],
           ["disk-cache-size", "268435456"],
-          ["js-flags", "--max-old-space-size=4096"],
         ]);
 
         // Case 2: existing enable-features gets merged cleanly; remaining switches appended
@@ -327,7 +326,6 @@ describe("DesktopPreReadyPlatform", () => {
           ["enable-features", "HardwareMediaKeyHandling,WebGPU,PlatformHEVCDecoderSupport"],
           ["disable-direct-composition-video-overlays"],
           ["disk-cache-size", "268435456"],
-          ["js-flags", "--max-old-space-size=4096"],
         ]);
 
         // Case 3: all switches already present -> no duplicate append

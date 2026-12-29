@@ -26,6 +26,8 @@ export interface BrowserSurfacePresentation {
   readonly cornerRadius: number;
   /** 宿主面板的显式四角圆角（如最大化顶直角底圆角、分屏直角或外观指定直角），优先于默认统一圆角。 */
   readonly cornerRadiusCss: string | null;
+  /** 面板动画只改变可见区域，不能把中途的裁剪宽度写成网页的布局宽度。 */
+  readonly clipPath: string | null;
   readonly updatedAt: number;
   readonly owner: symbol | null;
 }
@@ -53,6 +55,7 @@ interface BrowserSurfaceStoreState {
     cornerRadius: number,
     zIndex: number,
     cornerRadiusCss?: string | null,
+    clipPath?: string | null,
   ) => void;
   readonly presentContent: (
     tabId: string,
@@ -70,6 +73,7 @@ export interface BrowserSurfaceLease {
     cornerRadius?: number,
     zIndex?: number,
     cornerRadiusCss?: string | null,
+    clipPath?: string | null,
   ) => boolean;
   readonly release: () => void;
 }
@@ -134,23 +138,34 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
             fitSourceContent,
             cornerRadius: current?.cornerRadius ?? 0,
             cornerRadiusCss: current?.cornerRadiusCss ?? null,
+            clipPath: null,
             updatedAt: Date.now(),
             owner,
           },
         },
       };
     }),
-  present: (tabId, owner, rect, visible, cornerRadius, zIndex, cornerRadiusCss = null) =>
+  present: (
+    tabId,
+    owner,
+    rect,
+    visible,
+    cornerRadius,
+    zIndex,
+    cornerRadiusCss = null,
+    clipPath = null,
+  ) =>
     set((state) => {
       const current = state.byTabId[tabId];
       if (current?.owner !== owner) return state;
+      const sameRect = rectEquals(current.rect, rect);
       if (
-        current &&
         current.visible === visible &&
         current.cornerRadius === cornerRadius &&
         current.cornerRadiusCss === cornerRadiusCss &&
+        current.clipPath === clipPath &&
         current.zIndex === zIndex &&
-        rectEquals(current.rect, rect)
+        sameRect
       ) {
         return state;
       }
@@ -159,10 +174,11 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
           ...state.byTabId,
           [tabId]: {
             ...current,
-            rect,
+            rect: sameRect ? current.rect : rect,
             visible,
             cornerRadius,
             cornerRadiusCss,
+            clipPath,
             zIndex,
             updatedAt: Date.now(),
           },
@@ -187,6 +203,7 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
               fitSourceContent: false,
               cornerRadius: 0,
               cornerRadiusCss: null,
+              clipPath: null,
               updatedAt: Date.now(),
               owner: null,
             },
@@ -250,6 +267,7 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
               fitSourceContent: false,
               cornerRadius: 0,
               cornerRadiusCss: null,
+              clipPath: null,
               updatedAt: Date.now(),
               owner: null,
             },
@@ -278,6 +296,7 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
           [tabId]: {
             ...current,
             visible: false,
+            clipPath: null,
             fittedSourceContent: null,
             fitSourceContent: false,
             updatedAt: Date.now(),
@@ -300,12 +319,19 @@ export function acquireBrowserSurface(
   useBrowserSurfaceStore.getState().claim(tabId, owner, fitSourceContent);
 
   return {
-    present: (rect, visible, cornerRadius = 0, zIndex = 30, cornerRadiusCss = null) => {
+    present: (
+      rect,
+      visible,
+      cornerRadius = 0,
+      zIndex = 30,
+      cornerRadiusCss = null,
+      clipPath = null,
+    ) => {
       if (released) return false;
       if (useBrowserSurfaceStore.getState().byTabId[tabId]?.owner !== owner) return false;
       useBrowserSurfaceStore
         .getState()
-        .present(tabId, owner, rect, visible, cornerRadius, zIndex, cornerRadiusCss);
+        .present(tabId, owner, rect, visible, cornerRadius, zIndex, cornerRadiusCss, clipPath);
       return true;
     },
     release: () => {

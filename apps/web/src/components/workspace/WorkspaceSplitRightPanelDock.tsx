@@ -1340,6 +1340,7 @@ export const WorkspaceSplitRightPanelDock = memo(function WorkspaceSplitRightPan
           data-split-right-panel-dock="wallpaper"
           data-pmx-glass-zone={effectiveMaximized ? undefined : "rightSidebar"}
           data-preview-panel-mode="inline"
+          data-preview-panel-maximized={effectiveMaximized ? "true" : "false"}
           className={cn(
             "flex h-full min-h-0 shrink-0 flex-col overflow-hidden bg-sidebar [[data-pmx-glass='1']_&]:bg-transparent",
             effectiveMaximized ? "flex-1" : "w-[min(420px,42vw)] border-l border-border/60",
@@ -1394,6 +1395,7 @@ export const WorkspaceSplitRightPanelDock = memo(function WorkspaceSplitRightPan
           data-split-right-panel-dock="fallback"
           data-pmx-glass-zone={effectiveMaximized ? undefined : "rightSidebar"}
           data-preview-panel-mode="inline"
+          data-preview-panel-maximized={effectiveMaximized ? "true" : "false"}
           className={cn(
             "flex h-full min-h-0 shrink-0 flex-col overflow-hidden bg-sidebar [[data-pmx-glass='1']_&]:bg-transparent",
             effectiveMaximized ? "flex-1" : "w-[min(420px,42vw)] border-l border-border/60",

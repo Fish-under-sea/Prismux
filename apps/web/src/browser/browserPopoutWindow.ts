@@ -19,7 +19,7 @@ const MIN_POPOUT_HEIGHT = 240;
 const FALLBACK_POPOUT_WIDTH = 960;
 const FALLBACK_POPOUT_HEIGHT = 680;
 
-/** 置顶浏览器窗口默认按当前 Prismux 主窗尺寸打开，避免以窄小固定尺寸截断页面。 */
+/** 仅用于浏览器原生画中画，Electron 由主进程依据工作区和用户偏好决定位置与大小。 */
 export function resolvePopoutWindowSize(
   hostWindow: Pick<Window, "outerWidth" | "outerHeight" | "innerWidth" | "innerHeight"> = window,
 ): { readonly width: number; readonly height: number } {
@@ -39,22 +39,17 @@ export function resolvePopoutWindowSize(
 
 /** 不向空壳传递网址、用户数据或脚本。Electron 必须先完成真实导航，避免继承主窗权限。 */
 export async function requestBrowserWindow(signal: AbortSignal): Promise<Window | null> {
-  const targetSize = resolvePopoutWindowSize();
   if (!isElectron) {
     const pip = documentPip();
     if (!pip) return null;
-    const child = await pip.requestWindow(targetSize);
+    const child = await pip.requestWindow(resolvePopoutWindowSize());
     if (!signal.aborted) return child;
     child.close();
     return null;
   }
 
   const url = new URL(PREVIEW_WINDOW_PATH, window.location.href).href;
-  const child = window.open(
-    url,
-    PREVIEW_WINDOW_NAME_PREFIX + randomUUID(),
-    `popup,width=${targetSize.width},height=${targetSize.height}`,
-  );
+  const child = window.open(url, PREVIEW_WINDOW_NAME_PREFIX + randomUUID(), "popup");
   if (!child) throw new Error("Window blocked");
   try {
     child.opener = null;

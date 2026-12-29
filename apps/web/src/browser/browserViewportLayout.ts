@@ -90,9 +90,10 @@ export function resolveBrowserViewportLayout(
   setting: PreviewViewportSetting,
   zoomFactor = 1,
 ): BrowserViewportLayout {
-  const containerWidth = Math.max(1, Math.round(container.width));
-  const containerHeight = Math.max(1, Math.round(container.height));
   if (setting._tag === "fill") {
+    // 槽位已按物理像素对齐，布局容器保留小数 CSS 像素，避免二次取整留下空隙。
+    const containerWidth = Math.max(1, container.width);
+    const containerHeight = Math.max(1, container.height);
     const adaptive = resolveAdaptiveFillViewportSize({
       width: containerWidth,
       height: containerHeight,
@@ -104,10 +105,12 @@ export function resolveBrowserViewportLayout(
       viewportY: 0,
       viewportWidth: containerWidth,
       viewportHeight: containerHeight,
-      viewportScale: adaptive.scale,
+      viewportScale: Math.min(1, containerWidth / adaptive.width),
       fillsPanel: true,
     };
   }
+  const containerWidth = Math.max(1, Math.round(container.width));
+  const containerHeight = Math.max(1, Math.round(container.height));
   const normalizedZoomFactor = normalizeZoomFactor(zoomFactor);
   const renderedWidth = setting.width * normalizedZoomFactor;
   const renderedHeight = setting.height * normalizedZoomFactor;
