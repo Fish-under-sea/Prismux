@@ -14,34 +14,34 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
-import type { AcpBackground } from "./background.js";
-import { isCompactCommand } from "./capabilities.js";
-import type { AcpSessionContext } from "./identities.js";
-import type { AcpChildSessions } from "./nativeChildren.js";
-import type { AcpPlanning } from "./planning.js";
-import type { AcpRuntimeState } from "./runtimeState.js";
-import type { AcpServices } from "./services.js";
-import type { AcpSessionState } from "./sessionState.js";
-import type { AcpSubagents } from "./subagents.js";
-import type { AcpStreams } from "./textStreams.js";
-import type { AcpUsage } from "./tokenUsage.js";
-import type { AcpTools } from "./toolEvents.js";
-import { toolStatus } from "./toolModel.js";
-import type { AcpTransport } from "./transport.js";
+import type { AcpBackground } from "./background.ts";
+import { isCompactCommand } from "./capabilities.ts";
+import type { AcpSessionContext } from "./identities.ts";
+import type { AcpChildSessions } from "./nativeChildren.ts";
+import type { AcpPlanning } from "./planning.ts";
+import type { AcpRuntimeState } from "./runtimeState.ts";
+import type { AcpServices } from "./services.ts";
+import type { AcpSessionState } from "./sessionState.ts";
+import type { AcpSubagents } from "./subagents.ts";
+import type { AcpStreams } from "./textStreams.ts";
+import type { AcpUsage } from "./tokenUsage.ts";
+import type { AcpTools } from "./toolEvents.ts";
+import { toolStatus } from "./toolModel.ts";
+import type { AcpTransport } from "./transport.ts";
 import {
   type ActiveAcpTurn,
   acpSubagentStatusBlocksTurnSettlement,
   acpSubagentHasPendingBackgroundWork,
-} from "./turnState.js";
+} from "./turnState.ts";
 import {
   buildAcpProviderTurnTokenUsage,
   enrichAcpContextUsage,
   enrichAcpContextUsageFromTurnTokenUsage,
-} from "./usageModel.js";
+} from "./usageModel.ts";
 import {
   acpPostSettleContinuationOfferEvidence,
   acpCompletedTurnShouldTerminalizeTool,
-} from "./wakeEvidence.js";
+} from "./wakeEvidence.ts";
 
 export function makeAcpTurnCompletion({
   services,

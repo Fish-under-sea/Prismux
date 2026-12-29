@@ -15,7 +15,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import type { PiSettings } from "../../settings.js";
+import type { PiSettings } from "../../settings.ts";
 
 export const PI_PROVIDER = ProviderDriverKind.make("pi");
 

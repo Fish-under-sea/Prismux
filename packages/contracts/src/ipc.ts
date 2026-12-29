@@ -1243,14 +1243,14 @@ export type PrismuxDispatchMode = typeof PrismuxDispatchModeSchema.Type;
 
 export type PrismuxDispatchCallerKind = DispatchCallerKind | (string & {});
 
-// 老版本 IPC 允许显式 undefined，部分可选字段还会以 null 传输。
+// 老版本 IPC 类型允许显式 undefined，部分可选字段还会以 null 传输。
 type OptionalIpcFields<T, K extends keyof T, Extra = never> = {
   readonly [P in K]?: T[P] | undefined | Extra;
 };
 
 export interface PrismuxDispatchReplyChannelObject extends OptionalIpcFields<
   DispatchReplyChannel,
-  Exclude<keyof DispatchReplyChannel, "kind">
+  "targetId" | "recipient" | "inReplyTo" | "threadId" | "label"
 > {
   readonly kind: string;
 }

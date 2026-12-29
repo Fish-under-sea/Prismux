@@ -9,9 +9,9 @@ import { mcpToolResultOutput } from "@prismux/core-shared/toolOutput";
 import type * as EffectAcpSchema from "@prismux/effect-acp/compat";
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
 import type * as DateTime from "effect/DateTime";
-import { unknownRecord } from "../clientPolicy.js";
-import { toolCallVisibleOutputChanged, type AcpToolCallState } from "../runtimeModel.js";
-import type { ActiveAcpTurn } from "./turnState.js";
+import { unknownRecord } from "../clientPolicy.ts";
+import { toolCallVisibleOutputChanged, type AcpToolCallState } from "../runtimeModel.ts";
+import type { ActiveAcpTurn } from "./turnState.ts";
 
 export function appendToolContentText(content: unknown, text: string): unknown[] {
   const next: unknown[] = Array.isArray(content) ? [...content] : [];

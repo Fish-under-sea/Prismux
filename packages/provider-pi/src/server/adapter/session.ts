@@ -22,22 +22,22 @@ import {
   buildPiRpcLaunch,
   materializePiPrismuxMcpExtension,
   resolvePiLaunchArgs,
-} from "../mcpInjection.js";
+} from "../mcpInjection.ts";
 import {
   makePiRpcConnection,
   piRecordString as recordString,
   type PiRpcConnection,
   type PiRpcRecord,
-} from "../rpc.js";
-import { PI_PROVIDER, PiProviderCapabilitiesV2, type PiServices } from "./services.js";
-import { decodeSessionLine } from "./sessionTree.js";
+} from "../rpc.ts";
+import { PI_PROVIDER, PiProviderCapabilitiesV2, type PiServices } from "./services.ts";
+import { decodeSessionLine } from "./sessionTree.ts";
 import type {
   ActivePiTurn,
   PendingPiPrompt,
   PiPromptSend,
   PiThreadState,
   PiWake,
-} from "./turnState.js";
+} from "./turnState.ts";
 
 interface PiSessionState {
   connection: PiRpcConnection;

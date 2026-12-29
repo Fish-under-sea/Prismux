@@ -3,15 +3,15 @@ import { extractProposedPlanFromAssistantText } from "@prismux/provider-core/ser
 import { toLiveTurnTimingFields } from "@prismux/provider-core/server/turnStepTiming";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { turnTokenUsage } from "./eventModel.js";
-import type { OpenCode2Access } from "./modelAccess.js";
-import type { OpenCode2Projection } from "./projection.js";
-import { INVENTORY_TIMEOUT } from "./recoveryPolicy.js";
-import type { OpenCode2Requests } from "./requests.js";
-import type { OpenCode2Services } from "./services.js";
-import type { ActiveTurn, SubagentCall, ThreadState, TurnTerminal } from "./sessionModel.js";
-import type { OpenCode2Subagents } from "./subagents.js";
-import type { OpenCode2Transport } from "./transport.js";
+import { turnTokenUsage } from "./eventModel.ts";
+import type { OpenCode2Access } from "./modelAccess.ts";
+import type { OpenCode2Projection } from "./projection.ts";
+import { INVENTORY_TIMEOUT } from "./recoveryPolicy.ts";
+import type { OpenCode2Requests } from "./requests.ts";
+import type { OpenCode2Services } from "./services.ts";
+import type { ActiveTurn, SubagentCall, ThreadState, TurnTerminal } from "./sessionModel.ts";
+import type { OpenCode2Subagents } from "./subagents.ts";
+import type { OpenCode2Transport } from "./transport.ts";
 
 export function makeOpenCode2Settlement({
   services,

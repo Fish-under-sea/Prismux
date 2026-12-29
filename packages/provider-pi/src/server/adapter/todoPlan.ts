@@ -1,9 +1,9 @@
 import type { OrchestrationV2PlanStep } from "@prismux/core-contracts";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
-import { piRecordField as recordField, piRecordString as recordString } from "../rpc.js";
-import { decodePiJson } from "./limits.js";
-import { contentText } from "./toolOutput.js";
+import { piRecordField as recordField, piRecordString as recordString } from "../rpc.ts";
+import { decodePiJson } from "./limits.ts";
+import { contentText } from "./toolOutput.ts";
 
 const PI_TODO_TOOL_NAMES = new Set([
   "todo",

@@ -10,14 +10,14 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import * as OpenCodeRuntime from "../OpenCodeRuntime.js";
-import { OPENCODE_PROVIDER } from "../protocol.js";
-import { advanceOpenCodePromptAdmission, cancelOpenCodePromptAdmission } from "./admission.js";
-import type { OpenCodeV1Background } from "./background.js";
-import type { OpenCodeV1Messages } from "./messages.js";
-import { openCodePermissionRules } from "./permissions.js";
-import type { OpenCodeV1Prompts } from "./prompts.js";
-import type { OpenCodeV1Routing } from "./routing.js";
+import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
+import { OPENCODE_PROVIDER } from "../protocol.ts";
+import { advanceOpenCodePromptAdmission, cancelOpenCodePromptAdmission } from "./admission.ts";
+import type { OpenCodeV1Background } from "./background.ts";
+import type { OpenCodeV1Messages } from "./messages.ts";
+import { openCodePermissionRules } from "./permissions.ts";
+import type { OpenCodeV1Prompts } from "./prompts.ts";
+import type { OpenCodeV1Routing } from "./routing.ts";
 import {
   OPENCODE_STOP_CONFIRM_TIMEOUT_MS,
   makeOpenCodeMessageId,
@@ -29,14 +29,14 @@ import {
   providerRef,
   isOpenCodePromptRejected,
   unwrapData,
-} from "./sdk.js";
-import type { OpenCodeV1Services } from "./services.js";
-import type { OpenCodeV1Settlement } from "./settlement.js";
-import { makeOpenCodeTurnTokenUsageAccumulator, type ActiveOpenCodeTurn } from "./state.js";
-import type { OpenCodeV1Subagents } from "./subagents.js";
-import type { OpenCodeV1Threads } from "./threads.js";
-import type { OpenCodeV1Transport } from "./transport.js";
-import type { OpenCodeV1Updates } from "./turnUpdates.js";
+} from "./sdk.ts";
+import type { OpenCodeV1Services } from "./services.ts";
+import type { OpenCodeV1Settlement } from "./settlement.ts";
+import { makeOpenCodeTurnTokenUsageAccumulator, type ActiveOpenCodeTurn } from "./state.ts";
+import type { OpenCodeV1Subagents } from "./subagents.ts";
+import type { OpenCodeV1Threads } from "./threads.ts";
+import type { OpenCodeV1Transport } from "./transport.ts";
+import type { OpenCodeV1Updates } from "./turnUpdates.ts";
 
 export function makeOpenCodeV1Api({
   services,

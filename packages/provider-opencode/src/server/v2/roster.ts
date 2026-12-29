@@ -1,7 +1,7 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import type { ThreadState } from "./sessionModel.js";
-import type { OpenCode2Transport } from "./transport.js";
+import type { ThreadState } from "./sessionModel.ts";
+import type { OpenCode2Transport } from "./transport.ts";
 
 export function makeOpenCode2Roster(transport: OpenCode2Transport) {
   const syncRoster = Effect.fnUntraced(function* (state: ThreadState) {

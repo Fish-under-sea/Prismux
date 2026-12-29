@@ -12,21 +12,21 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import { OPENCODE_PROVIDER } from "../protocol.js";
-import { advanceOpenCodePromptAdmission } from "./admission.js";
-import { dateTimeFromEpoch, providerRef } from "./sdk.js";
-import type { OpenCodeV1Services } from "./services.js";
-import type { OpenCodeV1Settlement } from "./settlement.js";
+import { OPENCODE_PROVIDER } from "../protocol.ts";
+import { advanceOpenCodePromptAdmission } from "./admission.ts";
+import { dateTimeFromEpoch, providerRef } from "./sdk.ts";
+import type { OpenCodeV1Services } from "./services.ts";
+import type { OpenCodeV1Settlement } from "./settlement.ts";
 import {
   type OpenCodeStepUsage,
   makeOpenCodeTurnTokenUsageAccumulator,
   accumulateOpenCodeStepUsage,
   type ActiveOpenCodeTurn,
   type OpenCodeThreadState,
-} from "./state.js";
-import type { OpenCodeV1Tools } from "./tools.js";
-import type { OpenCodeV1Transport } from "./transport.js";
-import type { OpenCodeV1Updates } from "./turnUpdates.js";
+} from "./state.ts";
+import type { OpenCodeV1Tools } from "./tools.ts";
+import type { OpenCodeV1Transport } from "./transport.ts";
+import type { OpenCodeV1Updates } from "./turnUpdates.ts";
 
 export function makeOpenCodeV1Messages({
   services,

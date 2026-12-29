@@ -1,11 +1,11 @@
 import * as Effect from "effect/Effect";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Scope from "effect/Scope";
-import { makeAcpClientTerminals, type AcpClientTerminals } from "../clientTerminals.js";
-import type { AcpAgentTerminalState } from "../runtimeModel.js";
-import type { AcpSessionContext } from "./identities.js";
-import type { AcpMcpContext } from "./mcpContext.js";
-import type { AcpServices } from "./services.js";
+import { makeAcpClientTerminals, type AcpClientTerminals } from "../clientTerminals.ts";
+import type { AcpAgentTerminalState } from "../runtimeModel.ts";
+import type { AcpSessionContext } from "./identities.ts";
+import type { AcpMcpContext } from "./mcpContext.ts";
+import type { AcpServices } from "./services.ts";
 
 export const makeAcpTerminal = Effect.fnUntraced(function* (
   services: AcpServices,

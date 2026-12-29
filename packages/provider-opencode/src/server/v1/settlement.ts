@@ -3,14 +3,14 @@ import { makeProviderFailure } from "@prismux/provider-core/server/failure";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as OpenCodeRuntime from "../OpenCodeRuntime.js";
-import { OPENCODE_PROVIDER } from "../protocol.js";
-import { reconcileOpenCodePromptAdmissionStatus } from "./admission.js";
-import type { OpenCodeV1Requests } from "./requests.js";
-import { providerRef, unwrapData } from "./sdk.js";
-import type { TerminalTurnStatus, ActiveOpenCodeTurn, OpenCodeThreadState } from "./state.js";
-import type { OpenCodeV1Transport } from "./transport.js";
-import type { OpenCodeV1Updates } from "./turnUpdates.js";
+import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
+import { OPENCODE_PROVIDER } from "../protocol.ts";
+import { reconcileOpenCodePromptAdmissionStatus } from "./admission.ts";
+import type { OpenCodeV1Requests } from "./requests.ts";
+import { providerRef, unwrapData } from "./sdk.ts";
+import type { TerminalTurnStatus, ActiveOpenCodeTurn, OpenCodeThreadState } from "./state.ts";
+import type { OpenCodeV1Transport } from "./transport.ts";
+import type { OpenCodeV1Updates } from "./turnUpdates.ts";
 
 export function makeOpenCodeV1Settlement(
   transport: OpenCodeV1Transport,

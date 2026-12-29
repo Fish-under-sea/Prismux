@@ -3,15 +3,15 @@ import type * as EffectAcpSchema from "@prismux/effect-acp/compat";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
-import type { AcpPlanUpdate } from "../runtimeModel.js";
-import type { AcpSessionContext } from "./identities.js";
-import type { AcpPlanning } from "./planning.js";
-import type { AcpServices } from "./services.js";
-import type { AcpSessionState } from "./sessionState.js";
-import type { AcpStreams } from "./textStreams.js";
-import { nonEmptyText } from "./toolModel.js";
-import type { AcpTransport } from "./transport.js";
-import type { ActiveAcpTurn } from "./turnState.js";
+import type { AcpPlanUpdate } from "../runtimeModel.ts";
+import type { AcpSessionContext } from "./identities.ts";
+import type { AcpPlanning } from "./planning.ts";
+import type { AcpServices } from "./services.ts";
+import type { AcpSessionState } from "./sessionState.ts";
+import type { AcpStreams } from "./textStreams.ts";
+import { nonEmptyText } from "./toolModel.ts";
+import type { AcpTransport } from "./transport.ts";
+import type { ActiveAcpTurn } from "./turnState.ts";
 
 export function makeAcpHistory({
   services,

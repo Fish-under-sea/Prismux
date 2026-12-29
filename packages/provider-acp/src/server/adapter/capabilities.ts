@@ -5,9 +5,9 @@ import type {
 import type * as EffectAcpSchema from "@prismux/effect-acp/compat";
 import type * as ProviderAdapter from "@prismux/provider-core/server/ProviderAdapter";
 import * as Schema from "effect/Schema";
-import type * as AcpSessionRuntime from "../AcpSessionRuntime.js";
-import { findModelConfigOption } from "../runtimeModel.js";
-import type { AcpAdapterV2Flavor, AcpNegotiatedFlag } from "./flavor.js";
+import type * as AcpSessionRuntime from "../AcpSessionRuntime.ts";
+import { findModelConfigOption } from "../runtimeModel.ts";
+import type { AcpAdapterV2Flavor, AcpNegotiatedFlag } from "./flavor.ts";
 
 /**
  * Raised when an agent does not accept the session's model selection: the

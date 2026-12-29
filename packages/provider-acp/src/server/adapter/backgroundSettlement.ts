@@ -1,15 +1,15 @@
 import * as Effect from "effect/Effect";
-import type { AcpToolCallState } from "../runtimeModel.js";
-import type { AcpRuntimeState } from "./runtimeState.js";
-import type { AcpServices } from "./services.js";
-import type { AcpSessionState } from "./sessionState.js";
-import type { AcpSubagents } from "./subagents.js";
-import { textFromUnknown, toolStatus } from "./toolModel.js";
+import type { AcpToolCallState } from "../runtimeModel.ts";
+import type { AcpRuntimeState } from "./runtimeState.ts";
+import type { AcpServices } from "./services.ts";
+import type { AcpSessionState } from "./sessionState.ts";
+import type { AcpSubagents } from "./subagents.ts";
+import { textFromUnknown, toolStatus } from "./toolModel.ts";
 import {
   type ActiveAcpTurn,
   type ActiveAcpSubagent,
   acpSubagentStatusBlocksTurnSettlement,
-} from "./turnState.js";
+} from "./turnState.ts";
 
 export function makeAcpBackgroundSettlement(
   services: AcpServices,

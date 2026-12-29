@@ -19,9 +19,9 @@ import { buildRuntimeInstructions } from "@prismux/provider-core/server/runtimeI
 import * as Effect from "effect/Effect";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
-import type { AcpConfiguration } from "./configureSession.js";
-import type { AcpServices } from "./services.js";
-import type { AcpSessionState } from "./sessionState.js";
+import type { AcpConfiguration } from "./configureSession.ts";
+import type { AcpServices } from "./services.ts";
+import type { AcpSessionState } from "./sessionState.ts";
 
 export function makeAcpPrompts(
   services: AcpServices,

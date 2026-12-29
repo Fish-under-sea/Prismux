@@ -3,9 +3,9 @@ import type { OrchestrationV2PlanStep, OrchestrationV2TurnItem } from "@prismux/
 import { mcpToolPresentation } from "@prismux/provider-core/server/mcpToolPresentation";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as OpenCodeRuntime from "../OpenCodeRuntime.js";
-import { OPENCODE_PROVIDER } from "../protocol.js";
-import { openCodeToolOutput, openCodeToolTurnItem } from "../toolItems.js";
+import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
+import { OPENCODE_PROVIDER } from "../protocol.ts";
+import { openCodeToolOutput, openCodeToolTurnItem } from "../toolItems.ts";
 import {
   toolStatus,
   toolInput,
@@ -14,11 +14,11 @@ import {
   toolCompletedAt,
   toolTitle,
   providerRef,
-} from "./sdk.js";
-import type { OpenCodeV1Services } from "./services.js";
-import type { ActiveOpenCodeTurn, OpenCodeThreadState } from "./state.js";
-import type { OpenCodeV1Subagents } from "./subagents.js";
-import type { OpenCodeV1Transport } from "./transport.js";
+} from "./sdk.ts";
+import type { OpenCodeV1Services } from "./services.ts";
+import type { ActiveOpenCodeTurn, OpenCodeThreadState } from "./state.ts";
+import type { OpenCodeV1Subagents } from "./subagents.ts";
+import type { OpenCodeV1Transport } from "./transport.ts";
 
 export function makeOpenCodeV1Tools(
   services: OpenCodeV1Services,

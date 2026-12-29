@@ -2,12 +2,12 @@ import type { OrchestrationV2ConversationMessage } from "@prismux/core-contracts
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Semaphore from "effect/Semaphore";
-import type { AcpSessionContext } from "./identities.js";
-import type { AcpPlanning } from "./planning.js";
-import { ACP_TEXT_FLUSH_INTERVAL } from "./promptPolicy.js";
-import type { AcpServices } from "./services.js";
-import type { AcpSessionState } from "./sessionState.js";
-import type { ActiveTextSegment, ActiveTextStream, ActiveAcpTurn } from "./turnState.js";
+import type { AcpSessionContext } from "./identities.ts";
+import type { AcpPlanning } from "./planning.ts";
+import { ACP_TEXT_FLUSH_INTERVAL } from "./promptPolicy.ts";
+import type { AcpServices } from "./services.ts";
+import type { AcpSessionState } from "./sessionState.ts";
+import type { ActiveTextSegment, ActiveTextStream, ActiveAcpTurn } from "./turnState.ts";
 
 export const makeAcpStreams = Effect.fnUntraced(function* (
   services: AcpServices,

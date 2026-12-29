@@ -4,13 +4,13 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
-import type { AcpBackground } from "./background.js";
-import type { AcpConfiguration } from "./configureSession.js";
-import type { AcpRuntimeState } from "./runtimeState.js";
-import type { AcpServices } from "./services.js";
-import type { AcpSessionState } from "./sessionState.js";
-import type { AcpTransport } from "./transport.js";
-import type { AcpTurnCompletion } from "./turnCompletion.js";
+import type { AcpBackground } from "./background.ts";
+import type { AcpConfiguration } from "./configureSession.ts";
+import type { AcpRuntimeState } from "./runtimeState.ts";
+import type { AcpServices } from "./services.ts";
+import type { AcpSessionState } from "./sessionState.ts";
+import type { AcpTransport } from "./transport.ts";
+import type { AcpTurnCompletion } from "./turnCompletion.ts";
 
 export const makeAcpCloseSession = Effect.fnUntraced(function* ({
   services,

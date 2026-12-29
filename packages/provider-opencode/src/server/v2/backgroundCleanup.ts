@@ -1,8 +1,8 @@
 import { Session } from "@opencode/client/effect";
 import * as Effect from "effect/Effect";
-import type { Wake, ThreadState } from "./sessionModel.js";
-import type { OpenCode2Transport } from "./transport.js";
-import { INTERRUPT_TIMEOUT } from "./turnPolicy.js";
+import type { Wake, ThreadState } from "./sessionModel.ts";
+import type { OpenCode2Transport } from "./transport.ts";
+import { INTERRUPT_TIMEOUT } from "./turnPolicy.ts";
 
 export function makeOpenCode2Cleanup(transport: OpenCode2Transport) {
   const discardWakes = (caller: ThreadState, wakes: ReadonlyArray<Wake>) => {

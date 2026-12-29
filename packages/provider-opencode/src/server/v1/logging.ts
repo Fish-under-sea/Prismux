@@ -9,7 +9,7 @@ import type * as ProviderEventLoggers from "@prismux/provider-core/server/Provid
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { OPENCODE_PROVIDER, OPENCODE_SDK_PROTOCOL } from "../protocol.js";
+import { OPENCODE_PROVIDER, OPENCODE_SDK_PROTOCOL } from "../protocol.ts";
 
 export interface OpenCodeProtocolLogEvent {
   readonly direction: "incoming" | "outgoing";

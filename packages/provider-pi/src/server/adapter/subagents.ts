@@ -7,14 +7,14 @@ import {
   piRecordNumber as recordNumber,
   piRecordString as recordString,
   type PiRpcRecord,
-} from "../rpc.js";
-import { PI_SUBAGENT_ASYNC_PREFIX, decodePiJson } from "./limits.js";
-import { PI_PROVIDER, type PiServices } from "./services.js";
-import type { PiSession } from "./session.js";
-import type { PiUpdates } from "./sessionUpdates.js";
-import type { PiStream } from "./streaming.js";
-import { piAsyncSubagentStatus, piSubagentOutput } from "./toolOutput.js";
-import { providerRef, type ActivePiTurn } from "./turnState.js";
+} from "../rpc.ts";
+import { PI_SUBAGENT_ASYNC_PREFIX, decodePiJson } from "./limits.ts";
+import { PI_PROVIDER, type PiServices } from "./services.ts";
+import type { PiSession } from "./session.ts";
+import type { PiUpdates } from "./sessionUpdates.ts";
+import type { PiStream } from "./streaming.ts";
+import { piAsyncSubagentStatus, piSubagentOutput } from "./toolOutput.ts";
+import { providerRef, type ActivePiTurn } from "./turnState.ts";
 
 export function makePiSubagents(
   services: PiServices,

@@ -6,15 +6,15 @@ import type {
 import { toTurnTokenTimingFields } from "@prismux/provider-core/server/turnStepTiming";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { OPENCODE_PROVIDER } from "../protocol.js";
-import { dateTimeFromEpoch, providerRef, unwrapData } from "./sdk.js";
-import type { OpenCodeV1Services } from "./services.js";
+import { OPENCODE_PROVIDER } from "../protocol.ts";
+import { dateTimeFromEpoch, providerRef, unwrapData } from "./sdk.ts";
+import type { OpenCodeV1Services } from "./services.ts";
 import {
   openCodeContextUsage,
   type ActiveOpenCodeTurn,
   type OpenCodeThreadState,
-} from "./state.js";
-import type { OpenCodeV1Transport } from "./transport.js";
+} from "./state.ts";
+import type { OpenCodeV1Transport } from "./transport.ts";
 
 export function makeOpenCodeV1Updates(
   services: OpenCodeV1Services,

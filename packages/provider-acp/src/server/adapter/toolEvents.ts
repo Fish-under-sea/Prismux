@@ -12,25 +12,25 @@ import { mcpToolPresentation } from "@prismux/provider-core/server/mcpToolPresen
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
-import { unknownRecord } from "../clientPolicy.js";
+import { unknownRecord } from "../clientPolicy.ts";
 import {
   applyAcpAgentTerminalUpdate,
   extractAcpTodoToolPlanUpdate,
   extractMcpToolCallIdentity,
   mergeToolCallState,
   type AcpToolCallState,
-} from "../runtimeModel.js";
-import type { AcpBackground } from "./background.js";
-import type { AcpBackgroundSettlement } from "./backgroundSettlement.js";
-import type { AcpHistory } from "./history.js";
-import type { AcpSessionContext } from "./identities.js";
-import type { AcpChildSessions } from "./nativeChildren.js";
-import type { AcpPlanning } from "./planning.js";
-import type { AcpServices } from "./services.js";
-import type { AcpSessionState } from "./sessionState.js";
-import type { AcpSubagents } from "./subagents.js";
-import type { AcpTerminal } from "./terminalEnvironment.js";
-import type { AcpStreams } from "./textStreams.js";
+} from "../runtimeModel.ts";
+import type { AcpBackground } from "./background.ts";
+import type { AcpBackgroundSettlement } from "./backgroundSettlement.ts";
+import type { AcpHistory } from "./history.ts";
+import type { AcpSessionContext } from "./identities.ts";
+import type { AcpChildSessions } from "./nativeChildren.ts";
+import type { AcpPlanning } from "./planning.ts";
+import type { AcpServices } from "./services.ts";
+import type { AcpSessionState } from "./sessionState.ts";
+import type { AcpSubagents } from "./subagents.ts";
+import type { AcpTerminal } from "./terminalEnvironment.ts";
+import type { AcpStreams } from "./textStreams.ts";
 import {
   acpMcpToolCallOutput,
   nonEmptyText,
@@ -51,8 +51,8 @@ import {
   completedAtForStatus,
   MAX_AGENT_TERMINAL_OUTPUT_CHARS,
   shouldPersistToolUpdate,
-} from "./toolModel.js";
-import type { ActiveAcpTurn } from "./turnState.js";
+} from "./toolModel.ts";
+import type { ActiveAcpTurn } from "./turnState.ts";
 
 export function makeAcpTools({
   services,

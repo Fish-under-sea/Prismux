@@ -8,21 +8,21 @@ import * as Exit from "effect/Exit";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
-import type * as AcpSessionRuntime from "../AcpSessionRuntime.js";
-import { makeAcpMcpOverAcpBridge, type AcpMcpOverAcpBridge } from "../mcpOverAcpBridge.js";
-import type { AcpBackground } from "./background.js";
-import type { AcpAdapterV2RuntimeInput } from "./flavor.js";
-import type { AcpMcpContext } from "./mcpContext.js";
-import type { AcpApprovals } from "./requests.js";
-import type { AcpRuntimeHandlers } from "./runtimeHandlers.js";
-import type { AcpRuntimeInput } from "./runtimeInput.js";
-import type { AcpRuntimeState } from "./runtimeState.js";
-import type { AcpServices } from "./services.js";
-import type { AcpSessionEvents } from "./sessionEvents.js";
-import type { AcpSessionState } from "./sessionState.js";
-import type { AcpTerminal } from "./terminalEnvironment.js";
-import type { AcpTransport } from "./transport.js";
-import { emptySnapshotState } from "./turnState.js";
+import type * as AcpSessionRuntime from "../AcpSessionRuntime.ts";
+import { makeAcpMcpOverAcpBridge, type AcpMcpOverAcpBridge } from "../mcpOverAcpBridge.ts";
+import type { AcpBackground } from "./background.ts";
+import type { AcpAdapterV2RuntimeInput } from "./flavor.ts";
+import type { AcpMcpContext } from "./mcpContext.ts";
+import type { AcpApprovals } from "./requests.ts";
+import type { AcpRuntimeHandlers } from "./runtimeHandlers.ts";
+import type { AcpRuntimeInput } from "./runtimeInput.ts";
+import type { AcpRuntimeState } from "./runtimeState.ts";
+import type { AcpServices } from "./services.ts";
+import type { AcpSessionEvents } from "./sessionEvents.ts";
+import type { AcpSessionState } from "./sessionState.ts";
+import type { AcpTerminal } from "./terminalEnvironment.ts";
+import type { AcpTransport } from "./transport.ts";
+import { emptySnapshotState } from "./turnState.ts";
 
 export function makeAcpRuntimeLifecycle({
   services,

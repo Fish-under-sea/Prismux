@@ -7,12 +7,12 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
-import type { AcpServices } from "./services.js";
+import type { AcpServices } from "./services.ts";
 import {
   type AcpRuntimeTeardownState,
   type PendingRuntimeRequest,
   emptySnapshotState,
-} from "./turnState.js";
+} from "./turnState.ts";
 
 export const makeAcpTransport = Effect.fnUntraced(function* (services: AcpServices) {
   const runtimeRestartRequired = yield* Ref.make(false);

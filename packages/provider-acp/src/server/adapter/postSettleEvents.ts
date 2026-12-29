@@ -1,24 +1,24 @@
 import type * as EffectAcpSchema from "@prismux/effect-acp/compat";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
-import { acpContentBlockDisplayText, parseSessionUpdateEvent } from "../runtimeModel.js";
-import type { AcpBackground } from "./background.js";
-import type { AcpBackgroundSettlement } from "./backgroundSettlement.js";
-import type { AcpHistory } from "./history.js";
-import type { AcpPlanning } from "./planning.js";
-import type { AcpServices } from "./services.js";
-import type { AcpSessionState } from "./sessionState.js";
-import type { AcpTools } from "./toolEvents.js";
-import { toolStatus } from "./toolModel.js";
-import type { AcpTransport } from "./transport.js";
-import type { ActiveAcpTurn } from "./turnState.js";
+import { acpContentBlockDisplayText, parseSessionUpdateEvent } from "../runtimeModel.ts";
+import type { AcpBackground } from "./background.ts";
+import type { AcpBackgroundSettlement } from "./backgroundSettlement.ts";
+import type { AcpHistory } from "./history.ts";
+import type { AcpPlanning } from "./planning.ts";
+import type { AcpServices } from "./services.ts";
+import type { AcpSessionState } from "./sessionState.ts";
+import type { AcpTools } from "./toolEvents.ts";
+import { toolStatus } from "./toolModel.ts";
+import type { AcpTransport } from "./transport.ts";
+import type { ActiveAcpTurn } from "./turnState.ts";
 import {
   acpIsMonitorChatter,
   acpPostSettleWakeEvidence,
   acpPostSettleContinuationOfferEvidence,
   acpPostSettleWakeShouldBuffer,
   acpPostSettleMonitorPromptShouldSuppress,
-} from "./wakeEvidence.js";
+} from "./wakeEvidence.ts";
 
 export function makeAcpPostSettleEvents({
   services,

@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
-import { BRAND } from "../../protocol/src/brand.ts";
 import {
+  BRAND,
+  CANONICAL_PROVIDER_DISPLAY_NAMES,
   DISPATCH_CALLER_KINDS,
   DISPATCH_MODES,
   SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE,
-  type PrismuxDispatchEnvelope as ProtocolEnvelope,
-} from "../../protocol/src/dispatch.ts";
-import { CANONICAL_PROVIDER_DISPLAY_NAMES } from "../../protocol/src/providerProbe.ts";
+  type ProtocolDispatchEnvelope as ProtocolEnvelope,
+} from "./protocol.ts";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   DEFAULT_SERVER_SETTINGS,

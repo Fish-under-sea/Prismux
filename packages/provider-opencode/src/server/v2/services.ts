@@ -13,10 +13,10 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import type * as OpenCodeRuntime from "../OpenCodeRuntime.js";
-import { OPENCODE_PROVIDER } from "../protocol.js";
-import * as OpenCode2Server from "./OpenCode2Server.js";
-import { prismuxMcpServerName } from "./permissionRules.js";
+import type * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
+import { OPENCODE_PROVIDER } from "../protocol.ts";
+import * as OpenCode2Server from "./OpenCode2Server.ts";
+import { prismuxMcpServerName } from "./permissionRules.ts";
 
 export const OpenCode2ProviderCapabilities = {
   sessions: {

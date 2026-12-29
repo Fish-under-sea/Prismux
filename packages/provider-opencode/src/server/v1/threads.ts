@@ -8,16 +8,16 @@ import type * as ProviderAdapter from "@prismux/provider-core/server/ProviderAda
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Semaphore from "effect/Semaphore";
-import { OPENCODE_PROVIDER } from "../protocol.js";
+import { OPENCODE_PROVIDER } from "../protocol.ts";
 import {
   openCodePermissionRules,
   permissionRuleEquals,
   openCodeChildPermissionRules,
-} from "./permissions.js";
-import { nativeThreadId, dateTimeFromEpoch, providerRef, unwrapData } from "./sdk.js";
-import type { OpenCodeV1Services } from "./services.js";
-import type { OpenCodeThreadState } from "./state.js";
-import type { OpenCodeV1Transport } from "./transport.js";
+} from "./permissions.ts";
+import { nativeThreadId, dateTimeFromEpoch, providerRef, unwrapData } from "./sdk.ts";
+import type { OpenCodeV1Services } from "./services.ts";
+import type { OpenCodeThreadState } from "./state.ts";
+import type { OpenCodeV1Transport } from "./transport.ts";
 
 export function makeOpenCodeV1Threads(
   services: OpenCodeV1Services,

@@ -24,12 +24,12 @@ import type { TurnStepTimingTracker } from "@prismux/provider-core/server/turnSt
 import type * as DateTime from "effect/DateTime";
 import type * as Deferred from "effect/Deferred";
 import type * as Fiber from "effect/Fiber";
-import type { AcpToolCallState } from "../runtimeModel.js";
+import type { AcpToolCallState } from "../runtimeModel.ts";
 import type {
   AcpNativeSubagentUsageSnapshot,
   AcpTurnUsageSample,
   AcpTurnUsageWatcher,
-} from "./usageModel.js";
+} from "./usageModel.ts";
 
 export interface ActiveTextSegment {
   readonly nativeItemId: string;

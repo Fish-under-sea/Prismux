@@ -1,8 +1,8 @@
 import type { OrchestrationV2ProviderThread } from "@prismux/core-contracts";
 import type * as ProviderAdapter from "@prismux/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
-import { acpProviderItemNativeId } from "./providerIdentity.js";
-import type { AcpServices } from "./services.js";
+import { acpProviderItemNativeId } from "./providerIdentity.ts";
+import type { AcpServices } from "./services.ts";
 
 export const makeAcpSessionContext = Effect.fnUntraced(function* (
   services: AcpServices,

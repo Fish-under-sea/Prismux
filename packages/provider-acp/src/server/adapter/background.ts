@@ -10,12 +10,12 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
-import { parseSessionUpdateEvent } from "../runtimeModel.js";
-import type { AcpSessionContext } from "./identities.js";
-import type { AcpServices } from "./services.js";
-import type { AcpSessionState } from "./sessionState.js";
-import { toolStatus } from "./toolModel.js";
-import type { ActiveAcpTurn, AcpCarryoverSubagents } from "./turnState.js";
+import { parseSessionUpdateEvent } from "../runtimeModel.ts";
+import type { AcpSessionContext } from "./identities.ts";
+import type { AcpServices } from "./services.ts";
+import type { AcpSessionState } from "./sessionState.ts";
+import { toolStatus } from "./toolModel.ts";
+import type { ActiveAcpTurn, AcpCarryoverSubagents } from "./turnState.ts";
 
 export const makeAcpBackground = Effect.fnUntraced(function* (
   services: AcpServices,

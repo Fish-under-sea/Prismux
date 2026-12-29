@@ -2,21 +2,21 @@ import type { Event as OpenCodeEvent } from "@opencode-ai/sdk/v2";
 import { makeProviderFailure } from "@prismux/provider-core/server/failure";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import { advanceOpenCodePromptAdmission } from "./admission.js";
-import type { OpenCodeV1Background } from "./background.js";
-import type { OpenCodeV1Messages } from "./messages.js";
-import type { OpenCodeV1Requests } from "./requests.js";
+import { advanceOpenCodePromptAdmission } from "./admission.ts";
+import type { OpenCodeV1Background } from "./background.ts";
+import type { OpenCodeV1Messages } from "./messages.ts";
+import type { OpenCodeV1Requests } from "./requests.ts";
 import {
   openCodeErrorMessage,
   terminalStatusForError,
   sessionWorkEventSessionId,
   isMessageAbortedError,
-} from "./sdk.js";
-import type { OpenCodeV1Settlement } from "./settlement.js";
-import type { OpenCodeThreadState } from "./state.js";
-import type { OpenCodeV1Subagents } from "./subagents.js";
-import type { OpenCodeV1Tools } from "./tools.js";
-import type { OpenCodeV1Transport } from "./transport.js";
+} from "./sdk.ts";
+import type { OpenCodeV1Settlement } from "./settlement.ts";
+import type { OpenCodeThreadState } from "./state.ts";
+import type { OpenCodeV1Subagents } from "./subagents.ts";
+import type { OpenCodeV1Tools } from "./tools.ts";
+import type { OpenCodeV1Transport } from "./transport.ts";
 
 export function makeOpenCodeV1Routing({
   transport,

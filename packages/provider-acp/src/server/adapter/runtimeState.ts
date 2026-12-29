@@ -6,14 +6,14 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
-import type * as AcpSessionRuntime from "../AcpSessionRuntime.js";
-import type { AcpMcpOverAcpBridge } from "../mcpOverAcpBridge.js";
-import { ACP_SESSION_MODE_OPTION_ID } from "../sessionConfig.js";
-import type { AcpSessionContext } from "./identities.js";
-import { ACP_PROMPT_ACTIVITY_UPDATES } from "./promptPolicy.js";
-import type { AcpServices } from "./services.js";
-import type { AcpSessionState } from "./sessionState.js";
-import type { ActiveAcpTurn } from "./turnState.js";
+import type * as AcpSessionRuntime from "../AcpSessionRuntime.ts";
+import type { AcpMcpOverAcpBridge } from "../mcpOverAcpBridge.ts";
+import { ACP_SESSION_MODE_OPTION_ID } from "../sessionConfig.ts";
+import type { AcpSessionContext } from "./identities.ts";
+import { ACP_PROMPT_ACTIVITY_UPDATES } from "./promptPolicy.ts";
+import type { AcpServices } from "./services.ts";
+import type { AcpSessionState } from "./sessionState.ts";
+import type { ActiveAcpTurn } from "./turnState.ts";
 
 export const makeAcpRuntimeState = Effect.fnUntraced(function* (
   services: AcpServices,

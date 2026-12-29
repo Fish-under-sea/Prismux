@@ -19,7 +19,7 @@ import type { BackgroundWorkReport } from "@prismux/provider-core/server/notific
 import type * as ProviderAdapter from "@prismux/provider-core/server/ProviderAdapter";
 import type { TurnStepTimingTracker } from "@prismux/provider-core/server/turnStepTiming";
 import type * as DateTime from "effect/DateTime";
-import type * as OpenCode2Client from "./OpenCode2Client.js";
+import type * as OpenCode2Client from "./OpenCode2Client.ts";
 
 export type EventOf<T extends OpenCodeEvent["type"]> = Extract<OpenCodeEvent, { readonly type: T }>;
 

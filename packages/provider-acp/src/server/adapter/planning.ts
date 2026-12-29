@@ -7,11 +7,11 @@ import { makeProviderRetryTurnItem } from "@prismux/provider-core/server/failure
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
-import type { AcpBackground } from "./background.js";
-import type { AcpServices } from "./services.js";
-import type { AcpSessionState } from "./sessionState.js";
-import type { AcpTransport } from "./transport.js";
-import type { ActiveAcpTurn, ActiveAcpSubagent } from "./turnState.js";
+import type { AcpBackground } from "./background.ts";
+import type { AcpServices } from "./services.ts";
+import type { AcpSessionState } from "./sessionState.ts";
+import type { AcpTransport } from "./transport.ts";
+import type { ActiveAcpTurn, ActiveAcpSubagent } from "./turnState.ts";
 
 export const makeAcpPlanning = Effect.fnUntraced(function* (
   services: AcpServices,

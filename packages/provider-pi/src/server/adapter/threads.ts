@@ -14,20 +14,20 @@ import * as Stream from "effect/Stream";
 import {
   PI_PRISMUX_INTERACTION_MODE_COMMAND,
   PI_PRISMUX_SERVICE_TIER_COMMAND,
-} from "../mcpExtensionSource.js";
-import { buildPiRpcLaunch } from "../mcpInjection.js";
-import { PI_STANDARD_SERVICE_TIER } from "../modelCapabilities.js";
+} from "../mcpExtensionSource.ts";
+import { buildPiRpcLaunch } from "../mcpInjection.ts";
+import { PI_STANDARD_SERVICE_TIER } from "../modelCapabilities.ts";
 import {
   findReportedPiModel,
   makePiRpcConnection,
   resolvePiModelSlug,
   piRecordField as recordField,
   piRecordString as recordString,
-} from "../rpc.js";
-import { PI_SESSION_TIMEOUT_MS } from "./limits.js";
-import type { PiRequests } from "./requests.js";
-import { PI_PROVIDER, PI_INHERIT_MODEL_SLUG, type PiServices } from "./services.js";
-import type { PiSession } from "./session.js";
+} from "../rpc.ts";
+import { PI_SESSION_TIMEOUT_MS } from "./limits.ts";
+import type { PiRequests } from "./requests.ts";
+import { PI_PROVIDER, PI_INHERIT_MODEL_SLUG, type PiServices } from "./services.ts";
+import type { PiSession } from "./session.ts";
 import {
   decodeSessionLine,
   type PiSessionEntry,
@@ -37,10 +37,10 @@ import {
   walkPiBranch,
   type PiForkBoundary,
   piForkEntry,
-} from "./sessionTree.js";
-import type { PiUpdates } from "./sessionUpdates.js";
-import type { PiMetrics } from "./tokenUsage.js";
-import { providerRef } from "./turnState.js";
+} from "./sessionTree.ts";
+import type { PiUpdates } from "./sessionUpdates.ts";
+import type { PiMetrics } from "./tokenUsage.ts";
+import { providerRef } from "./turnState.ts";
 
 export function makePiThreads({
   services,

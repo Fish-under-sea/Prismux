@@ -11,46 +11,46 @@ import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Ref from "effect/Ref";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { resolveEmbeddedTerminalContent } from "../clientTerminals.js";
+import { resolveEmbeddedTerminalContent } from "../clientTerminals.ts";
 import {
   acpContentBlockDisplayText,
   embeddedTerminalIdsFromSessionUpdate,
   parseSessionUpdateEvent,
   sessionUpdateIsReplay,
-} from "../runtimeModel.js";
-import type { AcpBackground } from "./background.js";
-import type { AcpBackgroundSettlement } from "./backgroundSettlement.js";
-import { isCompactCommand } from "./capabilities.js";
-import type { AcpDeferredChildren } from "./carryover.js";
-import type { AcpHistory } from "./history.js";
-import type { AcpChildSessions } from "./nativeChildren.js";
-import type { AcpPlanning } from "./planning.js";
-import type { AcpPostSettleEvents } from "./postSettleEvents.js";
-import type { AcpRequestAdmission } from "./requestAdmission.js";
-import type { AcpRuntimeState } from "./runtimeState.js";
-import type { AcpServices } from "./services.js";
-import type { AcpSessionState } from "./sessionState.js";
-import type { AcpSubagents } from "./subagents.js";
-import type { AcpTerminal } from "./terminalEnvironment.js";
-import type { AcpStreams } from "./textStreams.js";
-import type { AcpUsage } from "./tokenUsage.js";
-import type { AcpTools } from "./toolEvents.js";
-import { appendToolContentText, textFromUnknown, toolStatus } from "./toolModel.js";
-import type { AcpTransport } from "./transport.js";
-import type { AcpTurnCompletion } from "./turnCompletion.js";
-import { acpSubagentStatusIsTerminal } from "./turnState.js";
+} from "../runtimeModel.ts";
+import type { AcpBackground } from "./background.ts";
+import type { AcpBackgroundSettlement } from "./backgroundSettlement.ts";
+import { isCompactCommand } from "./capabilities.ts";
+import type { AcpDeferredChildren } from "./carryover.ts";
+import type { AcpHistory } from "./history.ts";
+import type { AcpChildSessions } from "./nativeChildren.ts";
+import type { AcpPlanning } from "./planning.ts";
+import type { AcpPostSettleEvents } from "./postSettleEvents.ts";
+import type { AcpRequestAdmission } from "./requestAdmission.ts";
+import type { AcpRuntimeState } from "./runtimeState.ts";
+import type { AcpServices } from "./services.ts";
+import type { AcpSessionState } from "./sessionState.ts";
+import type { AcpSubagents } from "./subagents.ts";
+import type { AcpTerminal } from "./terminalEnvironment.ts";
+import type { AcpStreams } from "./textStreams.ts";
+import type { AcpUsage } from "./tokenUsage.ts";
+import type { AcpTools } from "./toolEvents.ts";
+import { appendToolContentText, textFromUnknown, toolStatus } from "./toolModel.ts";
+import type { AcpTransport } from "./transport.ts";
+import type { AcpTurnCompletion } from "./turnCompletion.ts";
+import { acpSubagentStatusIsTerminal } from "./turnState.ts";
 import {
   type AcpTurnLiveTokenUsage,
   extractAcpUsageUpdateCounters,
   buildAcpProviderTurnTokenUsage,
   enrichAcpContextUsage,
   mergeAcpContextUsageCounters,
-} from "./usageModel.js";
+} from "./usageModel.ts";
 import {
   acpRootSessionUpdateIngestsOutput,
   acpIsProviderContinuationMessage,
   acpCarryoverTerminalShouldClearContinuation,
-} from "./wakeEvidence.js";
+} from "./wakeEvidence.ts";
 
 export function makeAcpSessionEvents({
   services,

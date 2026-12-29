@@ -283,9 +283,14 @@ export const makeQueryRunner: Effect.Effect<
             const polling = runFork(
               tracker.refresh.pipe(Effect.repeat(Schedule.spaced(CLAUDE_DESCENDANT_POLL))),
             );
-            child.once("exit", () =>
-              runFork(Fiber.interrupt(polling).pipe(Effect.andThen(tracker.stop))),
-            );
+            let stopped = false;
+            const stopPolling = () => {
+              if (stopped) return;
+              stopped = true;
+              runFork(Fiber.interrupt(polling).pipe(Effect.andThen(tracker.stop)));
+            };
+            child.once("exit", stopPolling);
+            child.once("error", stopPolling);
             refreshDescendants = tracker.refresh;
           }
           return child;
@@ -311,12 +316,16 @@ export const makeQueryRunner: Effect.Effect<
       child.on("error", releaseAgent);
       processExited = child.exitCode !== null || child.signalCode != null;
       processExit = new Promise<void>((resolve) => {
-        if (processExited) resolve();
-        else
-          child.once("exit", () => {
-            processExited = true;
-            resolve();
-          });
+        if (processExited) {
+          resolve();
+          return;
+        }
+        const finish = () => {
+          processExited = true;
+          resolve();
+        };
+        child.once("exit", finish);
+        child.once("error", finish);
       });
       return child;
     };

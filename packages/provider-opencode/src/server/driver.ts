@@ -29,7 +29,7 @@ import { expandHomePath } from "@prismux/provider-core/server/pathExpansion";
 import { AgentScope } from "@prismux/core-shared/AgentScope";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
 import { compareSemverVersions } from "@prismux/core-shared/semver";
-import type * as OpenCodeAdapterV2 from "./v1/driver.js";
+import type * as OpenCodeAdapterV2 from "./v1/driver.ts";
 import type * as ProviderAdapter from "@prismux/provider-core/server/ProviderAdapter";
 import type { ProviderTextGeneration } from "@prismux/provider-core/server/textGeneration";
 import { ProviderDriverError } from "@prismux/provider-core/server/errors";
@@ -364,14 +364,22 @@ export const OpenCodeDriver: ProviderDriver<
       OpenCode2AdapterV2,
       { makeOpenCodeTextGeneration },
       OpenCode2TextGeneration,
-    ] = yield* Effect.promise(() =>
-      Promise.all([
-        import("./v1/driver.js"),
-        import("./v2/adapter.ts"),
-        import("./textGeneration.ts"),
-        import("./v2/textGeneration.ts"),
-      ]),
-    );
+    ] = yield* Effect.tryPromise({
+      try: () =>
+        Promise.all([
+          import("./v1/driver.ts"),
+          import("./v2/adapter.ts"),
+          import("./textGeneration.ts"),
+          import("./v2/textGeneration.ts"),
+        ]),
+      catch: (cause) =>
+        new ProviderDriverError({
+          driver: DRIVER_KIND,
+          instanceId,
+          detail: "Failed to load OpenCode runtime adapter modules.",
+          cause,
+        }),
+    });
     const openCodeV1Adapter = yield* OpenCodeAdapterV2.OpenCodeAdapterV2Driver.create({
       instanceId,
       displayName,

@@ -19,23 +19,23 @@ import {
 import { createTurnStepTimingTracker } from "@prismux/provider-core/server/turnStepTiming";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { readableProviderErrorMessage } from "../providerErrorMessage.js";
+import { readableProviderErrorMessage } from "../providerErrorMessage.ts";
 import {
   openCodeCodeModeHtmlRenders,
   openCodeCommandFailed,
   openCodeToolTurnItem,
-} from "../toolItems.js";
+} from "../toolItems.ts";
 import {
   type NativeTodoList,
   isNativeTodoList,
   ref,
   stringField,
   isUsageLimit,
-} from "./eventModel.js";
-import type { OpenCode2Roster } from "./roster.js";
-import type { OpenCode2Services } from "./services.js";
-import type { EventOf, TurnOwner, ActiveTurn, ThreadState, TurnTerminal } from "./sessionModel.js";
-import type { OpenCode2Transport } from "./transport.js";
+} from "./eventModel.ts";
+import type { OpenCode2Roster } from "./roster.ts";
+import type { OpenCode2Services } from "./services.ts";
+import type { EventOf, TurnOwner, ActiveTurn, ThreadState, TurnTerminal } from "./sessionModel.ts";
+import type { OpenCode2Transport } from "./transport.ts";
 
 export function makeOpenCode2Projection(
   services: OpenCode2Services,

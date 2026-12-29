@@ -3,20 +3,20 @@ import type * as EffectAcpSchema from "@prismux/effect-acp/compat";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
-import { parseSessionUpdateEvent } from "../runtimeModel.js";
-import type { AcpBackground } from "./background.js";
-import type { AcpBackgroundSettlement } from "./backgroundSettlement.js";
-import type { AcpAdapterV2SubagentUpdate } from "./flavor.js";
-import type { AcpServices } from "./services.js";
-import type { AcpSessionState } from "./sessionState.js";
-import type { AcpSubagents } from "./subagents.js";
+import { parseSessionUpdateEvent } from "../runtimeModel.ts";
+import type { AcpBackground } from "./background.ts";
+import type { AcpBackgroundSettlement } from "./backgroundSettlement.ts";
+import type { AcpAdapterV2SubagentUpdate } from "./flavor.ts";
+import type { AcpServices } from "./services.ts";
+import type { AcpSessionState } from "./sessionState.ts";
+import type { AcpSubagents } from "./subagents.ts";
 import {
   type ActiveAcpTurn,
   type ActiveAcpSubagent,
   acpSubagentStatusIsTerminal,
   acpSubagentStatusBlocksTurnSettlement,
   type AcpCarryoverSubagents,
-} from "./turnState.js";
+} from "./turnState.ts";
 
 export function makeAcpDeferredChildren({
   services,
@@ -31,11 +31,6 @@ export function makeAcpDeferredChildren({
   readonly subagents: AcpSubagents;
   readonly backgroundSettlement: AcpBackgroundSettlement;
 }) {
-  let applyFinalizedActiveTurnSubagentTerminal: (
-    context: ActiveAcpTurn,
-    notification: EffectAcpSchema.SessionNotification,
-  ) => Effect.Effect<boolean> = () => Effect.succeed(false);
-
   const mutateCarryoverSubagentStatus = Effect.fnUntraced(function* (
     subagent: ActiveAcpSubagent,
     status: OrchestrationV2Subagent["status"],
@@ -235,7 +230,7 @@ export function makeAcpDeferredChildren({
     });
   });
 
-  applyFinalizedActiveTurnSubagentTerminal = Effect.fnUntraced(function* (
+  const applyFinalizedActiveTurnSubagentTerminal = Effect.fnUntraced(function* (
     context: ActiveAcpTurn,
     notification: EffectAcpSchema.SessionNotification,
   ) {

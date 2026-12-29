@@ -9,8 +9,8 @@ import type * as ProviderEventLoggers from "@prismux/provider-core/server/Provid
 import * as ProviderHost from "@prismux/provider-core/server/ProviderHost";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
-import type { OpenCodeSettings } from "../../settings.js";
-import * as OpenCodeRuntime from "../OpenCodeRuntime.js";
+import type { OpenCodeSettings } from "../../settings.ts";
+import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
 
 // OpenCode has no turn object; correlate by initiating user message and settle on session idle.
 export const OpenCodeProviderCapabilitiesV2 = {

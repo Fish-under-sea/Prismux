@@ -4,30 +4,30 @@ import * as ProviderAdapter from "@prismux/provider-core/server/ProviderAdapter"
 import { turnScopedSelectionTransition } from "@prismux/provider-core/server/selectionTransition";
 import * as Effect from "effect/Effect";
 import * as Scope from "effect/Scope";
-import { makeOpenCode2BackgroundWork } from "./background.js";
-import { makeOpenCode2Cleanup } from "./backgroundCleanup.js";
-import { makeOpenCode2Routing } from "./eventRouting.js";
-import { makeOpenCode2ThreadHistory } from "./history.js";
-import { makeOpenCode2Access } from "./modelAccess.js";
-import type * as OpenCode2Server from "./OpenCode2Server.js";
-import { makeOpenCode2Projection } from "./projection.js";
-import { makeOpenCode2Recovery } from "./recovery.js";
-import { makeOpenCode2Reports } from "./reports.js";
-import { makeOpenCode2RequestRouting } from "./requestRouting.js";
-import { makeOpenCode2Requests } from "./requests.js";
-import { makeOpenCode2Roster } from "./roster.js";
-import { OpenCode2ProviderCapabilities, makeOpenCode2Services } from "./services.js";
-import { makeOpenCode2SessionApi } from "./sessionApi.js";
-import { makeOpenCode2Settlement } from "./settlement.js";
-import { makeOpenCode2Terminal } from "./shells.js";
-import { makeOpenCode2Subagents } from "./subagents.js";
-import { makeOpenCode2Transport } from "./transport.js";
-import { makeOpenCode2TurnEvents } from "./turnEvents.js";
-import { makeOpenCode2TurnSubmission } from "./turnSubmission.js";
+import { makeOpenCode2BackgroundWork } from "./background.ts";
+import { makeOpenCode2Cleanup } from "./backgroundCleanup.ts";
+import { makeOpenCode2Routing } from "./eventRouting.ts";
+import { makeOpenCode2ThreadHistory } from "./history.ts";
+import { makeOpenCode2Access } from "./modelAccess.ts";
+import type * as OpenCode2Server from "./OpenCode2Server.ts";
+import { makeOpenCode2Projection } from "./projection.ts";
+import { makeOpenCode2Recovery } from "./recovery.ts";
+import { makeOpenCode2Reports } from "./reports.ts";
+import { makeOpenCode2RequestRouting } from "./requestRouting.ts";
+import { makeOpenCode2Requests } from "./requests.ts";
+import { makeOpenCode2Roster } from "./roster.ts";
+import { OpenCode2ProviderCapabilities, makeOpenCode2Services } from "./services.ts";
+import { makeOpenCode2SessionApi } from "./sessionApi.ts";
+import { makeOpenCode2Settlement } from "./settlement.ts";
+import { makeOpenCode2Terminal } from "./shells.ts";
+import { makeOpenCode2Subagents } from "./subagents.ts";
+import { makeOpenCode2Transport } from "./transport.ts";
+import { makeOpenCode2TurnEvents } from "./turnEvents.ts";
+import { makeOpenCode2TurnSubmission } from "./turnSubmission.ts";
 
-export { prismuxMcpServerName } from "./permissionRules.js";
+export { prismuxMcpServerName } from "./permissionRules.ts";
 
-export { OPENCODE_2_STILL_STOPPING } from "./turnPolicy.js";
+export { OPENCODE_2_STILL_STOPPING } from "./turnPolicy.ts";
 
 export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: ProviderInstanceId) {
   const services = yield* makeOpenCode2Services(instanceId);

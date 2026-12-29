@@ -12,14 +12,14 @@ import {
 } from "@prismux/provider-core/server/subagentProjection";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { ref } from "./eventModel.js";
-import type { OpenCode2Access } from "./modelAccess.js";
-import { REQUEST_REPLY_TIMEOUT } from "./permissionRules.js";
-import type { OpenCode2Projection } from "./projection.js";
-import type { OpenCode2Roster } from "./roster.js";
-import type { OpenCode2Services } from "./services.js";
-import type { SubagentCall, ThreadState, ModelRef } from "./sessionModel.js";
-import type { OpenCode2Transport } from "./transport.js";
+import { ref } from "./eventModel.ts";
+import type { OpenCode2Access } from "./modelAccess.ts";
+import { REQUEST_REPLY_TIMEOUT } from "./permissionRules.ts";
+import type { OpenCode2Projection } from "./projection.ts";
+import type { OpenCode2Roster } from "./roster.ts";
+import type { OpenCode2Services } from "./services.ts";
+import type { SubagentCall, ThreadState, ModelRef } from "./sessionModel.ts";
+import type { OpenCode2Transport } from "./transport.ts";
 
 export function makeOpenCode2Subagents({
   services,

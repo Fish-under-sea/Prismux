@@ -17,25 +17,25 @@ import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
-import { PiSettings } from "../settings.js";
-import { makePiEventLoop } from "./adapter/events.js";
-import { makePiExtensions } from "./adapter/extensionUi.js";
-import { makePiRequests } from "./adapter/requests.js";
+import { PiSettings } from "../settings.ts";
+import { makePiEventLoop } from "./adapter/events.ts";
+import { makePiExtensions } from "./adapter/extensionUi.ts";
+import { makePiRequests } from "./adapter/requests.ts";
 import {
   PI_PROVIDER,
   PiProviderCapabilitiesV2,
   type PiAdapterV2Options,
   makePiServices,
-} from "./adapter/services.js";
-import { makePiSession } from "./adapter/session.js";
-import { makePiApi } from "./adapter/sessionApi.js";
-import { makePiUpdates } from "./adapter/sessionUpdates.js";
-import { makePiSettlement } from "./adapter/settlement.js";
-import { makePiStream } from "./adapter/streaming.js";
-import { makePiSubagents } from "./adapter/subagents.js";
-import { makePiThreads } from "./adapter/threads.js";
-import { makePiMetrics } from "./adapter/tokenUsage.js";
-import { makePiTools } from "./adapter/tools.js";
+} from "./adapter/services.ts";
+import { makePiSession } from "./adapter/session.ts";
+import { makePiApi } from "./adapter/sessionApi.ts";
+import { makePiUpdates } from "./adapter/sessionUpdates.ts";
+import { makePiSettlement } from "./adapter/settlement.ts";
+import { makePiStream } from "./adapter/streaming.ts";
+import { makePiSubagents } from "./adapter/subagents.ts";
+import { makePiThreads } from "./adapter/threads.ts";
+import { makePiMetrics } from "./adapter/tokenUsage.ts";
+import { makePiTools } from "./adapter/tools.ts";
 
 const PI_DRIVER_KIND = PI_PROVIDER;
 
@@ -79,9 +79,9 @@ export const PiAdapterV2Driver: ProviderAdapterDriver<PiSettings, PiAdapterV2Dri
   ),
 };
 
-export { PI_PROVIDER, type PiAdapterV2Options } from "./adapter/services.js";
+export { PI_PROVIDER, type PiAdapterV2Options } from "./adapter/services.ts";
 
-export { extractPiTodoPlan } from "./adapter/todoPlan.js";
+export { extractPiTodoPlan } from "./adapter/todoPlan.ts";
 
 export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
   options: PiAdapterV2Options,

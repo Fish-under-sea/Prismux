@@ -11,32 +11,32 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
-import type * as AcpSessionRuntime from "../AcpSessionRuntime.js";
-import { findModelConfigOption } from "../runtimeModel.js";
+import type * as AcpSessionRuntime from "../AcpSessionRuntime.ts";
+import { findModelConfigOption } from "../runtimeModel.ts";
 import {
   ACP_EMPTY_OPTION_VALUE,
   ACP_SESSION_MODE_OPTION_ID,
   flattenSelectChoices,
   isAcpThoughtLevelOption,
-} from "../sessionConfig.js";
-import type { AcpBackgroundSettlement } from "./backgroundSettlement.js";
+} from "../sessionConfig.ts";
+import type { AcpBackgroundSettlement } from "./backgroundSettlement.ts";
 import {
   AcpModelSelectionError,
   acpSupportsImagePrompts,
   canSwitchModelInSession,
   negotiatedCapabilities,
-} from "./capabilities.js";
-import type { AcpSessionContext } from "./identities.js";
-import { acpMcpActivation } from "./mcpContext.js";
-import { ACP_DEFERRED_FINALIZE_DEBOUNCE, ACP_OPEN_REPLY_QUIET_LIMIT } from "./promptPolicy.js";
-import type { AcpRuntimeLifecycle } from "./runtimeLifecycle.js";
-import type { AcpRuntimeState } from "./runtimeState.js";
-import type { AcpServices } from "./services.js";
-import type { AcpSessionState } from "./sessionState.js";
-import type { AcpTerminal } from "./terminalEnvironment.js";
-import { isAcpPlanModeId } from "./toolModel.js";
-import type { AcpTransport } from "./transport.js";
-import type { AcpTurnCompletion } from "./turnCompletion.js";
+} from "./capabilities.ts";
+import type { AcpSessionContext } from "./identities.ts";
+import { acpMcpActivation } from "./mcpContext.ts";
+import { ACP_DEFERRED_FINALIZE_DEBOUNCE, ACP_OPEN_REPLY_QUIET_LIMIT } from "./promptPolicy.ts";
+import type { AcpRuntimeLifecycle } from "./runtimeLifecycle.ts";
+import type { AcpRuntimeState } from "./runtimeState.ts";
+import type { AcpServices } from "./services.ts";
+import type { AcpSessionState } from "./sessionState.ts";
+import type { AcpTerminal } from "./terminalEnvironment.ts";
+import { isAcpPlanModeId } from "./toolModel.ts";
+import type { AcpTransport } from "./transport.ts";
+import type { AcpTurnCompletion } from "./turnCompletion.ts";
 
 export const makeAcpConfiguration = Effect.fnUntraced(function* ({
   services,

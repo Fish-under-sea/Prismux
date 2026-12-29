@@ -8,9 +8,9 @@ import * as ProviderAdapter from "@prismux/provider-core/server/ProviderAdapter"
 import { toTurnTokenTimingFields } from "@prismux/provider-core/server/turnStepTiming";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import * as OpenCodeRuntime from "../OpenCodeRuntime.js";
-import { OPENCODE_PROVIDER } from "../protocol.js";
-import type { ActiveTurn, ModelRef } from "./sessionModel.js";
+import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
+import { OPENCODE_PROVIDER } from "../protocol.ts";
+import type { ActiveTurn, ModelRef } from "./sessionModel.ts";
 
 export const NativeGoal = Schema.NullOr(
   Schema.Struct({

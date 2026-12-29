@@ -9,38 +9,38 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import type * as AcpSessionRuntime from "../AcpSessionRuntime.js";
+import type * as AcpSessionRuntime from "../AcpSessionRuntime.ts";
 import {
   acpClientExecuteDisposition,
   acpMcpToolApprovalElicitationDisposition,
   acpPermissionDisposition,
   unknownRecord,
-} from "../clientPolicy.js";
-import { parseElicitationForm } from "../elicitationForm.js";
-import type { AcpMcpOverAcpBridge } from "../mcpOverAcpBridge.js";
-import { parsePermissionRequest, withTrackedPermissionToolCall } from "../runtimeModel.js";
-import type { AcpBackground } from "./background.js";
-import type { AcpBackgroundSettlement } from "./backgroundSettlement.js";
-import type { AcpDeferredChildren } from "./carryover.js";
-import type { AcpAdapterV2UserInputRequest } from "./flavor.js";
-import type { AcpSessionContext } from "./identities.js";
-import type { AcpPlanning } from "./planning.js";
-import type { AcpPostSettleEvents } from "./postSettleEvents.js";
-import type { AcpRequestAdmission } from "./requestAdmission.js";
-import type { AcpApprovals } from "./requests.js";
-import type { AcpRuntimeState } from "./runtimeState.js";
-import type { AcpServices } from "./services.js";
-import type { AcpSessionEvents } from "./sessionEvents.js";
-import type { AcpSessionState } from "./sessionState.js";
-import type { AcpTerminal } from "./terminalEnvironment.js";
+} from "../clientPolicy.ts";
+import { parseElicitationForm } from "../elicitationForm.ts";
+import type { AcpMcpOverAcpBridge } from "../mcpOverAcpBridge.ts";
+import { parsePermissionRequest, withTrackedPermissionToolCall } from "../runtimeModel.ts";
+import type { AcpBackground } from "./background.ts";
+import type { AcpBackgroundSettlement } from "./backgroundSettlement.ts";
+import type { AcpDeferredChildren } from "./carryover.ts";
+import type { AcpAdapterV2UserInputRequest } from "./flavor.ts";
+import type { AcpSessionContext } from "./identities.ts";
+import type { AcpPlanning } from "./planning.ts";
+import type { AcpPostSettleEvents } from "./postSettleEvents.ts";
+import type { AcpRequestAdmission } from "./requestAdmission.ts";
+import type { AcpApprovals } from "./requests.ts";
+import type { AcpRuntimeState } from "./runtimeState.ts";
+import type { AcpServices } from "./services.ts";
+import type { AcpSessionEvents } from "./sessionEvents.ts";
+import type { AcpSessionState } from "./sessionState.ts";
+import type { AcpTerminal } from "./terminalEnvironment.ts";
 import {
   providerRequestKind,
   selectPermissionOptionId,
   selectAutoApprovedPermissionOption,
-} from "./toolModel.js";
-import type { AcpTransport } from "./transport.js";
-import type { AcpTurnCompletion } from "./turnCompletion.js";
-import type { AcpNativeBuildConfiguration } from "./turnState.js";
+} from "./toolModel.ts";
+import type { AcpTransport } from "./transport.ts";
+import type { AcpTurnCompletion } from "./turnCompletion.ts";
+import type { AcpNativeBuildConfiguration } from "./turnState.ts";
 
 export function makeAcpRuntimeHandlers({
   services,

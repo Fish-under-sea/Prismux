@@ -2,18 +2,18 @@ import { makeProviderFailure } from "@prismux/provider-core/server/failure";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import { decodeGoal, stringField, isOwnPrompt } from "./eventModel.js";
-import type * as OpenCode2Client from "./OpenCode2Client.js";
-import type { OpenCode2Projection } from "./projection.js";
-import type { OpenCode2Reports } from "./reports.js";
-import type { OpenCode2RequestRouting } from "./requestRouting.js";
-import type { OpenCode2Requests } from "./requests.js";
-import type { OpenCode2Roster } from "./roster.js";
-import type { OpenCode2Settlement } from "./settlement.js";
-import type { OpenCode2Terminal } from "./shells.js";
-import type { OpenCode2Subagents } from "./subagents.js";
-import type { OpenCode2Transport } from "./transport.js";
-import type { OpenCode2TurnEvents } from "./turnEvents.js";
+import { decodeGoal, stringField, isOwnPrompt } from "./eventModel.ts";
+import type * as OpenCode2Client from "./OpenCode2Client.ts";
+import type { OpenCode2Projection } from "./projection.ts";
+import type { OpenCode2Reports } from "./reports.ts";
+import type { OpenCode2RequestRouting } from "./requestRouting.ts";
+import type { OpenCode2Requests } from "./requests.ts";
+import type { OpenCode2Roster } from "./roster.ts";
+import type { OpenCode2Settlement } from "./settlement.ts";
+import type { OpenCode2Terminal } from "./shells.ts";
+import type { OpenCode2Subagents } from "./subagents.ts";
+import type { OpenCode2Transport } from "./transport.ts";
+import type { OpenCode2TurnEvents } from "./turnEvents.ts";
 
 export function makeOpenCode2Routing({
   transport,

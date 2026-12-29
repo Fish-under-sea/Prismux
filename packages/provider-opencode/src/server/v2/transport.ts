@@ -19,9 +19,9 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
-import { type NativeGoal, decodeGoal, stringField, modelRef } from "./eventModel.js";
-import type * as OpenCode2Server from "./OpenCode2Server.js";
-import { OpenCode2ProviderCapabilities, type OpenCode2Services } from "./services.js";
+import { type NativeGoal, decodeGoal, stringField, modelRef } from "./eventModel.ts";
+import type * as OpenCode2Server from "./OpenCode2Server.ts";
+import { OpenCode2ProviderCapabilities, type OpenCode2Services } from "./services.ts";
 import type {
   EventOf,
   ActiveTurn,
@@ -29,7 +29,7 @@ import type {
   Wake,
   ThreadState,
   PendingRequest,
-} from "./sessionModel.js";
+} from "./sessionModel.ts";
 
 export const makeOpenCode2Transport = Effect.fnUntraced(function* (
   services: OpenCode2Services,

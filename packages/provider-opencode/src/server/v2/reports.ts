@@ -3,17 +3,17 @@ import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@prismux/core-contracts";
 import { backgroundWorkNotification } from "@prismux/provider-core/server/notification";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { stringField, reportOutcome, subagentOutput } from "./eventModel.js";
-import * as OpenCode2Client from "./OpenCode2Client.js";
-import type { OpenCode2Projection } from "./projection.js";
-import { INVENTORY_TIMEOUT } from "./recoveryPolicy.js";
-import type { OpenCode2Roster } from "./roster.js";
-import type { OpenCode2Services } from "./services.js";
-import type { Wake, ThreadState } from "./sessionModel.js";
-import type { OpenCode2Settlement } from "./settlement.js";
-import type { OpenCode2Terminal } from "./shells.js";
-import type { OpenCode2Transport } from "./transport.js";
-import { INTERRUPT_TIMEOUT } from "./turnPolicy.js";
+import { stringField, reportOutcome, subagentOutput } from "./eventModel.ts";
+import * as OpenCode2Client from "./OpenCode2Client.ts";
+import type { OpenCode2Projection } from "./projection.ts";
+import { INVENTORY_TIMEOUT } from "./recoveryPolicy.ts";
+import type { OpenCode2Roster } from "./roster.ts";
+import type { OpenCode2Services } from "./services.ts";
+import type { Wake, ThreadState } from "./sessionModel.ts";
+import type { OpenCode2Settlement } from "./settlement.ts";
+import type { OpenCode2Terminal } from "./shells.ts";
+import type { OpenCode2Transport } from "./transport.ts";
+import { INTERRUPT_TIMEOUT } from "./turnPolicy.ts";
 
 export function makeOpenCode2Reports({
   services,

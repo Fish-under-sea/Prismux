@@ -1,2 +1,2 @@
 export { OpenCodeDriver, type OpenCodeDriverEnv } from "./server/driver.ts";
-export { OpenCodeAdapterV2Driver, type OpenCodeAdapterV2DriverEnv } from "./server/v1/driver.js";
+export { OpenCodeAdapterV2Driver, type OpenCodeAdapterV2DriverEnv } from "./server/v1/driver.ts";

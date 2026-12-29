@@ -2,10 +2,10 @@ import { Session } from "@opencode/client/effect";
 import { causeErrorTag } from "@prismux/core-shared/observability";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
-import { sessionRules, sameRules, agentPaths } from "./permissionRules.js";
-import type { OpenCode2Services } from "./services.js";
-import type { ThreadState, Rule, RulesPolicy } from "./sessionModel.js";
-import type { OpenCode2Transport } from "./transport.js";
+import { sessionRules, sameRules, agentPaths } from "./permissionRules.ts";
+import type { OpenCode2Services } from "./services.ts";
+import type { ThreadState, Rule, RulesPolicy } from "./sessionModel.ts";
+import type { OpenCode2Transport } from "./transport.ts";
 
 export function makeOpenCode2Access(services: OpenCode2Services, transport: OpenCode2Transport) {
   const readModels = (directory: string) =>

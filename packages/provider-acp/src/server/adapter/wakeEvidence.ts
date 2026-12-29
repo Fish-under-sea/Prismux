@@ -3,9 +3,9 @@ import {
   acpContentBlockDisplayText,
   parseSessionUpdateEvent,
   type AcpToolCallState,
-} from "../runtimeModel.js";
-import type { AcpAdapterV2Flavor } from "./flavor.js";
-import { toolStatus } from "./toolModel.js";
+} from "../runtimeModel.ts";
+import type { AcpAdapterV2Flavor } from "./flavor.ts";
+import { toolStatus } from "./toolModel.ts";
 
 export function acpRootSessionUpdateIngestsOutput(
   notification: EffectAcpSchema.SessionNotification,

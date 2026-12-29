@@ -25,14 +25,14 @@ import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as Scope from "effect/Scope";
-import type * as AcpSessionRuntime from "../AcpSessionRuntime.js";
-import type { AcpPermissionDisposition } from "../clientPolicy.js";
-import type { AcpPlanUpdate, AcpSessionModeState, AcpToolCallState } from "../runtimeModel.js";
+import type * as AcpSessionRuntime from "../AcpSessionRuntime.ts";
+import type { AcpPermissionDisposition } from "../clientPolicy.ts";
+import type { AcpPlanUpdate, AcpSessionModeState, AcpToolCallState } from "../runtimeModel.ts";
 import type {
   AcpTurnContextInjection,
   AcpNativeSubagentUsageSnapshot,
   AcpTurnUsageWatcher,
-} from "./usageModel.js";
+} from "./usageModel.ts";
 
 export interface AcpAdapterV2RuntimeInput {
   readonly cwd: string;

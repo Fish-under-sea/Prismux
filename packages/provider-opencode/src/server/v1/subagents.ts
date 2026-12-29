@@ -11,8 +11,8 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Semaphore from "effect/Semaphore";
-import { OPENCODE_PROVIDER } from "../protocol.js";
-import { openCodePermissionRules, openCodeChildPermissionRules } from "./permissions.js";
+import { OPENCODE_PROVIDER } from "../protocol.ts";
+import { openCodePermissionRules, openCodeChildPermissionRules } from "./permissions.ts";
 import {
   recordString,
   toolStatus,
@@ -25,10 +25,10 @@ import {
   taskSessionId,
   providerRef,
   unwrapData,
-} from "./sdk.js";
-import type { OpenCodeV1Services } from "./services.js";
-import type { TerminalTurnStatus, ActiveOpenCodeTurn, OpenCodeThreadState } from "./state.js";
-import type { OpenCodeV1Transport } from "./transport.js";
+} from "./sdk.ts";
+import type { OpenCodeV1Services } from "./services.ts";
+import type { TerminalTurnStatus, ActiveOpenCodeTurn, OpenCodeThreadState } from "./state.ts";
+import type { OpenCodeV1Transport } from "./transport.ts";
 
 export function makeOpenCodeV1Subagents(
   services: OpenCodeV1Services,

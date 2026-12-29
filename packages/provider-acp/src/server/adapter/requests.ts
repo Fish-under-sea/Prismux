@@ -12,18 +12,18 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
-import { parsePermissionRequest } from "../runtimeModel.js";
-import type { AcpAdapterV2UserInputRequest } from "./flavor.js";
-import type { AcpSessionContext } from "./identities.js";
-import type { AcpPlanning } from "./planning.js";
-import type { AcpRequestAdmission } from "./requestAdmission.js";
-import type { AcpRuntimeState } from "./runtimeState.js";
-import type { AcpServices } from "./services.js";
-import type { AcpSessionState } from "./sessionState.js";
-import type { AcpStreams } from "./textStreams.js";
-import { providerRequestKind } from "./toolModel.js";
-import type { AcpTransport } from "./transport.js";
-import type { ActiveAcpTurn, AcpApprovalResolution, PendingRuntimeRequest } from "./turnState.js";
+import { parsePermissionRequest } from "../runtimeModel.ts";
+import type { AcpAdapterV2UserInputRequest } from "./flavor.ts";
+import type { AcpSessionContext } from "./identities.ts";
+import type { AcpPlanning } from "./planning.ts";
+import type { AcpRequestAdmission } from "./requestAdmission.ts";
+import type { AcpRuntimeState } from "./runtimeState.ts";
+import type { AcpServices } from "./services.ts";
+import type { AcpSessionState } from "./sessionState.ts";
+import type { AcpStreams } from "./textStreams.ts";
+import { providerRequestKind } from "./toolModel.ts";
+import type { AcpTransport } from "./transport.ts";
+import type { ActiveAcpTurn, AcpApprovalResolution, PendingRuntimeRequest } from "./turnState.ts";
 
 export function makeAcpApprovals({
   services,

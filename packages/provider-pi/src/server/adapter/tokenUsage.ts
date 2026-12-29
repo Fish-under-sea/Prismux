@@ -7,12 +7,12 @@ import {
   piRecordField as recordField,
   piRecordNumber as recordNumber,
   piRecordString as recordString,
-} from "../rpc.js";
-import type { PiRequests } from "./requests.js";
-import { PI_PROVIDER } from "./services.js";
-import type { PiSession } from "./session.js";
-import type { PiUpdates } from "./sessionUpdates.js";
-import type { PiMessageTokenUsage, PiStepTokenUsage, ActivePiTurn } from "./turnState.js";
+} from "../rpc.ts";
+import type { PiRequests } from "./requests.ts";
+import { PI_PROVIDER } from "./services.ts";
+import type { PiSession } from "./session.ts";
+import type { PiUpdates } from "./sessionUpdates.ts";
+import type { PiMessageTokenUsage, PiStepTokenUsage, ActivePiTurn } from "./turnState.ts";
 
 export function makePiMetrics(session: PiSession, updates: PiUpdates, requests: PiRequests) {
   const nonNegativeInteger = (input: unknown, key: string): number | undefined => {

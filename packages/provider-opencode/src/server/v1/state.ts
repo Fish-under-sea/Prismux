@@ -29,7 +29,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import type * as Deferred from "effect/Deferred";
 import type * as Semaphore from "effect/Semaphore";
-import type { OpenCodePermissionRequestKind } from "../protocol.js";
+import type { OpenCodePermissionRequestKind } from "../protocol.ts";
 
 export type TerminalTurnStatus = Extract<
   OrchestrationV2ProviderTurn["status"],

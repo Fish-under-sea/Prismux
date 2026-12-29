@@ -6,7 +6,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Exit from "effect/Exit";
-import type { Rule, RulesPolicy, NativeForm } from "./sessionModel.js";
+import type { Rule, RulesPolicy, NativeForm } from "./sessionModel.ts";
 
 const rule = (action: string, effect: Rule["effect"]): Rule => ({ action, resource: "*", effect });
 

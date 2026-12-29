@@ -17,17 +17,17 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import type * as AcpSessionRuntime from "../AcpSessionRuntime.js";
-import { makeAcpClientPolicyGrants } from "../clientPolicy.js";
-import type { AcpToolCallState } from "../runtimeModel.js";
-import { readNegotiatedFlag } from "./capabilities.js";
-import type { AcpSessionContext } from "./identities.js";
-import type { AcpServices } from "./services.js";
+import type * as AcpSessionRuntime from "../AcpSessionRuntime.ts";
+import { makeAcpClientPolicyGrants } from "../clientPolicy.ts";
+import type { AcpToolCallState } from "../runtimeModel.ts";
+import { readNegotiatedFlag } from "./capabilities.ts";
+import type { AcpSessionContext } from "./identities.ts";
+import type { AcpServices } from "./services.ts";
 import type {
   AcpNativeBuildConfiguration,
   ActiveAcpTurn,
   AcpNativeChildSession,
-} from "./turnState.js";
+} from "./turnState.ts";
 
 export const makeAcpSessionState = Effect.fnUntraced(function* (
   services: AcpServices,

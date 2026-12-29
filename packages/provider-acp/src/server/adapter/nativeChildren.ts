@@ -3,21 +3,21 @@ import { makeSubagentConversationArtifacts } from "@prismux/provider-core/server
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
-import { parseSessionUpdateEvent } from "../runtimeModel.js";
-import type { AcpBackground } from "./background.js";
-import type { AcpAdapterV2SubagentUpdate } from "./flavor.js";
-import type { AcpSessionContext } from "./identities.js";
-import type { AcpPlanning } from "./planning.js";
-import { acpUnfinishedStopMessage } from "./providerIdentity.js";
-import type { AcpServices } from "./services.js";
-import type { AcpSessionState } from "./sessionState.js";
-import type { AcpSubagents } from "./subagents.js";
-import { toolStatus } from "./toolModel.js";
+import { parseSessionUpdateEvent } from "../runtimeModel.ts";
+import type { AcpBackground } from "./background.ts";
+import type { AcpAdapterV2SubagentUpdate } from "./flavor.ts";
+import type { AcpSessionContext } from "./identities.ts";
+import type { AcpPlanning } from "./planning.ts";
+import { acpUnfinishedStopMessage } from "./providerIdentity.ts";
+import type { AcpServices } from "./services.ts";
+import type { AcpSessionState } from "./sessionState.ts";
+import type { AcpSubagents } from "./subagents.ts";
+import { toolStatus } from "./toolModel.ts";
 import {
   type ActiveAcpTurn,
   type AcpNativeChildSession,
   acpSubagentStatusIsTerminal,
-} from "./turnState.js";
+} from "./turnState.ts";
 
 export function makeAcpChildSessions({
   services,

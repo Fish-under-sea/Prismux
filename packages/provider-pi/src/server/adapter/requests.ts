@@ -7,13 +7,13 @@ import * as Fiber from "effect/Fiber";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
-import type { PiCompactCommand } from "../commands.js";
-import { piRecordField as recordField, type PiRpcError, type PiRpcRecord } from "../rpc.js";
-import { PI_REQUEST_TIMEOUT_MS, PI_SESSION_TIMEOUT_MS, MAX_EXTENSION_STATUSES } from "./limits.js";
-import { PI_PROVIDER, type PiServices } from "./services.js";
-import type { PiSession } from "./session.js";
-import type { PiUpdates } from "./sessionUpdates.js";
-import type { PendingPiPrompt, PiPromptSend } from "./turnState.js";
+import type { PiCompactCommand } from "../commands.ts";
+import { piRecordField as recordField, type PiRpcError, type PiRpcRecord } from "../rpc.ts";
+import { PI_REQUEST_TIMEOUT_MS, PI_SESSION_TIMEOUT_MS, MAX_EXTENSION_STATUSES } from "./limits.ts";
+import { PI_PROVIDER, type PiServices } from "./services.ts";
+import type { PiSession } from "./session.ts";
+import type { PiUpdates } from "./sessionUpdates.ts";
+import type { PendingPiPrompt, PiPromptSend } from "./turnState.ts";
 
 export function makePiRequests(services: PiServices, session: PiSession, updates: PiUpdates) {
   const sendPrompt = Effect.fnUntraced(function* (prompt: PiPromptSend) {

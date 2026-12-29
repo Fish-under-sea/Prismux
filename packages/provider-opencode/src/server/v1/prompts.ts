@@ -6,12 +6,12 @@ import { buildRuntimeInstructions } from "@prismux/provider-core/server/runtimeI
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as OpenCodeRuntime from "../OpenCodeRuntime.js";
-import { protocolError } from "./sdk.js";
-import type { OpenCodeV1Services } from "./services.js";
-import type { OpenCodeV1Settlement } from "./settlement.js";
-import type { ActiveOpenCodeTurn, OpenCodeThreadState } from "./state.js";
-import type { OpenCodeV1Transport } from "./transport.js";
+import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
+import { protocolError } from "./sdk.ts";
+import type { OpenCodeV1Services } from "./services.ts";
+import type { OpenCodeV1Settlement } from "./settlement.ts";
+import type { ActiveOpenCodeTurn, OpenCodeThreadState } from "./state.ts";
+import type { OpenCodeV1Transport } from "./transport.ts";
 
 export function makeOpenCodeV1Prompts(
   services: OpenCodeV1Services,

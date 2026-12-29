@@ -13,23 +13,23 @@ import {
   piRecordString as recordString,
   type PiRpcError,
   type PiRpcRecord,
-} from "../rpc.js";
-import type { PiExtensions } from "./extensionUi.js";
+} from "../rpc.ts";
+import type { PiExtensions } from "./extensionUi.ts";
 import {
   PI_UNSOLICITED_ACTIVITY_ERROR,
   SETTLE_PROBE_MAX_ATTEMPTS,
   SETTLE_PROBE_RETRY_DELAY,
   PI_COMPACTING_PROMPT_REJECTION,
-} from "./limits.js";
-import type { PiRequests } from "./requests.js";
-import { PI_PROVIDER, type PiServices } from "./services.js";
-import type { PiSession } from "./session.js";
-import type { PiUpdates } from "./sessionUpdates.js";
-import type { PiSettlement } from "./settlement.js";
-import type { PiStream } from "./streaming.js";
-import type { PiMetrics } from "./tokenUsage.js";
-import type { PiTools } from "./tools.js";
-import type { PiCompactionState, PiProviderRetryState, PiWake } from "./turnState.js";
+} from "./limits.ts";
+import type { PiRequests } from "./requests.ts";
+import { PI_PROVIDER, type PiServices } from "./services.ts";
+import type { PiSession } from "./session.ts";
+import type { PiUpdates } from "./sessionUpdates.ts";
+import type { PiSettlement } from "./settlement.ts";
+import type { PiStream } from "./streaming.ts";
+import type { PiMetrics } from "./tokenUsage.ts";
+import type { PiTools } from "./tools.ts";
+import type { PiCompactionState, PiProviderRetryState, PiWake } from "./turnState.ts";
 
 export const makePiEventLoop = Effect.fnUntraced(function* ({
   services,

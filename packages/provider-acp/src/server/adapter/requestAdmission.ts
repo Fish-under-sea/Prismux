@@ -5,14 +5,14 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
-import type { AcpBackground } from "./background.js";
-import type { AcpBackgroundSettlement } from "./backgroundSettlement.js";
-import { acpUnfinishedStopMessage } from "./providerIdentity.js";
-import type { AcpServices } from "./services.js";
-import type { AcpSessionState } from "./sessionState.js";
-import type { AcpTransport } from "./transport.js";
-import type { AcpTurnCompletion } from "./turnCompletion.js";
-import type { ActiveAcpTurn } from "./turnState.js";
+import type { AcpBackground } from "./background.ts";
+import type { AcpBackgroundSettlement } from "./backgroundSettlement.ts";
+import { acpUnfinishedStopMessage } from "./providerIdentity.ts";
+import type { AcpServices } from "./services.ts";
+import type { AcpSessionState } from "./sessionState.ts";
+import type { AcpTransport } from "./transport.ts";
+import type { AcpTurnCompletion } from "./turnCompletion.ts";
+import type { ActiveAcpTurn } from "./turnState.ts";
 
 export function makeAcpRequestAdmission({
   services,

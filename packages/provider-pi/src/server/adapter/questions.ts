@@ -3,13 +3,13 @@ import type {
   ProviderApprovalDecision,
 } from "@prismux/core-contracts";
 import * as Predicate from "effect/Predicate";
-import { PI_FILE_CHANGE_TOOLS } from "../mcpExtensionSource.js";
+import { PI_FILE_CHANGE_TOOLS } from "../mcpExtensionSource.ts";
 import {
   piRecordField as recordField,
   piRecordString as recordString,
   type PiRpcRecord,
-} from "../rpc.js";
-import type { PendingPiPrompt, PiCustomAnswerRoute } from "./turnState.js";
+} from "../rpc.ts";
+import type { PendingPiPrompt, PiCustomAnswerRoute } from "./turnState.ts";
 
 export function piApprovalRequestKind(title: string): "command" | "file-change" {
   const toolName = /^Allow (\S+)\?$/.exec(title)?.[1];

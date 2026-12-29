@@ -11,12 +11,12 @@ import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import type { OpenCode2Cleanup } from "./backgroundCleanup.js";
-import { textOf, stringField, promptOf } from "./eventModel.js";
-import type { OpenCode2Routing } from "./eventRouting.js";
-import type { OpenCode2Access } from "./modelAccess.js";
-import * as OpenCode2Client from "./OpenCode2Client.js";
-import type { OpenCode2Projection } from "./projection.js";
+import type { OpenCode2Cleanup } from "./backgroundCleanup.ts";
+import { textOf, stringField, promptOf } from "./eventModel.ts";
+import type { OpenCode2Routing } from "./eventRouting.ts";
+import type { OpenCode2Access } from "./modelAccess.ts";
+import * as OpenCode2Client from "./OpenCode2Client.ts";
+import type { OpenCode2Projection } from "./projection.ts";
 import {
   RECONNECT_ATTEMPTS,
   RECONNECT_DELAY,
@@ -25,16 +25,16 @@ import {
   whileAlive,
   LOST_BACKGROUND,
   INVENTORY_TIMEOUT,
-} from "./recoveryPolicy.js";
-import type { OpenCode2Reports } from "./reports.js";
-import type { OpenCode2RequestRouting } from "./requestRouting.js";
-import type { OpenCode2Requests } from "./requests.js";
-import type { OpenCode2Roster } from "./roster.js";
-import type { OpenCode2Services } from "./services.js";
-import type { ThreadState, TurnTerminal } from "./sessionModel.js";
-import type { OpenCode2Settlement } from "./settlement.js";
-import type { OpenCode2Terminal } from "./shells.js";
-import type { OpenCode2Transport } from "./transport.js";
+} from "./recoveryPolicy.ts";
+import type { OpenCode2Reports } from "./reports.ts";
+import type { OpenCode2RequestRouting } from "./requestRouting.ts";
+import type { OpenCode2Requests } from "./requests.ts";
+import type { OpenCode2Roster } from "./roster.ts";
+import type { OpenCode2Services } from "./services.ts";
+import type { ThreadState, TurnTerminal } from "./sessionModel.ts";
+import type { OpenCode2Settlement } from "./settlement.ts";
+import type { OpenCode2Terminal } from "./shells.ts";
+import type { OpenCode2Transport } from "./transport.ts";
 
 export const makeOpenCode2Recovery = Effect.fnUntraced(function* ({
   services,

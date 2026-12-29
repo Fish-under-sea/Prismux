@@ -14,7 +14,7 @@ import {
   piRecordNumber as recordNumber,
   piRecordString as recordString,
   type PiRpcRecord,
-} from "../rpc.js";
+} from "../rpc.ts";
 import {
   piApprovalRequestKind,
   piIsShellCommandApprovalTitle,
@@ -22,14 +22,14 @@ import {
   piExtensionDisplayName,
   piQuestion,
   piAskUserSingleSelectQuestion,
-} from "./questions.js";
-import type { PiRequests } from "./requests.js";
-import { PI_PROVIDER, type PiServices } from "./services.js";
-import type { PiSession } from "./session.js";
-import type { PiUpdates } from "./sessionUpdates.js";
-import type { PiStream } from "./streaming.js";
-import type { PiSubagents } from "./subagents.js";
-import { providerRef, type ActivePiTurn, type PendingPiPrompt } from "./turnState.js";
+} from "./questions.ts";
+import type { PiRequests } from "./requests.ts";
+import { PI_PROVIDER, type PiServices } from "./services.ts";
+import type { PiSession } from "./session.ts";
+import type { PiUpdates } from "./sessionUpdates.ts";
+import type { PiStream } from "./streaming.ts";
+import type { PiSubagents } from "./subagents.ts";
+import { providerRef, type ActivePiTurn, type PendingPiPrompt } from "./turnState.ts";
 
 export function makePiExtensions({
   services,

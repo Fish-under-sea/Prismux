@@ -2,22 +2,22 @@ import { makeProviderFailure } from "@prismux/provider-core/server/failure";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
-import type { AcpBackground } from "./background.js";
-import type { AcpBackgroundSettlement } from "./backgroundSettlement.js";
-import type { AcpAdapterV2RuntimeInput } from "./flavor.js";
-import type { AcpSessionContext } from "./identities.js";
-import type { AcpMcpContext } from "./mcpContext.js";
-import type { AcpChildSessions } from "./nativeChildren.js";
-import type { AcpApprovals } from "./requests.js";
-import type { AcpRuntimeState } from "./runtimeState.js";
-import type { AcpServices } from "./services.js";
-import type { AcpSessionState } from "./sessionState.js";
-import type { AcpTerminal } from "./terminalEnvironment.js";
-import type { AcpTools } from "./toolEvents.js";
-import { toolStatus } from "./toolModel.js";
-import type { AcpTransport } from "./transport.js";
-import type { AcpTurnCompletion } from "./turnCompletion.js";
-import { acpSubagentStatusIsTerminal } from "./turnState.js";
+import type { AcpBackground } from "./background.ts";
+import type { AcpBackgroundSettlement } from "./backgroundSettlement.ts";
+import type { AcpAdapterV2RuntimeInput } from "./flavor.ts";
+import type { AcpSessionContext } from "./identities.ts";
+import type { AcpMcpContext } from "./mcpContext.ts";
+import type { AcpChildSessions } from "./nativeChildren.ts";
+import type { AcpApprovals } from "./requests.ts";
+import type { AcpRuntimeState } from "./runtimeState.ts";
+import type { AcpServices } from "./services.ts";
+import type { AcpSessionState } from "./sessionState.ts";
+import type { AcpTerminal } from "./terminalEnvironment.ts";
+import type { AcpTools } from "./toolEvents.ts";
+import { toolStatus } from "./toolModel.ts";
+import type { AcpTransport } from "./transport.ts";
+import type { AcpTurnCompletion } from "./turnCompletion.ts";
+import { acpSubagentStatusIsTerminal } from "./turnState.ts";
 
 export function makeAcpRuntimeInput({
   services,

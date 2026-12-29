@@ -3,16 +3,16 @@ import { isOrchestrationV2WorkActive } from "@prismux/core-contracts";
 import type * as ProviderAdapter from "@prismux/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import type { OpenCode2Cleanup } from "./backgroundCleanup.js";
-import { ref } from "./eventModel.js";
-import type { OpenCode2Routing } from "./eventRouting.js";
-import type { OpenCode2Roster } from "./roster.js";
-import type { SubagentCall, Wake, ThreadState } from "./sessionModel.js";
-import type { OpenCode2Settlement } from "./settlement.js";
-import type { OpenCode2Terminal } from "./shells.js";
-import type { OpenCode2Transport } from "./transport.js";
-import { INTERRUPT_TIMEOUT } from "./turnPolicy.js";
-import type { OpenCode2TurnSubmission } from "./turnSubmission.js";
+import type { OpenCode2Cleanup } from "./backgroundCleanup.ts";
+import { ref } from "./eventModel.ts";
+import type { OpenCode2Routing } from "./eventRouting.ts";
+import type { OpenCode2Roster } from "./roster.ts";
+import type { SubagentCall, Wake, ThreadState } from "./sessionModel.ts";
+import type { OpenCode2Settlement } from "./settlement.ts";
+import type { OpenCode2Terminal } from "./shells.ts";
+import type { OpenCode2Transport } from "./transport.ts";
+import { INTERRUPT_TIMEOUT } from "./turnPolicy.ts";
+import type { OpenCode2TurnSubmission } from "./turnSubmission.ts";
 
 export function makeOpenCode2BackgroundWork({
   transport,

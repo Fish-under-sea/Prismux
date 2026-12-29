@@ -1,6 +1,6 @@
 import type { PermissionRuleset } from "@opencode-ai/sdk/v2";
 import type * as ProviderAdapter from "@prismux/provider-core/server/ProviderAdapter";
-import { nonEmptyString, recordValue, recordString } from "./sdk.js";
+import { nonEmptyString, recordValue, recordString } from "./sdk.ts";
 
 const OPENCODE_ALWAYS_ALLOWED_PERMISSIONS = [
   "question",

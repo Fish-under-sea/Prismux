@@ -15,18 +15,18 @@ import type * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Semaphore from "effect/Semaphore";
-import * as OpenCodeRuntime from "../OpenCodeRuntime.js";
-import { OPENCODE_PROVIDER } from "../protocol.js";
-import { makeOpenCodeProtocolLogger } from "./logging.js";
-import { sdkResponseForRawLog, isOpenCodeNotFound } from "./sdk.js";
-import { OpenCodeProviderCapabilitiesV2, type OpenCodeV1Services } from "./services.js";
+import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
+import { OPENCODE_PROVIDER } from "../protocol.ts";
+import { makeOpenCodeProtocolLogger } from "./logging.ts";
+import { sdkResponseForRawLog, isOpenCodeNotFound } from "./sdk.ts";
+import { OpenCodeProviderCapabilitiesV2, type OpenCodeV1Services } from "./services.ts";
 import type {
   TerminalTurnStatus,
   ActiveOpenCodeTurn,
   OpenCodeSubagentContext,
   OpenCodeThreadState,
   PendingOpenCodeRequest,
-} from "./state.js";
+} from "./state.ts";
 
 export const makeOpenCodeV1Transport = Effect.fnUntraced(function* (
   services: OpenCodeV1Services,

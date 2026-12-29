@@ -8,16 +8,16 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as OpenCodeRuntime from "../OpenCodeRuntime.js";
-import { OPENCODE_PROVIDER, openCodePermissionRequestKind } from "../protocol.js";
-import { protocolError, providerRef } from "./sdk.js";
-import type { OpenCodeV1Services } from "./services.js";
+import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
+import { OPENCODE_PROVIDER, openCodePermissionRequestKind } from "../protocol.ts";
+import { protocolError, providerRef } from "./sdk.ts";
+import type { OpenCodeV1Services } from "./services.ts";
 import {
   type OpenCodeRequestOwner,
   topLevelRequestOwner,
   type PendingOpenCodeRequest,
-} from "./state.js";
-import type { OpenCodeV1Transport } from "./transport.js";
+} from "./state.ts";
+import type { OpenCodeV1Transport } from "./transport.ts";
 
 export function makeOpenCodeV1Requests(
   services: OpenCodeV1Services,

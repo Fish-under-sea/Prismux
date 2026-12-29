@@ -7,8 +7,8 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import type { AcpAdapterV2Options } from "./flavor.js";
-import { writeAcpMcpCallLauncher, acpMcpContext } from "./mcpContext.js";
+import type { AcpAdapterV2Options } from "./flavor.ts";
+import { writeAcpMcpCallLauncher, acpMcpContext } from "./mcpContext.ts";
 
 export const makeAcpServices = Effect.fnUntraced(function* (options: AcpAdapterV2Options) {
   const random = yield* SecureRandom.SecureRandom;

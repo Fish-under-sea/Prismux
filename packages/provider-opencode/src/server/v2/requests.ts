@@ -8,20 +8,20 @@ import type {
 import { shouldAutoApproveInFullAccess } from "@prismux/core-shared/permissionPolicy";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { openCodePermissionRequestKind } from "../protocol.js";
-import { ref } from "./eventModel.js";
+import { openCodePermissionRequestKind } from "../protocol.ts";
+import { ref } from "./eventModel.ts";
 import {
   sessionGrantLabel,
   permissionGone,
   formGone,
   REQUEST_REPLY_TIMEOUT,
   deliver,
-} from "./permissionRules.js";
-import type { OpenCode2Projection } from "./projection.js";
-import type { OpenCode2Services } from "./services.js";
-import type { ThreadState, PendingRequest } from "./sessionModel.js";
-import type { OpenCode2Transport } from "./transport.js";
-import { ACTIVE_CHECK_TIMEOUT } from "./turnPolicy.js";
+} from "./permissionRules.ts";
+import type { OpenCode2Projection } from "./projection.ts";
+import type { OpenCode2Services } from "./services.ts";
+import type { ThreadState, PendingRequest } from "./sessionModel.ts";
+import type { OpenCode2Transport } from "./transport.ts";
+import { ACTIVE_CHECK_TIMEOUT } from "./turnPolicy.ts";
 
 export function makeOpenCode2Requests(
   services: OpenCode2Services,

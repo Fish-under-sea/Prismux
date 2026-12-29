@@ -15,8 +15,8 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { OPENCODE_PROVIDER } from "../protocol.js";
-import type { OpenCode2BackgroundWork } from "./background.js";
+import { OPENCODE_PROVIDER } from "../protocol.ts";
+import type { OpenCode2BackgroundWork } from "./background.ts";
 import {
   ref,
   sessionIdOf,
@@ -27,9 +27,9 @@ import {
   malformedModel,
   sameModel,
   agentFor,
-} from "./eventModel.js";
-import type { OpenCode2ThreadHistory } from "./history.js";
-import type { OpenCode2Access } from "./modelAccess.js";
+} from "./eventModel.ts";
+import type { OpenCode2ThreadHistory } from "./history.ts";
+import type { OpenCode2Access } from "./modelAccess.ts";
 import {
   DECLINED,
   DISMISSED,
@@ -40,23 +40,23 @@ import {
   formGone,
   REQUEST_REPLY_TIMEOUT,
   deliver,
-} from "./permissionRules.js";
-import type { OpenCode2Recovery } from "./recovery.js";
-import { RECONNECT_WAIT, INVENTORY_TIMEOUT } from "./recoveryPolicy.js";
-import type { OpenCode2RequestRouting } from "./requestRouting.js";
-import type { OpenCode2Requests } from "./requests.js";
-import type { OpenCode2Roster } from "./roster.js";
-import type { OpenCode2Services } from "./services.js";
-import type { OpenCode2Settlement } from "./settlement.js";
-import type { OpenCode2Terminal } from "./shells.js";
-import type { OpenCode2Transport } from "./transport.js";
+} from "./permissionRules.ts";
+import type { OpenCode2Recovery } from "./recovery.ts";
+import { RECONNECT_WAIT, INVENTORY_TIMEOUT } from "./recoveryPolicy.ts";
+import type { OpenCode2RequestRouting } from "./requestRouting.ts";
+import type { OpenCode2Requests } from "./requests.ts";
+import type { OpenCode2Roster } from "./roster.ts";
+import type { OpenCode2Services } from "./services.ts";
+import type { OpenCode2Settlement } from "./settlement.ts";
+import type { OpenCode2Terminal } from "./shells.ts";
+import type { OpenCode2Transport } from "./transport.ts";
 import {
   INTERRUPT_TIMEOUT,
   ACTIVE_CHECK_TIMEOUT,
   CLEAR_PROMPT_REJECTIONS,
   OPENCODE_2_STILL_STOPPING,
-} from "./turnPolicy.js";
-import type { OpenCode2TurnSubmission } from "./turnSubmission.js";
+} from "./turnPolicy.ts";
+import type { OpenCode2TurnSubmission } from "./turnSubmission.ts";
 
 export function makeOpenCode2SessionApi({
   services,

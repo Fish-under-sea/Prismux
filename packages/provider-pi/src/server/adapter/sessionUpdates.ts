@@ -13,15 +13,15 @@ import {
   piRecordField as recordField,
   piRecordString as recordString,
   type PiRpcRecord,
-} from "../rpc.js";
+} from "../rpc.ts";
 import {
   MAX_EXTENSION_STATUSES,
   MAX_EXTENSION_STATUS_KEY_LENGTH,
   MAX_EXTENSION_STATUS_TEXT_LENGTH,
-} from "./limits.js";
-import { PI_PROVIDER, PI_INHERIT_MODEL_SLUG } from "./services.js";
-import type { PiSession } from "./session.js";
-import type { ActivePiTurn, PiThreadState } from "./turnState.js";
+} from "./limits.ts";
+import { PI_PROVIDER, PI_INHERIT_MODEL_SLUG } from "./services.ts";
+import type { PiSession } from "./session.ts";
+import type { ActivePiTurn, PiThreadState } from "./turnState.ts";
 
 export function makePiUpdates(session: PiSession) {
   const emit = (event: ProviderAdapter.ProviderAdapterV2Event) =>

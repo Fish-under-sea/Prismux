@@ -4,11 +4,11 @@ import type * as ProviderAdapter from "@prismux/provider-core/server/ProviderAda
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { OPENCODE_PROVIDER } from "../protocol.js";
-import type { OpenCodeV1Services } from "./services.js";
-import type { OpenCodeWake, OpenCodeThreadState } from "./state.js";
-import type { OpenCodeV1Subagents } from "./subagents.js";
-import type { OpenCodeV1Transport } from "./transport.js";
+import { OPENCODE_PROVIDER } from "../protocol.ts";
+import type { OpenCodeV1Services } from "./services.ts";
+import type { OpenCodeWake, OpenCodeThreadState } from "./state.ts";
+import type { OpenCodeV1Subagents } from "./subagents.ts";
+import type { OpenCodeV1Transport } from "./transport.ts";
 
 export function makeOpenCodeV1Background(
   services: OpenCodeV1Services,

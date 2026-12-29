@@ -7,19 +7,19 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
-import type { AcpSessionContext } from "./identities.js";
+import type { AcpSessionContext } from "./identities.ts";
 import {
   ACP_PROMPT_INACTIVITY_SLICE_MILLIS,
   ACP_HOST_SLEEP_TOLERANCE_MILLIS,
-} from "./promptPolicy.js";
-import type { AcpApprovals } from "./requests.js";
-import type { AcpRuntimeState } from "./runtimeState.js";
-import type { AcpServices } from "./services.js";
-import type { AcpSessionState } from "./sessionState.js";
-import { toolStatus } from "./toolModel.js";
-import type { AcpTransport } from "./transport.js";
-import type { AcpTurnCompletion } from "./turnCompletion.js";
-import { type ActiveAcpTurn, acpSubagentStatusBlocksTurnSettlement } from "./turnState.js";
+} from "./promptPolicy.ts";
+import type { AcpApprovals } from "./requests.ts";
+import type { AcpRuntimeState } from "./runtimeState.ts";
+import type { AcpServices } from "./services.ts";
+import type { AcpSessionState } from "./sessionState.ts";
+import { toolStatus } from "./toolModel.ts";
+import type { AcpTransport } from "./transport.ts";
+import type { AcpTurnCompletion } from "./turnCompletion.ts";
+import { type ActiveAcpTurn, acpSubagentStatusBlocksTurnSettlement } from "./turnState.ts";
 
 export function makeAcpInactivity({
   services,

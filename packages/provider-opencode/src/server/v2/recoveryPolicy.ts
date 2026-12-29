@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as P from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import * as OpenCode2Server from "./OpenCode2Server.js";
+import * as OpenCode2Server from "./OpenCode2Server.ts";
 
 export const RECONNECT_ATTEMPTS = 5;
 

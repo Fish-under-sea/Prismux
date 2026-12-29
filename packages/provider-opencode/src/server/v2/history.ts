@@ -9,16 +9,16 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Stream from "effect/Stream";
-import { OPENCODE_PROVIDER } from "../protocol.js";
-import { ref, textOf } from "./eventModel.js";
-import * as OpenCode2Client from "./OpenCode2Client.js";
-import { REQUEST_REPLY_TIMEOUT } from "./permissionRules.js";
-import type { OpenCode2Services } from "./services.js";
-import type { ThreadState, Rule, ModelRef } from "./sessionModel.js";
-import type { OpenCode2Settlement } from "./settlement.js";
-import type { OpenCode2Subagents } from "./subagents.js";
-import type { OpenCode2Transport } from "./transport.js";
-import { ACTIVE_CHECK_TIMEOUT } from "./turnPolicy.js";
+import { OPENCODE_PROVIDER } from "../protocol.ts";
+import { ref, textOf } from "./eventModel.ts";
+import * as OpenCode2Client from "./OpenCode2Client.ts";
+import { REQUEST_REPLY_TIMEOUT } from "./permissionRules.ts";
+import type { OpenCode2Services } from "./services.ts";
+import type { ThreadState, Rule, ModelRef } from "./sessionModel.ts";
+import type { OpenCode2Settlement } from "./settlement.ts";
+import type { OpenCode2Subagents } from "./subagents.ts";
+import type { OpenCode2Transport } from "./transport.ts";
+import { ACTIVE_CHECK_TIMEOUT } from "./turnPolicy.ts";
 
 export function makeOpenCode2ThreadHistory(
   services: OpenCode2Services,

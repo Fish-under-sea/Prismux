@@ -1,11 +1,11 @@
 import { type Permission, Session } from "@opencode/client/effect";
 import { makeProviderFailure } from "@prismux/provider-core/server/failure";
 import * as Effect from "effect/Effect";
-import { formQuestions, deliver } from "./permissionRules.js";
-import type { OpenCode2Requests } from "./requests.js";
-import type { ThreadState, NativeForm } from "./sessionModel.js";
-import type { OpenCode2Settlement } from "./settlement.js";
-import type { OpenCode2Transport } from "./transport.js";
+import { formQuestions, deliver } from "./permissionRules.ts";
+import type { OpenCode2Requests } from "./requests.ts";
+import type { ThreadState, NativeForm } from "./sessionModel.ts";
+import type { OpenCode2Settlement } from "./settlement.ts";
+import type { OpenCode2Transport } from "./transport.ts";
 
 export function makeOpenCode2RequestRouting(
   transport: OpenCode2Transport,

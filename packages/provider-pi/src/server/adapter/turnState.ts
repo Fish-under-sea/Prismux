@@ -15,8 +15,8 @@ import type * as ProviderAdapter from "@prismux/provider-core/server/ProviderAda
 import type { TurnStepTimingTracker } from "@prismux/provider-core/server/turnStepTiming";
 import type * as DateTime from "effect/DateTime";
 import type * as Fiber from "effect/Fiber";
-import type { PiRpcRecord } from "../rpc.js";
-import { PI_PROVIDER } from "./services.js";
+import type { PiRpcRecord } from "../rpc.ts";
+import { PI_PROVIDER } from "./services.ts";
 
 export function providerRef(
   nativeId: string,

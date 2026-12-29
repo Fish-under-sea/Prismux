@@ -12,35 +12,35 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import type { AcpBackground } from "./background.js";
-import type { AcpBackgroundSettlement } from "./backgroundSettlement.js";
-import { isCompactionMessage, isCompactCommand } from "./capabilities.js";
-import type { AcpDeferredChildren } from "./carryover.js";
-import type { AcpConfiguration } from "./configureSession.js";
-import type { AcpSessionContext } from "./identities.js";
-import type { AcpChildSessions } from "./nativeChildren.js";
-import type { AcpPlanning } from "./planning.js";
-import type { AcpPromptDelivery } from "./promptDelivery.js";
-import type { AcpInactivity } from "./promptInactivity.js";
-import type { AcpPrompts } from "./promptParts.js";
-import { ACP_LOADED_COMMANDS_WAIT, sendPromptWhenIdle } from "./promptPolicy.js";
-import { nativeThreadId } from "./providerIdentity.js";
-import type { AcpRequestAdmission } from "./requestAdmission.js";
-import type { AcpRuntimeLifecycle } from "./runtimeLifecycle.js";
-import type { AcpRuntimeState } from "./runtimeState.js";
-import type { AcpServices } from "./services.js";
-import type { AcpSessionEvents } from "./sessionEvents.js";
-import type { AcpSessionState } from "./sessionState.js";
-import type { AcpUsage } from "./tokenUsage.js";
-import type { AcpTransport } from "./transport.js";
-import type { AcpTurnCompletion } from "./turnCompletion.js";
-import type { ActiveAcpTurn, ActiveAcpSubagent } from "./turnState.js";
-import type { AcpTurnContextInjection } from "./usageModel.js";
+import type { AcpBackground } from "./background.ts";
+import type { AcpBackgroundSettlement } from "./backgroundSettlement.ts";
+import { isCompactionMessage, isCompactCommand } from "./capabilities.ts";
+import type { AcpDeferredChildren } from "./carryover.ts";
+import type { AcpConfiguration } from "./configureSession.ts";
+import type { AcpSessionContext } from "./identities.ts";
+import type { AcpChildSessions } from "./nativeChildren.ts";
+import type { AcpPlanning } from "./planning.ts";
+import type { AcpPromptDelivery } from "./promptDelivery.ts";
+import type { AcpInactivity } from "./promptInactivity.ts";
+import type { AcpPrompts } from "./promptParts.ts";
+import { ACP_LOADED_COMMANDS_WAIT, sendPromptWhenIdle } from "./promptPolicy.ts";
+import { nativeThreadId } from "./providerIdentity.ts";
+import type { AcpRequestAdmission } from "./requestAdmission.ts";
+import type { AcpRuntimeLifecycle } from "./runtimeLifecycle.ts";
+import type { AcpRuntimeState } from "./runtimeState.ts";
+import type { AcpServices } from "./services.ts";
+import type { AcpSessionEvents } from "./sessionEvents.ts";
+import type { AcpSessionState } from "./sessionState.ts";
+import type { AcpUsage } from "./tokenUsage.ts";
+import type { AcpTransport } from "./transport.ts";
+import type { AcpTurnCompletion } from "./turnCompletion.ts";
+import type { ActiveAcpTurn, ActiveAcpSubagent } from "./turnState.ts";
+import type { AcpTurnContextInjection } from "./usageModel.ts";
 import {
   acpIsAppOwnedWakeTurn,
   acpIsProviderContinuationMessage,
   acpTurnStartShouldPreserveContinuation,
-} from "./wakeEvidence.js";
+} from "./wakeEvidence.ts";
 
 export function makeAcpTurnStart({
   services,

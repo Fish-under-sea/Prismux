@@ -2,40 +2,40 @@
 import * as ProviderAdapter from "@prismux/provider-core/server/ProviderAdapter";
 import { acpSelectionTransition } from "@prismux/provider-core/server/selectionTransition";
 import * as Effect from "effect/Effect";
-import { makeAcpBackground } from "./adapter/background.js";
-import { makeAcpBackgroundSettlement } from "./adapter/backgroundSettlement.js";
-import { makeAcpDeferredChildren } from "./adapter/carryover.js";
-import { makeAcpCloseSession } from "./adapter/closeSession.js";
-import { makeAcpConfiguration } from "./adapter/configureSession.js";
-import type { AcpAdapterV2Options } from "./adapter/flavor.js";
-import { makeAcpHistory } from "./adapter/history.js";
-import { makeAcpSessionContext } from "./adapter/identities.js";
-import { makeAcpChildSessions } from "./adapter/nativeChildren.js";
-import { makeAcpPlanning } from "./adapter/planning.js";
-import { makeAcpPostSettleEvents } from "./adapter/postSettleEvents.js";
-import { makeAcpPromptDelivery } from "./adapter/promptDelivery.js";
-import { makeAcpInactivity } from "./adapter/promptInactivity.js";
-import { makeAcpPrompts } from "./adapter/promptParts.js";
-import { makeAcpRequestAdmission } from "./adapter/requestAdmission.js";
-import { makeAcpApprovals } from "./adapter/requests.js";
-import { makeAcpRuntimeHandlers } from "./adapter/runtimeHandlers.js";
-import { makeAcpRuntimeInput } from "./adapter/runtimeInput.js";
-import { makeAcpRuntimeLifecycle } from "./adapter/runtimeLifecycle.js";
-import { makeAcpRuntimeState } from "./adapter/runtimeState.js";
-import { makeAcpServices } from "./adapter/services.js";
-import { makeAcpSessionApi } from "./adapter/sessionApi.js";
-import { makeAcpSessionEvents } from "./adapter/sessionEvents.js";
-import { makeAcpSessionState } from "./adapter/sessionState.js";
-import { makeAcpTurnStart } from "./adapter/startTurn.js";
-import { makeAcpSubagents } from "./adapter/subagents.js";
-import { makeAcpTerminal } from "./adapter/terminalEnvironment.js";
-import { makeAcpStreams } from "./adapter/textStreams.js";
-import { makeAcpUsage } from "./adapter/tokenUsage.js";
-import { makeAcpTools } from "./adapter/toolEvents.js";
-import { makeAcpTransport } from "./adapter/transport.js";
-import { makeAcpTurnCompletion } from "./adapter/turnCompletion.js";
+import { makeAcpBackground } from "./adapter/background.ts";
+import { makeAcpBackgroundSettlement } from "./adapter/backgroundSettlement.ts";
+import { makeAcpDeferredChildren } from "./adapter/carryover.ts";
+import { makeAcpCloseSession } from "./adapter/closeSession.ts";
+import { makeAcpConfiguration } from "./adapter/configureSession.ts";
+import type { AcpAdapterV2Options } from "./adapter/flavor.ts";
+import { makeAcpHistory } from "./adapter/history.ts";
+import { makeAcpSessionContext } from "./adapter/identities.ts";
+import { makeAcpChildSessions } from "./adapter/nativeChildren.ts";
+import { makeAcpPlanning } from "./adapter/planning.ts";
+import { makeAcpPostSettleEvents } from "./adapter/postSettleEvents.ts";
+import { makeAcpPromptDelivery } from "./adapter/promptDelivery.ts";
+import { makeAcpInactivity } from "./adapter/promptInactivity.ts";
+import { makeAcpPrompts } from "./adapter/promptParts.ts";
+import { makeAcpRequestAdmission } from "./adapter/requestAdmission.ts";
+import { makeAcpApprovals } from "./adapter/requests.ts";
+import { makeAcpRuntimeHandlers } from "./adapter/runtimeHandlers.ts";
+import { makeAcpRuntimeInput } from "./adapter/runtimeInput.ts";
+import { makeAcpRuntimeLifecycle } from "./adapter/runtimeLifecycle.ts";
+import { makeAcpRuntimeState } from "./adapter/runtimeState.ts";
+import { makeAcpServices } from "./adapter/services.ts";
+import { makeAcpSessionApi } from "./adapter/sessionApi.ts";
+import { makeAcpSessionEvents } from "./adapter/sessionEvents.ts";
+import { makeAcpSessionState } from "./adapter/sessionState.ts";
+import { makeAcpTurnStart } from "./adapter/startTurn.ts";
+import { makeAcpSubagents } from "./adapter/subagents.ts";
+import { makeAcpTerminal } from "./adapter/terminalEnvironment.ts";
+import { makeAcpStreams } from "./adapter/textStreams.ts";
+import { makeAcpUsage } from "./adapter/tokenUsage.ts";
+import { makeAcpTools } from "./adapter/toolEvents.ts";
+import { makeAcpTransport } from "./adapter/transport.ts";
+import { makeAcpTurnCompletion } from "./adapter/turnCompletion.ts";
 
-export { ACP_PROTOCOL } from "./adapter/promptPolicy.js";
+export { ACP_PROTOCOL } from "./adapter/promptPolicy.ts";
 
 export {
   type AcpAdapterV2RuntimeInput,
@@ -46,7 +46,7 @@ export {
   type AcpSubagentSessionEvent,
   type AcpAdapterV2SubagentUpdate,
   type AcpAdapterV2Options,
-} from "./adapter/flavor.js";
+} from "./adapter/flavor.ts";
 
 export {
   acpPerTurnPromptUsage,
@@ -58,19 +58,19 @@ export {
   type AcpTurnUsageWatcher,
   buildAcpProviderTurnTokenUsage,
   enrichAcpContextUsageFromTurnTokenUsage,
-} from "./adapter/usageModel.js";
+} from "./adapter/usageModel.ts";
 
-export { acpScopedNativeId, acpUnfinishedStopMessage } from "./adapter/providerIdentity.js";
+export { acpScopedNativeId, acpUnfinishedStopMessage } from "./adapter/providerIdentity.ts";
 
-export { AcpProviderCapabilitiesV2 } from "./adapter/capabilities.js";
+export { AcpProviderCapabilitiesV2 } from "./adapter/capabilities.ts";
 
-export { acpToolCallSnippetEdit, acpToolCallDiffPatch } from "./adapter/toolModel.js";
+export { acpToolCallSnippetEdit, acpToolCallDiffPatch } from "./adapter/toolModel.ts";
 
 export {
   acpPostSettleWakeEvidence,
   acpPostSettleContinuationOfferEvidence,
   acpCompletedTurnShouldTerminalizeTool,
-} from "./adapter/wakeEvidence.js";
+} from "./adapter/wakeEvidence.ts";
 
 export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
   options: AcpAdapterV2Options,

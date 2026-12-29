@@ -18,11 +18,11 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
-import * as OpenCodeRuntime from "../OpenCodeRuntime.js";
-import { OPENCODE_PROVIDER } from "../protocol.js";
-import { readableProviderErrorMessage } from "../providerErrorMessage.js";
-import { openCodeCommandFailed } from "../toolItems.js";
-import type { TerminalTurnStatus, ActiveOpenCodeTurn } from "./state.js";
+import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
+import { OPENCODE_PROVIDER } from "../protocol.ts";
+import { readableProviderErrorMessage } from "../providerErrorMessage.ts";
+import { openCodeCommandFailed } from "../toolItems.ts";
+import type { TerminalTurnStatus, ActiveOpenCodeTurn } from "./state.ts";
 
 export const OPENCODE_STOP_CONFIRM_TIMEOUT_MS = 10_000;
 

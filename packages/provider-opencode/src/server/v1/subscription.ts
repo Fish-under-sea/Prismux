@@ -5,11 +5,11 @@ import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import * as OpenCodeRuntime from "../OpenCodeRuntime.js";
-import type { OpenCodeV1Routing } from "./routing.js";
-import type { OpenCodeV1Settlement } from "./settlement.js";
-import type { OpenCodeV1Subagents } from "./subagents.js";
-import type { OpenCodeV1Transport } from "./transport.js";
+import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
+import type { OpenCodeV1Routing } from "./routing.ts";
+import type { OpenCodeV1Settlement } from "./settlement.ts";
+import type { OpenCodeV1Subagents } from "./subagents.ts";
+import type { OpenCodeV1Transport } from "./transport.ts";
 
 export const makeOpenCodeV1Stream = Effect.fnUntraced(function* (
   transport: OpenCodeV1Transport,

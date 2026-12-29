@@ -8,15 +8,15 @@ import {
   piRecordNumber as recordNumber,
   piRecordString as recordString,
   type PiRpcRecord,
-} from "../rpc.js";
-import { PI_PROVIDER, type PiServices } from "./services.js";
-import type { PiSession } from "./session.js";
-import type { PiUpdates } from "./sessionUpdates.js";
-import type { PiStream } from "./streaming.js";
-import type { PiSubagents } from "./subagents.js";
-import { extractPiTodoPlan } from "./todoPlan.js";
-import { contentText, piToolOutput } from "./toolOutput.js";
-import type { ActivePiTurn } from "./turnState.js";
+} from "../rpc.ts";
+import { PI_PROVIDER, type PiServices } from "./services.ts";
+import type { PiSession } from "./session.ts";
+import type { PiUpdates } from "./sessionUpdates.ts";
+import type { PiStream } from "./streaming.ts";
+import type { PiSubagents } from "./subagents.ts";
+import { extractPiTodoPlan } from "./todoPlan.ts";
+import { contentText, piToolOutput } from "./toolOutput.ts";
+import type { ActivePiTurn } from "./turnState.ts";
 
 export function makePiTools({
   services,

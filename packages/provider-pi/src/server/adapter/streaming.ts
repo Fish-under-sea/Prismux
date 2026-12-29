@@ -3,12 +3,12 @@ import { makeProviderRetryTurnItem } from "@prismux/provider-core/server/failure
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import { piRecordField as recordField, piRecordNumber as recordNumber } from "../rpc.js";
-import { STREAM_FLUSH_MS } from "./limits.js";
-import { PI_PROVIDER, type PiServices } from "./services.js";
-import type { PiSession } from "./session.js";
-import type { PiUpdates } from "./sessionUpdates.js";
-import { contentText } from "./toolOutput.js";
+import { piRecordField as recordField, piRecordNumber as recordNumber } from "../rpc.ts";
+import { STREAM_FLUSH_MS } from "./limits.ts";
+import { PI_PROVIDER, type PiServices } from "./services.ts";
+import type { PiSession } from "./session.ts";
+import type { PiUpdates } from "./sessionUpdates.ts";
+import { contentText } from "./toolOutput.ts";
 import {
   providerRef,
   type PiStreamItemState,
@@ -17,7 +17,7 @@ import {
   type PiProviderRetryState,
   compactionTitle,
   type ActivePiTurn,
-} from "./turnState.js";
+} from "./turnState.ts";
 
 export function makePiStream(services: PiServices, session: PiSession, updates: PiUpdates) {
   const baseItemFields = (

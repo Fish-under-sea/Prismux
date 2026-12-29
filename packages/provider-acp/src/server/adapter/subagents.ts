@@ -9,22 +9,22 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
-import { unknownRecord } from "../clientPolicy.js";
+import { unknownRecord } from "../clientPolicy.ts";
 import {
   acpContentBlockDisplayText,
   extractMcpToolCallIdentity,
   mergeToolCallState,
   type AcpToolCallState,
-} from "../runtimeModel.js";
-import type { AcpAdapterV2SubagentUpdate } from "./flavor.js";
-import type { AcpSessionContext } from "./identities.js";
-import type { AcpPlanning } from "./planning.js";
-import { ACP_SUBAGENT_TEXT_FLUSH_INTERVAL } from "./promptPolicy.js";
-import { makeProviderThread } from "./providerIdentity.js";
-import type { AcpServices } from "./services.js";
-import type { AcpSessionState } from "./sessionState.js";
-import type { AcpTerminal } from "./terminalEnvironment.js";
-import type { AcpStreams } from "./textStreams.js";
+} from "../runtimeModel.ts";
+import type { AcpAdapterV2SubagentUpdate } from "./flavor.ts";
+import type { AcpSessionContext } from "./identities.ts";
+import type { AcpPlanning } from "./planning.ts";
+import { ACP_SUBAGENT_TEXT_FLUSH_INTERVAL } from "./promptPolicy.ts";
+import { makeProviderThread } from "./providerIdentity.ts";
+import type { AcpServices } from "./services.ts";
+import type { AcpSessionState } from "./sessionState.ts";
+import type { AcpTerminal } from "./terminalEnvironment.ts";
+import type { AcpStreams } from "./textStreams.ts";
 import {
   appendToolContentText,
   toolStatus,
@@ -32,12 +32,12 @@ import {
   stoppedToolStatus,
   completedAtForStatus,
   shouldPersistToolUpdate,
-} from "./toolModel.js";
+} from "./toolModel.ts";
 import {
   type ActiveAcpTurn,
   type ActiveAcpSubagent,
   acpSubagentStatusIsTerminal,
-} from "./turnState.js";
+} from "./turnState.ts";
 
 export function makeAcpSubagents({
   services,

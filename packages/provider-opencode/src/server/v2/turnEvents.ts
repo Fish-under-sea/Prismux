@@ -3,22 +3,22 @@ import { toLiveTurnTimingFields } from "@prismux/provider-core/server/turnStepTi
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { readableProviderErrorMessage } from "../providerErrorMessage.js";
+import { readableProviderErrorMessage } from "../providerErrorMessage.ts";
 import {
   textOf,
   stringField,
   subagentOutput,
   claudeUsageLimit,
   isUsageLimit,
-} from "./eventModel.js";
-import type * as OpenCode2Client from "./OpenCode2Client.js";
-import type { OpenCode2Projection } from "./projection.js";
-import type { OpenCode2Roster } from "./roster.js";
-import type { ActiveTurn, SubagentCall, ThreadState } from "./sessionModel.js";
-import type { OpenCode2Settlement } from "./settlement.js";
-import type { OpenCode2Terminal } from "./shells.js";
-import type { OpenCode2Subagents } from "./subagents.js";
-import type { OpenCode2Transport } from "./transport.js";
+} from "./eventModel.ts";
+import type * as OpenCode2Client from "./OpenCode2Client.ts";
+import type { OpenCode2Projection } from "./projection.ts";
+import type { OpenCode2Roster } from "./roster.ts";
+import type { ActiveTurn, SubagentCall, ThreadState } from "./sessionModel.ts";
+import type { OpenCode2Settlement } from "./settlement.ts";
+import type { OpenCode2Terminal } from "./shells.ts";
+import type { OpenCode2Subagents } from "./subagents.ts";
+import type { OpenCode2Transport } from "./transport.ts";
 
 export function makeOpenCode2TurnEvents({
   transport,

@@ -14,16 +14,17 @@ import type * as ProviderHost from "@prismux/provider-core/server/ProviderHost";
 import { turnScopedSelectionTransition } from "@prismux/provider-core/server/selectionTransition";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { OpenCodeSettings } from "../../settings.js";
-import type * as OpenCodeRuntime from "../OpenCodeRuntime.js";
-import { OPENCODE_PROVIDER } from "../protocol.js";
+import { OpenCodeSettings } from "../../settings.ts";
+import type * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
+import { OPENCODE_PROVIDER } from "../protocol.ts";
 import {
   OpenCodeProviderCapabilitiesV2,
   type OpenCodeAdapterV2Options,
   makeOpenCodeV1Services,
-} from "./services.js";
+} from "./services.ts";
 
 const DEFAULT_OPENCODE_SETTINGS = Schema.decodeSync(OpenCodeSettings)({});
+const isOpenSessionError = Schema.is(ProviderAdapter.ProviderAdapterOpenSessionError);
 
 export type OpenCodeAdapterV2DriverEnv =
   | OpenCodeRuntime.OpenCodeRuntime
@@ -83,18 +84,27 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
     }),
     openSession: Effect.fn("OpenCodeAdapterV2.openSession")(
       function* (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) {
-        const { openV1Session } = yield* Effect.promise(() => import("./session.js"));
+        const { openV1Session } = yield* Effect.tryPromise({
+          try: () => import("./session.ts"),
+          catch: (cause) =>
+            new ProviderAdapter.ProviderAdapterOpenSessionError({
+              driver: OPENCODE_PROVIDER,
+              providerSessionId: input.providerSessionId,
+              cause,
+            }),
+        });
         return yield* openV1Session(services, input);
       },
       (effect, input) =>
         effect.pipe(
-          Effect.mapError(
-            (cause) =>
-              new ProviderAdapter.ProviderAdapterOpenSessionError({
-                driver: OPENCODE_PROVIDER,
-                providerSessionId: input.providerSessionId,
-                cause,
-              }),
+          Effect.mapError((cause) =>
+            isOpenSessionError(cause)
+              ? cause
+              : new ProviderAdapter.ProviderAdapterOpenSessionError({
+                  driver: OPENCODE_PROVIDER,
+                  providerSessionId: input.providerSessionId,
+                  cause,
+                }),
           ),
         ),
     ),

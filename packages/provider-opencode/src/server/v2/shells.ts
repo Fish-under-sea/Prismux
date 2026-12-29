@@ -2,13 +2,13 @@ import * as Shell from "@opencode/schema/shell";
 import { compareSemverVersions } from "@prismux/core-shared/semver";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { ref, stringField } from "./eventModel.js";
-import type { OpenCode2Projection } from "./projection.js";
-import { INVENTORY_TIMEOUT } from "./recoveryPolicy.js";
-import type { OpenCode2Roster } from "./roster.js";
-import type { OpenCode2Services } from "./services.js";
-import type { ThreadState } from "./sessionModel.js";
-import type { OpenCode2Transport } from "./transport.js";
+import { ref, stringField } from "./eventModel.ts";
+import type { OpenCode2Projection } from "./projection.ts";
+import { INVENTORY_TIMEOUT } from "./recoveryPolicy.ts";
+import type { OpenCode2Roster } from "./roster.ts";
+import type { OpenCode2Services } from "./services.ts";
+import type { ThreadState } from "./sessionModel.ts";
+import type { OpenCode2Transport } from "./transport.ts";
 
 export function makeOpenCode2Terminal(
   services: OpenCode2Services,

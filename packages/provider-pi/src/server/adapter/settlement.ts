@@ -4,22 +4,22 @@ import { toTurnTokenTimingFields } from "@prismux/provider-core/server/turnStepT
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
-import { piRecordString as recordString } from "../rpc.js";
-import { PI_REQUEST_TIMEOUT_MS } from "./limits.js";
-import type { PiRequests } from "./requests.js";
-import { PI_PROVIDER, type PiServices } from "./services.js";
-import type { PiSession } from "./session.js";
-import { piSessionListing, walkPiBranch } from "./sessionTree.js";
-import type { PiUpdates } from "./sessionUpdates.js";
-import type { PiStream } from "./streaming.js";
-import type { PiMetrics } from "./tokenUsage.js";
+import { piRecordString as recordString } from "../rpc.ts";
+import { PI_REQUEST_TIMEOUT_MS } from "./limits.ts";
+import type { PiRequests } from "./requests.ts";
+import { PI_PROVIDER, type PiServices } from "./services.ts";
+import type { PiSession } from "./session.ts";
+import { piSessionListing, walkPiBranch } from "./sessionTree.ts";
+import type { PiUpdates } from "./sessionUpdates.ts";
+import type { PiStream } from "./streaming.ts";
+import type { PiMetrics } from "./tokenUsage.ts";
 import {
   providerRef,
   type ActivePiTurn,
   type PiTurnTreeRefs,
   type PiThreadState,
   type PiWake,
-} from "./turnState.js";
+} from "./turnState.ts";
 
 export function makePiSettlement({
   services,

@@ -30,17 +30,17 @@ import {
   turnPromptId,
   commandOf,
   skillMentions,
-} from "./eventModel.js";
-import type { OpenCode2Access } from "./modelAccess.js";
-import * as OpenCode2Client from "./OpenCode2Client.js";
-import type { OpenCode2Projection } from "./projection.js";
-import type { OpenCode2Recovery } from "./recovery.js";
-import { INVENTORY_TIMEOUT } from "./recoveryPolicy.js";
-import type { OpenCode2Services } from "./services.js";
-import type { ActiveTurn, ThreadState } from "./sessionModel.js";
-import type { OpenCode2Settlement } from "./settlement.js";
-import type { OpenCode2Transport } from "./transport.js";
-import { INSTRUCTIONS_KEY, MCP_TOOL_RELOAD_SETTLE, ACTIVE_CHECK_TIMEOUT } from "./turnPolicy.js";
+} from "./eventModel.ts";
+import type { OpenCode2Access } from "./modelAccess.ts";
+import * as OpenCode2Client from "./OpenCode2Client.ts";
+import type { OpenCode2Projection } from "./projection.ts";
+import type { OpenCode2Recovery } from "./recovery.ts";
+import { INVENTORY_TIMEOUT } from "./recoveryPolicy.ts";
+import type { OpenCode2Services } from "./services.ts";
+import type { ActiveTurn, ThreadState } from "./sessionModel.ts";
+import type { OpenCode2Settlement } from "./settlement.ts";
+import type { OpenCode2Transport } from "./transport.ts";
+import { INSTRUCTIONS_KEY, MCP_TOOL_RELOAD_SETTLE, ACTIVE_CHECK_TIMEOUT } from "./turnPolicy.ts";
 
 export const makeOpenCode2TurnSubmission = Effect.fnUntraced(function* ({
   services,

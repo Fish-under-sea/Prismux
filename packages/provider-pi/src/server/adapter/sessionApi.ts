@@ -13,30 +13,30 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import { parsePiCompactCommand } from "../commands.js";
+import { parsePiCompactCommand } from "../commands.ts";
 import {
   piRecordField as recordField,
   piRecordNumber as recordNumber,
   piRecordString as recordString,
-} from "../rpc.js";
-import type { PiEventLoop } from "./events.js";
-import type { PiExtensions } from "./extensionUi.js";
-import { piIsShellCommandApprovalTitle, piUiResponse } from "./questions.js";
-import type { PiRequests } from "./requests.js";
-import { PI_PROVIDER, type PiServices } from "./services.js";
-import type { PiSession } from "./session.js";
+} from "../rpc.ts";
+import type { PiEventLoop } from "./events.ts";
+import type { PiExtensions } from "./extensionUi.ts";
+import { piIsShellCommandApprovalTitle, piUiResponse } from "./questions.ts";
+import type { PiRequests } from "./requests.ts";
+import { PI_PROVIDER, type PiServices } from "./services.ts";
+import type { PiSession } from "./session.ts";
 import {
   type PiForkBoundary,
   piForkBoundary,
   piForkEntry,
   piThreadSnapshot,
-} from "./sessionTree.js";
-import type { PiUpdates } from "./sessionUpdates.js";
-import type { PiSettlement } from "./settlement.js";
-import type { PiStream } from "./streaming.js";
-import type { PiThreads } from "./threads.js";
-import { contentText } from "./toolOutput.js";
-import { providerRef, type ActivePiTurn, isLiveSessionOf } from "./turnState.js";
+} from "./sessionTree.ts";
+import type { PiUpdates } from "./sessionUpdates.ts";
+import type { PiSettlement } from "./settlement.ts";
+import type { PiStream } from "./streaming.ts";
+import type { PiThreads } from "./threads.ts";
+import { contentText } from "./toolOutput.ts";
+import { providerRef, type ActivePiTurn, isLiveSessionOf } from "./turnState.ts";
 
 export function makePiApi({
   services,

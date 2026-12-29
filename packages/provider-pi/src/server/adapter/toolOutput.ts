@@ -5,7 +5,7 @@ import {
   piRecordField as recordField,
   piRecordNumber as recordNumber,
   piRecordString as recordString,
-} from "../rpc.js";
+} from "../rpc.ts";
 
 export function contentText(content: unknown): string {
   if (!Array.isArray(content)) {
