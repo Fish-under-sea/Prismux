@@ -5893,6 +5893,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   ).pipe(Effect.provideService(Path.Path, path));
   const hostEnvironment = yield* HostProcess.Environment;
   const hostPlatform = yield* HostProcess.Platform;
+  const hostUserId = yield* HostProcess.UserId;
   const hostHomeDir = yield* HostProcess.HomeDirectory;
   const contextInjectionTracker = createTurnContextInjectionTracker();
   const sdkInitSkillsByNativeThread = new Map<string, ReadonlyArray<ContextInjectionSkillEntry>>();
@@ -13868,6 +13869,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               path,
               resolvedTurnCwd,
               hostPlatform,
+              hostUserId,
             ),
           };
           // One step, so the replaced process cannot exit between the install and the handoff.

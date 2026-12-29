@@ -130,6 +130,18 @@ describe("tailClaudeTaskOutput", () => {
 });
 
 describe("claudeTaskOutputRoot", () => {
+  it.effect("回放只跟踪指定用户的任务目录，缺少系统 UID 时默认不探测", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const environment = { CLAUDE_CODE_TMPDIR: "fixture" };
+      const root = claudeTaskOutputRoot(environment, path, "workspace", "win32", 1000);
+      assert.equal(root, path.resolve("workspace", "fixture", "claude-1000"));
+      if (process.getuid === undefined) {
+        assert.isUndefined(claudeTaskOutputRoot(environment, path, "workspace", "win32"));
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect.skipIf(process.getuid === undefined)(
     "uses the temp dir Claude Code resolves from its environment on each platform",
     () =>
