@@ -1,4 +1,5 @@
 import { DatabaseReclaimError, type DatabaseStorageStatus } from "@prismux/core-contracts";
+import * as NodeSqliteClient from "@prismux/core-shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -78,8 +79,12 @@ const make = Effect.gen(function* () {
     layout !== undefined
       ? Effect.succeed(layout)
       : Effect.gen(function* () {
-          const size = yield* sql<{ readonly page_size: number }>`PRAGMA page_size`;
-          const mode = yield* sql<{ readonly auto_vacuum: number }>`PRAGMA auto_vacuum`;
+          const size = yield* sql<{ readonly page_size: number }>`PRAGMA page_size`.pipe(
+            NodeSqliteClient.readOnly,
+          );
+          const mode = yield* sql<{ readonly auto_vacuum: number }>`PRAGMA auto_vacuum`.pipe(
+            NodeSqliteClient.readOnly,
+          );
           const autoVacuum = mode[0]?.auto_vacuum ?? 0;
           layout = {
             pageSize: size[0]?.page_size ?? 0,
@@ -91,8 +96,12 @@ const make = Effect.gen(function* () {
   );
   const readPages = Effect.gen(function* () {
     const { pageSize, incrementalVacuum } = yield* readLayout;
-    const pages = yield* sql<{ readonly page_count: number }>`PRAGMA page_count`;
-    const free = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
+    const pages = yield* sql<{ readonly page_count: number }>`PRAGMA page_count`.pipe(
+      NodeSqliteClient.readOnly,
+    );
+    const free = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`.pipe(
+      NodeSqliteClient.readOnly,
+    );
     return {
       databaseBytes: (pages[0]?.page_count ?? 0) * pageSize,
       reclaimableBytes: (free[0]?.freelist_count ?? 0) * pageSize,

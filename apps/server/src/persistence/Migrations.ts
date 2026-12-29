@@ -6,6 +6,11 @@ import {
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,
   DATABASE_MIGRATIONS_STARTED_MESSAGE,
 } from "@prismux/core-shared/databaseMigrationLog";
+import {
+  applyBaselineSchema,
+  BASELINE_MIGRATION_ID,
+  isFreshEmptyDatabase,
+} from "./BaselineSchema.ts";
 import { reconcileV2PreviewMigration } from "./reconcileV2PreviewMigration.ts";
 
 import Migration0001 from "./Migrations/001_OrchestrationEvents.ts";
@@ -316,41 +321,68 @@ const run = Migrator.make({});
 
 export interface RunMigrationsOptions {
   readonly toMigrationInclusive?: number | undefined;
+  /** 跳过全新空库基线快照并从 001 逐条执行增量迁移（主要用于等价性校验测试）。 */
+  readonly skipBaseline?: boolean | undefined;
 }
 
 export const runMigrations = Effect.fn("runMigrations")(function* ({
   toMigrationInclusive,
+  skipBaseline = false,
 }: RunMigrationsOptions = {}) {
   // The desktop waits past its readiness budget until the finished line follows this one.
   const hasPending = yield* hasPendingMigrations();
   if (hasPending) yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
-  const includesV2 =
-    toMigrationInclusive === undefined || toMigrationInclusive >= FIRST_V2_MIGRATION_ID;
-  // The reconcile takes the write lock; CLI startup must not contend with the server for a no-op.
-  const previewMigrations = includesV2 && hasPending ? yield* reconcileV2PreviewMigration() : [];
-  if (includesV2) {
-    yield* assertV2MigrationsCanRun(toMigrationInclusive);
-  }
   const sql = yield* SqlClient.SqlClient;
-  const ledger = yield* sql`
-    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
-  `;
-  const [latest] =
-    ledger.length === 0
-      ? []
-      : yield* sql<{
-          readonly id: number | null;
-        }>`SELECT MAX(migration_id) AS id FROM effect_sql_migrations`;
-  const latestRecordedId = latest?.id ?? 0;
+  const canUseBaseline =
+    !skipBaseline &&
+    hasPending &&
+    (toMigrationInclusive === undefined || toMigrationInclusive >= BASELINE_MIGRATION_ID) &&
+    (yield* isFreshEmptyDatabase(sql));
+
+  const executedMigrations: Array<readonly [id: number, name: string]> = [];
+  let initialLatestRecordedId = 0;
+  let latestRecordedId = 0;
+  let baselineApplied = false;
+
+  if (canUseBaseline) {
+    const baselineEntries = migrationManifest.filter(([id]) => id <= BASELINE_MIGRATION_ID);
+    baselineApplied = yield* applyBaselineSchema(sql, baselineEntries);
+    if (baselineApplied) {
+      executedMigrations.push(...baselineEntries);
+      latestRecordedId = BASELINE_MIGRATION_ID;
+    }
+  }
+
+  if (!baselineApplied) {
+    const includesV2 =
+      toMigrationInclusive === undefined || toMigrationInclusive >= FIRST_V2_MIGRATION_ID;
+    // The reconcile takes the write lock; CLI startup must not contend with the server for a no-op.
+    const previewMigrations = includesV2 && hasPending ? yield* reconcileV2PreviewMigration() : [];
+    if (includesV2) {
+      yield* assertV2MigrationsCanRun(toMigrationInclusive);
+    }
+    const ledger = yield* sql`
+      SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
+    `;
+    const [latest] =
+      ledger.length === 0
+        ? []
+        : yield* sql<{
+            readonly id: number | null;
+          }>`SELECT MAX(migration_id) AS id FROM effect_sql_migrations`;
+    initialLatestRecordedId = latest?.id ?? 0;
+    latestRecordedId = initialLatestRecordedId;
+    executedMigrations.push(...previewMigrations);
+  }
+
   const pending = migrationEntries.filter(
     ([id]) =>
       id > latestRecordedId && (toMigrationInclusive === undefined || id <= toMigrationInclusive),
   );
   // One transaction per migration: an index build on a large database can take minutes, and a
   // restart then resumes after the last finished migration instead of rolling all of them back.
-  const executedMigrations: Array<readonly [id: number, name: string]> = [...previewMigrations];
   for (const [index, [id, name]] of pending.entries()) {
-    if (latestRecordedId > 0) {
+    if (initialLatestRecordedId > 0) {
       yield* Effect.log(DATABASE_MIGRATION_PROGRESS_MESSAGE).pipe(
         Effect.annotateLogs({
           migration: `${id}_${name}`,
@@ -361,7 +393,9 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
     executedMigrations.push(...(yield* run({ loader: makeMigrationLoader(id) })));
   }
   const migrations = executedMigrations.map(([id, name]) => `${id}_${name}`);
-  yield* migrations.length === 0
+  // 只要入口因 hasPending 输出过 STARTED 日志，即使并发进程抢先完成导致本进程迁移集为空，
+  // 也必须成对输出 FINISHED 日志，防止桌面端就绪探测无限等待。
+  yield* !hasPending && migrations.length === 0
     ? Effect.logDebug("Database schema is current")
     : Effect.log(DATABASE_MIGRATIONS_FINISHED_MESSAGE).pipe(Effect.annotateLogs({ migrations }));
 

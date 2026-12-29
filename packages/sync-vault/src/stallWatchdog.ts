@@ -1,11 +1,13 @@
-import http from "node:http";
-import https from "node:https";
-import { Readable } from "node:stream";
+import * as NodeHttp from "node:http";
+import * as NodeHttps from "node:https";
+import * as NodeStream from "node:stream";
 import { DEFAULT_METADATA_TIMEOUT_MS, DEFAULT_STALL_TIMEOUT_MS } from "./types.js";
 
 export { DEFAULT_METADATA_TIMEOUT_MS, DEFAULT_STALL_TIMEOUT_MS };
 
 const UPLOAD_CHUNK_SIZE = 64 * 1024;
+/** 防止异常无限流耗尽内存的默认单次响应体积上限（256 MiB）。 */
+export const DEFAULT_MAX_RESPONSE_BYTES = 256 * 1024 * 1024;
 
 interface DestroyableEmitter {
   destroyed?: boolean;
@@ -65,8 +67,12 @@ function validateTimeoutMs(timeoutMs: number, label: string): void {
 export async function readStreamWithStallWatchdog(
   stream: NodeJS.ReadableStream,
   stallTimeoutMs: number = DEFAULT_STALL_TIMEOUT_MS,
+  maxBytes: number = DEFAULT_MAX_RESPONSE_BYTES,
 ): Promise<Buffer> {
   validateTimeoutMs(stallTimeoutMs, "stallTimeoutMs");
+  if (!Number.isFinite(maxBytes) || maxBytes <= 0) {
+    throw new RangeError("maxBytes must be a positive finite number.");
+  }
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let cleanupListeners: (() => void) | undefined;
@@ -81,6 +87,7 @@ export async function readStreamWithStallWatchdog(
   try {
     return await new Promise<Buffer>((resolve, reject) => {
       const chunks: Buffer[] = [];
+      let totalBytes = 0;
       let settled = false;
 
       const finishResolve = (): void => {
@@ -102,6 +109,16 @@ export async function readStreamWithStallWatchdog(
       const onData = (chunk: Buffer | string): void => {
         const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
         if (buf.length > 0) {
+          totalBytes += buf.length;
+          if (totalBytes > maxBytes) {
+            const limitError = new RangeError(
+              `Stream payload exceeded maximum allowed size (${maxBytes} bytes).`,
+            );
+            const destroyable = stream as unknown as DestroyableEmitter;
+            finishReject(limitError);
+            safeDestroyEmitter(destroyable, limitError);
+            return;
+          }
           chunks.push(buf);
           resetWatchdog();
         }
@@ -162,25 +179,27 @@ export interface WatchdogHttpRequestOptions {
   url: string | URL;
   method: string;
   headers?: Record<string, string | number | string[] | undefined>;
-  body?: Buffer | Uint8Array | string | Readable;
+  body?: Buffer | Uint8Array | string | NodeStream.Readable;
   stallTimeoutMs?: number;
   metadataTimeoutMs?: number;
   isMetadataRequest?: boolean;
-  agent?: http.Agent | https.Agent | false;
+  agent?: NodeHttp.Agent | NodeHttps.Agent | false;
   rejectUnauthorized?: boolean;
+  /** 单次响应体允许累积的最大字节数，默认 256 MiB。 */
+  maxResponseBytes?: number;
 }
 
 export interface WatchdogHttpResponse {
   statusCode: number;
   statusMessage: string;
-  headers: http.IncomingHttpHeaders;
+  headers: NodeHttp.IncomingHttpHeaders;
   body: Buffer;
 }
 
 function normalizeHeaders(
   headers?: Record<string, string | number | string[] | undefined>,
-): http.OutgoingHttpHeaders {
-  const out: http.OutgoingHttpHeaders = {};
+): NodeHttp.OutgoingHttpHeaders {
+  const out: NodeHttp.OutgoingHttpHeaders = {};
   if (!headers) return out;
   for (const [key, value] of Object.entries(headers)) {
     if (value !== undefined) {
@@ -205,20 +224,24 @@ export async function requestWithStallWatchdog(
   const stallTimeoutMs = options.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS;
   const metadataTimeoutMs = options.metadataTimeoutMs ?? DEFAULT_METADATA_TIMEOUT_MS;
   const activeTimeoutMs = isMetadata ? metadataTimeoutMs : stallTimeoutMs;
+  const maxResponseBytes = options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
 
   validateTimeoutMs(activeTimeoutMs, isMetadata ? "metadataTimeoutMs" : "stallTimeoutMs");
+  if (!Number.isFinite(maxResponseBytes) || maxResponseBytes <= 0) {
+    throw new RangeError("maxResponseBytes must be a positive finite number.");
+  }
 
   const isHttps = targetUrl.protocol === "https:";
   if (targetUrl.protocol !== "http:" && !isHttps) {
     throw new Error(`Unsupported URL protocol: ${targetUrl.protocol}`);
   }
 
-  let ephemeralAgent: https.Agent | undefined;
-  let agent: http.Agent | https.Agent | false;
+  let ephemeralAgent: NodeHttps.Agent | undefined;
+  let agent: NodeHttp.Agent | NodeHttps.Agent | false;
   if (options.agent !== undefined) {
     agent = options.agent;
   } else if (isHttps && options.rejectUnauthorized === false) {
-    ephemeralAgent = new https.Agent({
+    ephemeralAgent = new NodeHttps.Agent({
       rejectUnauthorized: false,
       keepAlive: false,
     });
@@ -230,10 +253,10 @@ export async function requestWithStallWatchdog(
 
   const outgoingHeaders = normalizeHeaders(options.headers);
   let bodyBuffer: Buffer | undefined;
-  let bodyStream: Readable | undefined;
+  let bodyStream: NodeStream.Readable | undefined;
 
   if (options.body !== undefined) {
-    if (options.body instanceof Readable) {
+    if (options.body instanceof NodeStream.Readable) {
       bodyStream = options.body;
     } else if (typeof options.body === "string") {
       bodyBuffer = Buffer.from(options.body, "utf8");
@@ -257,8 +280,8 @@ export async function requestWithStallWatchdog(
   }
 
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let reqRef: http.ClientRequest | undefined;
-  let resRef: http.IncomingMessage | undefined;
+  let reqRef: NodeHttp.ClientRequest | undefined;
+  let resRef: NodeHttp.IncomingMessage | undefined;
 
   const clearWatchdog = (): void => {
     if (timer !== undefined) {
@@ -272,8 +295,9 @@ export async function requestWithStallWatchdog(
       let settled = false;
       let responseReceived = false;
       const responseChunks: Buffer[] = [];
+      let totalResponseBytes = 0;
 
-      const requestOptions: http.RequestOptions = {
+      const requestOptions: NodeHttp.RequestOptions = {
         protocol: targetUrl.protocol,
         hostname: targetUrl.hostname,
         port: targetUrl.port ? Number(targetUrl.port) : isHttps ? 443 : 80,
@@ -283,7 +307,7 @@ export async function requestWithStallWatchdog(
         agent,
       };
 
-      const req = isHttps ? https.request(requestOptions) : http.request(requestOptions);
+      const req = isHttps ? NodeHttps.request(requestOptions) : NodeHttp.request(requestOptions);
       reqRef = req;
 
       const cleanupBodyStream = (): void => {
@@ -296,6 +320,15 @@ export async function requestWithStallWatchdog(
       const onResData = (chunk: Buffer | string): void => {
         const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
         if (buf.length > 0) {
+          totalResponseBytes += buf.length;
+          if (totalResponseBytes > maxResponseBytes) {
+            failWithError(
+              new RangeError(
+                `HTTP response exceeded maximum allowed size (${maxResponseBytes} bytes).`,
+              ),
+            );
+            return;
+          }
           responseChunks.push(buf);
           resetWatchdog();
         }
@@ -417,11 +450,12 @@ export async function requestWithStallWatchdog(
         failWithError(err);
       };
 
-      const onResponse = (res: http.IncomingMessage): void => {
+      const onResponse = (res: NodeHttp.IncomingMessage): void => {
         responseReceived = true;
         resRef = res;
-        // Headers received -> connection made progress; stop pumping if server rejected early (e.g. 412).
+        // 服务端提前返回响应（如 412）：先停止并安全销毁未读完的请求体流，避免摘除监听后触发未捕获 error。
         cleanupBodyStream();
+        safeDestroyEmitter(bodyStream as unknown as DestroyableEmitter | undefined);
         resetWatchdog();
         res.on("data", onResData);
         res.on("end", onResEnd);

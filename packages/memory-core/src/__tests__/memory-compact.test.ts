@@ -1,10 +1,17 @@
-import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { test } from "node:test";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
+import * as NodeTest from "node:test";
 import { MEMORY_DB_JOURNAL_SIZE_LIMIT_BYTES, SqliteMemoryStore } from "../index.js";
+
+const assert: typeof NodeAssert = NodeAssert;
+const { mkdtemp, rm } = NodeFSP;
+const { tmpdir } = NodeOS;
+const { join } = NodePath;
+const { DatabaseSync } = NodeSqlite;
+const { test } = NodeTest;
 
 test("SqliteMemoryStore configures 64 MiB journal_size_limit, INCREMENTAL auto_vacuum, and compact() purges old tombstones & excess recall snapshots", async () => {
   const tempRoot = await mkdtemp(join(tmpdir(), "prismux-mem-compact-"));

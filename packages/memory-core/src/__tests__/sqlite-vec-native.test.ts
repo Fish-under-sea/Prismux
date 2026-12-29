@@ -1,9 +1,9 @@
-import assert from "node:assert/strict";
-import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { test } from "node:test";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
+import * as NodeTest from "node:test";
 import {
   PRISMUX_SQLITE_VEC_PATH_ENV,
   SqliteMemoryStore,
@@ -12,6 +12,13 @@ import {
   normalizeAsarUnpackedCandidates,
   resolveSqliteVecCandidatePaths,
 } from "../index.js";
+
+const assert: typeof NodeAssert = NodeAssert;
+const { copyFile, mkdir, mkdtemp, rm } = NodeFSP;
+const { tmpdir } = NodeOS;
+const { join, resolve } = NodePath;
+const { DatabaseSync } = NodeSqlite;
+const { test } = NodeTest;
 
 test("sqlite-vec loads out-of-the-box in dev mode, reports real vec_version(), and executes KNN + FTS5 hybrid search", async () => {
   const store = new SqliteMemoryStore({
@@ -276,7 +283,7 @@ test("SqliteMemoryStore loads vec0 from Electron resourcesPath, PRISMUX_SQLITE_V
 });
 
 test("SqliteMemoryStore degrades gracefully to FTS5-only with diagnostics when vec0.dll is missing", async () => {
-  const missingDll = join(tmpdir(), `missing-prismux-vec0-${Date.now()}.dll`);
+  const missingDll = join(tmpdir(), "missing-prismux-vec0-nonexistent.dll");
   const store = new SqliteMemoryStore({
     dbPath: ":memory:",
     machineId: "degraded-regression",

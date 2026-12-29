@@ -26,7 +26,7 @@ import {
   controlReadError,
   shellSnapshotReadError,
 } from "./ProjectionSchemaCodecs.ts";
-import { ProviderBatchProjectionState } from "./ProjectionWriter.ts";
+import { ProviderBatchProjectionState } from "./ProjectionBatchState.ts";
 import type { makeCanonicalProjectionRepository } from "./CanonicalProjectionRepository.ts";
 
 export function makeThreadReadRepository(
@@ -583,7 +583,9 @@ export function makeThreadReadRepository(
       ];
     },
     (effect, threadId) =>
-      effect.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
+      sql
+        .withTransaction(effect)
+        .pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
   );
 
   const getMessagesById = Effect.fn("ProjectionStore.getMessagesById")(

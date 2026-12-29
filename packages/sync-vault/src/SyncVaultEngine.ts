@@ -48,6 +48,10 @@ export interface SyncNowOptions {
   localPayload?: SyncVaultPayload;
   baseConfig?: Record<string, unknown>;
   expectedEtag?: string | null;
+  /** 多通道并行同步时按通道隔离基准配置，避免不同通道复用过时基线。 */
+  baseConfigByChannel?: Partial<Record<SyncChannelKind, Record<string, unknown>>>;
+  /** 多通道并行同步时按通道隔离期望 ETag/SHA，避免不同协议 ETag 串用触发误冲突。 */
+  expectedEtagByChannel?: Partial<Record<SyncChannelKind, string | null>>;
   remotePath?: string;
   targetMachineId?: string;
   autoMergeOnConflict?: boolean;
@@ -330,9 +334,16 @@ export class SyncVaultEngine {
     );
     const sealedBytes = await this.sealPayload(outboundPayload, options.passphrase);
 
+    const channelExpectedEtag =
+      options.expectedEtagByChannel &&
+      Object.prototype.hasOwnProperty.call(options.expectedEtagByChannel, kind)
+        ? (options.expectedEtagByChannel[kind] ?? null)
+        : (options.expectedEtag ?? null);
+    const channelBaseConfig = options.baseConfigByChannel?.[kind] ?? options.baseConfig ?? {};
+
     const writeResult = await client.uploadConditional(
       sealedBytes,
-      options.expectedEtag ?? null,
+      channelExpectedEtag,
       options.remotePath,
     );
 
@@ -355,26 +366,37 @@ export class SyncVaultEngine {
     let latestDegradedToHead = writeResult.degradedToHead;
     let latestCommitSha = writeResult.commitSha;
     let currentLocalPayload = options.localPayload;
+    let currentBaseConfig = channelBaseConfig;
     const maxCleanMergeRetries = options.retryOnCleanMerge === true ? 3 : 0;
 
     for (let attempt = 0; attempt <= maxCleanMergeRetries; attempt += 1) {
+      let remoteMissing = false;
       try {
         const downloaded = await client.download(options.remotePath);
         latestEtag = downloaded.etag ?? latestEtag;
         const unsealed = unsealBackupPayload<SyncVaultPayload>(downloaded.data, options.passphrase);
         const inboundRemote = filterInboundPayload(unsealed.payload, this.matrix, this.machineId);
-        mergedOutcome = mergeSyncPayloads(
-          currentLocalPayload,
-          inboundRemote,
-          options.baseConfig ?? {},
-        );
+        mergedOutcome = mergeSyncPayloads(currentLocalPayload, inboundRemote, currentBaseConfig);
+        if (inboundRemote.config) {
+          currentBaseConfig = inboundRemote.config;
+        }
       } catch (err) {
-        if (!(err instanceof SyncHttpError && err.statusCode === 404)) {
+        if (err instanceof SyncHttpError && err.statusCode === 404) {
+          // 远端对象在并发期间已被删除：清空陈旧 ETag 与三方基线以便干净重建
+          remoteMissing = true;
+          latestEtag = null;
+          currentBaseConfig = {};
+          mergedOutcome = { merged: currentLocalPayload, conflicts: [] };
+        } else {
           throw err;
         }
       }
 
-      if (attempt < maxCleanMergeRetries && mergedOutcome && mergedOutcome.conflicts.length === 0) {
+      if (
+        attempt < maxCleanMergeRetries &&
+        mergedOutcome &&
+        (remoteMissing || mergedOutcome.conflicts.length === 0)
+      ) {
         const reFiltered = filterOutboundPayload(
           mergedOutcome.merged,
           this.matrix,
@@ -443,13 +465,14 @@ export class SyncVaultEngine {
     }
 
     const primary = channelResults[0];
+    const firstConflict = channelResults.find((r) => r.conflictDetected);
     return {
       etag: primary?.etag ?? null,
-      conflictDetected: channelResults.some((r) => r.conflictDetected),
+      conflictDetected: firstConflict !== undefined,
       degradedToHead: channelResults.some((r) => r.degradedToHead),
       commitSha: primary?.commitSha,
-      mergedPayload: primary?.mergedPayload,
-      conflicts: primary?.conflicts,
+      mergedPayload: firstConflict?.mergedPayload ?? primary?.mergedPayload,
+      conflicts: firstConflict?.conflicts ?? primary?.conflicts,
       channelResults,
     };
   }

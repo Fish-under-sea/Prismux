@@ -8,12 +8,14 @@ import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
 import { _electron, type ElectronApplication } from "playwright-core";
+import {
+  createDesktopLaunchFixtureDb,
+  DESKTOP_LAUNCH_FIXTURE_CONSTANTS,
+} from "./fixtures/desktop-launch/createFixtureDb.ts";
 
-// A snapshot from an older build on purpose: the packaged server must migrate it forward, as it
-// does for every upgrading user. It holds one project and two threads, nothing else.
-const FIXTURE_DB = NodePath.join(import.meta.dirname, "fixtures/desktop-launch/statev2.sqlite");
-const THREAD_TITLE = "Release launch check";
-const THREAD_MESSAGE = "The release opens and shows this thread.";
+// 运行期按当前最新 SQLite Schema 动态生成包含 1 个项目与 2 个会话的临时夹具库，
+// 避免在 Git 仓库中维护静态二进制 statev2.sqlite。
+const { THREAD_TITLE, THREAD_MESSAGE } = DESKTOP_LAUNCH_FIXTURE_CONSTANTS;
 const STEP_TIMEOUT_MS = 60_000;
 
 const { values } = NodeUtil.parseArgs({
@@ -34,7 +36,7 @@ const artifactsDir = NodePath.resolve(values["artifacts-dir"] ?? "desktop-launch
 const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "prismux-desktop-launch-"));
 const prismuxHome = NodePath.join(home, "prismux");
 NodeFS.mkdirSync(NodePath.join(prismuxHome, "userdata"), { recursive: true });
-NodeFS.copyFileSync(FIXTURE_DB, NodePath.join(prismuxHome, "userdata/statev2.sqlite"));
+await createDesktopLaunchFixtureDb(NodePath.join(prismuxHome, "userdata/statev2.sqlite"));
 
 let step = "launching the app";
 let app: ElectronApplication | undefined;
