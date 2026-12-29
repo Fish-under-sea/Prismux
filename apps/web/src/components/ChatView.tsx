@@ -386,7 +386,7 @@ import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { useAgentAuxActivation } from "../prismux/agentAux/useAgentAuxActivation";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
-import { resolveScrollToEndClearance } from "./composerFooterLayout";
+import { resolveComposerTimelineInset, resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
 import { useSideChat } from "./chat/useSideChat";
 import {
@@ -2745,6 +2745,7 @@ export default function ChatView(props: ChatViewProps) {
     showScrollToBottom,
     showScrollToTurnStart,
     timelineLiveFollowEnabled,
+    timelineReadingHistory,
     onComposerPageScrollKeyDownStable,
     onComposerPageScrollKeyUpStable,
     onComposerPageScrollReleaseStable,
@@ -2921,9 +2922,10 @@ export default function ChatView(props: ChatViewProps) {
       setFloatingOverviewCanvasHeight(canvasHeight);
     }
     if (nextHeight <= 0) return;
-    if (composerTimelineInsetRef.current !== nextHeight) {
-      composerTimelineInsetRef.current = nextHeight;
-      setComposerTimelineInset(nextHeight);
+    const timelineInset = resolveComposerTimelineInset(height, stack);
+    if (composerTimelineInsetRef.current !== timelineInset) {
+      composerTimelineInsetRef.current = timelineInset;
+      setComposerTimelineInset(timelineInset);
     }
     // Reserve the expanded composer height for the terminal drawer and empty placeholder.
     // Keep it while the mobile strip collapses, but allow growth from approvals or tasks.
@@ -5050,6 +5052,7 @@ export default function ChatView(props: ChatViewProps) {
                 {!isDraftHeroState && !embedded ? (
                   <AgyTodoChecklist
                     variant="dock"
+                    readingHistory={timelineReadingHistory}
                     plans={serverProjection?.plans}
                     turnItems={serverProjection?.turnItems}
                     runs={serverProjection?.runs}

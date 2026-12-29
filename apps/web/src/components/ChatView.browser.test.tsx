@@ -4,6 +4,7 @@ import {
   EnvironmentId,
   IssueTrackerKind,
   ORCHESTRATION_V2_WS_METHODS,
+  PlanId,
   RunId,
   ThreadId,
   WS_METHODS,
@@ -43,6 +44,7 @@ import {
   answerAssetUrls,
   answerRpc,
   assistantItem,
+  baseTurnItem,
   dispatchedCommands,
   emitThreadEvent,
   hasPendingAssetUrl,
@@ -710,6 +712,73 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
   await expect.element(page.getByText("Attachment 'sample.png' cannot be sent.")).toBeVisible();
   await expect.element(page.getByText("Failed prompt")).not.toBeInTheDocument();
   expect(editor.element().textContent).toContain("Next draft");
+});
+
+it("时间线上滑小于清单高度时保持阅读位置，到底自动展开，手动折叠后保持收起", async () => {
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  const history = threadWithHistory("todo-follow", 12);
+  const run = { ...history.runs.at(-1)!, status: "running" as const, completedAt: null };
+  const todo = {
+    ...baseTurnItem(history.id, run.id, "todo-follow-item", history.items.length),
+    type: "todo_list" as const,
+    status: "running" as const,
+    completedAt: null,
+    planId: PlanId.make("todo-follow-plan"),
+    steps: Array.from({ length: 5 }, (_, i) => ({
+      id: String(i),
+      text: `步骤 ${i + 1}`,
+      status: i === 0 ? ("running" as const) : ("pending" as const),
+    })),
+  };
+  using _environment = installFakeEnvironment([
+    {
+      ...history,
+      runs: [...history.runs.slice(0, -1), run],
+      items: [...history.items, todo],
+    },
+  ]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${history.id}`] }),
+  );
+  await router.load();
+  await using app = await render(<AppRoot router={router} />, { router: false });
+  const toggle = () =>
+    app.container.querySelector<HTMLButtonElement>(
+      '[data-agy-todo-checklist="dock"] [data-agy-todo-toggle]',
+    );
+  const expanded = () => toggle()?.ariaExpanded;
+  await expect.poll(expanded).toBe("true");
+  const list = app.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+  const gap = () => list.scrollHeight - list.clientHeight - list.scrollTop;
+  await vi.waitFor(() => {
+    expect(list.scrollTop).toBeGreaterThan(500);
+    expect(gap()).toBeLessThan(2);
+  });
+  const up = (distance: number) => {
+    list.dispatchEvent(new WheelEvent("wheel", { deltaY: -distance, bubbles: true }));
+    list.scrollTop -= distance;
+  };
+  up(64);
+  await expect.poll(expanded).toBe("false");
+  await vi.waitFor(() => expect(app.container.querySelector("[data-scroll-to-end]")).toBeTruthy());
+  expect(Math.abs(gap() - 64)).toBeLessThan(2);
+  list.scrollTop = list.scrollHeight;
+  await expect.poll(expanded).toBe("true");
+  await act(() => toggle()!.click());
+  expect(expanded()).toBe("false");
+  await vi.waitFor(() => expect(gap()).toBeLessThan(2));
+  up(400);
+  await vi.waitFor(() => expect(app.container.querySelector("[data-scroll-to-end]")).toBeTruthy());
+  list.scrollTop = list.scrollHeight;
+  await vi.waitFor(() => expect(app.container.querySelector("[data-scroll-to-end]")).toBeNull());
+  expect(expanded()).toBe("false");
 });
 
 it("Enter on an empty prompt resumes an interrupted thread", async () => {

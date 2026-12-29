@@ -676,6 +676,8 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     showScrollToBottom,
     showScrollToTurnStart,
     timelineLiveFollowEnabled,
+    // 滚动手势已释放跟随且真正离开底部，排除流式追加和触底时的空滚动。
+    timelineReadingHistory: follow.mode === "released" && !follow.atEnd,
     onComposerPageScrollKeyDownStable,
     onComposerPageScrollKeyUpStable,
     onComposerPageScrollReleaseStable,

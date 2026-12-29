@@ -124,6 +124,15 @@ export function resolveRestingComposerControlsLayout(
   return { hiddenCount, ...(input.iconOnlyBlockWidths ? { iconOnlyCount } : {}), visible };
 }
 
+/** 自动收起时保留列表末尾的展开空间，避免小幅上滑后滚动位置被钳回底部。 */
+export function resolveComposerTimelineInset(
+  height: number,
+  stack: HTMLElement | null | undefined,
+) {
+  const folded = stack?.querySelector<HTMLElement>("[data-agy-todo-scroll-folded]");
+  return Math.ceil(height + (folded?.getBoundingClientRect().height ?? 0));
+}
+
 export function resolveScrollToEndClearance(input: {
   overlayHeight: number;
   mainSurfaceTop: number;

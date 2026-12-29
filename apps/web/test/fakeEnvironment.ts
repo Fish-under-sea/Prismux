@@ -758,7 +758,7 @@ export function runningRun(threadId: ThreadId, id: string, ordinal: number, user
   };
 }
 
-export { userItem };
+export { base as baseTurnItem, userItem };
 
 export async function emitVcsStatus(event: VcsStatusStreamEvent): Promise<void> {
   if (vcsStatusSubscriber === null) throw new Error("No VCS status subscription");

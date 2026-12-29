@@ -59,6 +59,7 @@ export interface AgyTodoChecklistInput {
 export interface AgyTodoChecklistSnapshot {
   readonly source: "plan" | "turn_item" | "dynamic_tool";
   readonly planId?: string | undefined;
+  readonly runId?: string | undefined;
   readonly explanation?: string | undefined;
   readonly steps: ReadonlyArray<AgyTodoStep>;
   readonly completedCount: number;
@@ -173,7 +174,10 @@ export function buildTodoDisclosureScopeKey(
   variant: "dock" | "inline",
   threadKey: string | null | undefined,
   planId: string | undefined,
+  runId?: string | undefined,
 ): string {
+  // 某些提供方每次更新步骤都会生成新计划。输入区按轮次记忆，历史卡片仍按计划独立控制。
+  if (variant === "dock" && runId) return `dock::${threadKey ?? ""}::run::${runId}`;
   return `${variant}::${threadKey ?? ""}::${planId ?? ""}`;
 }
 
@@ -233,12 +237,7 @@ export function isTodoChecklistDismissed(input: {
   return input.persisted.statusSignature === computeTodoStatusSignature(input.snapshot);
 }
 
-/**
- * Pure expansion decision for `AgyTodoChecklist`:
- * - If the user collapsed (or auto-collapse closed) the panel for the current `statusSignature`,
- *   it MUST stay collapsed across route switches (e.g. Tasks / Workspace Board -> back to Chat).
- * - Only when `statusSignature` genuinely refreshes with new active work does it re-open automatically.
- */
+/** 输入区手动折叠持续到重新展开或下一轮。自动回收和历史卡片仍只认当前快照。 */
 export function resolveTodoExpandedState(input: {
   readonly variant: "dock" | "inline";
   readonly defaultOpen?: boolean | undefined;
@@ -248,8 +247,17 @@ export function resolveTodoExpandedState(input: {
   >;
   readonly persisted: AgyTodoDisclosureRecord | null;
 }): boolean {
-  const currentSignature = computeTodoStatusSignature(input.snapshot);
-  if (input.persisted && input.persisted.statusSignature === currentSignature) {
+  if (
+    input.variant === "dock" &&
+    input.persisted?.reason === "user" &&
+    !input.persisted.open &&
+    !input.persisted.dismissed
+  )
+    return false;
+  if (
+    input.persisted &&
+    input.persisted.statusSignature === computeTodoStatusSignature(input.snapshot)
+  ) {
     return input.persisted.open;
   }
   if (input.defaultOpen !== undefined) {
@@ -582,6 +590,7 @@ function extractDynamicTodoPayload(container: unknown): {
 function buildSnapshot(input: {
   readonly source: AgyTodoChecklistSnapshot["source"];
   readonly planId?: string | undefined;
+  readonly runId?: string | null | undefined;
   readonly explanation?: string | undefined;
   readonly steps: ReadonlyArray<AgyTodoStep>;
   readonly isStale?: boolean | undefined;
@@ -651,6 +660,7 @@ function buildSnapshot(input: {
 
   return {
     source: input.source,
+    ...(input.runId == null ? {} : { runId: input.runId }),
     ...(input.planId === undefined ? {} : { planId: input.planId }),
     ...(input.explanation === undefined ? {} : { explanation: input.explanation }),
     steps: input.steps,
@@ -690,6 +700,7 @@ export function extractTodoChecklistFromTurnItem(
     );
     return buildSnapshot({
       source: "turn_item",
+      runId: item.runId,
       planId: String(item.planId),
       explanation: item.explanation,
       steps,
@@ -713,6 +724,7 @@ export function extractTodoChecklistFromTurnItem(
     );
     return buildSnapshot({
       source: "dynamic_tool",
+      runId: dynamicItem.runId,
       planId: String(dynamicItem.id),
       explanation: parsed.explanation,
       steps: parsed.steps,
@@ -837,6 +849,7 @@ export function extractActiveTodoChecklist(
       }
       return buildSnapshot({
         source: "plan",
+        runId: latestPlan.runId,
         planId: String(latestPlan.id),
         explanation: latestPlan.explanation,
         steps,

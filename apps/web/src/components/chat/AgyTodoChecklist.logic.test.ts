@@ -399,7 +399,7 @@ describe("AgyTodoChecklist.logic", () => {
     expect(html).toContain("运行测试");
   });
 
-  it("persists user collapse across remounts and only re-expands when task status genuinely refreshes", () => {
+  it("手动折叠在同轮切页和进度更新后保持，新一轮恢复默认展开", () => {
     clearTodoDisclosureStoreForTests();
     const activePlan = makePlan(
       "plan-persist",
@@ -429,7 +429,12 @@ describe("AgyTodoChecklist.logic", () => {
     const sigT1 = computeTodoStatusSignature(snapT1);
     expect(sigT0).toBe(sigT1);
 
-    const scopeKey = buildTodoDisclosureScopeKey("dock", "env-1:thread-1", snapT0.planId);
+    const scopeKey = buildTodoDisclosureScopeKey(
+      "dock",
+      "env-1:thread-1",
+      snapT0.planId,
+      snapT0.runId,
+    );
     // User collapses the panel.
     writeTodoDisclosureRecord(scopeKey, {
       open: false,
@@ -457,7 +462,7 @@ describe("AgyTodoChecklist.logic", () => {
     expect(remountedHtml).toContain('aria-expanded="false"');
     expect(remountedHtml).toContain('data-disclosure-panel="closed"');
 
-    // Genuine task progress refresh (step 1 completed, step 2 running) changes signature -> re-expands!
+    // 步骤状态变化会更新签名，但不能覆盖手动折叠。
     const progressedPlan = makePlan(
       "plan-persist",
       "active",
@@ -481,7 +486,17 @@ describe("AgyTodoChecklist.logic", () => {
         snapshot: snapProgressed,
         persisted,
       }),
-    ).toBe(true);
+    ).toBe(false);
+    const withRun = (runId: string) =>
+      renderToStaticMarkup(
+        createElement(AgyTodoChecklist, {
+          variant: "dock",
+          snapshot: { ...snapProgressed, planId: "plan-next", runId },
+          threadKey: "env-1:thread-1",
+        }),
+      );
+    expect(withRun("run-1")).toContain('aria-expanded="false"');
+    expect(withRun("run-2")).toContain('aria-expanded="true"');
 
     // Completed snapshot defaults to collapsed when mounted fresh or after auto-collapse.
     const completedPlan = makePlan(
@@ -593,7 +608,12 @@ describe("AgyTodoChecklist.logic", () => {
       isTurnWorking: false,
     })!;
     const sigDone = computeTodoStatusSignature(snapDone);
-    const scopeKey = buildTodoDisclosureScopeKey("dock", "env-1:thread-dismiss", snapDone.planId);
+    const scopeKey = buildTodoDisclosureScopeKey(
+      "dock",
+      "env-1:thread-dismiss",
+      snapDone.planId,
+      snapDone.runId,
+    );
 
     // Before dismissal: dock renders with manual dismiss button.
     const beforeHtml = renderToStaticMarkup(
