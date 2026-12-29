@@ -4208,6 +4208,92 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  it.effect("原生线程的后续轮次只替换用户输入，保留首轮开发者上下文", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "stable-context-thread";
+      const firstPrompt = "检查 iOS 模拟器的启动页面。";
+      const first = yield* CodexAdapterV2.buildCodexTurnStartParams({
+        nativeThreadId,
+        codexInput: [{ type: "text", text: firstPrompt }],
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        hasPrismuxMcp: true,
+        deviceToolsAvailable: true,
+        prompt: firstPrompt,
+      });
+      assert.include(JSON.stringify(first.additionalContext), "## Prismux devices");
+      const prompts = [firstPrompt, "只回复收到。"];
+      const entries = prompts.flatMap((prompt, index): CodexReplay.CodexAppServerReplayEntry[] => {
+        const nativeTurnId = `stable-context-${index + 1}`;
+        const preamble = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt });
+        return [
+          ...(index === 0 ? preamble.slice(0, 5) : []),
+          {
+            type: "expect_outbound",
+            label: nativeTurnId,
+            frame: {
+              id: 3 + index,
+              method: "turn/start",
+              params: { ...first, input: [{ type: "text", text: prompt }] },
+            },
+          },
+          ...preamble.slice(6, 7).map((entry) => withReplayRequestId(entry, 3 + index)),
+          {
+            type: "emit_inbound",
+            label: `${nativeTurnId} completed`,
+            frame: {
+              method: "turn/completed",
+              params: {
+                threadId: nativeThreadId,
+                turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+              },
+            },
+          },
+        ];
+      });
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({ scenario: "stable-context", entries }),
+      );
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("test"),
+        threadId: harness.threadId,
+        providerSessionId: harness.runtime.providerSessionId,
+        providerInstanceId: CODEX_TEST_MODEL_SELECTION.instanceId,
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer test",
+        browserToolsAvailable: true,
+        capabilities: new Set(["device"]),
+      });
+      for (const [index, text] of prompts.entries()) {
+        yield* harness.runtime.startTurn({
+          ...makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make(`stable-context-attempt-${index + 1}`),
+            text,
+          }),
+          runOrdinal: index + 1,
+          providerTurnOrdinal: index + 1,
+        });
+        yield* harness.awaitTerminal(index + 1);
+      }
+      assert.deepEqual(
+        harness.terminalEvents().map((event) => event.status),
+        ["completed", "completed"],
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("preserves T3 context on the wire and restores it after compaction", () =>
     Effect.gen(function* () {
       const nativeThreadId = "context-thread";

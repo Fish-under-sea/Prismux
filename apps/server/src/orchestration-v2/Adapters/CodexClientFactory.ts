@@ -1,6 +1,6 @@
 import * as Context from "effect/Context";
 
-import type { CodexAppServerClientFactoryShape } from "./CodexAdapterV2.ts";
+import type { CodexAppServerClientFactoryShape } from "./codex/adapterOptions.ts";
 
 export class CodexAppServerClientFactory extends Context.Service<
   CodexAppServerClientFactory,

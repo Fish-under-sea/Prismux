@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { CodexSettings, type ProviderReplayTranscript } from "@prismux/core-contracts";
+import * as HostProcess from "@prismux/core-shared/HostProcess";
 import * as CodexClient from "@prismux/effect-codex-app-server/client";
 import type * as CodexError from "@prismux/effect-codex-app-server/errors";
 import * as CodexReplay from "@prismux/effect-codex-app-server/replay";
@@ -134,7 +135,15 @@ export function layer(input: {
       environment: [],
       enabled: true,
       config: DEFAULT_CODEX_SETTINGS,
-    }).pipe(Effect.map((adapter) => [adapter])),
+    }).pipe(
+      // 回放仅观察场景内的配置，避免宿主的 CODEX_HOME、AGENTS.md 和技能改变事件序列。
+      Effect.provideService(HostProcess.Environment, {}),
+      Effect.provideServiceEffect(
+        HostProcess.HomeDirectory,
+        Effect.map(ServerConfig.ServerConfig, ({ baseDir }) => baseDir),
+      ),
+      Effect.map((adapter) => [adapter]),
+    ),
   ).pipe(
     Layer.provide(
       Layer.mergeAll(
