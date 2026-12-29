@@ -185,19 +185,25 @@ describe("dshSkills", () => {
   it("resolves DSH_HOME from desktop-next-last-home.json when DSH_HOME env is unset", () => {
     const root = makeTempDir("prismux-dsh-home-");
     try {
-      const appData = NodePath.join(root, "AppData", "Roaming");
+      const platform = HostProcess.Platform.defaultValue();
+      const configDir =
+        platform === "win32"
+          ? NodePath.join(root, "AppData", "Roaming")
+          : platform === "darwin"
+            ? NodePath.join(root, "Library", "Application Support")
+            : NodePath.join(root, ".config");
+      const locatorDir = NodePath.join(configDir, "DSH NEXT", "home");
       const customHome = NodePath.join(root, "custom-dsh");
-      NodeFS.mkdirSync(NodePath.join(appData, "DSH NEXT", "home"), { recursive: true });
+      NodeFS.mkdirSync(locatorDir, { recursive: true });
       NodeFS.mkdirSync(customHome, { recursive: true });
       NodeFS.writeFileSync(
-        NodePath.join(appData, "DSH NEXT", "home", "desktop-next-last-home.json"),
+        NodePath.join(locatorDir, "desktop-next-last-home.json"),
         JSON.stringify({ home: customHome }),
         "utf8",
       );
 
-      expect(resolveDshHomeDirectory({ APPDATA: appData, USERPROFILE: root }, "win32")).toBe(
-        customHome,
-      );
+      const env = platform === "win32" ? { APPDATA: configDir, USERPROFILE: root } : { HOME: root };
+      expect(resolveDshHomeDirectory(env, platform)).toBe(customHome);
     } finally {
       NodeFS.rmSync(root, { recursive: true, force: true });
     }

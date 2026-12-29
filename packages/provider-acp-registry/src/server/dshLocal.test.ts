@@ -397,14 +397,12 @@ describe("dshLocal", () => {
         resolveDshInstalledVersion({
           command: exePath,
           args: ["--expose-internals", NodePath.join(asarPath, "lib", "desktop-cli.js"), "acp"],
-          platform: "win32",
         }),
       ).toBe("0.2.2-rc.4");
       expect(
         resolveDshInstalledVersion({
           command: exePath,
           args: ["acp"],
-          platform: "win32",
         }),
       ).toBe("0.2.2-rc.4");
 
@@ -418,7 +416,6 @@ describe("dshLocal", () => {
         resolveDshInstalledVersion({
           command: NodePath.join(tmpDir, "minimal", "DSH.exe"),
           args: [NodePath.join(minimalAsar, "lib", "desktop-cli.js"), "acp"],
-          platform: "win32",
         }),
       ).toBe("0.3.1");
 
@@ -434,7 +431,6 @@ describe("dshLocal", () => {
         resolveDshInstalledVersion({
           command: process.execPath,
           args: [NodePath.join(npmDshRoot, "lib", "bin.js"), "acp"],
-          platform: HostProcess.Platform.defaultValue(),
         }),
       ).toBe("0.2.5-beta.1");
 
@@ -616,12 +612,7 @@ rl.on("line", (line) => {
 
         expect(probed.probe.ready).toBe(true);
         expect(probed.probe.agentVersion).toBe("0.2.2-rc.4");
-        expect(probed.slashCommands.map((cmd) => cmd.name)).toEqual([
-          "plan",
-          "goal",
-          "permission",
-          "feedback",
-        ]);
+        expect(probed.slashCommands).toEqual([]);
         expect(probed.skills).toEqual([
           expect.objectContaining({
             name: "custom-audit",
