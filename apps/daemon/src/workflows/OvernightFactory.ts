@@ -194,6 +194,7 @@ export class OvernightFactory {
 
   private readonly processedMessageIds = new Set<string>();
   private readonly inFlightMessageIds = new Set<string>();
+  private readonly activeBranchNames = new Set<string>();
   private readonly trackedRepoPaths = new Set<string>();
   private worktreeSweepTimer: ReturnType<typeof setInterval> | null = null;
   private worktreeSweepInFlight = false;
@@ -411,6 +412,7 @@ export class OvernightFactory {
     const jobId = `fac-${startedAt}-${NodeCrypto.randomUUID().slice(0, 6)}`;
     let worktreePathForCleanup: string | undefined;
     let targetRepoPathForCleanup: string | undefined;
+    let reservedBranchKeyForCleanup: string | undefined;
     let worktreeCreated = false;
     let worktreeCleaned = false;
     const shouldCleanupWorktree = runOptions?.cleanupWorktree ?? this.cleanupWorktree;
@@ -485,7 +487,9 @@ export class OvernightFactory {
       });
 
       // Stage A: DocumentCollector -> owner_chief MemoryStore -> HandoffEngine
-      const stageA = await this.runStageA(jobId, email, startedAt, runOptions);
+      const stageA = await this.runStageA(jobId, email, startedAt, runOptions, (reservationKey) => {
+        reservedBranchKeyForCleanup = reservationKey;
+      });
 
       targetRepoPathForCleanup = stageA.repoTarget.repoPath;
       worktreePathForCleanup = stageA.worktreePath;
@@ -647,6 +651,9 @@ export class OvernightFactory {
       }
       throw error;
     } finally {
+      if (reservedBranchKeyForCleanup !== undefined) {
+        this.activeBranchNames.delete(reservedBranchKeyForCleanup);
+      }
       this.inFlightMessageIds.delete(normMsgId);
     }
   }
@@ -731,13 +738,30 @@ export class OvernightFactory {
     repoPath: string,
     subject: string,
     timestampMs: number,
+    onReserved?: (reservationKey: string) => void,
   ): Promise<string> {
+    const resolvedRepo = NodePath.resolve(repoPath);
     const baseBranchName = buildFactoryBranchName(subject, timestampMs);
-    if (!(await doesGitBranchExist(repoPath, baseBranchName))) {
-      return baseBranchName;
+    for (let attempt = 0; attempt < 16; attempt += 1) {
+      const candidate =
+        attempt === 0 ? baseBranchName : `${baseBranchName}-${NodeCrypto.randomUUID().slice(0, 6)}`;
+      const reservationKey = `${resolvedRepo}::${candidate}`;
+      if (this.activeBranchNames.has(reservationKey)) {
+        continue;
+      }
+      // Reserve before awaiting git show-ref to eliminate concurrent TOCTOU branch collisions.
+      this.activeBranchNames.add(reservationKey);
+      if (!(await doesGitBranchExist(repoPath, candidate))) {
+        onReserved?.(reservationKey);
+        return candidate;
+      }
+      this.activeBranchNames.delete(reservationKey);
     }
-    const suffix = NodeCrypto.randomUUID().slice(0, 4);
-    return `${baseBranchName}-${suffix}`;
+    const fallback = `${baseBranchName}-${NodeCrypto.randomUUID().slice(0, 8)}`;
+    const fallbackKey = `${resolvedRepo}::${fallback}`;
+    this.activeBranchNames.add(fallbackKey);
+    onReserved?.(fallbackKey);
+    return fallback;
   }
 
   private async runStageA(
@@ -745,6 +769,7 @@ export class OvernightFactory {
     email: InboundEmailMessage,
     startedAt: number,
     runOptions?: FactoryRunOptions,
+    onBranchReserved?: (reservationKey: string) => void,
   ): Promise<{
     cleanedEmailText: string;
     repoTarget: FactoryRepoTarget;
@@ -812,6 +837,7 @@ export class OvernightFactory {
       repoTarget.repoPath,
       email.subject,
       email.receivedAt ?? startedAt,
+      onBranchReserved,
     );
 
     this.trackRepoPath(repoTarget.repoPath);

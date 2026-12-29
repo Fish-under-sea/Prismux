@@ -362,35 +362,62 @@ export async function collectDiffStats(worktreePath: string): Promise<FactoryCha
   return stats;
 }
 
-export async function removeWorktree(repoPath: string, worktreePath: string): Promise<void> {
-  let gitRemoveErr: unknown;
-  try {
-    await runGit(repoPath, ["worktree", "remove", "--force", worktreePath]);
-  } catch (err) {
-    gitRemoveErr = err;
-  }
+const repoWorktreeLocks = new Map<string, Promise<void>>();
 
-  let fallbackRmErr: unknown;
-  if (await pathAccessibleAsync(worktreePath)) {
-    try {
-      await rmWorktreeDirWithWin32Retry(worktreePath);
-    } catch (err) {
-      fallbackRmErr = err;
+async function withRepoWorktreeLock<T>(repoPath: string, fn: () => Promise<T>): Promise<T> {
+  const key =
+    NodeProcess.platform === "win32"
+      ? NodePath.resolve(repoPath).toLowerCase()
+      : NodePath.resolve(repoPath);
+  const previous = repoWorktreeLocks.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const chained = previous.then(() => current);
+  repoWorktreeLocks.set(key, chained);
+  await previous;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (repoWorktreeLocks.get(key) === chained) {
+      repoWorktreeLocks.delete(key);
     }
   }
+}
 
-  try {
-    await runGit(repoPath, ["worktree", "prune"]);
-  } catch {
-    // Ignore prune failures.
-  }
+export async function removeWorktree(repoPath: string, worktreePath: string): Promise<void> {
+  return withRepoWorktreeLock(repoPath, async () => {
+    let gitRemoveErr: unknown;
+    try {
+      await runGit(repoPath, ["worktree", "remove", "--force", worktreePath]);
+    } catch (err) {
+      gitRemoveErr = err;
+    }
 
-  if (fallbackRmErr !== undefined) {
-    throw fallbackRmErr;
-  }
-  if (gitRemoveErr !== undefined && (await pathAccessibleAsync(worktreePath))) {
-    throw gitRemoveErr;
-  }
+    let fallbackRmErr: unknown;
+    if (await pathAccessibleAsync(worktreePath)) {
+      try {
+        await rmWorktreeDirWithWin32Retry(worktreePath);
+      } catch (err) {
+        fallbackRmErr = err;
+      }
+    }
+
+    try {
+      await runGit(repoPath, ["worktree", "prune"]);
+    } catch {
+      // Ignore prune failures.
+    }
+
+    if (fallbackRmErr !== undefined) {
+      throw fallbackRmErr;
+    }
+    if (gitRemoveErr !== undefined && (await pathAccessibleAsync(worktreePath))) {
+      throw gitRemoveErr;
+    }
+  });
 }
 
 export async function doesGitBranchExist(repoPath: string, branchName: string): Promise<boolean> {
@@ -408,38 +435,40 @@ export async function prepareIsolatedFactoryWorktree(input: {
   readonly worktreePath: string;
   readonly onWorktreeCreated: () => void;
 }): Promise<{ readonly baseBranch: string; readonly baseCommitSha: string }> {
-  const [rawBaseBranch, rawBaseCommitSha] = await Promise.all([
-    runGit(input.repoPath, ["rev-parse", "--abbrev-ref", "HEAD"]),
-    runGit(input.repoPath, ["rev-parse", "HEAD"]),
-  ]);
-  const baseBranch = rawBaseBranch.trim();
-  const baseCommitSha = rawBaseCommitSha.trim();
+  return withRepoWorktreeLock(input.repoPath, async () => {
+    const [rawBaseBranch, rawBaseCommitSha] = await Promise.all([
+      runGit(input.repoPath, ["rev-parse", "--abbrev-ref", "HEAD"]),
+      runGit(input.repoPath, ["rev-parse", "HEAD"]),
+    ]);
+    const baseBranch = rawBaseBranch.trim();
+    const baseCommitSha = rawBaseCommitSha.trim();
 
-  await NodeFSP.mkdir(NodePath.dirname(input.worktreePath), { recursive: true });
-  await runGit(input.repoPath, [
-    "worktree",
-    "add",
-    "-b",
-    input.branchName,
-    input.worktreePath,
-    "HEAD",
-  ]);
-  input.onWorktreeCreated();
+    await NodeFSP.mkdir(NodePath.dirname(input.worktreePath), { recursive: true });
+    await runGit(input.repoPath, [
+      "worktree",
+      "add",
+      "-b",
+      input.branchName,
+      input.worktreePath,
+      "HEAD",
+    ]);
+    input.onWorktreeCreated();
 
-  const activeWorktreeBranch = (
-    await runGit(input.worktreePath, ["rev-parse", "--abbrev-ref", "HEAD"])
-  ).trim();
-  if (
-    activeWorktreeBranch === "main" ||
-    activeWorktreeBranch === "master" ||
-    activeWorktreeBranch !== input.branchName
-  ) {
-    throw new Error(
-      `Safety check failed: worktree branch "${activeWorktreeBranch}" must equal isolated branch "${input.branchName}" and never mutate main/master.`,
-    );
-  }
+    const activeWorktreeBranch = (
+      await runGit(input.worktreePath, ["rev-parse", "--abbrev-ref", "HEAD"])
+    ).trim();
+    if (
+      activeWorktreeBranch === "main" ||
+      activeWorktreeBranch === "master" ||
+      activeWorktreeBranch !== input.branchName
+    ) {
+      throw new Error(
+        `Safety check failed: worktree branch "${activeWorktreeBranch}" must equal isolated branch "${input.branchName}" and never mutate main/master.`,
+      );
+    }
 
-  return { baseBranch, baseCommitSha };
+    return { baseBranch, baseCommitSha };
+  });
 }
 
 export function createWorktreeSandboxTools(input: {

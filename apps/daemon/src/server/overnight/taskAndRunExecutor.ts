@@ -1010,7 +1010,6 @@ export class OvernightTaskAndRunExecutor {
 
     // Background execution: prevent unhandled rejection & return live queued/running record immediately.
     void execPromise.catch(() => undefined);
-    await this.deps.persistence.flushAll();
     return {
       ok: true,
       run: structuredClone(record),
@@ -1075,6 +1074,12 @@ export class OvernightTaskAndRunExecutor {
         "INVALID_ACTION",
         "主秘书普通邮件记录不可作为夜间工场代码任务重跑。",
       );
+    }
+    // Wait for a cancelled/in-flight previous attempt of the same run to finish cleaning up
+    // its git worktree before starting the retry, preventing branch/worktree lock races.
+    const priorExecution = this.activeRunPromises.get(runId);
+    if (priorExecution) {
+      await priorExecution.catch(() => undefined);
     }
     const config = this.deps.persistence.config;
     const body = isPlainRecord(rawBody) ? rawBody : {};
