@@ -1,7 +1,9 @@
 import { MessageId, RunId } from "@prismux/core-contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  createTimelineScrollDirectionTracker,
   observeTimelineRun,
+  readLiveTimelineScrollOffset,
   resolveCurrentTurnStartScrollTarget,
   resolveDisclosureRevealScrollDelta,
 } from "./timelineScrollAnchoring";
@@ -127,21 +129,55 @@ describe("resolveCurrentTurnStartScrollTarget", () => {
     sizeAtIndex: () => 120,
   });
 
-  it("targets the current turn's user message rather than turn 1 when scrolled deep inside turn 2", () => {
+  it("targets the current turn's user message as soon as it scrolls past the anchor", () => {
     expect(resolveCurrentTurnStartScrollTarget(makeState(1600))).toEqual({
       index: 2,
       distanceAboveViewportPx: 624,
     });
+    expect(resolveCurrentTurnStartScrollTarget(makeState(1050))).toEqual({
+      index: 2,
+      distanceAboveViewportPx: 74,
+    });
   });
 
-  it("returns null when the current turn's start is already close to the viewport top", () => {
-    expect(resolveCurrentTurnStartScrollTarget(makeState(1050))).toBeNull();
+  it("returns null when the current turn's start is already aligned near the viewport top", () => {
+    expect(resolveCurrentTurnStartScrollTarget(makeState(985))).toBeNull();
+  });
+
+  it("uses live scroll coordinates and clamps to available scrollTop above header offsets", () => {
+    expect(
+      resolveCurrentTurnStartScrollTarget(makeState(0), {
+        anchorOffset: 16,
+        scroll: 0,
+        scrollTop: 24,
+      }),
+    ).toEqual({
+      index: 0,
+      distanceAboveViewportPx: 16,
+    });
+    expect(
+      resolveCurrentTurnStartScrollTarget(makeState(1600), {
+        anchorOffset: 16,
+        scroll: 984,
+        scrollTop: 1008,
+      }),
+    ).toBeNull();
+    expect(
+      resolveCurrentTurnStartScrollTarget(makeState(1600), {
+        anchorOffset: 16,
+        scroll: 1008,
+        scrollTop: 1032,
+      }),
+    ).toEqual({
+      index: 2,
+      distanceAboveViewportPx: 24,
+    });
   });
 
   it("switches target to turn 1 once the user scrolls above turn 2 into turn 1", () => {
     expect(resolveCurrentTurnStartScrollTarget(makeState(500))).toEqual({
       index: 0,
-      distanceAboveViewportPx: 524,
+      distanceAboveViewportPx: 500,
     });
   });
 
@@ -154,7 +190,7 @@ describe("resolveCurrentTurnStartScrollTarget", () => {
       resolveCurrentTurnStartScrollTarget(makeState(300, assistantOnlyRows, [0, 260])),
     ).toEqual({
       index: 0,
-      distanceAboveViewportPx: 324,
+      distanceAboveViewportPx: 300,
     });
   });
 
@@ -162,5 +198,61 @@ describe("resolveCurrentTurnStartScrollTarget", () => {
     expect(resolveCurrentTurnStartScrollTarget(undefined)).toBeNull();
     expect(resolveCurrentTurnStartScrollTarget(makeState(0))).toBeNull();
     expect(resolveCurrentTurnStartScrollTarget(makeState(200, [], []))).toBeNull();
+  });
+});
+
+describe("createTimelineScrollDirectionTracker", () => {
+  it("detects upward and downward scrolls including sub-pixel accumulation", () => {
+    const track = createTimelineScrollDirectionTracker({ top: 1000, height: 2400 });
+    expect(track({ top: 999.4, height: 2400 })).toBe("none");
+    expect(track({ top: 998.8, height: 2400 })).toBe("up");
+    expect(track({ top: 1000.2, height: 2400 })).toBe("none");
+    expect(track({ top: 1001.5, height: 2400 })).toBe("down");
+  });
+
+  it("does not misclassify LegendList upward measurement growth compensation as downward scrolling", () => {
+    const track = createTimelineScrollDirectionTracker({ top: 1000, height: 2000 });
+    // 上方新挂载行高出预估 210px，LegendList 同步将 scrollTop 增加 210px 保持视口稳定。
+    expect(track({ top: 1210, height: 2210 })).toBe("none");
+    // 超过内容增长补偿的真实下滚仍会识别为 downward。
+    expect(track({ top: 1320, height: 2230 })).toBe("down");
+  });
+
+  it("filters height-shrink clamping while keeping genuine upward scroll that exceeds shrink", () => {
+    const track = createTimelineScrollDirectionTracker({ top: 1300, height: 1800 });
+    expect(track({ top: 1200, height: 1700 })).toBe("none");
+    expect(track({ top: 1050, height: 1660 })).toBe("up");
+  });
+
+  it("resets baselines during programmatic scrolling", () => {
+    const track = createTimelineScrollDirectionTracker({ top: 1400, height: 2400 });
+    expect(track({ top: 1000, height: 2400, programmatic: true })).toBe("none");
+    expect(track({ top: 1000, height: 2400 })).toBe("none");
+    expect(track({ top: 980, height: 2400 })).toBe("up");
+  });
+});
+
+describe("readLiveTimelineScrollOffset", () => {
+  it("computes header-independent scroll offset from the first buffered row", () => {
+    const scrollNode = {
+      scrollTop: 1008,
+      getBoundingClientRect: () => ({ top: 100 }),
+    } as unknown as HTMLElement;
+    const rowNode = {
+      getBoundingClientRect: () => ({ top: 116 }),
+    } as unknown as HTMLElement;
+    const offset = readLiveTimelineScrollOffset(
+      {
+        data: [0, 1, 2],
+        scroll: 900,
+        scrollLength: 700,
+        startBuffered: 2,
+        positionAtIndex: (index) => (index === 2 ? 1000 : 0),
+        sizeAtIndex: () => 120,
+        elementAtIndex: (index) => (index === 2 ? rowNode : undefined),
+      },
+      scrollNode,
+    );
+    expect(offset).toBe(984);
   });
 });
