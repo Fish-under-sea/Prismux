@@ -5,6 +5,7 @@ export const OPENCODE_RUNNING_CHILD_APPROVAL_PENDING_SHELL_KEY =
 
 export function openCodeRunningChildApprovalInput(): OrchestratorFixtureInput {
   return {
+    runtimeMode: "approval-required",
     steps: [
       { type: "message", text: OPENCODE_SUBAGENT_PROMPT },
       {

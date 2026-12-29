@@ -2,6 +2,7 @@ import { OPENCODE_SUBAGENT_PROMPT, type OrchestratorFixtureInput } from "../shar
 
 export function openCodeChildApprovalInput(): OrchestratorFixtureInput {
   return {
+    runtimeMode: "approval-required",
     steps: [
       { type: "message", text: OPENCODE_SUBAGENT_PROMPT },
       { type: "approve_next_runtime_request" },

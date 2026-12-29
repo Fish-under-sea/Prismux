@@ -425,8 +425,8 @@ describe("orchestration V2 thread fork", () => {
 
       const visibleItems = targetProjection.visibleTurnItems.map((row) => row.item);
       assert.deepEqual(
-        visibleItems.slice(0, 2).map((item) => item.type),
-        ["user_message", "assistant_message"],
+        visibleItems.slice(0, 3).map((item) => item.type),
+        ["user_message", "context_injection", "assistant_message"],
         "fork target projection should expose inherited source history through the fork point",
       );
       assert.equal(
@@ -436,6 +436,7 @@ describe("orchestration V2 thread fork", () => {
       );
       assert.equal(targetProjection.visibleTurnItems[0]?.visibility, "inherited");
       assert.equal(targetProjection.visibleTurnItems[1]?.visibility, "inherited");
+      assert.equal(targetProjection.visibleTurnItems[2]?.visibility, "inherited");
       const forkMarker = targetProjection.visibleTurnItems.find((row) => row.item.type === "fork");
       assert.isDefined(forkMarker, "fork target projection should include a visible fork marker");
       assert.equal(forkMarker.visibility, "synthetic");
