@@ -1126,14 +1126,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
                                 quota: quotaDisplay.fullText,
                               }),
                             )}
-                            className={cn(
-                              "inline-flex h-4 min-w-0 max-w-full cursor-pointer items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-l-sm pl-1.5 pr-1 font-medium tabular-nums active:translate-y-px focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
-                              quotaDisplay.tone === "critical"
-                                ? "text-(--pmx-status-critical)"
-                                : quotaDisplay.tone === "warning"
-                                  ? "text-(--pmx-status-warning)"
-                                  : "text-foreground",
-                            )}
+                            className="inline-flex h-4 min-w-0 max-w-full cursor-pointer items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-l-sm pl-1.5 pr-1 font-medium text-foreground tabular-nums active:translate-y-px focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                           />
                         }
                       />
