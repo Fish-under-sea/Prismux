@@ -29,7 +29,7 @@ import { expandHomePath } from "@prismux/provider-core/server/pathExpansion";
 import { AgentScope } from "@prismux/core-shared/AgentScope";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
 import { compareSemverVersions } from "@prismux/core-shared/semver";
-import type * as OpenCodeAdapterV2 from "./adapter.ts";
+import type * as OpenCodeAdapterV2 from "./v1/driver.js";
 import type * as ProviderAdapter from "@prismux/provider-core/server/ProviderAdapter";
 import type { ProviderTextGeneration } from "@prismux/provider-core/server/textGeneration";
 import { ProviderDriverError } from "@prismux/provider-core/server/errors";
@@ -366,7 +366,7 @@ export const OpenCodeDriver: ProviderDriver<
       OpenCode2TextGeneration,
     ] = yield* Effect.promise(() =>
       Promise.all([
-        import("./adapter.ts"),
+        import("./v1/driver.js"),
         import("./v2/adapter.ts"),
         import("./textGeneration.ts"),
         import("./v2/textGeneration.ts"),
