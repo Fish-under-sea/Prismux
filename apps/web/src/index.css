@@ -4230,6 +4230,26 @@ html[data-pmx-glass="1"] [data-slot="popover-popup"]:has([data-turn-usage-popove
   margin: 0;
 }
 
+/* 独立置顶队列覆盖时间线，只有这块面板需要采样。嵌入已有玻璃的队列复用外层。 */
+[data-chat-pinned-queue="true"] [data-queue-dock-panel="true"] {
+  backdrop-filter: blur(var(--blur-md));
+
+  :where(
+      html[data-pmx-gpu="0"],
+      html[data-prismux-gpu="0"],
+      html[data-pmx-reduced-transparency="1"]
+    )
+    & {
+    backdrop-filter: none;
+    background-color: var(--card);
+  }
+
+  @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+    backdrop-filter: none;
+    background-color: var(--card);
+  }
+}
+
 @layer components {
   .chat-composer-lane {
     padding-inline-start: calc(
