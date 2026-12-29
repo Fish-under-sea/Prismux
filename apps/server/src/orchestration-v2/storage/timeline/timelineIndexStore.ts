@@ -11,7 +11,6 @@ import {
 import { createOrchestrationV2TurnItemVisibility } from "@prismux/core-shared/orchestrationV2Timeline";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
-import { EVENT_LOG_PRUNED_THROUGH } from "../../../persistence/OrchestrationEventStore.js";
 import { computeThreadContextBreakdownSummarySql } from "../../contextBreakdownSummary.ts";
 import {
   ProjectionStoreReadError,
@@ -86,18 +85,17 @@ export function makeTimelineIndexStore(
   });
 
   // 并发读可能在写入失效后才放回旧摘要。必须在当前快照事务里证明中间没有内容变更，
-  // 且区间未被裁剪，才能跨已读回执复用。不能仅检查最新一条事件。
+  // 且区间未被裁剪。全局 sequence 可能穿插其他会话，连续性以线程内唯一递增的 stream_version 判断。
   const onlyVisitsSince = (threadId: ThreadId, sequence: number) =>
     sql<{ readonly unchanged: number }>`
-      SELECT NOT EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_metadata
-        WHERE projection_name = ${EVENT_LOG_PRUNED_THROUGH} AND last_sequence > ${sequence}
-      ) AND NOT EXISTS (
-        SELECT 1 FROM orchestration_events INDEXED BY idx_orchestration_events_agent_stream_sequence
-        WHERE application_event_version = 2 AND aggregate_kind = 'thread'
-          AND stream_id = ${threadId} AND sequence > ${sequence}
-          AND event_type <> 'thread.visit-recorded'
-      ) AS unchanged
+      SELECT MIN(sequence) = ${sequence}
+        AND COUNT(*) = MAX(stream_version) - MIN(stream_version) + 1
+        AND COUNT(*) FILTER (
+          WHERE sequence > ${sequence} AND event_type <> 'thread.visit-recorded'
+        ) = 0 AS unchanged
+      FROM orchestration_events INDEXED BY idx_orchestration_events_agent_stream_sequence
+      WHERE application_event_version = 2 AND aggregate_kind = 'thread'
+        AND stream_id = ${threadId} AND sequence >= ${sequence}
     `.pipe(Effect.map((rows) => rows[0]?.unchanged === 1));
 
   const makeSnapshot = Effect.fnUntraced(function* (

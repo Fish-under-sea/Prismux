@@ -909,5 +909,12 @@ it.live("已读回执推进快照序号但不重新扫描全量上下文", () =>
       changed.snapshot.projection.contextBreakdownSummary,
       first.snapshot.projection.contextBreakdownSummary,
     );
+    if (!large) {
+      // 模拟事件裁剪后只留下较新的已读回执，中间缺少一个流版本。
+      yield* commit({ ...visit, id: EventId.make("event:pruned-visit") });
+      yield* commit({ ...visit, id: EventId.make("event:latest-visit") });
+      yield* sql`DELETE FROM orchestration_events WHERE event_id = 'event:pruned-visit'`;
+      assert.isTrue((yield* read).pending);
+    }
   }).pipe(Effect.provide(readerLayer)),
 );

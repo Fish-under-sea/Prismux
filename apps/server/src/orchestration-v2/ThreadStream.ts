@@ -10,7 +10,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
-import { rpcInitialItems } from "../rpcInitialItems.js";
 
 import {
   buildBoundedThreadProjection,
@@ -56,7 +55,9 @@ export function streamDeferredThreadSnapshot<E>(options: {
     onPending: (snapshot: OrchestrationV2ThreadDetailSnapshot) => Effect.Effect<void>,
   ) => Effect.Effect<OrchestrationV2ThreadDetailSnapshot, E>;
   readonly project: (snapshot: OrchestrationV2ThreadDetailSnapshot) => ThreadSnapshotStreamItem;
-  readonly completionMarker: Stream.Stream<OrchestrationV2ThreadStreamItem>;
+  readonly initial: (
+    snapshot: ThreadSnapshotStreamItem,
+  ) => Stream.Stream<OrchestrationV2ThreadStreamItem>;
   readonly liveFrom: (sequence: number) => Stream.Stream<OrchestrationV2ThreadStreamItem, E>;
 }) {
   return Stream.unwrap(
@@ -88,14 +89,15 @@ export function streamDeferredThreadSnapshot<E>(options: {
         );
       const snapshot = yield* Deferred.await(first);
       const live = options.liveFrom(snapshot.snapshotSequence);
-      return rpcInitialItems([snapshot]).pipe(
-        Stream.concat(options.completionMarker),
-        Stream.concat(
-          snapshot.contextSummaryPending
-            ? Stream.merge(live, Stream.fromEffect(Fiber.join(summary)))
-            : live,
-        ),
-      );
+      return options
+        .initial(snapshot)
+        .pipe(
+          Stream.concat(
+            snapshot.contextSummaryPending
+              ? Stream.merge(live, Stream.fromEffect(Fiber.join(summary)))
+              : live,
+          ),
+        );
     }),
   );
 }

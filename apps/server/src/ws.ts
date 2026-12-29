@@ -1037,11 +1037,13 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
           dedupeBodies,
           compactIds: input.acceptCompactIds === true,
         });
+      const initial = (item: OrchestrationV2ThreadStreamItem) =>
+        rpcInitialItems([item]).pipe(Stream.concat(completionMarker));
       if (useBoundedSnapshot && input.acceptDeferredContextSummary === true) {
         return streamDeferredThreadSnapshot({
           load,
           project,
-          completionMarker,
+          initial,
           liveFrom: eventStreamFrom,
         }).pipe(withLiveDedupe);
       }
@@ -1057,8 +1059,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
               projection: dedupeBodies ? dedupeSnapshotBodies(projection) : projection,
             };
           })();
-      return rpcInitialItems([snapshotItem]).pipe(
-        Stream.concat(completionMarker),
+      return initial(snapshotItem).pipe(
         Stream.concat(eventStreamFrom(snapshotSequence)),
         withLiveDedupe,
       );
