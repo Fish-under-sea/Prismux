@@ -9,6 +9,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   ClaudeSettings,
+  EnvironmentId,
   MessageId,
   type ModelSelection,
   NodeId,
@@ -221,6 +222,7 @@ const makeContextInjectionHarness = Effect.gen(function* () {
     yield* Deferred.await(processed);
   });
 
+  const openedQueries: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions[] = [];
   const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
     instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
     settings: DEFAULT_CLAUDE_SETTINGS,
@@ -238,7 +240,7 @@ const makeContextInjectionHarness = Effect.gen(function* () {
     idAllocator,
     queryRunner: {
       allocateSessionId: Effect.succeed(NATIVE_SESSION_ID),
-      open: () =>
+      open: ({ options }) =>
         Effect.succeed({
           messages: Stream.fromQueue(sdkMessages).pipe(
             Stream.flatMap((message) =>
@@ -274,7 +276,7 @@ const makeContextInjectionHarness = Effect.gen(function* () {
           close: Effect.void,
         } satisfies ClaudeAdapterV2.ClaudeAgentSdkQuerySession & {
           readonly [key: string]: unknown;
-        }),
+        }).pipe(Effect.tap(() => Effect.sync(() => openedQueries.push(options)))),
       forkSession: () => Effect.die("unused"),
       subagentLaunchToolUseId: () => Effect.succeed(null),
       subagentModel: () => Effect.succeed(null),
@@ -396,6 +398,7 @@ const makeContextInjectionHarness = Effect.gen(function* () {
     workspaceDir,
     claudeConfigDir,
     runtime,
+    openedQueries,
     offerAndWait,
     terminalReceipts,
     makeTurnInput,
@@ -403,6 +406,45 @@ const makeContextInjectionHarness = Effect.gen(function* () {
     skillCatalogEvents,
     projectedSkillCatalogItems,
   };
+});
+
+describe("ClaudeAdapterV2 首轮提示词", () => {
+  it.effect("恢复原生会话时沿用首轮提示词，后续用户输入不改变系统前缀", () =>
+    Effect.gen(function* () {
+      const first = yield* makeContextInjectionHarness;
+      const prompt = "检查 iOS 模拟器的启动页面。";
+      const turn = first.makeTurnInput({ ordinal: 1, text: prompt });
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("test"),
+        threadId: turn.threadId,
+        providerSessionId: first.runtime.providerSessionId,
+        providerInstanceId: TEST_MODEL_SELECTION.instanceId,
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer test",
+        browserToolsAvailable: true,
+        capabilities: new Set(["device"]),
+      });
+      yield* first.runtime.startTurn(turn);
+      yield* first.offerAndWait(makeAssistantFrame("assistant-1", "完成"));
+      yield* first.offerAndWait(makeResultFrame("result-1", "完成"));
+      yield* Queue.take(first.terminalReceipts);
+      const update = first.events.findLast((event) => event.type === "provider_thread.updated");
+      assert.isDefined(update);
+      assert.equal(update.providerThread.nativeMetadata?.claudeFrozenPromptSeed?.prompt, prompt);
+      const prefix = first.openedQueries[0]?.systemPrompt;
+      assert.include(JSON.stringify(prefix), "## Prismux devices");
+
+      const restored = yield* makeContextInjectionHarness;
+      yield* restored.runtime.startTurn({
+        ...restored.makeTurnInput({ ordinal: 2, text: "只回复收到。" }),
+        providerThread: update.providerThread,
+      });
+      assert.equal(restored.openedQueries[0]?.resume, NATIVE_SESSION_ID);
+      assert.deepEqual(restored.openedQueries[0]?.systemPrompt, prefix);
+      yield* restored.offerAndWait(makeResultFrame("result-2", "收到"));
+      yield* Queue.take(restored.terminalReceipts);
+    }).pipe(Effect.provide(TestLayer)),
+  );
 });
 
 describe("ClaudeAdapterV2 context_injection skill-catalog deduplication", () => {

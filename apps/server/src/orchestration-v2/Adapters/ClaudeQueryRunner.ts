@@ -1,7 +1,7 @@
 import { ProviderDriverKind } from "@prismux/core-contracts";
 import * as Context from "effect/Context";
 
-import type { ClaudeAgentSdkQueryRunnerShape } from "./ClaudeAdapterV2.ts";
+import type { ClaudeAgentSdkQueryRunnerShape } from "./claude/queryProtocol.ts";
 
 export const CLAUDE_PROVIDER = ProviderDriverKind.make("claudeAgent");
 /** The query exited before the turn attached, so the prompt was never offered. */
