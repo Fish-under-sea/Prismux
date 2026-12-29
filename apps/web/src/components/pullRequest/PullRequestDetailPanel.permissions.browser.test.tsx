@@ -186,10 +186,16 @@ it("can still add conflict resolution to an existing composer without checkout s
 it("reads the first diff page once the pointer rests on the Code tab", async () => {
   setup();
   await using screen = await render(panel());
-  using _timers = fakeTimers({ now: 0 });
   const code = screen.getByRole("button", { name: "Code", exact: true });
   await expect.element(code).toBeVisible();
 
+  // Vitest 等待悬停命令时会每 50 毫秒推进模拟时钟。在指针进入时才接管时钟，
+  // 让 React 的预取定时器从真实事件开始计时，不计入浏览器命令的往返耗时。
+  using timers = new DisposableStack();
+  code.element().addEventListener("pointerover", () => timers.use(fakeTimers({ now: 0 })), {
+    capture: true,
+    once: true,
+  });
   await userEvent.hover(code);
   await act(() => vi.advanceTimersByTime(149));
   expect(reads.diff).toEqual([]);
