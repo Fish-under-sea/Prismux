@@ -21,6 +21,7 @@ import {
   type SecretReference,
 } from "@prismux/core-contracts";
 import * as ProviderLatestVersions from "@prismux/provider-core/server/ProviderLatestVersions";
+import { ProviderHost } from "@prismux/provider-core/server/ProviderHost";
 import { OpenCodeSettings } from "@prismux/provider-opencode/settings";
 import * as McpProviderSessions from "@prismux/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
@@ -582,7 +583,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       );
       const claudeId = ProviderInstanceId.make("claude_probe_recovery");
       let probeCount = 0;
-      let successfulProbeCount = 0;
+      let switchedOrganization = false;
       let failProbe = false;
       const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(
         () =>
@@ -590,18 +591,16 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
             initializationResult: () => {
               probeCount++;
               if (failProbe) return Promise.reject(new Error("initialization failed"));
-              successfulProbeCount++;
               return Promise.resolve({
                 commands: [
                   {
-                    name: successfulProbeCount === 1 ? "last-good" : "recovered",
+                    name: switchedOrganization ? "recovered" : "last-good",
                     description: "",
                     argumentHint: "",
                   },
                 ],
                 account: {
-                  email:
-                    successfulProbeCount === 1 ? "account-a@example.com" : "account-b@example.com",
+                  email: switchedOrganization ? "account-b@example.com" : "account-a@example.com",
                   subscriptionType: "pro",
                   tokenSource: "oauth",
                 },
@@ -648,6 +647,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         accountConfigPath,
         JSON.stringify({ oauthAccount: { organizationUuid: "org-b" } }),
       );
+      switchedOrganization = true;
       yield* claude!.invalidateCaches ?? Effect.void;
       failProbe = true;
       const accountChangedFailure = yield* claude!.snapshot.refresh;
@@ -700,109 +700,27 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         expect.arrayContaining([expect.objectContaining({ name: "recovered" })]),
       );
       expect(probeCount).toBeGreaterThan(sameAccountFailureProbeCount);
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  const redeemClaudeReset = (claim: { result: string; usageFailsAfterClaim: boolean }) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const fixtures = yield* makeTildeProviderFixtures();
-      const marker = path.join(fixtures.claudeHomePath, "redeemed");
-      yield* fs.writeFileString(
-        path.join(fixtures.claudeHomePath, ".credentials.json"),
-        '{"claudeAiOauth":{"accessToken":"fake-token"}}',
-      );
-      yield* fs.writeFileString(
-        path.join(fixtures.claudeHomePath, ".claude.json"),
-        '{"oauthAccount":{"organizationUuid":"fake-org"}}',
-      );
-      const client = HttpClient.make((request) =>
-        Effect.gen(function* () {
-          if (request.url.endsWith("/api/oauth/usage")) {
-            return HttpClientResponse.fromWeb(
-              request,
-              Response.json({
-                cedar_ember: {
-                  eligible: true,
-                  next_grant_id: "grant_a",
-                  grants: [{ id: "grant_a", resets_left: 1, usable_now: true }],
-                },
-              }),
-            );
-          }
-          if (request.url.endsWith("/reset_rate_limits")) {
-            yield* fs.writeFileString(marker, "redeemed").pipe(Effect.orDie);
-            return HttpClientResponse.fromWeb(request, Response.json({ result: claim.result }));
-          }
-          return HttpClientResponse.fromWeb(request, Response.json({ version: "0.0.0" }));
-        }),
-      );
-      const instanceId = ProviderInstanceId.make("claude_reset");
-      const { registry } = yield* makeProviderInstanceRegistry({
-        drivers: [ClaudeDriver],
-        configMap: {
-          [instanceId]: {
-            driver: ProviderDriverKind.make("claudeAgent"),
-            enabled: true,
-            environment: [
-              { name: "PRISMUX_CLAUDE_RESET_MARKER", value: marker, sensitive: false },
-              ...(claim.usageFailsAfterClaim
-                ? [{ name: "PRISMUX_CLAUDE_USAGE_FAILS_AFTER_CLAIM", value: "1", sensitive: false }]
-                : []),
-            ],
-            config: makeClaudeConfig({
-              enabled: true,
-              binaryPath: fixtures.claudeBinaryPath,
-              homePath: fixtures.claudeHomePath,
-            }),
-          },
-        },
-      }).pipe(Effect.provideService(HttpClient.HttpClient, client));
-      const instance = yield* registry.getInstance(instanceId);
-      expect(instance).toBeDefined();
-      const before = yield* instance!.snapshot.refresh;
-      expect(before.usageLimits?.windows[0]?.usedPercent).toBe(100);
-      expect(before.usageLimits?.resetCredits?.nextCreditId).toBe("grant_a");
-      const outcome = yield* instance!.consumeResetCredit!(undefined).pipe(Effect.result);
-      return { outcome, after: yield* instance!.snapshot.getSnapshot };
     }).pipe(
-      // macOS logins live in the Keychain, where resets are never read.
-      Effect.provideService(HostProcess.Platform, "linux"),
+      // 由用例逐次触发刷新，避免启动时的后台探测抢先耗掉一次回退机会。
+      Effect.updateService(ProviderHost, (host) => ({ ...host, awaitServerReady: Effect.never })),
       Effect.provide(layerTest),
-    );
-
-  it.live.skipIf(windowsHost)("refreshes Claude usage after redeeming a reset", () =>
-    Effect.gen(function* () {
-      const { outcome, after } = yield* redeemClaudeReset({
-        result: "reset",
-        usageFailsAfterClaim: false,
-      });
-      expect(outcome).toMatchObject({ _tag: "Success", success: "reset" });
-      expect(after.usageLimits?.windows[0]?.usedPercent).toBe(0);
-    }),
-  );
-
-  it.live.skipIf(windowsHost)(
-    "reports Claude's answer when a claim changed nothing and the re-probe fails",
-    () =>
-      Effect.gen(function* () {
-        const { outcome } = yield* redeemClaudeReset({
-          result: "already_used",
-          usageFailsAfterClaim: true,
-        });
-        expect(outcome).toMatchObject({ _tag: "Success", success: "alreadyRedeemed" });
-      }),
+    ),
   );
 
   const makeClaudeCacheFixture = Effect.fnUntraced(function* (
-    state: "ready" | "signed-out" | "usage-failed",
+    state: "ready" | "signed-out" | "usage-failed" | "reset-read-failed",
   ) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const fixtures = yield* makeTildeProviderFixtures();
     const recovered = path.join(fixtures.claudeHomePath, "recovered");
     const probeLog = path.join(fixtures.claudeHomePath, "probes.log");
+    const marker = {
+      ready: "PRISMUX_CLAUDE_RESET_MARKER",
+      "reset-read-failed": "PRISMUX_CLAUDE_RESET_MARKER",
+      "signed-out": "PRISMUX_CLAUDE_LOGIN_MARKER",
+      "usage-failed": "PRISMUX_CLAUDE_USAGE_FAILS_UNTIL",
+    }[state];
     const instanceId = ProviderInstanceId.make("claude_cache");
     const { registry } = yield* makeProviderInstanceRegistry({
       drivers: [ClaudeDriver],
@@ -812,18 +730,10 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           enabled: true,
           environment: [
             { name: "PRISMUX_CLAUDE_PROBE_LOG", value: probeLog, sensitive: false },
-            ...(state === "ready"
-              ? []
-              : [
-                  {
-                    name:
-                      state === "signed-out"
-                        ? "PRISMUX_CLAUDE_LOGIN_MARKER"
-                        : "PRISMUX_CLAUDE_USAGE_FAILS_UNTIL",
-                    value: recovered,
-                    sensitive: false,
-                  },
-                ]),
+            { name: marker, value: recovered, sensitive: false },
+            ...(state === "reset-read-failed"
+              ? [{ name: "PRISMUX_CLAUDE_USAGE_FAILS_AFTER_CLAIM", value: "1", sensitive: false }]
+              : []),
           ],
           config: makeClaudeConfig({
             enabled: true,
@@ -837,10 +747,41 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     expect(instance).toBeDefined();
     return {
       refresh: instance!.snapshot.refresh,
+      consumeResetCredit: instance!.consumeResetCredit,
       recover: fs.writeFileString(recovered, ""),
       probeLog: fs.readFileString(probeLog),
     };
   });
+
+  for (const state of ["ready", "reset-read-failed"] as const) {
+    it.effect.skipIf(windowsHost)(
+      state === "ready"
+        ? "Claude 在外部重置后从原生 CLI 刷新用量，不提供订阅代领接口"
+        : "Claude 外部重置后读取失败时保留上次用量与时间，不虚报额度恢复",
+      () =>
+        Effect.gen(function* () {
+          const fixture = yield* makeClaudeCacheFixture(state);
+          const before = yield* fixture.refresh;
+          expect(before.usageLimits?.windows[0]?.usedPercent).toBe(100);
+          expect(before.usageLimits?.resetCredits).toBeUndefined();
+          expect(fixture.consumeResetCredit).toBeUndefined();
+          const probes = yield* fixture.probeLog;
+
+          yield* TestClock.adjust("1 second");
+          yield* fixture.recover;
+          const after = yield* fixture.refresh;
+          expect(yield* fixture.probeLog).toBe(probes + "probe\n");
+          expect(after.auth.status).toBe("authenticated");
+          expect(after.usageLimits?.resetCredits).toBeUndefined();
+          if (state === "ready") {
+            expect(after.usageLimits?.windows[0]?.usedPercent).toBe(0);
+            expect(after.usageLimits?.checkedAt).not.toBe(before.usageLimits?.checkedAt);
+          } else {
+            expect(after.usageLimits).toEqual(before.usageLimits);
+          }
+        }).pipe(Effect.provide(layerTest)),
+    );
+  }
 
   for (const state of ["signed-out", "usage-failed"] as const) {
     it.effect.skipIf(windowsHost)(
@@ -1077,19 +1018,39 @@ describe("ProviderInstanceRegistry secret environment", () => {
     });
   });
 
-  it.effect.each([
-    { name: "Antigravity apiKey", schema: AntigravitySettings, field: "apiKey" },
-    { name: "OpenCode serverPassword", schema: OpenCodeSettings, field: "serverPassword" },
-  ])("hands the driver the secret its $name names", ({ schema, field }) => {
+  it.effect("Antigravity 仅使用本地 CLI，旧版密钥引用不会被读取或透传", () => {
+    const reference: SecretReference = { ...secret, reference: "op://Private/Legacy/key" };
+    const fixture = setup({ [secret.reference]: "sk-live" }, AntigravitySettings, {
+      enabled: true,
+      authMethod: "gemini-api-key",
+      apiKey: reference,
+    });
+    return Effect.gen(function* () {
+      yield* fixture.make;
+      expect(fixture.reads.length).toBeGreaterThan(0);
+      for (const refs of fixture.reads) expect(refs).toEqual([secret.reference]);
+      expect(fixture.configs).toEqual([
+        expect.objectContaining({ enabled: true, authMethod: "local-cli" }),
+      ]);
+      expect(fixture.configs[0]).not.toHaveProperty("apiKey");
+    });
+  });
+
+  it.effect("OpenCode 驱动收到 serverPassword 引用对应的值", () => {
     const reference: SecretReference = { ...secret, reference: "op://Private/Provider/key" };
     const fixture = setup(
       { [secret.reference]: "sk-live", [reference.reference]: "provider-live" },
-      schema,
-      { enabled: true, [field]: reference },
+      OpenCodeSettings,
+      { enabled: true, serverPassword: reference },
     );
     return Effect.gen(function* () {
       yield* fixture.make;
-      expect(fixture.configs).toEqual([expect.objectContaining({ [field]: "provider-live" })]);
+      expect(fixture.reads.length).toBeGreaterThan(0);
+      for (const refs of fixture.reads)
+        expect(refs).toEqual([secret.reference, reference.reference]);
+      expect(fixture.configs).toEqual([
+        expect.objectContaining({ serverPassword: "provider-live" }),
+      ]);
     });
   });
 
