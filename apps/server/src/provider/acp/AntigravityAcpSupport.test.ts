@@ -43,15 +43,17 @@ function makeModelRuntime(
     if (failure) return yield* failure;
     selections.push(model);
   });
-  const setConfigOption = Effect.fn("AntigravityAcpSupportTest.setConfigOption")(function* (
+  const setConfigOption = Effect.fn("AntigravityAcpSupportTest.setConfigOption")(function (
     configId: string,
     value: string | boolean,
     options?: { readonly allowUnlistedValue?: boolean },
   ) {
-    selections.push(
-      `${configId}=${String(value)}${options?.allowUnlistedValue === true ? " (unlisted)" : ""}`,
-    );
-    return { configOptions };
+    return Effect.sync(() => {
+      selections.push(
+        `${configId}=${String(value)}${options?.allowUnlistedValue === true ? " (unlisted)" : ""}`,
+      );
+      return { configOptions };
+    });
   });
   return {
     runtime: { getConfigOptions: Effect.succeed(configOptions), setModel, setConfigOption },
@@ -61,14 +63,14 @@ function makeModelRuntime(
 
 describe("Antigravity release gates", () => {
   it.each([
-    { version: "1.5.0", ownName: false, advertisedAppend: false },
-    { version: "1.5.1", ownName: true, advertisedAppend: false },
-    { version: "1.5.7", ownName: true, advertisedAppend: true },
-    { version: undefined, ownName: false, advertisedAppend: false },
-    { version: "unknown", ownName: false, advertisedAppend: false },
+    { version: "1.5.0", advertisedAppend: false },
+    { version: "1.5.1", advertisedAppend: false },
+    { version: "1.5.7", advertisedAppend: true },
+    { version: undefined, advertisedAppend: false },
+    { version: "unknown", advertisedAppend: false },
   ])(
-    "$version: advertised system append $advertisedAppend, own client name $ownName",
-    ({ version, ownName, advertisedAppend }) => {
+    "版本 $version 的系统追加能力为 $advertisedAppend，客户端身份保持 Prismux",
+    ({ version, advertisedAppend }) => {
       const initialize = {
         protocolVersion: 1,
         ...(advertisedAppend

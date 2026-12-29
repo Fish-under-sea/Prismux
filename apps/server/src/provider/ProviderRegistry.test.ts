@@ -626,7 +626,13 @@ it.layer(
             shortDescription: "Debug failing GitHub Actions checks",
           },
         ]);
-        assert.deepStrictEqual(status.slashCommands.slice(1), [
+        assert.deepStrictEqual(status.slashCommands, [
+          COMPACT_SLASH_COMMAND,
+          {
+            name: "review",
+            description: "Review local changes, a branch diff, a commit, or custom instructions",
+            input: { hint: "[--base <branch> | --commit <sha> | <instructions>]" },
+          },
           {
             name: "goal",
             description: "Set a goal Codex keeps working toward until it is done",
@@ -2753,6 +2759,30 @@ it.layer(
                     prefix: "t3-provider-registry-path-",
                   }),
                 ),
+                // Windows 无法直接执行 POSIX 脚本，只替换这个临时登录 Shell 的进程句柄。
+                Layer.updateService(ChildProcessSpawner.ChildProcessSpawner, (spawner) => {
+                  if (
+                    HostProcess.Platform.defaultValue() !== "win32" ||
+                    host.platform !== "linux"
+                  ) {
+                    return spawner;
+                  }
+                  return ChildProcessSpawner.make((command) => {
+                    if (command._tag !== "StandardCommand" || command.command !== shell) {
+                      return spawner.spawn(command);
+                    }
+                    assert.strictEqual(command.args[0], "-ilc");
+                    assert.include(command.args[1] ?? "", "__PRISMUX_ENV_PATH_START__");
+                    return Effect.succeed(
+                      mockHandle({
+                        stdout:
+                          "__PRISMUX_ENV_PATH_START__\n/opt/late:/usr/bin\n__PRISMUX_ENV_PATH_END__\n",
+                        stderr: "",
+                        code: 0,
+                      }),
+                    );
+                  });
+                }),
                 Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
               ),
             ),
@@ -4585,7 +4615,6 @@ it.layer(
             label: "Reasoning",
             type: "select",
             options: [
-              { id: "default", label: "Default", isDefault: true },
               { id: "low", label: "Low" },
               { id: "high", label: "High" },
             ],
