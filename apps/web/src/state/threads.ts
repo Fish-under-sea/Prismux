@@ -114,45 +114,88 @@ export function useEnvironmentThread(
   return state;
 }
 
-/**
- * Keeps a server thread's live state atom mounted in `appAtomRegistry` so switching to that tab
- * reads its projection synchronously on Frame 0 (zero cold load, zero empty-frame flash).
- */
+// 分屏容器按最近访问顺序保留 6 个标签。重排时 React 在同一轮先清理旧列表再挂载新列表。
+const openThreadMounts = new Map<
+  string,
+  { readonly environmentId: EnvironmentId; readonly unmount: () => void; references: number }
+>();
+
 export function mountThreadStateAtom(environmentId: EnvironmentId, threadId: ThreadId): () => void {
-  return appAtomRegistry.mount(environmentThreads.stateAtom(environmentId, threadId));
+  const key = threadKey({ environmentId, threadId });
+  const entry = openThreadMounts.get(key) ?? {
+    environmentId,
+    unmount: appAtomRegistry.mount(environmentThreads.stateAtom(environmentId, threadId)),
+    references: 0,
+  };
+  openThreadMounts.set(key, entry);
+  entry.references++;
+  return () => {
+    if (--entry.references !== 0) return;
+    // 等当前提交内的全部标签重新认领，避免中断仍在使用的会话流。
+    queueMicrotask(() => {
+      if (entry.references !== 0 || openThreadMounts.get(key) !== entry) return;
+      openThreadMounts.delete(key);
+      entry.unmount();
+    });
+  };
 }
 
 const PREFETCH_THREAD_HOLD_MS = 4_000;
+const MAX_PREFETCH_THREADS = 4;
 const activeThreadPrefetches = new Map<
   string,
-  { readonly unmount: () => void; timer: ReturnType<typeof setTimeout> }
+  {
+    readonly environmentId: EnvironmentId;
+    readonly unmount: () => void;
+    readonly timer: ReturnType<typeof setTimeout>;
+  }
 >();
 
-/**
- * Speculatively warms a thread's state atom & 5-minute resume cache on pointer hover / focus
- * so clicking a sidebar row or tab paints the conversation immediately ("秒切").
- */
+function releaseThreadPrefetch(key: string): void {
+  const current = activeThreadPrefetches.get(key);
+  if (!current) return;
+  activeThreadPrefetches.delete(key);
+  clearTimeout(current.timer);
+  current.unmount();
+}
+
+export function clearThreadSnapshotsEnvironment(environmentId: EnvironmentId): void {
+  for (const [key, entry] of activeThreadPrefetches) {
+    if (entry.environmentId === environmentId) releaseThreadPrefetch(key);
+  }
+  for (const [key, entry] of openThreadMounts) {
+    if (entry.environmentId !== environmentId) continue;
+    openThreadMounts.delete(key);
+    entry.unmount();
+  }
+  environmentThreads.clearRetained(appAtomRegistry, environmentId);
+}
+
+/** 连续扫过侧栏时只保留最近的预热订阅，正式视图和最近打开的标签各自持有独立引用。 */
 export function prefetchThreadSnapshot(
   environmentId: EnvironmentId | null | undefined,
   threadId: ThreadId | null | undefined,
 ): void {
   if (!environmentId || !threadId) return;
-  const key = `${environmentId}:${threadId}`;
+  const key = threadKey({ environmentId, threadId });
   const existing = activeThreadPrefetches.get(key);
   if (existing) {
     clearTimeout(existing.timer);
-    existing.timer = setTimeout(() => {
-      activeThreadPrefetches.delete(key);
-      existing.unmount();
-    }, PREFETCH_THREAD_HOLD_MS);
-    return;
-  }
-  const unmount = appAtomRegistry.mount(environmentThreads.stateAtom(environmentId, threadId));
-  const timer = setTimeout(() => {
     activeThreadPrefetches.delete(key);
-    unmount();
-  }, PREFETCH_THREAD_HOLD_MS);
-  activeThreadPrefetches.set(key, { unmount, timer });
+  } else if (activeThreadPrefetches.size >= MAX_PREFETCH_THREADS) {
+    const oldest = activeThreadPrefetches.keys().next();
+    if (!oldest.done) releaseThreadPrefetch(oldest.value);
+  }
+  const unmount =
+    existing?.unmount ??
+    appAtomRegistry.mount(environmentThreads.stateAtom(environmentId, threadId));
+  const timer = setTimeout(() => releaseThreadPrefetch(key), PREFETCH_THREAD_HOLD_MS);
+  activeThreadPrefetches.set(key, { environmentId, unmount, timer });
+}
+
+export function threadPrefetchHandlers(environmentId: EnvironmentId, threadId: ThreadId) {
+  const prefetch = () => prefetchThreadSnapshot(environmentId, threadId);
+  return { onMouseEnter: prefetch, onPointerDown: prefetch, onFocus: prefetch };
 }
 
 const isRunning = (status: string) =>

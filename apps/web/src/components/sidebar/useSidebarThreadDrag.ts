@@ -74,6 +74,12 @@ export const SIDEBAR_AUTO_SCROLL: AutoScrollOptions = {
 };
 
 const SIDEBAR_DRAG_LABEL_HEIGHT = 24;
+const IDLE_SORTING_STRATEGY = createSidebarSortingStrategy({
+  items: [],
+  enabled: false,
+  settledOrder: [],
+  settledExpanded: false,
+});
 
 /** 管理会话拖拽传感器、批量扫选和列表位移动效。 */
 export function useSidebarThreadDrag(
@@ -220,7 +226,7 @@ export function useSidebarThreadDrag(
     const scroll = dragScrollRef.current;
     if (scroll && scroll.viewport.scrollTop !== scroll.top) scroll.viewport.scrollTop = scroll.top;
   };
-  const moveThreadContextDrag = (point: { x: number; y: number }) => {
+  const moveThreadContextDrag = useStableCallback((point: { x: number; y: number }) => {
     const contextDrag = pointerOutsideThreadList(point);
     setDragState((current) =>
       current === null || current.contextDrag === contextDrag
@@ -237,7 +243,7 @@ export function useSidebarThreadDrag(
     const title = (threadRef && readThreadShell(threadRef)?.title.trim()) || gt("Thread");
     moveThreadContextDragGhost(point, { title, count: threads.length });
     return true;
-  };
+  });
   const dropThreadContextDrag = (point: { x: number; y: number }) => {
     if (!pointerOutsideThreadList(point)) return false;
     restoreDragScroll();
@@ -447,16 +453,20 @@ export function useSidebarThreadDrag(
           activeThreads,
           workingShelfEnabled,
         });
-  const sidebarSortingStrategy = createSidebarSortingStrategy({
-    items: sidebarListItems,
-    enabled: !isContextDrag,
-    boundaryLabelHeight: SIDEBAR_DRAG_LABEL_HEIGHT,
-    settledOrder: draggedSettledOrder,
-    ...(draggedActiveOrder === undefined ? {} : { activeOrder: draggedActiveOrder }),
-    settledExpanded: settledShelfExpanded,
-    settledVisibleCount,
-    routeThreadKey: routeRowThreadKey,
-  });
+  // 只有拖拽时才投影已整理分区，空闲时切换路由不应让排序上下文通知全部行。
+  const sidebarSortingStrategy =
+    dragState === null
+      ? IDLE_SORTING_STRATEGY
+      : createSidebarSortingStrategy({
+          items: sidebarListItems,
+          enabled: !isContextDrag,
+          boundaryLabelHeight: SIDEBAR_DRAG_LABEL_HEIGHT,
+          settledOrder: draggedSettledOrder,
+          ...(draggedActiveOrder === undefined ? {} : { activeOrder: draggedActiveOrder }),
+          settledExpanded: settledShelfExpanded,
+          settledVisibleCount,
+          routeThreadKey: routeRowThreadKey,
+        });
   const draggedThreadKey = dragState?.activeKey;
   const draggedFromSection = dragState?.activeSection;
   const dragActivationY = dragState?.activationY;

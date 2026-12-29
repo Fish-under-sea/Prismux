@@ -11,10 +11,15 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { useComposerDraftStore } from "../composerDraftStore";
 import { DraftId } from "../draftId";
+import { clearEnvironmentOwnedData } from "../connection/environmentCleanup.js";
+import { registerAllEnvironmentDataCleaners } from "../connection/registerEnvironmentCleaners.js";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { prefetchThreadSnapshot } from "../state/threads";
-import { fakeTimers, render } from "../../test/render";
+import { fakeTimers, render, isolateStore } from "../../test/render.js";
 import { ThreadRouteView } from "./ThreadRouteView";
+import { WorkspaceSplitContainer } from "./workspace/WorkspaceSplitContainer.js";
+import { useWorkspaceTabsStore } from "./workspace/workspaceTabsStore.js";
+import { TooltipProvider } from "./ui/tooltip.js";
 
 function resetDraftStoreScope(): Disposable {
   useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
@@ -137,5 +142,78 @@ describe("ThreadRouteView routing anti-hijack & sidebar hover prefetch regressio
     // 4s after second hover: releases speculative mount cleanly.
     await vi.advanceTimersByTimeAsync(1_100);
     expect(unmountSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("快速扫过多行时限制投机订阅，优先保留最近访问的会话", async () => {
+    using _scope = resetDraftStoreScope();
+    using _timers = fakeTimers();
+    const unmount = vi.fn();
+    const mount = vi.spyOn(appAtomRegistry, "mount").mockReturnValue(unmount);
+    const env = EnvironmentId.make("rapid");
+    for (let i = 0; i < 100; i++) {
+      prefetchThreadSnapshot(env, ThreadId.make(`row-${i}`));
+    }
+    const active = mount.mock.calls.length - unmount.mock.calls.length;
+    const previous = mount.mock.calls.length;
+    prefetchThreadSnapshot(env, ThreadId.make("row-99"));
+    expect(mount.mock.calls.length).toBe(previous);
+    await vi.advanceTimersByTimeAsync(4_100);
+    expect(unmount.mock.calls.length).toBe(mount.mock.calls.length);
+    expect(active).toBeLessThanOrEqual(4);
+  });
+
+  it("最近标签只变更顺序时保持原来的会话订阅", async () => {
+    using _scope = resetDraftStoreScope();
+    using _tabs = isolateStore(useWorkspaceTabsStore);
+    const environmentId = EnvironmentId.make("tab-retention");
+    const tree = (threadId: ThreadId) => (
+      <TooltipProvider>
+        <WorkspaceSplitContainer
+          shownTarget={{ kind: "server", threadRef: { environmentId, threadId } }}
+          primaryContent={<div>{threadId}</div>}
+          modalOpen={false}
+        />
+      </TooltipProvider>
+    );
+    const first = ThreadId.make("first");
+    const second = ThreadId.make("second");
+    const unmount = vi.fn();
+    const mount = vi.spyOn(appAtomRegistry, "mount").mockReturnValue(unmount);
+    await using screen = await render(tree(first));
+    await screen.rerender(tree(second));
+    await expect.element(screen.getByText(second, { exact: true })).toBeVisible();
+    const releases = unmount.mock.calls.length;
+    const mounts = mount.mock.calls.length;
+    expect(mounts).toBeGreaterThanOrEqual(2);
+    await screen.rerender(tree(first));
+    await expect.element(screen.getByText(first, { exact: true })).toBeVisible();
+    expect(unmount.mock.calls.length).toBe(releases);
+    expect(mount.mock.calls.length).toBe(mounts);
+    await screen.unmount();
+    expect(unmount.mock.calls.length).toBe(mounts);
+  });
+
+  it("预热键隔离含冒号的环境，退出只释放目标环境", async () => {
+    using _scope = resetDraftStoreScope();
+    using _timers = fakeTimers();
+    registerAllEnvironmentDataCleaners();
+    const unmountA = vi.fn();
+    const unmountB = vi.fn();
+    const mount = vi
+      .spyOn(appAtomRegistry, "mount")
+      .mockReturnValueOnce(unmountA)
+      .mockReturnValueOnce(unmountB);
+    const env = EnvironmentId.make("remote");
+    const sibling = EnvironmentId.make("remote:one");
+    prefetchThreadSnapshot(env, ThreadId.make("one:id"));
+    prefetchThreadSnapshot(sibling, ThreadId.make("id"));
+    await clearEnvironmentOwnedData(env);
+    const afterReset = [unmountA.mock.calls.length, unmountB.mock.calls.length];
+    prefetchThreadSnapshot(sibling, ThreadId.make("id"));
+    await vi.advanceTimersByTimeAsync(4_100);
+    expect(mount).toHaveBeenCalledTimes(2);
+    expect(afterReset).toEqual([1, 0]);
+    expect(unmountA).toHaveBeenCalledTimes(1);
+    expect(unmountB).toHaveBeenCalledTimes(1);
   });
 });

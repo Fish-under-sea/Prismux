@@ -27,6 +27,7 @@ import {
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { contextMenuSourceOf } from "../../contextMenuSource";
+import { threadPrefetchHandlers } from "../../state/threads.js";
 import {
   acpBrandKeyToAgentBrandId,
   inferAgentBrandFromModel,
@@ -532,6 +533,7 @@ const DelegatedChildRow = memo(function DelegatedChildRow(props: DelegatedChildR
         aria-current={isRouteActive ? "page" : undefined}
         aria-label={child.title}
         style={activePhaseStyle}
+        {...threadPrefetchHandlers(child.environmentId, child.id)}
         onClick={handleRowClick}
         onKeyDown={handleRowKeyDown}
         onContextMenu={handleRowContextMenu}

@@ -47,24 +47,27 @@ export function useActiveRowReveal(
   const revealRow = (row: HTMLElement | null, rowKey: string): (() => void) | undefined => {
     if (row === null) return undefined;
     if (reveal.pendingKey !== rowKey && !mountRevealOwed.current) return undefined;
-    // The closed narrow sheet keeps rows mounted but hidden, and opening it does not
-    // re-render them, so wait for the row to get a box before spending the reveal.
-    if (row.getClientRects().length === 0) {
-      const stopWaiting = observeResize(row, () => {
-        if (row.getClientRects().length === 0) return;
-        stopWaiting();
-        revealRow(row, rowKey);
-      });
-      return stopWaiting;
-    }
     const revealInPlace = reveal.pendingKey === rowKey && reveal.pendingInPlace === true;
-    completeSidebarRouteReveal(reveal);
-    mountRevealOwed.current = false;
-    // A row under the pointer was just clicked, so it is in view; scrolling it would force a
-    // layout mid-commit. Keyboard activation can come from a focused row scrolled out of view.
-    if (revealInPlace || row.matches(":hover")) return undefined;
-    row.scrollIntoView({ block: "nearest" });
-    return undefined;
+    const complete = () => {
+      completeSidebarRouteReveal(reveal);
+      mountRevealOwed.current = false;
+    };
+    // 点击时行已可见，无需为确认位置而在 React 提交阶段强制布局。
+    if (row.matches(":hover")) {
+      complete();
+      return undefined;
+    }
+    // 离屏行会由 content-visibility 跳过内部布局，观察仍有占位高度的列表项。
+    // 窄屏关闭抽屉时列表仍挂载，等到实际可见才消费定位请求。
+    const item = row.closest("[data-thread-item]") ?? row;
+    const stopWaiting = observeResize(item, ([entry]) => {
+      if (!entry || entry.contentRect.height === 0) return;
+      stopWaiting();
+      if (reveal.observedKey !== rowKey) return;
+      complete();
+      if (!revealInPlace && !row.matches(":hover")) row.scrollIntoView({ block: "nearest" });
+    });
+    return stopWaiting;
   };
   return revealRow;
 }

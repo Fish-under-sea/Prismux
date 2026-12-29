@@ -192,7 +192,7 @@ export function useSidebarThreadCommands(sources: SidebarSources, rows: SidebarT
     renamingOriginalTitleRef.current = title;
   });
   const cancelThreadRename = () => setRenamingThreadRef(null);
-  const commitThreadRename = (threadRef: ScopedThreadRef, title: string) => {
+  const commitThreadRename = useStableCallback((threadRef: ScopedThreadRef, title: string) => {
     const originalTitle = renamingOriginalTitleRef.current;
     void (async () => {
       if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
@@ -218,7 +218,7 @@ export function useSidebarThreadCommands(sources: SidebarSources, rows: SidebarT
         );
       }
     })();
-  };
+  });
 
   const readOpensPullRequestsInRightPanel = useStableCallback(() => routeThreadRef !== null);
   const handleThreadClick = useStableCallback(
@@ -322,7 +322,7 @@ export function useSidebarThreadCommands(sources: SidebarSources, rows: SidebarT
       attemptSettle(scopeThreadRef(thread.environmentId, thread.id), { coSettlingKeys });
     }
   };
-  const attemptUnsettle = (threadRef: ScopedThreadRef) => {
+  const attemptUnsettle = useStableCallback((threadRef: ScopedThreadRef) => {
     void (async () => {
       const result = await unsettleThread(threadRef);
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -350,7 +350,7 @@ export function useSidebarThreadCommands(sources: SidebarSources, rows: SidebarT
         }
       }
     })();
-  };
+  });
   const attemptPin = (threadRef: ScopedThreadRef) => {
     void (async () => {
       const result = await pinThread(threadRef);
@@ -366,7 +366,7 @@ export function useSidebarThreadCommands(sources: SidebarSources, rows: SidebarT
       }
     })();
   };
-  const attemptUnpin = (threadRef: ScopedThreadRef) => {
+  const attemptUnpin = useStableCallback((threadRef: ScopedThreadRef) => {
     void (async () => {
       const result = await confirmAndUnpinThread(threadRef);
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -380,7 +380,7 @@ export function useSidebarThreadCommands(sources: SidebarSources, rows: SidebarT
         );
       }
     })();
-  };
+  });
 
   const onWindowKeyDown = useStableCallback((event: KeyboardEvent) => {
     if (event.isComposing || event.keyCode === 229) return;

@@ -1,6 +1,10 @@
 import appCss from "../index.css?inline";
 import type { EnvironmentServerConfig } from "@prismux/client-runtime/connection";
-import { scopeProjectRef, scopeThreadRef } from "@prismux/client-runtime/environment";
+import {
+  scopeProjectRef,
+  scopeThreadRef,
+  scopedThreadKey,
+} from "@prismux/client-runtime/environment";
 import * as shelfHooks from "../state/olderSettledShelf";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../lib/workspaceFocus";
 import type { EnvironmentThreadShell } from "@prismux/client-runtime/state/shell";
@@ -15,6 +19,7 @@ import {
   type ScopedThreadRef,
 } from "@prismux/core-contracts";
 import { isMacPlatform } from "@prismux/core-shared/keybindings";
+import { Profiler, type ProfilerOnRenderCallback } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -40,6 +45,7 @@ import {
 } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
+import { useUiStateStore } from "../uiStateStore.js";
 import { readLocalApi } from "../localApi";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
@@ -244,6 +250,79 @@ function threadShell(projectId: ProjectId, index: number): EnvironmentThreadShel
 }
 
 describe("sidebar render isolation", () => {
+  it("切换会话并标记已读时，不重绘无关的会话行", async () => {
+    using _drafts = isolateStore(useComposerDraftStore);
+    using _ui = isolateStore(useUiStateStore);
+    const currentProject = project("visits");
+    const threads = Array.from({ length: 120 }, (_, index) =>
+      threadShell(currentProject.id, index),
+    );
+    const parentId = threads[4]!.id;
+    threads.push(
+      makeThreadFixture({
+        ...threadShell(currentProject.id, 120),
+        lineage: {
+          rootThreadId: parentId,
+          parentThreadId: parentId,
+          relationshipToParent: "subagent",
+        },
+      }),
+    );
+    vi.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
+    vi.mocked(useProjects).mockReturnValue([currentProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    const durations: number[] = [];
+    const onRender: ProfilerOnRenderCallback = (_id, _phase, duration) => {
+      durations.push(duration);
+    };
+    const tree = (index: number) => {
+      const threadRef = scopeThreadRef(currentProject.environmentId, threads[index]!.id);
+      vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
+      vi.mocked(useHandleNewThread).mockReturnValue({
+        activeDraftThread: null,
+        activeThread: null,
+        defaultProjectRef: scopeProjectRef(currentProject.environmentId, currentProject.id),
+        defaultProjectFallbackReady: true,
+        handleNewThread: vi.fn().mockResolvedValue(null),
+        routeDraftId: null,
+        routeThreadRef: threadRef,
+      });
+      return (
+        <Profiler id="sidebar" onRender={onRender}>
+          <SidebarProvider>
+            <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          </SidebarProvider>
+        </Profiler>
+      );
+    };
+    await using screen = await render(tree(0));
+    const rendered = vi.mocked(SortableThreadRow).mock.calls;
+    const before = rendered.length;
+    durations.length = 0;
+    await screen.rerender(tree(1));
+    const afterRoute = rendered.length;
+    const routeRenders = durations.splice(0);
+    const target = scopeThreadRef(currentProject.environmentId, threads[1]!.id);
+    await act(() =>
+      useUiStateStore
+        .getState()
+        .markThreadVisited(scopedThreadKey(target), "2026-12-28T12:34:56.000Z"),
+    );
+    console.info("侧栏切换测量", {
+      initialRows: before,
+      routeRows: afterRoute - before,
+      visitRows: rendered.length - afterRoute,
+      routeRenders,
+      visitRenders: durations,
+    });
+    expect(
+      rendered
+        .slice(before)
+        .map(([props]) => props.thread.id)
+        .sort(),
+    ).toEqual([threads[0]!.id, threads[1]!.id]);
+  });
+
   // regression: #33100 Cmd+J re-rendered every sidebar row, which took hundreds of ms with many threads
   it("does not re-render thread rows when a quick Mod shortcut opens and focuses the terminal", async () => {
     using _drafts = isolateStore(useComposerDraftStore);

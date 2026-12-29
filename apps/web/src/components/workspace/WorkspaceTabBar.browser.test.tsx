@@ -1,11 +1,16 @@
 import "../../index.css";
 
 import { Atom } from "effect/reactivity";
+import { EnvironmentId, ThreadId } from "@prismux/core-contracts";
 import { useState } from "react";
+import { flushSync } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import { appAtomRegistry } from "../../rpc/atomRegistry.js";
+import { clearEnvironmentOwnedData } from "../../connection/environmentCleanup.js";
+import { registerAllEnvironmentDataCleaners } from "../../connection/registerEnvironmentCleaners.js";
 import { TooltipProvider } from "../ui/tooltip";
 import { WorkspaceTabBar } from "./WorkspaceTabBar";
 import {
@@ -167,6 +172,52 @@ function stubReducedMotion(reduced: boolean): Disposable {
 }
 
 describe("WorkspaceTabBar smooth horizontal scroll (browser)", () => {
+  it("触屏按下或键盘聚焦时预热目标会话，重复操作复用订阅", async () => {
+    const environmentId = EnvironmentId.make("tab-bar");
+    const tabs = makeTabs(3).map((tab) => ({
+      ...tab,
+      environmentId,
+      threadId: ThreadId.make(tab.id),
+    }));
+    await using screen = await render(<TabBarHarness initialTabs={tabs} />);
+    registerAllEnvironmentDataCleaners();
+    using mount = vi.spyOn(appAtomRegistry, "mount").mockReturnValue(() => {});
+    try {
+      const second = screen.container.querySelector<HTMLElement>('[data-workspace-tab="tab-2"]')!;
+      const third = screen.container.querySelector<HTMLElement>('[data-workspace-tab="tab-3"]')!;
+      second.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }),
+      );
+      expect(mount).toHaveBeenCalledTimes(1);
+      second.focus();
+      expect(mount).toHaveBeenCalledTimes(1);
+      third.focus();
+      expect(mount).toHaveBeenCalledTimes(2);
+      await userEvent.keyboard("{Enter}");
+      await vi.waitFor(() => expect(third.dataset.active).toBe("true"));
+    } finally {
+      await clearEnvironmentOwnedData(environmentId);
+    }
+  });
+
+  it("激活另一个标签时，在浏览器完成布局后再定位指示条", async () => {
+    await using screen = await render(<TabBarHarness initialTabs={makeTabs(4)} />);
+    const viewport = screen.container.querySelector<HTMLElement>(
+      "[data-workspace-tabstrip-viewport]",
+    )!;
+    const next = screen.container.querySelector<HTMLElement>('[data-workspace-tab="tab-2"]')!;
+    const activate = screen.container.querySelector<HTMLButtonElement>(
+      '[data-testid="activate-tab-2"]',
+    )!;
+    using geometry = vi.spyOn(viewport, "getBoundingClientRect");
+    using width = vi.spyOn(viewport, "scrollWidth", "get");
+    flushSync(() => activate.click());
+    expect(next.dataset.active).toBe("true");
+    expect(geometry).not.toHaveBeenCalled();
+    expect(width).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(geometry).toHaveBeenCalled());
+  });
+
   it("keeps + adjacent without scroll arrows or edge mask when tabs fit, and pins + with on-demand arrows and edge feathering when overflowing", async () => {
     await page.viewport(1280, 720);
     // 1. Non-overflowing: 2 tabs fit easily inside 680px.

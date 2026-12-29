@@ -40,6 +40,29 @@ const rowKeys = (count: number) => Array.from({ length: count }, (_, index) => `
 const newReveal = (): SidebarRouteReveal => ({ observedKey: null, pendingKey: null });
 
 describe("useActiveRowReveal", () => {
+  it("远处列表项的内容被浏览器跳过时仍能定位当前会话", async () => {
+    const reveal = newReveal();
+    function LongList() {
+      const revealRow = useActiveRowReveal(reveal, "thread-400");
+      return (
+        <ul style={{ height: 96, overflowY: "auto" }}>
+          <li style={{ height: 9600 }} />
+          <li
+            data-thread-item="thread-400"
+            style={{ contentVisibility: "auto", containIntrinsicSize: "auto 24px" }}
+          >
+            <button type="button" ref={(row) => revealRow(row, "thread-400")}>
+              thread-400
+            </button>
+          </li>
+        </ul>
+      );
+    }
+    await using screen = await render(<LongList />, { router: false });
+    await vi.waitFor(() => expect(reveal.pendingKey).toBeNull());
+    await expect.element(screen.getByText("thread-400")).toBeInViewport();
+  });
+
   it("scrolls an off-screen row into view when the route opens its thread", async () => {
     const reveal = newReveal();
     const keys = rowKeys(50);
@@ -51,8 +74,10 @@ describe("useActiveRowReveal", () => {
     const target = screen.getByText("thread-40", { exact: true });
     await expect.element(target).not.toBeInViewport();
 
+    using geometry = vi.spyOn(target.element(), "getClientRects");
     await screen.rerender(<RevealList reveal={reveal} rowKeys={keys} activeKey="thread-40" />);
 
+    expect(geometry).not.toHaveBeenCalled();
     await expect.element(target).toBeInViewport();
   });
 
@@ -67,10 +92,15 @@ describe("useActiveRowReveal", () => {
     await userEvent.hover(screen.getByText("thread-2", { exact: true }));
     // Even a no-op scroll forces a layout of the thread being opened.
     using scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView");
+    using geometry = vi.spyOn(
+      screen.getByText("thread-2", { exact: true }).element(),
+      "getClientRects",
+    );
 
     await screen.rerender(<RevealList reveal={reveal} rowKeys={keys} activeKey="thread-2" />);
 
     await vi.waitFor(() => expect(reveal.pendingKey).toBeNull());
+    expect(geometry).not.toHaveBeenCalled();
     expect(scrollIntoView).not.toHaveBeenCalled();
   });
 

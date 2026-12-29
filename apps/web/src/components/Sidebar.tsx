@@ -11,11 +11,11 @@ import {
   MessageSquareIcon,
   PlusIcon,
 } from "lucide-react";
-import { useRef, type ReactNode } from "react";
+import { memo, useRef, type ReactNode } from "react";
 import { isElectron } from "../env";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
-import { prefetchThreadSnapshot } from "../state/threads";
+import { threadPrefetchHandlers } from "../state/threads.js";
 import { useClientSettings } from "../hooks/useSettings";
 import { useEnvironmentMachines } from "../state/environments";
 import { cn } from "~/lib/utils";
@@ -65,7 +65,7 @@ import {
 } from "./sidebar/sidebarIconRailMotion";
 import { resolveAgentRuntimeLamp } from "./sidebar/sidebarMicroIndicators";
 import { TooltipProvider } from "./ui/tooltip";
-import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
+import { SortableThreadRow as SortableThreadRowImpl } from "./sidebar/SidebarThreadRow.js";
 import { resolveDelegatedTreeExpanded } from "./sidebar/delegatedThreadTree.logic";
 import { SidebarDraftBlock } from "./sidebar/SidebarDraftBlock";
 import {
@@ -103,6 +103,9 @@ import {
 import { useSidebarProjectMenu } from "./sidebar/useSidebarProjectMenu";
 import { useSidebarThreadMenu } from "./sidebar/useSidebarThreadMenu";
 import { useSidebarActivity } from "./sidebar/useSidebarActivity";
+
+// 路由或已读时间变化会重建行列表，未变化的行不必重新执行拖拽和订阅钩子。
+const SortableThreadRow = memo(SortableThreadRowImpl);
 
 export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
   const gt = useGT();
@@ -499,9 +502,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       <li
                         key={threadKey}
                         className="list-none"
-                        onMouseEnter={() =>
-                          prefetchThreadSnapshot(threadRef.environmentId, threadRef.threadId)
-                        }
+                        {...threadPrefetchHandlers(threadRef.environmentId, threadRef.threadId)}
                       >
                         <SidebarRailMonogramButton
                           icon={
@@ -721,7 +722,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   activeDelegatedChildKey={
                                     isChildRouteActive ? routeThreadKey : null
                                   }
-                                  localLastVisitedAtById={localLastVisitedAtById}
                                   onToggleDelegatedTree={handleToggleDelegatedTree}
                                   readOpensPullRequestsInRightPanel={
                                     readOpensPullRequestsInRightPanel

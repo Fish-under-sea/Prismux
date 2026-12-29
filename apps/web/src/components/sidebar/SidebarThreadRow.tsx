@@ -2,7 +2,7 @@ import { useAtomMount } from "@effect/atom-react";
 import { asLaunchingThread } from "@prismux/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
-import { prefetchThreadSnapshot } from "../../state/threads";
+import { threadPrefetchHandlers } from "../../state/threads.js";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
 import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -68,6 +68,7 @@ import {
   type ReactNode,
 } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { useShallow } from "zustand/react/shallow";
 
 import type { MessageResolver } from "../../i18n/messages";
 
@@ -422,10 +423,7 @@ function SidebarThreadTooltip({
         </div>
         {workspacePorts.length > 0 ? (
           <div className="flex min-w-0 items-center gap-2">
-            <NetworkIcon
-              aria-hidden
-              className="size-3 shrink-0 text-emerald-600 dark:text-emerald-400"
-            />
+            <NetworkIcon aria-hidden className="size-3 shrink-0 text-success-foreground" />
             <div className="min-w-0 truncate font-mono text-foreground/80 tabular-nums">
               {gt("Listening ports: {ports}", {
                 ports: workspacePorts
@@ -723,7 +721,6 @@ export type SidebarThreadRowProps = {
   delegatedTreeExpanded?: boolean | undefined;
   delegatedTreeHasRunning?: boolean | undefined;
   activeDelegatedChildKey?: string | null | undefined;
-  localLastVisitedAtById?: Readonly<Record<string, string | undefined>> | undefined;
   onToggleDelegatedTree?: ((parentKey: string, hasRunning: boolean) => void) | undefined;
 };
 
@@ -1159,8 +1156,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       "[&:not(:hover):not(:focus-within)_*:not(.live-activity-focus_*)]:text-secondary-label",
     props.isActive
       ? isCardVariant
-        ? "border-sidebar-border/85 bg-sidebar-row-active text-sidebar-foreground shadow-[0_1px_3px_rgb(0_0_0/8%)] dark:shadow-[0_1px_4px_rgb(0_0_0/34%)]"
-        : "border-sidebar-border/65 bg-sidebar-row-active text-sidebar-foreground shadow-[0_1px_2px_rgb(0_0_0/6%)] dark:shadow-[0_1px_3px_rgb(0_0_0/28%)]"
+        ? "border-sidebar-border/85 bg-sidebar-row-active text-sidebar-foreground shadow-sm dark:shadow-md"
+        : "border-sidebar-border/65 bg-sidebar-row-active text-sidebar-foreground shadow-xs dark:shadow-sm"
       : isSelected || props.sweepAction !== null
         ? isCardVariant
           ? "border-sidebar-border/75 bg-sidebar-row-selected text-sidebar-foreground"
@@ -1410,43 +1407,61 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   ) : null;
 
   const portMicroBadge = portBadgeLabel ? (
-    <button
-      type="button"
-      data-testid={`sidebar-port-badge-${thread.id}`}
-      aria-label={
-        workspacePorts.length === 1
-          ? gt("Open workspace port {port} (Shift+click to inspect ports)", {
-              port: portBadgeLabel,
-            })
-          : gt(
-              "{count, plural, one {Inspect {count} listening workspace port} other {Inspect {count} listening workspace ports}}",
-              { count: workspacePorts.length },
-            )
-      }
-      title={
-        workspacePorts.length === 1 && primaryPortUrl
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            data-testid={`sidebar-port-badge-${thread.id}`}
+            aria-label={
+              workspacePorts.length === 1
+                ? gt("Open workspace port {port} (Shift+click to inspect ports)", {
+                    port: portBadgeLabel,
+                  })
+                : gt(
+                    "{count, plural, one {Inspect {count} listening workspace port} other {Inspect {count} listening workspace ports}}",
+                    { count: workspacePorts.length },
+                  )
+            }
+            onPointerDown={(event) => event.stopPropagation()}
+            onKeyDown={stopActivationKeyPropagation}
+            onClick={(event) => {
+              handlePortBadgeClick(event);
+              if (event.detail > 0) event.currentTarget.blur();
+            }}
+            className="inline-flex h-4 shrink-0 cursor-pointer items-center gap-0.5 rounded-sm bg-success/15 px-1 font-mono text-3xs leading-none font-semibold text-success-foreground tabular-nums transition-colors hover:bg-success/25 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          />
+        }
+      >
+        <NetworkIcon aria-hidden className="size-2.5 shrink-0" />
+        <span>{portBadgeLabel}</span>
+      </TooltipTrigger>
+      <TooltipPopup side="top">
+        {workspacePorts.length === 1 && primaryPortUrl
           ? gt("Click to open {url} · Shift+click to inspect ports", {
               url: primaryPortUrl,
             })
           : gt(
               "{count, plural, one {Click to inspect {count} listening workspace port} other {Click to inspect {count} listening workspace ports}}",
               { count: workspacePorts.length },
-            )
-      }
-      onPointerDown={(event) => event.stopPropagation()}
-      onKeyDown={stopActivationKeyPropagation}
-      onClick={(event) => {
-        handlePortBadgeClick(event);
-        if (event.detail > 0) event.currentTarget.blur();
-      }}
-      className="inline-flex h-4 shrink-0 cursor-pointer items-center gap-0.5 rounded-sm bg-emerald-600/15 px-1 font-mono text-[10px] leading-none font-semibold text-emerald-800 tabular-nums transition-colors hover:bg-emerald-600/25 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring dark:bg-emerald-400/18 dark:text-emerald-200 dark:hover:bg-emerald-400/28"
-    >
-      <NetworkIcon aria-hidden className="size-2.5 shrink-0" />
-      <span>{portBadgeLabel}</span>
-    </button>
+            )}
+      </TooltipPopup>
+    </Tooltip>
   ) : null;
 
   const delegatedChildren = props.delegatedChildren;
+  // 只订阅本行子会话的已读时间，避免其他会话的访问记录使所有委派树失效。
+  const childVisitedAtById = useUiStateStore(
+    useShallow((state) => {
+      if (!delegatedChildren?.length) return undefined;
+      const times: Record<string, string | undefined> = {};
+      for (const child of delegatedChildren) {
+        const key = scopedThreadKey(scopeThreadRef(child.environmentId, child.id));
+        times[key] = state.threadLastVisitedAtById[key];
+      }
+      return times;
+    }),
+  );
   const delegatedCount = delegatedChildren?.length ?? 0;
   const delegatedExpanded = Boolean(props.delegatedTreeExpanded);
   const delegatedHasRunning = Boolean(props.delegatedTreeHasRunning);
@@ -1455,8 +1470,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       ? delegatedChildren.reduce((count, child) => {
           const childKey = scopedThreadKey(scopeThreadRef(child.environmentId, child.id));
           return (
-            count +
-            (isDelegatedChildThreadActive(child, props.localLastVisitedAtById?.[childKey]) ? 1 : 0)
+            count + (isDelegatedChildThreadActive(child, childVisitedAtById?.[childKey]) ? 1 : 0)
           );
         }, 0)
       : 0;
@@ -1565,7 +1579,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               : undefined
         }
         providerEntryByInstanceId={props.providerEntryByInstanceId}
-        localLastVisitedAtById={props.localLastVisitedAtById}
+        localLastVisitedAtById={childVisitedAtById}
         canOperateEnvironment={canOperateThread}
         onSelectChild={onThreadClick}
         onActivateChild={onThreadActivate}
@@ -1691,7 +1705,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   isFileDragOver && "ring-1 ring-inset ring-primary/70",
                   isFileDragOver && !props.isActive && !isSelected && "bg-sidebar-row-hover",
                 )}
-                onMouseEnter={() => prefetchThreadSnapshot(thread.environmentId, thread.id)}
+                {...threadPrefetchHandlers(thread.environmentId, thread.id)}
                 onClick={handleClick}
                 onDoubleClick={handleDoubleClick}
                 onKeyDown={handleKeyDown}
@@ -1920,7 +1934,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   // Lines titles up with the folder name, past its chevron and icon.
                   inFolder && "ps-9",
                 )}
-                onMouseEnter={() => prefetchThreadSnapshot(thread.environmentId, thread.id)}
+                {...threadPrefetchHandlers(thread.environmentId, thread.id)}
                 onClick={handleClick}
                 onDoubleClick={handleDoubleClick}
                 onKeyDown={handleKeyDown}
@@ -2099,7 +2113,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               aria-busy={isRegeneratingTitle || undefined}
               style={activePhaseStyle}
               className={rowSurfaceClassName}
-              onMouseEnter={() => prefetchThreadSnapshot(thread.environmentId, thread.id)}
+              {...threadPrefetchHandlers(thread.environmentId, thread.id)}
               onClick={handleClick}
               onDoubleClick={handleDoubleClick}
               onKeyDown={handleKeyDown}
@@ -2372,6 +2386,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
       role="presentation"
       className="list-none"
       {...fileDropHandlers}
+      {...threadPrefetchHandlers(thread.environmentId, thread.id)}
     >
       <Tooltip>
         <TooltipTrigger

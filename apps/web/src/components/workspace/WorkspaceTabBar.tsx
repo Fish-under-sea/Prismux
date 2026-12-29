@@ -47,7 +47,7 @@ import { AgentBrandLogo } from "../../prismux/agentBrand";
 import { ChiefSecretaryAvatar, isChiefSessionTab } from "../../prismux/ChiefSecretaryAvatar";
 import { useOptionalPrismuxChiefSlot } from "../../prismux/PrismuxRuntimeProvider";
 import { OverviewPanelIcon } from "../../prismux/PrismuxWallpaperBridge";
-import { prefetchThreadSnapshot } from "../../state/threads";
+import { threadPrefetchHandlers } from "../../state/threads.js";
 import {
   Menu,
   MenuItem,
@@ -968,7 +968,7 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
     };
   }, []);
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- mounts DOM ResizeObserver, passive scroll, font-load, and non-passive wheel listeners once on the tab viewport for zero-churn overflow detection, edge masks, and kinetic horizontal wheel scroll
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 注册标签栏滚动、滚轮与拖拽监听，在卸载时取消惯性滚动。
   useEffect(() => {
     const viewport = scrollViewportRef.current;
     const tabList = tabListRef.current;
@@ -979,36 +979,6 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
       setScrollEdges((prev) =>
         prev.left === next.left && prev.right === next.right ? prev : next,
       );
-    };
-
-    const syncIndicatorOnResize = () => {
-      const activeEl =
-        tabList.querySelector<HTMLElement>('[data-workspace-tab][data-active="true"]') ??
-        tabList.querySelector<HTMLElement>(
-          '[data-workspace-tab-group-badge][data-collapsed="true"][data-has-active-tab="true"]',
-        );
-      const next = measureActiveIndicatorBounds(activeEl, tabList);
-      setActiveIndicator((prev) => {
-        if (!next) return prev === null ? prev : null;
-        if (
-          prev &&
-          Math.abs(prev.left - next.left) < 0.5 &&
-          Math.abs(prev.width - next.width) < 0.5
-        ) {
-          return prev;
-        }
-        return {
-          left: next.left,
-          width: next.width,
-          animate: false,
-          ...(prev?.color ? { color: prev.color } : {}),
-        };
-      });
-    };
-
-    const handleLayoutMeasure = () => {
-      syncEdges();
-      syncIndicatorOnResize();
     };
 
     const stepKineticScroll = (now: number) => {
@@ -1089,159 +1059,89 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
       setUngroupZoneHover(false);
     };
 
-    const stopObserving = observeResize([viewport, tabList], handleLayoutMeasure);
     viewport.addEventListener("scroll", syncEdges, { passive: true });
     viewport.addEventListener("wheel", handleWheel, { passive: false });
     viewport.addEventListener("pointerdown", handleInterrupt, { passive: true });
     viewport.addEventListener("dragstart", handleInterrupt, { passive: true });
-    document.fonts?.addEventListener("loadingdone", handleLayoutMeasure);
     window.addEventListener("dragend", handleGlobalDragCleanup);
     window.addEventListener("drop", handleGlobalDragCleanup);
 
     return () => {
       cancelWheelKinetic(wheelKineticRef.current);
       cancelDragAutoScroll(dragAutoScrollRef.current);
-      stopObserving();
       viewport.removeEventListener("scroll", syncEdges);
       viewport.removeEventListener("wheel", handleWheel);
       viewport.removeEventListener("pointerdown", handleInterrupt);
       viewport.removeEventListener("dragstart", handleInterrupt);
-      document.fonts?.removeEventListener("loadingdone", handleLayoutMeasure);
       window.removeEventListener("dragend", handleGlobalDragCleanup);
       window.removeEventListener("drop", handleGlobalDragCleanup);
     };
   }, []);
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- synchronously clamps scrollLeft and re-measures indicator/overflow edges on expand/collapse before paint to eliminate transient false '>' arrows
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 在浏览器完成布局后、绘制前统一更新溢出箭头、指示条和激活项位置。
   useLayoutEffect(() => {
     const viewport = scrollViewportRef.current;
     const tabList = tabListRef.current;
     if (!viewport || !tabList) return;
 
-    const maxScrollLeft = Math.max(0, viewport.scrollWidth - viewport.clientWidth);
-    if (maxScrollLeft <= SCROLL_EDGE_EPSILON) {
-      cancelWheelKinetic(wheelKineticRef.current);
-      if (viewport.scrollLeft !== 0) {
-        viewport.scrollLeft = 0;
-      }
-    } else {
-      const clamped = clampScrollLeft(viewport.scrollLeft, maxScrollLeft);
-      if (clamped !== viewport.scrollLeft) {
-        viewport.scrollLeft = clamped;
-      }
-    }
-
-    const activeId = pane.activeTabId;
-    const activeTab = activeId ? (tabs.find((tab) => tab.id === activeId) ?? null) : null;
-    const activeTabEl = activeId ? (tabElementsRef.current.get(activeId) ?? null) : null;
-    const activeCollapsedBadgeEl =
-      !activeTabEl && activeTab?.groupId && tabGroups[activeTab.groupId]?.collapsed
-        ? (groupBadgeElementsRef.current.get(activeTab.groupId) ?? null)
-        : null;
-    const indicatorTargetEl = activeTabEl ?? activeCollapsedBadgeEl;
-    const activeGroup =
-      activeTab?.groupId && tabGroups[activeTab.groupId] ? tabGroups[activeTab.groupId]! : null;
-    const indicatorColor = activeGroup
-      ? getTabGroupColorTokens(activeGroup.color, surfaceMode).lineColor
-      : undefined;
-    const nextBounds = measureActiveIndicatorBounds(indicatorTargetEl, tabList);
-    setActiveIndicator((prev) => {
-      if (!nextBounds) return prev === null ? prev : null;
-      if (
-        prev &&
-        Math.abs(prev.left - nextBounds.left) < 0.5 &&
-        Math.abs(prev.width - nextBounds.width) < 0.5 &&
-        prev.color === indicatorColor
-      ) {
-        return prev;
-      }
-      return {
-        left: nextBounds.left,
-        width: nextBounds.width,
-        animate: prev !== null,
-        ...(indicatorColor ? { color: indicatorColor } : {}),
-      };
-    });
-
-    const nextEdges = measureScrollEdges(viewport, tabList);
-    setScrollEdges((prev) =>
-      prev.left === nextEdges.left && prev.right === nextEdges.right ? prev : nextEdges,
-    );
-  }, [pane.activeTabId, tabs, tabGroups, surfaceMode]);
-
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- reveals newly activated or reordered tabs inside the unmasked viewport and glides the GPU active indicator to the active tab geometry
-  useEffect(() => {
-    const viewport = scrollViewportRef.current;
-    const tabList = tabListRef.current;
-    if (!viewport) return;
-
     const activeId = pane.activeTabId;
     const activeIdx = activeId ? tabs.findIndex((tab) => tab.id === activeId) : -1;
-    const activeTab = activeIdx >= 0 ? tabs[activeIdx]! : null;
-    const activeTabEl = activeId ? (tabElementsRef.current.get(activeId) ?? null) : null;
-    const activeCollapsedBadgeEl =
-      !activeTabEl && activeTab?.groupId && tabGroups[activeTab.groupId]?.collapsed
-        ? (groupBadgeElementsRef.current.get(activeTab.groupId) ?? null)
-        : null;
-    const revealTargetEl = activeTabEl ?? activeCollapsedBadgeEl;
+    const activeTab = activeIdx >= 0 ? tabs[activeIdx] : undefined;
+    const group = activeTab?.groupId ? tabGroups[activeTab.groupId] : undefined;
+    const indicatorColor = group
+      ? getTabGroupColorTokens(group.color, surfaceMode).lineColor
+      : undefined;
+    const target =
+      (activeId && tabElementsRef.current.get(activeId)) ||
+      (group?.collapsed ? groupBadgeElementsRef.current.get(group.id) : null) ||
+      null;
 
-    const prevRevealed = lastRevealedRef.current;
-    const isInitialReveal = !prevRevealed.initialized;
-    const selectionMoved =
-      isInitialReveal || prevRevealed.tabId !== activeId || prevRevealed.index !== activeIdx;
-    lastRevealedRef.current = { initialized: true, tabId: activeId, index: activeIdx };
+    // 首次观察也会收到尺寸通知，切换标签时无需在 React 提交阶段读取整个工作区的布局。
+    const measure = () => {
+      if (viewport.clientWidth === 0) return;
+      const previous = lastRevealedRef.current;
+      const moved =
+        !previous.initialized || previous.tabId !== activeId || previous.index !== activeIdx;
+      const scrollTarget =
+        moved && target ? computeRevealScrollLeft(viewport, target, tabList) : null;
+      const bounds = measureActiveIndicatorBounds(target, tabList);
+      const edges = measureScrollEdges(viewport, tabList);
+      lastRevealedRef.current = { initialized: true, tabId: activeId, index: activeIdx };
 
-    if (selectionMoved && revealTargetEl) {
-      const targetScrollLeft = computeRevealScrollLeft(viewport, revealTargetEl, tabList);
-      if (targetScrollLeft !== null) {
-        cancelWheelKinetic(wheelKineticRef.current);
-        const behavior: ScrollBehavior =
-          !isInitialReveal && !prefersReducedMotion() ? "smooth" : "auto";
-        if (behavior === "auto") {
-          viewport.scrollLeft = targetScrollLeft;
-        } else if (typeof viewport.scrollTo === "function") {
-          viewport.scrollTo({ left: targetScrollLeft, behavior: "smooth" });
-        } else {
-          viewport.scrollLeft = targetScrollLeft;
-        }
-      }
-    }
-
-    const frameId = requestAnimationFrame(() => {
-      const currentViewport = scrollViewportRef.current;
-      if (!currentViewport) return;
-      const nextEdges = measureScrollEdges(currentViewport, tabListRef.current);
-      setScrollEdges((prev) =>
-        prev.left === nextEdges.left && prev.right === nextEdges.right ? prev : nextEdges,
-      );
-      const indicatorTargetEl = activeTabEl ?? activeCollapsedBadgeEl;
-      const activeGroup =
-        activeTab?.groupId && tabGroups[activeTab.groupId] ? tabGroups[activeTab.groupId]! : null;
-      const indicatorColor = activeGroup
-        ? getTabGroupColorTokens(activeGroup.color, surfaceMode).lineColor
-        : undefined;
-      const nextBounds = measureActiveIndicatorBounds(indicatorTargetEl, tabListRef.current);
       setActiveIndicator((prev) => {
-        if (!nextBounds) return prev === null ? prev : null;
+        if (!bounds) return null;
         if (
           prev &&
-          Math.abs(prev.left - nextBounds.left) < 0.5 &&
-          Math.abs(prev.width - nextBounds.width) < 0.5 &&
+          Math.abs(prev.left - bounds.left) < 0.5 &&
+          Math.abs(prev.width - bounds.width) < 0.5 &&
           prev.color === indicatorColor
-        ) {
+        )
           return prev;
-        }
         return {
-          left: nextBounds.left,
-          width: nextBounds.width,
-          animate: prev !== null,
+          ...bounds,
+          animate: moved && prev !== null,
           ...(indicatorColor ? { color: indicatorColor } : {}),
         };
       });
-    });
+      setScrollEdges((prev) =>
+        prev.left === edges.left && prev.right === edges.right ? prev : edges,
+      );
 
+      // 浏览器会在内容收窄后自动钳制 scrollLeft。只需停止已经失效的滚轮动画。
+      if (!edges.left && !edges.right) cancelWheelKinetic(wheelKineticRef.current);
+      if (scrollTarget === null) return;
+      cancelWheelKinetic(wheelKineticRef.current);
+      if (previous.initialized && !prefersReducedMotion()) {
+        viewport.scrollTo({ left: scrollTarget, behavior: "smooth" });
+      } else {
+        viewport.scrollLeft = scrollTarget;
+      }
+    };
+    const stop = observeResize([viewport, tabList], measure);
+    document.fonts?.addEventListener("loadingdone", measure);
     return () => {
-      cancelAnimationFrame(frameId);
+      stop();
+      document.fonts?.removeEventListener("loadingdone", measure);
     };
   }, [pane.activeTabId, tabs, tabGroups, surfaceMode]);
 
@@ -1705,6 +1605,7 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
           }
         }}
         role="tab"
+        tabIndex={0}
         aria-selected={isActive}
         data-workspace-tab={tab.id}
         data-workspace-tab-kind={tab.kind}
@@ -1789,10 +1690,14 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
             onCloseTab(pane.id, tab.id);
           }
         }}
-        onMouseEnter={() => {
-          if (tab.kind === "thread" && tab.environmentId && tab.threadId) {
-            prefetchThreadSnapshot(tab.environmentId, tab.threadId);
-          }
+        {...(tab.kind === "thread" && tab.environmentId && tab.threadId
+          ? threadPrefetchHandlers(tab.environmentId, tab.threadId)
+          : {})}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " "))
+            return;
+          event.preventDefault();
+          if (!isActive) onActivateTab(pane.id, tab.id);
         }}
         onMouseDown={(event) => {
           if (event.button === 1) {
