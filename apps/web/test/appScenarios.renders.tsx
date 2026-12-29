@@ -444,6 +444,54 @@ it("app-switch-thread", async () => {
   await report("app-switch-thread", windows);
 });
 
+// 使用真实计时器比较首访和回访，耗时只用于诊断。行重绘数与空帧数才是跨机器的回归约束。
+it("app-switch-thread-latency", async () => {
+  using _clock = frozenClock();
+  const { screen, router } = await openThread(A);
+  await using _app = screen;
+  const samples = [];
+  for (const threadId of [B, A, B, A, B, A]) {
+    const longTasks: number[] = [];
+    const observer = new PerformanceObserver((list) => {
+      for (const task of list.getEntries()) longTasks.push(task.duration);
+    });
+    observer.observe({ type: "longtask" });
+    let blankFrames = 0;
+    const checkFrame = () => {
+      if (!document.querySelector(".messages-timeline-scroll")?.textContent) blankFrames++;
+      frame = requestAnimationFrame(checkFrame);
+    };
+    let frame = requestAnimationFrame(checkFrame);
+    startCounting();
+    const start = performance.now();
+    try {
+      await goToThread(router, threadId)();
+      const visibleMs = performance.now() - start;
+      await quiet();
+      const { commits, renders, components } = stopCounting();
+      samples.push({
+        visibleMs,
+        commits,
+        renders,
+        blankFrames,
+        longTasks,
+        chat: components.ChatView,
+        rows: components.AssistantTimelineRow,
+        markdown: components.MarkdownSource,
+        sidebar: components.SidebarThreadRow,
+      });
+    } finally {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    }
+  }
+  console.info("切换采样", JSON.stringify(samples));
+  for (const sample of samples.slice(1)) {
+    expect(sample.sidebar).toBe(2);
+    expect(sample.blankFrames).toBe(0);
+  }
+});
+
 // A row reads whether a thread is open only when its PR badge is clicked, so opening a thread
 // from a draft changes only the row that gains the highlight.
 it("app-open-thread-from-draft", async () => {
