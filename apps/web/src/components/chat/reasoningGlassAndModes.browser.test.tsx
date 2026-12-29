@@ -267,7 +267,7 @@ function setTranslationProvider(provider: ReasoningTranslationProvider) {
 }
 
 describe("Reasoning unified liquid glass enclosure & orthogonal View original / Plain text modes", () => {
-  it("encloses both expanded and collapsed reasoning in single-pass glass with zero nested backdrop-filter and >= 4.5:1 contrast across Light, Dark, Light Glass, Dark Glass, and GPU-off fallback", async () => {
+  it("推理展开时只采样一次，折叠时保持透明，明暗、玻璃和禁用 GPU 时对比度均不低于 4.5:1", async () => {
     using _scope = createGlassTestScope();
     initializeGT({ defaultLocale: "zh", locales: ["en", "zh"] });
     await page.viewport(1200, 900);
@@ -342,7 +342,7 @@ describe("Reasoning unified liquid glass enclosure & orthogonal View original / 
             >
               <TimelineRowCtx value={shared}>
                 <TimelineRowActivityCtx value={IDLE_ACTIVITY}>
-                  <div className="flex flex-col gap-3">
+                  <div data-pmx-glass-zone="mainCanvas" className="flex flex-col gap-3">
                     <SimpleWorkEntryRow
                       workEntry={collapsedEntry}
                       workspaceRoot="D:\\Fish-code\\Prismux"
@@ -390,6 +390,11 @@ describe("Reasoning unified liquid glass enclosure & orthogonal View original / 
       expect(toolbar, scenario.name).not.toBeNull();
       expect(body.textContent).toContain("代表团请求针对协作节点");
 
+      const canvas = collapsedPill.closest<HTMLElement>('[data-pmx-glass-zone="mainCanvas"]')!;
+      const canvasBg = compositeOver(
+        parseRgba(getComputedStyle(canvas).backgroundColor),
+        scenario.wallpaperRgb,
+      );
       const cardStyle = getComputedStyle(expandedCard);
       const headerStyle = getComputedStyle(expandedHeader);
       const toolbarStyle = getComputedStyle(toolbar);
@@ -398,11 +403,13 @@ describe("Reasoning unified liquid glass enclosure & orthogonal View original / 
       const expectBlur = scenario.glass && !scenario.gpuDisabled;
       if (expectBlur) {
         expect(cardStyle.backdropFilter, `${scenario.name} card blur`).toContain("blur(");
-        expect(pillStyle.backdropFilter, `${scenario.name} pill blur`).toContain("blur(");
       } else {
         expect(cardStyle.backdropFilter, `${scenario.name} card no blur`).toBe("none");
-        expect(pillStyle.backdropFilter, `${scenario.name} pill no blur`).toBe("none");
       }
+      // 折叠的推理步骤与相邻工具行共享主画布，不额外申请玻璃合成层。
+      expect(collapsedPill.getAttribute("data-reasoning-surface")).toBe("pill");
+      expect(pillStyle.backdropFilter, scenario.name).toBe("none");
+      expect(parseRgba(pillStyle.backgroundColor)[3], scenario.name).toBe(0);
 
       // ZERO nested backdrop-filter inside .pmx-reasoning-card
       expect(headerStyle.backdropFilter, `${scenario.name} header no nested blur`).toBe("none");
@@ -419,10 +426,7 @@ describe("Reasoning unified liquid glass enclosure & orthogonal View original / 
       expect(bodyRect.bottom).toBeLessThanOrEqual(cardRect.bottom + 0.5);
 
       // WCAG >= 4.5:1 contrast across ALL 4 states + GPU fallback
-      const cardEffectiveBg = compositeOver(
-        parseRgba(cardStyle.backgroundColor),
-        scenario.wallpaperRgb,
-      );
+      const cardEffectiveBg = compositeOver(parseRgba(cardStyle.backgroundColor), canvasBg);
       const bodyFg = compositeOver(parseRgba(getComputedStyle(bodyContent).color), cardEffectiveBg);
       expect(
         contrastRatio(bodyFg, cardEffectiveBg),
@@ -445,25 +449,26 @@ describe("Reasoning unified liquid glass enclosure & orthogonal View original / 
         `${scenario.name} expanded title contrast`,
       ).toBeGreaterThanOrEqual(4.5);
 
-      const pillEffectiveBg = compositeOver(
-        parseRgba(pillStyle.backgroundColor),
-        scenario.wallpaperRgb,
-      );
-      const pillTitleFg = compositeOver(
-        parseRgba(getComputedStyle(collapsedTitle).color),
-        pillEffectiveBg,
-      );
-      const pillSummaryFg = compositeOver(
-        parseRgba(getComputedStyle(collapsedSummary).color),
-        pillEffectiveBg,
-      );
+      const pillEffectiveBg = compositeOver(parseRgba(pillStyle.backgroundColor), canvasBg);
+      // 背景透出时按字形外沿实际绘制的衬色验算，描边必须在填充下方并至少向外覆盖一个物理像素。
+      function inlineTextContrast(label: HTMLElement) {
+        const style = getComputedStyle(label);
+        let bg = pillEffectiveBg;
+        if (scenario.glass) {
+          expect(style.paintOrder, scenario.name).toMatch(/^stroke/);
+          const strokeWidth = parseFloat(style.webkitTextStrokeWidth) * window.devicePixelRatio;
+          expect(strokeWidth, scenario.name).toBeGreaterThanOrEqual(2);
+          bg = compositeOver(parseRgba(style.webkitTextStrokeColor), bg);
+        }
+        return contrastRatio(compositeOver(parseRgba(style.color), bg), bg);
+      }
       expect(
-        contrastRatio(pillTitleFg, pillEffectiveBg),
+        inlineTextContrast(collapsedTitle),
         `${scenario.name} collapsed title contrast`,
       ).toBeGreaterThanOrEqual(4.5);
       if (scenario.glass) {
         expect(
-          contrastRatio(pillSummaryFg, pillEffectiveBg),
+          inlineTextContrast(collapsedSummary),
           `${scenario.name} collapsed summary contrast over wallpaper`,
         ).toBeGreaterThanOrEqual(4.5);
       }

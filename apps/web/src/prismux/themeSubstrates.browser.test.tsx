@@ -239,6 +239,89 @@ const PATTERNED_SUBSTRATES: readonly Exclude<GlassThemeBase, "pure">[] = [
 ];
 
 describe("Theme Substrates — 1:1 AGY starNeko, rewritten poetic styles & all-mode sync", () => {
+  it("同区嵌套只采样一次，透明定位层、独立面板和双层免责弹窗各自保留材质", async () => {
+    using _cleanup = {
+      [Symbol.dispose]() {
+        clearPrismuxAppearanceFromDocument(document);
+      },
+    };
+    await using screen = await render(
+      <div>
+        <div data-testid="work" data-pmx-glass-zone="workPanels">
+          <section>
+            <div data-testid="work-inner" data-pmx-work-panel="1" />
+          </section>
+          <div data-testid="other" data-pmx-glass-zone="overlays" />
+        </div>
+        <div data-testid="outer" data-pmx-glass-zone="overlays">
+          <section>
+            <div data-testid="nested" data-pmx-glass-zone="overlays" />
+          </section>
+        </div>
+        <div data-testid="proxy" data-slot="popover-popup" data-pmx-overlay-shell="transparent">
+          <div data-testid="popup" data-pmx-glass-zone="overlays">
+            <div
+              data-testid="popup-inner"
+              data-pmx-overlay-shell="inner"
+              className="backdrop-blur-xl"
+            />
+          </div>
+        </div>
+        <div
+          data-testid="veil"
+          data-pmx-waiver-modal-backdrop="true"
+          style={{ backdropFilter: "blur(12px)" }}
+        >
+          <div
+            data-testid="waiver"
+            data-pmx-glass-zone="overlays"
+            data-pmx-waiver-modal="true"
+            style={{ backdropFilter: "blur(24px) saturate(160%)" }}
+          />
+        </div>
+      </div>,
+      { router: false },
+    );
+    const style = (id: string) =>
+      getComputedStyle(screen.container.querySelector<HTMLElement>(`[data-testid="${id}"]`)!);
+    for (const polarity of ["dark", "light"] as const) {
+      for (const base of GLASS_THEME_BASE_IDS) {
+        const config = normalizeAppearanceConfig({
+          themeMode: "glass",
+          glassBasePolarity: polarity,
+          glassPreset: "clear",
+          glassThemeBase: base,
+        });
+        applyPrismuxAppearanceToDocument(config, { gpuAvailable: true, syncDarkClass: true });
+        for (const id of ["work", "other", "outer", "popup"]) {
+          expect(style(id).backdropFilter, id).toContain("blur(");
+        }
+        for (const id of ["work-inner", "nested", "proxy", "popup-inner"]) {
+          expect(style(id).backdropFilter, id).toBe("none");
+        }
+        expect(style("nested").backgroundImage).toBe(style("outer").backgroundImage);
+        expect(style("work-inner").backgroundColor).toBe(style("work").backgroundColor);
+        expect(style("veil").backdropFilter).toContain("blur(12px)");
+        expect(style("waiver").backdropFilter).toContain("blur(24px)");
+        for (const opts of [{ gpuAvailable: false }, { reducedTransparency: true }]) {
+          applyPrismuxAppearanceToDocument(config, { ...opts, syncDarkClass: true });
+          for (const id of [
+            "work",
+            "work-inner",
+            "other",
+            "outer",
+            "nested",
+            "proxy",
+            "popup",
+            "popup-inner",
+          ]) {
+            expect(style(id).backdropFilter, id).toBe("none");
+          }
+        }
+      }
+    }
+  });
+
   it("renders all 6 theme substrates across Dark Glass, Light Glass, Dark non-glass, Light non-glass, and Glass preset OFF with WCAG >= 4.5:1 text contrast", async () => {
     await page.viewport(1280, 820);
     const cutout = installPrismuxShellCutout(document);

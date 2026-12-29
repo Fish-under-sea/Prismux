@@ -2806,6 +2806,8 @@ describe("Unified 5-zone liquid-glass architecture (shellFrame + rightSidebar), 
     const cardsCss = fs.readFileSync(path.resolve(here, "../styles/appearance-cards.css"), "utf8");
     const heroBuilt = fs.readFileSync(path.resolve(here, "../AppearanceHeroAndCards.js"), "utf8");
 
+    assert.doesNotMatch(heroBuilt, /data-pmx-corner-radius-slider|data-pmx-sidebar-corner-slider/);
+
     // All 5 canonical zone selectors (+ legacy leftSidebar/chromeBars & right-frame-edge), Backdrop-Root elimination,
     // composer pseudo takeover, overlays & zero corner bleed, inner-stage radius.
     for (const id of GLASS_ZONE_IDS) {
@@ -4116,6 +4118,154 @@ describe("Single-layer viewport SVG <mask> shell cutout backdrop (#468)", () => 
     assert.equal(env.docListeners.get("transitionrun")?.size ?? 0, 0);
   });
 
+  it("热替换后若当前路由没有工作区，清除上一次的遮罩激活标记", () => {
+    const env = createMockCutoutEnv();
+    const stale = createMockCutoutNode("div");
+    stale.setAttribute(PMX_SHELL_BACKDROP_ATTR, "1");
+    env.body.appendChild!(stale);
+    env.htmlAttrs.set(PMX_SHELL_CUTOUT_ROOT_ATTR, "1");
+    const handle = installPrismuxShellCutout(env.doc);
+    assert.equal(env.body.children.includes(stale), false);
+    assert.equal(env.htmlAttrs.has(PMX_SHELL_CUTOUT_ROOT_ATTR), false);
+    handle.dispose();
+  });
+
+  it("侧栏过渡合并同一帧的测量，仅更新发生变化的遮罩边界", () => {
+    const env = createMockCutoutEnv();
+    const stage = createMockCutoutNode("div", { left: 240, top: 38, width: 960, height: 842 });
+    const right = createMockCutoutNode("div", { left: 1200, top: 38, width: 240, height: 842 });
+    const sidebar = createMockCutoutNode("div");
+    sidebar.setAttribute("data-slot", "sidebar-gap");
+    env.stageNodes.push(stage);
+    env.rightNodes.push(right);
+    env.sidebarNodes.push(sidebar);
+    let searches = 0;
+    let measures = 0;
+    let rightMeasures = 0;
+    const query = env.doc.querySelectorAll;
+    env.doc.querySelectorAll = (selector) => {
+      searches += 1;
+      return query(selector);
+    };
+    const stageRect = stage.getBoundingClientRect;
+    stage.getBoundingClientRect = () => {
+      measures += 1;
+      return stageRect();
+    };
+    const rightRect = right.getBoundingClientRect;
+    right.getBoundingClientRect = () => {
+      rightMeasures += 1;
+      return rightRect();
+    };
+    const handle = installPrismuxShellCutout(env.doc, { now: env.getNow });
+    env.flushRaf();
+    const baseline = searches;
+    const mask = env.body.children[0]!.children[0]!.children[0]!;
+    const writes: string[] = [];
+    for (const el of [mask, ...mask.children, env.body.children[1]!]) {
+      const set = el.setAttribute;
+      el.setAttribute = (name, value) => {
+        writes.push(name);
+        set(name, value);
+      };
+    }
+    measures = 0;
+    const event = { propertyName: "width", target: sidebar };
+    env.dispatchDoc("transitionrun", event);
+    env.dispatchDoc("transitionrun", event);
+    env.triggerResize();
+    stage.rect = { ...stage.rect, left: 151.25, width: 1048.75 };
+    assert.equal(env.getPendingRafCount(), 1);
+    env.flushRaf();
+    assert.equal(measures, 1);
+    assert.equal(searches, baseline);
+    assert.equal(rightMeasures, 0);
+    assert.deepEqual(writes, ["x", "width"]);
+    assert.equal(handle.getGeometry().stageHoles[0]?.x, 151.75);
+    env.dispatchDoc("transitioncancel", event);
+    env.flushRaf();
+    assert.equal(env.getPendingRafCount(), 0);
+    assert.deepEqual(writes, ["x", "width"]);
+    env.dispatchDoc("transitionrun", { ...event, pseudoElement: "::before" });
+    env.dispatchDoc("transitionend", { ...event, pseudoElement: "::before" });
+    env.dispatchDoc("transitionrun", { ...event, target: { closest: () => sidebar } });
+    env.dispatchDoc("transitionend", { ...event, target: { closest: () => sidebar } });
+    assert.equal(env.getPendingRafCount(), 0);
+    env.dispatchDoc("transitionrun", event);
+    env.dispatchDoc("transitionrun", { ...event, propertyName: "transform" });
+    env.dispatchDoc("transitionend", event);
+    env.flushRaf();
+    assert.equal(env.getPendingRafCount(), 1);
+    env.flushRaf(700);
+    assert.equal(env.getPendingRafCount(), 0);
+    handle.dispose();
+  });
+
+  it("过渡跟踪超时或被遮挡打断时仍校准最后一帧", () => {
+    for (const interruption of ["timeout", "hidden"] as const) {
+      const env = createMockCutoutEnv();
+      const stage = createMockCutoutNode("div", { left: 100, top: 38, width: 960, height: 842 });
+      stage.setAttribute("data-pmx-stage-frame", "1");
+      env.stageNodes.push(stage);
+      const handle = installPrismuxShellCutout(env.doc, {
+        now: env.getNow,
+        maxTransitionTrackMs: 100,
+      });
+      env.flushRaf();
+      const event = { target: stage, propertyName: "transform" };
+      env.dispatchDoc("transitionrun", event);
+      if (interruption === "hidden") {
+        env.htmlAttrs.set("data-pmx-occluded", "1");
+        env.triggerRootAttrMutation();
+        env.htmlAttrs.delete("data-pmx-occluded");
+        env.triggerRootAttrMutation();
+      }
+      stage.rect = { ...stage.rect, left: 160 };
+      env.flushRaf(130);
+      assert.equal(handle.getGeometry().stageHoles[0]?.x, 160.5);
+      assert.equal(env.getPendingRafCount(), 0);
+      stage.rect = { ...stage.rect, left: 200 };
+      env.dispatchDoc(interruption === "hidden" ? "transitionend" : "transitioncancel", event);
+      env.flushRaf();
+      assert.equal(handle.getGeometry().stageHoles[0]?.x, 200.5, interruption);
+      assert.equal(env.getPendingRafCount(), 0);
+      handle.dispose();
+    }
+  });
+
+  it("窗口遮挡或页面隐藏时立即撤销遮罩测量，恢复时重读最新的工作区", () => {
+    const env = createMockCutoutEnv();
+    const doc = { ...env.doc, hidden: false };
+    const stage = createMockCutoutNode("div", { left: 240, top: 38, width: 960, height: 842 });
+    stage.setAttribute("data-pmx-stage-frame", "1");
+    env.stageNodes.push(stage);
+    const handle = installPrismuxShellCutout(doc, { now: env.getNow });
+    env.flushRaf();
+    env.dispatchDoc("transitionrun", { target: stage, propertyName: "transform" });
+    assert.equal(env.getPendingRafCount(), 1);
+    env.htmlAttrs.set("data-pmx-occluded", "1");
+    env.triggerRootAttrMutation();
+    assert.equal(env.getPendingRafCount(), 0);
+    assert.equal(env.observedResize.has(stage), false);
+    doc.hidden = true;
+    env.dispatchDoc("visibilitychange", {});
+    env.htmlAttrs.delete("data-pmx-occluded");
+    env.triggerRootAttrMutation();
+    env.stageNodes[0] = createMockCutoutNode("div", { ...stage.rect, left: 165.5 });
+    env.triggerResize();
+    env.dispatchDoc("transitionrun", { target: stage, propertyName: "transform" });
+    assert.equal(env.getPendingRafCount(), 0);
+    assert.equal(handle.getGeometry().stageHoles[0]?.x, 240.5);
+    doc.hidden = false;
+    env.dispatchDoc("visibilitychange", {});
+    env.flushRaf();
+    assert.equal(handle.getGeometry().stageHoles[0]?.x, 166);
+    assert.equal(env.observedResize.has(env.stageNodes[0]), true);
+    assert.equal(env.getPendingRafCount(), 0);
+    handle.dispose();
+    assert.equal(env.docListeners.get("visibilitychange")?.size, 0);
+  });
+
   it("defines single-layer continuous cutout CSS rules, hides legacy 4 corners, preserves peek drawer & all 3 solid fallbacks", () => {
     const here = path.dirname(fileURLToPath(import.meta.url));
     const bridgeCss = fs.readFileSync(
@@ -4453,6 +4603,11 @@ describe("Single-layer viewport SVG <mask> shell cutout backdrop (#468)", () => 
     };
     dispatchBodyMutations([
       {
+        type: "attributes",
+        attributeName: "data-workspace-unavailable",
+        target: outsideBodyTarget,
+      },
+      {
         type: "childList",
         target: outsideBodyTarget,
         addedNodes: [{ nodeType: 1, matches: () => false, querySelector: () => null }],
@@ -4464,6 +4619,14 @@ describe("Single-layer viewport SVG <mask> shell cutout backdrop (#468)", () => 
       0,
       "non-structural element additions outside inner stage must schedule 0 rAFs",
     );
+    assert.equal(qsaCount, qsaBaseline);
+
+    stageEl.setAttribute("data-workspace-unavailable", "true");
+    dispatchBodyMutations([
+      { type: "attributes", attributeName: "data-workspace-unavailable", target: stageEl },
+    ]);
+    env.flushRaf();
+    assert.equal(handle.isActive(), false);
     assert.equal(qsaCount, qsaBaseline);
 
     // 3. Burst of structural mutations (e.g. stage frame or inline right sidebar mounted) coalesces into 1 rAF sync
@@ -4515,7 +4678,9 @@ describe("Single-layer viewport SVG <mask> shell cutout backdrop (#468)", () => 
     const splitGrid = createMockCutoutNode("div", { left: 240, top: 0, width: 1193, height: 878 });
     splitGrid.setAttribute("data-workspace-split-grid", "true");
     splitGrid.setAttribute("data-split-active", "1");
+    let gridSearches = 0;
     splitGrid.querySelectorAll = (selector: string) => {
+      gridSearches += 1;
       if (
         selector.includes("[data-workspace-pane-body]") ||
         selector.includes('[data-split-arena-header="1"]')
@@ -4556,6 +4721,12 @@ describe("Single-layer viewport SVG <mask> shell cutout backdrop (#468)", () => 
       rx: 13.5,
       ry: 13.5,
     });
+
+    brBody.rect.width += 0.25;
+    env.triggerResize();
+    env.flushRaf();
+    assert.equal(gridSearches, 1);
+    assert.equal(handle.getGeometry().stageHoles[0]?.width, 1192.25);
 
     // When split grid becomes inactive (e.g. switched to route overlay without stage frame), cutout deactivates cleanly
     splitActive = false;
@@ -6370,6 +6541,12 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
         config: importedCfg,
         onChange: noop,
       }),
+    );
+
+    assert.match(importedInlineHtml, /data-pmx-inline-appearance-studio="1"/);
+    assert.doesNotMatch(
+      importedInlineHtml,
+      /data-disabled-cross-scope="true"|data-pmx-thinking-disabled-hint="1"/,
     );
 
     for (const [label, html] of [["ThinkingIndicatorCard(imported)", importedFullHtml]] as const) {
