@@ -1,11 +1,10 @@
-import { existsSync, mkdirSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import type {
   HookExecutionResult,
   HookInvocationContext,
   InstalledPluginRecord,
   LifecycleHookEvent,
-  PluginContext,
   PluginCredentialsHandle,
   PluginDisposable,
   PluginDistribution,
@@ -24,15 +23,29 @@ import {
   validateDeclarativePanelSpec,
   validateDeclarativeUiTree,
   type DeclarativeActionInvocation,
-  type DeclarativeAtomListener,
   type DeclarativeAtomStorage,
   type DeclarativeAtomValue,
-  type DeclarativePanelHandlers,
-  type DeclarativeUiNode,
   type DeclarativeUiPanelSpec,
   type JsonSafeRecord,
 } from "./DeclarativeUi.js";
 import { migrateLegacyPluginDataDir, resolvePluginDataDir } from "./pluginDataStorage.js";
+import * as deferred from "./runtime/entry.js";
+import { runHostCallback } from "./runtime/hostCallback.js";
+import type { PluginIsolationOptions } from "./runtime/messages.js";
+import { containsPath } from "./runtime/paths.js";
+import { isolationLimits, PluginRuntime } from "./runtime/PluginRuntime.js";
+import type {
+  CordisPluginContext,
+  CordisPluginModule,
+  DeclarativePanelHandle,
+} from "./runtime/types.js";
+
+export type {
+  CordisPluginContext,
+  CordisPluginModule,
+  DeclarativePanelHandle,
+  PluginIsolationOptions,
+};
 
 export interface PluginResourceCounts {
   routes: number;
@@ -80,15 +93,6 @@ export interface RegisteredDeclarativePanelEntry {
   atoms: Readonly<Record<string, DeclarativeAtomValue>>;
 }
 
-export interface DeclarativePanelHandle {
-  readonly panelId: string;
-  getAtom(key: string): DeclarativeAtomValue | undefined;
-  setAtom(key: string, value: DeclarativeAtomValue): void;
-  getAtoms(): Record<string, DeclarativeAtomValue>;
-  subscribeAtom(key: string, listener: DeclarativeAtomListener): () => void;
-  updateTree(nextRoot: DeclarativeUiNode): void;
-}
-
 export interface DeclarativeRuntimeCounts {
   declarativePanels: number;
   atomSubscriptions: number;
@@ -108,23 +112,6 @@ export interface RegisteredTimerEntry {
   kind: "interval" | "timeout" | "custom";
 }
 
-export interface CordisPluginContext extends PluginContext {
-  registerStyle(styleId: string, cssText: string): void;
-  registerDeclarativePanel(
-    panelId: string,
-    spec: DeclarativeUiPanelSpec,
-    handlers?: DeclarativePanelHandlers,
-  ): DeclarativePanelHandle;
-  setInterval(fn: () => void, intervalMs: number): ReturnType<typeof setInterval>;
-  setTimeout(fn: () => void, delayMs: number): ReturnType<typeof setTimeout>;
-  registerTimer(cancel: () => void, kind?: "interval" | "timeout" | "custom"): void;
-}
-
-export interface CordisPluginModule {
-  manifest: PluginManifest;
-  apply(ctx: CordisPluginContext): void | Promise<void>;
-}
-
 export interface CordisPluginHostAdapters {
   onRegisterRoute?: (entry: RegisteredRouteEntry) => (() => void) | void;
   onRegisterPanel?: (entry: RegisteredPanelEntry) => (() => void) | void;
@@ -138,6 +125,7 @@ export interface CordisPluginHostAdapters {
 
 export interface CordisPluginHostOptions {
   adapters?: CordisPluginHostAdapters;
+  isolation?: PluginIsolationOptions;
   /**
    * Persistent root directory for per-plugin user data (e.g. `~/.prismux/plugin-data`).
    * Physically separated from `record.installPath` (`~/.prismux/plugins/<pluginId>`) so
@@ -182,11 +170,11 @@ export function assertPluginSelfUpdateAllowed(
  * timers, or custom effects upon plugin unload or apply rollback.
  */
 export class ReversibleEffectScope {
-  private readonly disposables: PluginDisposable[] = [];
+  private readonly disposables = new Map<symbol, PluginDisposable>();
   private disposed = false;
 
   get size(): number {
-    return this.disposables.length;
+    return this.disposables.size;
   }
 
   isDisposed(): boolean {
@@ -194,10 +182,19 @@ export class ReversibleEffectScope {
   }
 
   add(disposable: PluginDisposable): void {
+    this.track(disposable);
+  }
+
+  // 已触发的单次定时器和已退订的监听器应当立即释放闭包。
+  track(disposable: PluginDisposable): () => void {
     if (this.disposed) {
       throw new Error("Cannot attach effect to an already disposed plugin scope.");
     }
-    this.disposables.push(disposable);
+    const key = Symbol();
+    this.disposables.set(key, disposable);
+    return () => {
+      this.disposables.delete(key);
+    };
   }
 
   async disposeAll(reason?: PluginUnmountReason): Promise<void> {
@@ -207,9 +204,10 @@ export class ReversibleEffectScope {
     this.disposed = true;
     const errors: unknown[] = [];
 
-    while (this.disposables.length > 0) {
-      const dispose = this.disposables.pop();
+    for (const key of Array.from(this.disposables.keys()).reverse()) {
+      const dispose = this.disposables.get(key);
       if (dispose !== undefined) {
+        this.disposables.delete(key);
         try {
           await dispose(reason);
         } catch (error) {
@@ -251,6 +249,7 @@ export class CordisPluginHost {
   private readonly realm: PluginRealm;
   private readonly adapters: CordisPluginHostAdapters;
   private readonly pluginDataRoot: string | undefined;
+  private readonly isolation: PluginIsolationOptions;
 
   private readonly routes = new Map<string, RegisteredRouteEntry>();
   private readonly hooks = new Map<string, RegisteredPluginHookEntry>();
@@ -285,10 +284,13 @@ export class CordisPluginHost {
 
   constructor(realm: PluginRealm, options?: CordisPluginHostOptions) {
     this.realm = realm;
+    this.isolation = { ...options?.isolation };
+    isolationLimits(this.isolation);
+    if (realm === "daemon") deferred.deferDaemonImports();
     this.adapters = options?.adapters ?? {};
     this.pluginDataRoot =
       options?.pluginDataRoot && options.pluginDataRoot.trim().length > 0
-        ? resolve(options.pluginDataRoot)
+        ? NodePath.resolve(options.pluginDataRoot)
         : undefined;
   }
 
@@ -304,11 +306,22 @@ export class CordisPluginHost {
   }
 
   listInstalled(): InstalledPluginRecord[] {
-    return Array.from(this.records.values());
+    return Array.from(this.records.values()).filter((record) => this.getRecord(record.manifest.id));
   }
 
   getRecord(pluginId: string): InstalledPluginRecord | undefined {
-    return this.records.get(pluginId);
+    const record = this.records.get(pluginId);
+    // 停用时也能升级。使旧缓存失效，重新启用时由 Daemon 按新清单重建授权桥。
+    if (
+      record &&
+      !record.enabled &&
+      record.distribution === "managed" &&
+      !deferred.currentGeneration(record)
+    ) {
+      this.records.delete(pluginId);
+      return undefined;
+    }
+    return record;
   }
 
   isMounted(pluginId: string): boolean {
@@ -511,15 +524,35 @@ export class CordisPluginHost {
     }
   }
 
-  async mountPlugin(
+  /** 直接按安装记录加载。调用方无需预先导入任何第三方代码。 */
+  mountInstalledPlugin(
+    record: InstalledPluginRecord,
+    credentials: PluginCredentialsHandle,
+  ): Promise<void> {
+    return this.mount(record, undefined, credentials);
+  }
+
+  mountPlugin(
     record: InstalledPluginRecord,
     module: PrismuxPluginModule | CordisPluginModule,
+    credentials: PluginCredentialsHandle,
+  ): Promise<void> {
+    return this.mount(record, module, credentials);
+  }
+
+  private async mount(
+    record: InstalledPluginRecord,
+    module: PrismuxPluginModule | CordisPluginModule | undefined,
     credentials: PluginCredentialsHandle,
   ): Promise<void> {
     if (!this.validateManifest(record.manifest)) {
       throw new Error(`Invalid plugin manifest for "${record?.manifest?.id ?? "unknown"}".`);
     }
-    if (record.manifest.id !== module.manifest.id) {
+    if (
+      module &&
+      module.manifest !== deferred.manifest &&
+      record.manifest.id !== module.manifest.id
+    ) {
       throw new Error(
         `Plugin manifest ID mismatch: record="${record.manifest.id}", module="${module.manifest.id}".`,
       );
@@ -537,16 +570,18 @@ export class CordisPluginHost {
   private async mountPluginLocked(
     pluginId: string,
     record: InstalledPluginRecord,
-    module: PrismuxPluginModule | CordisPluginModule,
+    module: PrismuxPluginModule | CordisPluginModule | undefined,
     credentials: PluginCredentialsHandle,
   ): Promise<void> {
+    const entry = deferred.resolvePluginEntry(record, this.realm);
+    const fromDaemon = module?.manifest === deferred.manifest;
+    if ((!module || fromDaemon) && !entry) throw new Error("未找到已安装插件的入口");
     if (this.scopes.has(pluginId)) {
       await this.unmountPluginLocked(pluginId, "reload");
     }
 
     const scope = new ReversibleEffectScope();
     const pluginEffectSet = new Set<string>();
-    this.customEffects.set(pluginId, pluginEffectSet);
 
     const nextSeq = (): string => {
       this.seqCounter += 1;
@@ -559,18 +594,81 @@ export class CordisPluginHost {
       error: () => undefined,
     };
 
-    const registerTimerEntry = (kind: RegisteredTimerEntry["kind"], cancel: () => void): string => {
+    let tripped = false;
+    const onFatal = (error: Error): void => {
+      if (tripped || scope.isDisposed()) return;
+      tripped = true;
+      void this.withPluginLock(pluginId, async () => {
+        if (this.scopes.get(pluginId) === scope)
+          await this.unmountPluginLocked(pluginId, "disable");
+      })
+        .then(
+          () => logger.error(error.message),
+          (reason) => logger.error(String(reason)),
+        )
+        .catch(() => {
+          // 报错通道自身失效时，插件已经卸载，不能再次触发宿主未处理异常。
+        });
+    };
+    const limits = isolationLimits(this.isolation);
+    const assertActive = (): void => {
+      if (scope.isDisposed() || tripped) throw new Error("插件作用域已卸载");
+    };
+    let disposeDeadline: number | undefined;
+    const invoke = <T>(fn: () => T, disposal = false): T => {
+      if (entry) return fn();
+      if (!disposal) {
+        assertActive();
+        return runHostCallback(fn, limits.call, onFatal);
+      }
+      disposeDeadline ??= performance.now() + limits.dispose;
+      const remaining = Math.ceil(disposeDeadline - performance.now());
+      if (remaining <= 0) throw new Error("插件卸载超时");
+      return runHostCallback(fn, remaining, onFatal);
+    };
+    const notify = (fn: () => void): void => {
+      if (scope.isDisposed() || tripped) return;
+      const failed = (error: unknown) =>
+        onFatal(error instanceof Error ? error : new Error(String(error)));
+      try {
+        void Promise.resolve(invoke(fn)).catch(failed);
+      } catch (error) {
+        failed(error);
+      }
+    };
+    const trackEffect = (disposable: PluginDisposable): (() => void) => {
+      assertActive();
+      const id = nextSeq();
+      pluginEffectSet.add(id);
+      const forget = scope.track((reason) => {
+        pluginEffectSet.delete(id);
+        return disposable(reason);
+      });
+      return () => {
+        pluginEffectSet.delete(id);
+        forget();
+      };
+    };
+
+    const registerTimerEntry = (
+      kind: RegisteredTimerEntry["kind"],
+      cancel: () => void,
+    ): (() => void) => {
+      assertActive();
       const id = nextSeq();
       const entry: RegisteredTimerEntry = { id, pluginId, kind };
       this.timers.set(id, { entry, cancel });
-      scope.add(() => {
+      const forget = scope.track(() => {
         const active = this.timers.get(id);
         if (active !== undefined) {
           this.timers.delete(id);
-          active.cancel();
+          return active.cancel();
         }
       });
-      return id;
+      return () => {
+        this.timers.delete(id);
+        forget();
+      };
     };
 
     const resolvedDataDir = resolvePluginDataDir(pluginId, {
@@ -578,13 +676,22 @@ export class CordisPluginHost {
       installPath: record.installPath,
     });
     if (resolvedDataDir) {
+      if (entry) {
+        const data = NodeFS.lstatSync(resolvedDataDir, { throwIfNoEntry: false });
+        if (data && !data.isDirectory()) throw new Error("插件数据目录必须是独立的普通目录");
+        const dataPath = data ? NodeFS.realpathSync(resolvedDataDir) : resolvedDataDir;
+        if (containsPath(entry.root, dataPath, true) || containsPath(dataPath, entry.root, true)) {
+          throw new Error("插件数据目录不能与安装目录重合或嵌套");
+        }
+      }
       const shouldPrepareOnDisk =
         this.pluginDataRoot !== undefined ||
         (record.installPath !== undefined &&
-          (existsSync(record.installPath) || existsSync(dirname(resolve(record.installPath)))));
+          (NodeFS.existsSync(record.installPath) ||
+            NodeFS.existsSync(NodePath.dirname(NodePath.resolve(record.installPath)))));
       if (shouldPrepareOnDisk) {
         try {
-          mkdirSync(resolvedDataDir, { recursive: true });
+          NodeFS.mkdirSync(resolvedDataDir, { recursive: true });
           migrateLegacyPluginDataDir({
             pluginId,
             targetDataDir: resolvedDataDir,
@@ -597,7 +704,7 @@ export class CordisPluginHost {
     }
 
     const ctx: CordisPluginContext = {
-      manifest: module.manifest,
+      manifest: record.manifest,
       realm: this.realm,
       distribution: record.distribution,
       ...(resolvedDataDir ? { dataDir: resolvedDataDir } : {}),
@@ -606,21 +713,17 @@ export class CordisPluginHost {
       logger,
 
       effect: (disposable: PluginDisposable): void => {
-        const effectId = nextSeq();
-        pluginEffectSet.add(effectId);
-        scope.add(async (reason) => {
-          pluginEffectSet.delete(effectId);
-          await disposable(reason);
-        });
+        trackEffect((reason) => invoke(() => disposable(reason), true));
       },
 
       onHook: (event, handler): void => {
+        assertActive();
         const id = nextSeq();
         const entry: RegisteredPluginHookEntry = {
           id,
           pluginId,
           event,
-          handler,
+          handler: (context) => invoke(() => handler(context)),
         };
         this.hooks.set(id, entry);
         scope.add(() => {
@@ -629,6 +732,7 @@ export class CordisPluginHost {
       },
 
       registerRoute: (method, path, handler): void => {
+        assertActive();
         const key = `${method} ${path}`;
         if (this.routes.has(key)) {
           throw new Error(
@@ -640,17 +744,22 @@ export class CordisPluginHost {
           pluginId,
           method,
           path,
-          handler,
+          handler:
+            typeof handler === "function"
+              ? (...args: unknown[]) => invoke(() => handler(...args))
+              : handler,
         };
         this.routes.set(key, entry);
-        const adapterCleanup = this.adapters.onRegisterRoute?.(entry);
+        let adapterCleanup: (() => void) | void;
         scope.add(() => {
           this.routes.delete(key);
           adapterCleanup?.();
         });
+        adapterCleanup = this.adapters.onRegisterRoute?.(entry);
       },
 
       registerPanel: (panelId, definition): void => {
+        assertActive();
         const existing = this.panels.get(panelId);
         if (existing !== undefined) {
           throw new Error(
@@ -671,14 +780,16 @@ export class CordisPluginHost {
           ...(uiMode !== undefined ? { ui: uiMode } : {}),
         };
         this.panels.set(panelId, entry);
-        const adapterCleanup = this.adapters.onRegisterPanel?.(entry);
+        let adapterCleanup: (() => void) | void;
         scope.add(() => {
           this.panels.delete(panelId);
           adapterCleanup?.();
         });
+        adapterCleanup = this.adapters.onRegisterPanel?.(entry);
       },
 
       registerDeclarativePanel: (panelId, rawSpec, handlers): DeclarativePanelHandle => {
+        assertActive();
         if (
           typeof panelId !== "string" ||
           panelId.trim().length === 0 ||
@@ -707,13 +818,14 @@ export class CordisPluginHost {
             : undefined,
         );
 
+        const action = handlers?.onAction;
         const runtimeRecord: DeclarativePanelRuntimeRecord = {
           pluginId,
           panelId,
           title,
           spec: validatedSpec,
           atomStore,
-          ...(handlers?.onAction ? { onAction: handlers.onAction } : {}),
+          ...(action ? { onAction: (event) => invoke(() => action(event)) } : {}),
         };
 
         const panelEntry: RegisteredPanelEntry = {
@@ -727,48 +839,52 @@ export class CordisPluginHost {
         this.panels.set(panelId, panelEntry);
         this.declarativePanels.set(panelId, runtimeRecord);
 
-        const panelAdapterCleanup = this.adapters.onRegisterPanel?.(panelEntry);
-        const declarativeAdapterCleanup = this.adapters.onRegisterDeclarativePanel?.(
-          this.toDeclarativePanelEntry(runtimeRecord),
-        );
+        let panelAdapterCleanup: (() => void) | void;
+        let declarativeAdapterCleanup: (() => void) | void;
 
-        // Register deterministic cleanup through ctx.effect() for zero residual state on unload.
-        ctx.effect(() => {
+        // 宿主清理不受插件回调的剩余预算影响。
+        trackEffect(() => {
           this.declarativePanels.delete(panelId);
           this.panels.delete(panelId);
           runtimeRecord.onAction = undefined;
           atomStore.dispose();
-          declarativeAdapterCleanup?.();
-          panelAdapterCleanup?.();
+          try {
+            declarativeAdapterCleanup?.();
+          } finally {
+            panelAdapterCleanup?.();
+          }
         });
+        panelAdapterCleanup = this.adapters.onRegisterPanel?.(panelEntry);
+        declarativeAdapterCleanup = this.adapters.onRegisterDeclarativePanel?.(
+          this.toDeclarativePanelEntry(runtimeRecord),
+        );
 
-        if (handlers?.onAtomChange) {
-          const unsubscribeAll = atomStore.subscribeAll(handlers.onAtomChange);
-          ctx.effect(() => {
-            unsubscribeAll();
-          });
+        const change = handlers?.onAtomChange;
+        if (change) {
+          const unsubscribeAll = atomStore.subscribeAll((...args) => notify(() => change(...args)));
+          trackEffect(unsubscribeAll);
         }
 
         return {
           panelId,
           getAtom: (key) => atomStore.get(key),
           setAtom: (key, value) => {
+            assertActive();
             atomStore.set(key, value);
             this.adapters.onUpdateDeclarativePanel?.(this.toDeclarativePanelEntry(runtimeRecord));
           },
           getAtoms: () => atomStore.getSnapshot(),
           subscribeAtom: (key, listener) => {
-            let active = true;
-            const unsubscribe = atomStore.subscribe(key, listener);
-            const safeUnsub = () => {
-              if (!active) return;
-              active = false;
+            assertActive();
+            const unsubscribe = atomStore.subscribe(key, (value) => notify(() => listener(value)));
+            const forget = trackEffect(unsubscribe);
+            return () => {
+              forget();
               unsubscribe();
             };
-            ctx.effect(safeUnsub);
-            return safeUnsub;
           },
           updateTree: (nextRoot) => {
+            assertActive();
             const validatedRoot = validateDeclarativeUiTree(nextRoot);
             const nextSpec: DeclarativeUiPanelSpec = {
               ...runtimeRecord.spec,
@@ -783,6 +899,7 @@ export class CordisPluginHost {
       },
 
       registerStyle: (styleId, cssText): void => {
+        assertActive();
         const key = `${pluginId}:${styleId}`;
         if (this.styles.has(key)) {
           throw new Error(`Style "${styleId}" is already registered by plugin "${pluginId}".`);
@@ -794,15 +911,17 @@ export class CordisPluginHost {
           cssText,
         };
         this.styles.set(key, entry);
-        const adapterCleanup = this.adapters.onRegisterStyle?.(entry);
+        let adapterCleanup: (() => void) | void;
         scope.add(() => {
           this.styles.delete(key);
           adapterCleanup?.();
         });
+        adapterCleanup = this.adapters.onRegisterStyle?.(entry);
       },
 
       setInterval: (fn, intervalMs): ReturnType<typeof setInterval> => {
-        const handle = globalThis.setInterval(fn, intervalMs);
+        assertActive();
+        const handle = globalThis.setInterval(() => notify(fn), intervalMs);
         registerTimerEntry("interval", () => {
           globalThis.clearInterval(handle);
         });
@@ -810,27 +929,48 @@ export class CordisPluginHost {
       },
 
       setTimeout: (fn, delayMs): ReturnType<typeof setTimeout> => {
-        let timerId = "";
+        assertActive();
         const handle = globalThis.setTimeout(() => {
-          this.timers.delete(timerId);
-          fn();
+          finish();
+          notify(fn);
         }, delayMs);
-        timerId = registerTimerEntry("timeout", () => {
+        const finish = registerTimerEntry("timeout", () => {
           globalThis.clearTimeout(handle);
         });
         return handle;
       },
 
       registerTimer: (cancel, kind = "custom"): void => {
-        registerTimerEntry(kind, cancel);
+        registerTimerEntry(kind, () => invoke(cancel, true));
       },
     };
 
+    this.customEffects.set(pluginId, pluginEffectSet);
     this.records.set(pluginId, { ...record, enabled: true });
     this.scopes.set(pluginId, scope);
 
     try {
-      await module.apply(ctx);
+      if (entry) {
+        const start = async (scoped: CordisPluginContext) => {
+          const runtime = new PluginRuntime(entry, record, scoped, this.isolation, {
+            disposed: () => scope.isDisposed(),
+            onFatal,
+            timer: registerTimerEntry,
+            resourceCount: () => scope.size,
+          });
+          // 最早挂入作用域，保证逆序回收时插件能完成所有已注册的清理。
+          scope.add(() => runtime.close());
+          await runtime.ready();
+        };
+        if (module && fromDaemon) {
+          const loader = { ...ctx, [deferred.startIsolated]: start };
+          await module.apply(loader);
+        } else {
+          await start(ctx);
+        }
+      } else if (module) {
+        await runHostCallback(() => module.apply(ctx), limits.startup, onFatal);
+      }
     } catch (error) {
       try {
         await scope.disposeAll("reload");
@@ -870,8 +1010,11 @@ export class CordisPluginHost {
 
   async uninstallPlugin(pluginId: string): Promise<void> {
     return this.withPluginLock(pluginId, async () => {
-      await this.unmountPluginLocked(pluginId, "uninstall");
-      this.records.delete(pluginId);
+      try {
+        await this.unmountPluginLocked(pluginId, "uninstall");
+      } finally {
+        this.records.delete(pluginId);
+      }
     });
   }
 
