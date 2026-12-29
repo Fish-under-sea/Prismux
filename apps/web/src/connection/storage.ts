@@ -4,6 +4,7 @@ import {
   EMPTY_CONNECTION_CATALOG_DOCUMENT,
   ORCHESTRATION_CACHE_SCHEMA_VERSION,
   StoredOrchestrationShellSnapshot,
+  StoredOrchestrationThreadSnapshot,
   decodeOrDiscardOrchestrationCache,
   decodeStoredThreadSnapshot,
   putRemoteDpopTokenInCatalog,
@@ -47,10 +48,11 @@ import { m } from "../i18n/messages";
 import { projectFaviconCache } from "../assets/projectFaviconCache";
 
 const DATABASE_NAME = "prismux:connection-runtime";
-const DATABASE_VERSION = 5;
+const DATABASE_VERSION = 6;
 const CATALOG_STORE_NAME = "catalog";
 const SHELL_STORE_NAME = "shell";
 const THREAD_STORE_NAME = "thread";
+const THREAD_BOUNDS_INDEX_NAME = "access-updated-bytes";
 const SERVER_CONFIG_STORE_NAME = "server-config";
 const VCS_REFS_STORE_NAME = "vcs-refs";
 const QUERY_STORE_NAME = "query";
@@ -98,6 +100,14 @@ const StoredThreadCacheEnvelope = Schema.Struct({
 });
 type StoredThreadCacheEnvelope = typeof StoredThreadCacheEnvelope.Type;
 const isStoredThreadCacheEnvelope = Schema.is(StoredThreadCacheEnvelope);
+const decodeLegacyThreadIdentity = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    StoredOrchestrationThreadSnapshot.mapFields(({ environmentId, threadId }) => ({
+      environmentId,
+      threadId,
+    })),
+  ),
+);
 
 const StoredVcsRefsCacheEnvelope = Schema.Struct({
   environmentId: Schema.String,
@@ -178,7 +188,49 @@ function persistenceError(operation: keyof typeof PERSISTENCE_FAILURE, cause: un
   });
 }
 
+// 索引自动覆盖已有的快照信封。只读尚未带元数据的旧字符串，避免升级时把整库正文拉到主线程。
+function indexThreadCache(store: IDBObjectStore, nowMs: number) {
+  const index = store.createIndex(THREAD_BOUNDS_INDEX_NAME, [
+    "lastAccessedAt",
+    "updatedAt",
+    "bytes",
+  ]);
+  const keys = store.getAllKeys();
+  const indexed = index.getAllKeys();
+  indexed.addEventListener("success", () => {
+    const known = new Set(indexed.result);
+    for (const key of keys.result) {
+      if (known.has(key)) continue;
+      const request = store.get(key);
+      request.addEventListener("success", () => {
+        const payload: unknown = request.result;
+        if (typeof payload !== "string") return;
+        const identity = decodeLegacyThreadIdentity(payload);
+        if (Option.isNone(identity)) {
+          // 缺失归属信息的旧字符串无法安全恢复，也无法纳入索引配额。
+          store.delete(key);
+          return;
+        }
+        const { environmentId, threadId } = identity.value;
+        if (key !== threadCacheKey(environmentId, threadId)) return;
+        store.put(
+          {
+            environmentId,
+            threadId,
+            payload,
+            updatedAt: nowMs,
+            lastAccessedAt: 0,
+            bytes: utf8Encoder.encode(payload).byteLength,
+          } satisfies StoredThreadCacheEnvelope,
+          key,
+        );
+      });
+    }
+  });
+}
+
 const openDatabase = Effect.fn("web.connectionStorage.openDatabase")(function* () {
+  const nowMs = yield* Clock.currentTimeMillis;
   return yield* Effect.callback<IDBDatabase, ConnectionTransientError>((resume) => {
     if (typeof indexedDB === "undefined") {
       resume(
@@ -197,9 +249,11 @@ const openDatabase = Effect.fn("web.connectionStorage.openDatabase")(function* (
         if (!request.result.objectStoreNames.contains(SHELL_STORE_NAME)) {
           request.result.createObjectStore(SHELL_STORE_NAME);
         }
-        if (!request.result.objectStoreNames.contains(THREAD_STORE_NAME)) {
-          request.result.createObjectStore(THREAD_STORE_NAME);
-        }
+        const threads = request.result.objectStoreNames.contains(THREAD_STORE_NAME)
+          ? request.transaction!.objectStore(THREAD_STORE_NAME)
+          : request.result.createObjectStore(THREAD_STORE_NAME);
+        if (!threads.indexNames.contains(THREAD_BOUNDS_INDEX_NAME))
+          indexThreadCache(threads, nowMs);
         if (!request.result.objectStoreNames.contains(SERVER_CONFIG_STORE_NAME)) {
           request.result.createObjectStore(SERVER_CONFIG_STORE_NAME);
         }
@@ -294,10 +348,18 @@ function withDatabase<A>(
   );
 }
 
-function readDatabaseValueOnConnection(database: IDBDatabase, storeName: string, key: IDBValidKey) {
+function readDatabaseValueOnConnection(
+  database: IDBDatabase,
+  storeName: string,
+  key: IDBValidKey,
+  update?: (store: IDBObjectStore, raw: unknown) => unknown,
+) {
   return Effect.callback<unknown, ConnectionTransientError>((resume) => {
     try {
-      const request = database.transaction(storeName, "readonly").objectStore(storeName).get(key);
+      const store = database
+        .transaction(storeName, update ? "readwrite" : "readonly")
+        .objectStore(storeName);
+      const request = store.get(key);
       request.addEventListener("error", () => {
         resume(
           Effect.fail(
@@ -306,7 +368,11 @@ function readDatabaseValueOnConnection(database: IDBDatabase, storeName: string,
         );
       });
       request.addEventListener("success", () => {
-        resume(Effect.succeed(request.result));
+        try {
+          resume(Effect.succeed(update ? update(store, request.result) : request.result));
+        } catch (cause) {
+          resume(Effect.fail(catalogError("read", cause)));
+        }
       });
     } catch (cause) {
       resume(Effect.fail(catalogError("read", cause)));
@@ -345,6 +411,7 @@ function removeDatabaseValueOnConnection(
   database: IDBDatabase,
   storeName: string,
   key: IDBValidKey,
+  matches?: (current: unknown) => boolean,
 ) {
   return Effect.callback<void, ConnectionTransientError>((resume) => {
     try {
@@ -359,7 +426,15 @@ function removeDatabaseValueOnConnection(
       transaction.addEventListener("complete", () => {
         resume(Effect.void);
       });
-      transaction.objectStore(storeName).delete(key);
+      const store = transaction.objectStore(storeName);
+      if (matches === undefined) {
+        store.delete(key);
+      } else {
+        const request = store.get(key);
+        request.addEventListener("success", () => {
+          if (matches(request.result)) store.delete(key);
+        });
+      }
     } catch (cause) {
       resume(Effect.fail(catalogError("remove", cause)));
     }
@@ -517,28 +592,20 @@ function saveAndPruneThreadOnConnection(
         readonly updatedAt: number;
         readonly bytes: number;
       }> = [];
-      const cursorRequest = store.openCursor();
+      const cursorRequest = store.index(THREAD_BOUNDS_INDEX_NAME).openKeyCursor();
       cursorRequest.addEventListener("error", () => {
         // Entry was written; best-effort pruning skips on cursor error.
       });
       cursorRequest.addEventListener("success", () => {
         const cursor = cursorRequest.result;
         if (cursor !== null) {
-          const val: unknown = cursor.value;
-          if (isStoredThreadCacheEnvelope(val)) {
-            entries.push({
-              key: cursor.primaryKey,
-              lastAccessedAt: val.lastAccessedAt,
-              updatedAt: val.updatedAt,
-              bytes: val.bytes,
-            });
-          } else if (typeof val === "string") {
-            entries.push({
-              key: cursor.primaryKey,
-              lastAccessedAt: 0,
-              updatedAt: 0,
-              bytes: utf8Encoder.encode(val).byteLength,
-            });
+          const [lastAccessedAt, updatedAt, bytes] = cursor.key as [number, number, number];
+          if (
+            Number.isFinite(lastAccessedAt) &&
+            Number.isFinite(updatedAt) &&
+            Number.isFinite(bytes)
+          ) {
+            entries.push({ key: cursor.primaryKey, lastAccessedAt, updatedAt, bytes });
           }
           cursor.continue();
           return;
@@ -1495,27 +1562,23 @@ export function makeLayer(options?: ConnectionStorageLayerOptions) {
         loadThread: Effect.fn("Persistence.EnvironmentCacheStore.loadThread")(
           function* (environmentId, threadId) {
             const key = threadCacheKey(environmentId, threadId);
-            const raw = yield* readDatabaseValue(database, THREAD_STORE_NAME, key).pipe(
-              Effect.mapError((cause) => persistenceError("load-thread", cause)),
-            );
             const nowMs = yield* Clock.currentTimeMillis;
-            let payload: string | null = null;
-            let envelope: StoredThreadCacheEnvelope | null = null;
-            if (isStoredThreadCacheEnvelope(raw)) {
-              if (raw.updatedAt < nowMs - threadLimits.maxAgeMs) {
-                yield* removeDatabaseValue(database, THREAD_STORE_NAME, key).pipe(Effect.ignore);
-                return Option.none();
-              }
-              payload = raw.payload;
-              envelope = raw;
-            } else if (typeof raw === "string") {
-              payload = raw;
-            }
-            if (payload === null) {
-              return Option.none();
-            }
-            const decoded = yield* decodeOrDiscardOrchestrationCache(
-              decodeStoredThreadSnapshot(payload).pipe(
+            // 读取、过期删除和访问时间更新必须在同一事务，解码让出主线程后旧记录可能已被替换。
+            const payload = yield* withDatabase(database, (opened) =>
+              readDatabaseValueOnConnection(opened, THREAD_STORE_NAME, key, (store, raw) => {
+                if (!isStoredThreadCacheEnvelope(raw)) return raw;
+                if (raw.environmentId !== environmentId || raw.threadId !== threadId) return null;
+                if (raw.updatedAt < nowMs - threadLimits.maxAgeMs) {
+                  store.delete(key);
+                  return null;
+                }
+                if (raw.lastAccessedAt < nowMs) store.put({ ...raw, lastAccessedAt: nowMs }, key);
+                return raw.payload;
+              }),
+            ).pipe(Effect.mapError((cause) => persistenceError("load-thread", cause)));
+            if (typeof payload !== "string") return Option.none();
+            return yield* decodeOrDiscardOrchestrationCache(
+              decodeStoredThreadSnapshot(payload, yieldToBrowserTask).pipe(
                 Effect.mapError((cause) => persistenceError("load-thread", cause)),
                 Effect.map((stored) =>
                   stored.environmentId === environmentId && stored.threadId === threadId
@@ -1523,15 +1586,15 @@ export function makeLayer(options?: ConnectionStorageLayerOptions) {
                     : Option.none(),
                 ),
               ),
-              removeDatabaseValue(database, THREAD_STORE_NAME, key),
+              // 只有解码失败时才重读正文，避免误删另一标签页刚写入的新快照。
+              withDatabase(database, (opened) =>
+                removeDatabaseValueOnConnection(opened, THREAD_STORE_NAME, key, (current) =>
+                  isStoredThreadCacheEnvelope(current)
+                    ? current.payload === payload
+                    : current === payload,
+                ),
+              ),
             ).pipe(Effect.mapError((cause) => persistenceError("load-thread", cause)));
-            if (Option.isSome(decoded) && envelope !== null && envelope.lastAccessedAt < nowMs) {
-              yield* writeDatabaseValue(database, THREAD_STORE_NAME, key, {
-                ...envelope,
-                lastAccessedAt: nowMs,
-              }).pipe(Effect.ignore);
-            }
-            return decoded;
           },
         ),
         saveThread: Effect.fn("storage.saveThread")(

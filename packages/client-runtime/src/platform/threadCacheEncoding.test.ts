@@ -78,6 +78,28 @@ const stored = (projection: OrchestrationV2ThreadProjection) => ({
 });
 
 describe("cooperative thread cache encoding", () => {
+  it.effect.each(["compact", "full"] as const)("大快照分批解码并校验末段，格式为 %s", (format) =>
+    Effect.gen(function* () {
+      const projection = projectionWith(600);
+      const encoded = Option.getOrThrow(
+        yield* makeStoredThreadSnapshotEncoder({ format, yieldToHost: Effect.void })(
+          stored(projection),
+        ),
+      );
+      let yielded = 0;
+      const decoded = yield* decodeStoredThreadSnapshot(
+        encoded,
+        Effect.sync(() => {
+          yielded++;
+        }),
+      );
+      expect(yielded).toBeGreaterThan(0);
+      expect(decoded.snapshot.projection).toEqual(projection);
+      const broken = encoded.replaceAll('"message":"Notice 599"', '"message":false');
+      expect(yield* Effect.isFailure(decodeStoredThreadSnapshot(broken, Effect.void))).toBe(true);
+    }),
+  );
+
   it.effect("matches the plain encoding across chunks, cold and after rows change", () =>
     Effect.gen(function* () {
       const encode = makeStoredThreadSnapshotEncoder({ format: "full" });

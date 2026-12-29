@@ -41,39 +41,36 @@ class InvalidThreadCache extends Schema.TaggedError<InvalidThreadCache>()(
   {},
 ) {}
 
-const decodeCompatible = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(
-    Schema.Union([StoredCompactThreadSnapshot, StoredOrchestrationThreadSnapshot]),
-  ),
-);
-
 const EncodedRows = Schema.Array(Schema.Unknown);
 const ProjectionWithEncodedRows = OrchestrationV2ThreadProjectionJson.mapFields((fields) => ({
   ...fields,
   turnItems: EncodedRows,
   visibleTurnItems: EncodedRows,
 }));
-const encodeFullEnvelope = Schema.encodeEffect(
-  Schema.fromJsonString(
-    StoredOrchestrationThreadSnapshot.mapFields((fields) => ({
-      ...fields,
-      snapshot: fields.snapshot.mapFields((snapshotFields) => ({
-        ...snapshotFields,
-        projection: ProjectionWithEncodedRows,
-      })),
-    })),
-  ),
+const FullEnvelope = StoredOrchestrationThreadSnapshot.mapFields((fields) => ({
+  ...fields,
+  snapshot: fields.snapshot.mapFields((snapshotFields) => ({
+    ...snapshotFields,
+    projection: ProjectionWithEncodedRows,
+  })),
+}));
+const CompactEnvelope = StoredCompactThreadSnapshot.mapFields((fields) => ({
+  ...fields,
+  snapshot: fields.snapshot.mapFields((snapshotFields) => ({
+    ...snapshotFields,
+    projection: ProjectionWithEncodedRows,
+  })),
+}));
+const encodeFullEnvelope = Schema.encodeEffect(Schema.fromJsonString(FullEnvelope));
+const encodeCompactEnvelope = Schema.encodeEffect(Schema.fromJsonString(CompactEnvelope));
+const decodeCompatible = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Union([CompactEnvelope, FullEnvelope])),
 );
-const encodeCompactEnvelope = Schema.encodeEffect(
-  Schema.fromJsonString(
-    StoredCompactThreadSnapshot.mapFields((fields) => ({
-      ...fields,
-      snapshot: fields.snapshot.mapFields((snapshotFields) => ({
-        ...snapshotFields,
-        projection: ProjectionWithEncodedRows,
-      })),
-    })),
-  ),
+const decodeTurnItemChunk = Schema.decodeUnknownEffect(
+  OrchestrationV2ThreadProjectionJson.fields.turnItems,
+);
+const decodeVisibleRowChunk = Schema.decodeUnknownEffect(
+  OrchestrationV2ThreadProjectionJson.fields.visibleTurnItems,
 );
 const encodeTurnItemChunk = Schema.encodeEffect(
   OrchestrationV2ThreadProjectionJson.fields.turnItems,
@@ -220,12 +217,42 @@ export function makeStoredThreadSnapshotEncoder(options: {
   });
 }
 
-export const decodeStoredThreadSnapshot = Effect.fn("ThreadCache.decode")(function* (raw: string) {
+// 大缓存的两组行可能各有数千条。沿用协议的数组编解码器，保持未知类型过滤与日期校验。
+const DECODE_ROWS_PER_CHUNK = 256;
+const decodeRows = Effect.fnUntraced(function* <A>(
+  rows: ReadonlyArray<unknown>,
+  decode: (chunk: unknown) => Effect.Effect<ReadonlyArray<A>, Schema.SchemaError>,
+  yieldToHost: Effect.Effect<void>,
+) {
+  if (rows.length <= DECODE_ROWS_PER_CHUNK) return yield* decode(rows);
+  const decoded: A[] = [];
+  for (let index = 0; index < rows.length; index += DECODE_ROWS_PER_CHUNK) {
+    yield* yieldToHost;
+    decoded.push(...(yield* decode(rows.slice(index, index + DECODE_ROWS_PER_CHUNK))));
+  }
+  return decoded;
+});
+
+export const decodeStoredThreadSnapshot = Effect.fn("ThreadCache.decode")(function* (
+  raw: string,
+  yieldToHost: Effect.Effect<void> = yieldToHostTimer,
+) {
   const stored = yield* decodeCompatible(raw);
-  if (stored.schemaVersion !== COMPACT_THREAD_CACHE_SCHEMA_VERSION) return stored;
+  const encoded = stored.snapshot.projection;
+  const projection = {
+    ...encoded,
+    turnItems: yield* decodeRows(encoded.turnItems, decodeTurnItemChunk, yieldToHost),
+    visibleTurnItems: yield* decodeRows(
+      encoded.visibleTurnItems,
+      decodeVisibleRowChunk,
+      yieldToHost,
+    ),
+  };
+  if (stored.schemaVersion !== COMPACT_THREAD_CACHE_SCHEMA_VERSION) {
+    return { ...stored, snapshot: { ...stored.snapshot, projection } };
+  }
   const { turnItemsOmitLocalVisible, turnItemCount, visibleTurnItemCount, ...snapshot } =
     stored.snapshot;
-  const { projection } = snapshot;
   const threadId = projection.thread.id;
   let previousPosition = -1;
   const visibleIds = new Set<string>();

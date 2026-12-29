@@ -363,7 +363,7 @@ function createInMemoryIndexedDb() {
               });
               return request as unknown as IDBRequest<T>;
             };
-            const openCursor = (range?: IDBKeyRange | null) => {
+            const openCursor = (range?: IDBKeyRange | null, boundsOnly = false) => {
               const entries = [...map.entries()].filter(([k]) => inRange(k, range));
               let index = 0;
               pendingOps += 1;
@@ -382,10 +382,17 @@ function createInMemoryIndexedDb() {
                   }
                   const [key, value] = entries[index]!;
                   index += 1;
+                  const envelope = value as {
+                    lastAccessedAt: number;
+                    updatedAt: number;
+                    bytes: number;
+                  };
                   request.result = {
-                    key,
+                    key: boundsOnly
+                      ? [envelope.lastAccessedAt, envelope.updatedAt, envelope.bytes]
+                      : key,
                     primaryKey: key,
-                    value,
+                    value: boundsOnly ? undefined : value,
                     delete: () => {
                       map.delete(key);
                     },
@@ -410,6 +417,7 @@ function createInMemoryIndexedDb() {
               getAll: () => track([...map.values()]),
               index: () => ({
                 openKeyCursor: () => {
+                  if (storeName === "thread") return openCursor(null, true);
                   pendingOps += 1;
                   const request = Object.assign(new EventTarget(), { result: null, error: null });
                   queueMicrotask(() => {
@@ -543,6 +551,71 @@ function makeThreadSnapshot(
 }
 
 describe("IndexedDB cache governance, self-healing, multi-env isolation and browser security", () => {
+  it.effect.each(["正常", "损坏", "清理"] as const)(
+    "旧快照解码中途其他标签写入或清理后，保留最新记录（%s）",
+    (scenario) =>
+      Effect.gen(function* () {
+        const idb = createInMemoryIndexedDb();
+        vi.stubGlobal("window", {});
+        vi.stubGlobal("indexedDB", { open: idb.open });
+        const environmentId = EnvironmentId.make("env-race");
+        const threadId = ThreadId.make("thread-race");
+        const key = `${environmentId}:${threadId}`;
+        const store = idb.stores.get("thread")!;
+        const old = makeThreadSnapshot(threadId, "old");
+        const turnItems = Array.from({ length: 300 }, (_, ordinal) => ({
+          ...old.projection.turnItems[0]!,
+          ordinal,
+          id: TurnItemId.make(`row-${ordinal}`),
+        }));
+        const encoded = Option.getOrThrow(
+          yield* makeStoredThreadSnapshotEncoder({ format: "full", yieldToHost: Effect.void })({
+            environmentId,
+            threadId,
+            snapshot: { ...old, projection: { ...old.projection, turnItems } },
+          }),
+        );
+        const payload =
+          scenario === "损坏" ? encoded.replace('"message":"old"', '"message":false') : encoded;
+        yield* Effect.gen(function* () {
+          const cache = yield* Persistence.EnvironmentCacheStore;
+          const replacement = { ...makeThreadSnapshot(threadId, "new"), snapshotSequence: 2 };
+          yield* cache.saveThread(environmentId, replacement);
+          const latest = store.get(key);
+          store.set(key, {
+            environmentId,
+            threadId,
+            payload,
+            bytes: payload.length,
+            updatedAt: 0,
+            lastAccessedAt: 0,
+          });
+          yield* TestClock.adjust("1 second");
+          // 第一次解码让出主线程时，模拟另一标签的事务刚好提交。
+          let committed = false;
+          vi.stubGlobal(
+            "MessageChannel",
+            class extends MessageChannel {
+              constructor() {
+                super();
+                if (committed) return;
+                committed = true;
+                if (scenario === "清理") store.delete(key);
+                else store.set(key, latest);
+              }
+            },
+          );
+          const loaded = yield* cache.loadThread(environmentId, threadId);
+          expect(committed).toBe(true);
+          expect(Option.isNone(loaded)).toBe(scenario === "损坏");
+          const next = yield* cache.loadThread(environmentId, threadId);
+          expect(Option.getOrNull(next)?.snapshotSequence).toBe(
+            scenario === "清理" ? undefined : 2,
+          );
+        }).pipe(Effect.provide(ConnectionStorage.makeLayer()));
+      }),
+  );
+
   it.effect(
     "evicts thread cache by LRU count, byte cap, and 30-day TTL while decoding v6 compact snapshots",
     () =>
