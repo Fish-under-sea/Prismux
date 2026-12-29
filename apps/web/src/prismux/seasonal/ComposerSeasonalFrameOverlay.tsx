@@ -5,6 +5,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { FestivalId, SeasonalAccumulationKind } from "@prismux/appearance";
+import { subscribeSeasonalMotion } from "./seasonalMotion";
 import { observeResize } from "~/lib/observeResize";
 import {
   FESTIVAL_FRAME_CORNER_ASSETS,
@@ -160,29 +161,6 @@ const FESTIVAL_FRAME_OVERLAY_STYLES: Readonly<Record<FestivalId, FestivalFrameOv
 function clamp01(v: number): number {
   if (!Number.isFinite(v)) return 0;
   return Math.max(0, Math.min(1, v));
-}
-
-function isHostLowPowerOrReducedMotion(): boolean {
-  if (typeof document === "undefined") return true;
-  if (document.hidden) return true;
-  const root = document.documentElement;
-  if (
-    root?.getAttribute("data-pmx-gpu") === "0" ||
-    root?.getAttribute("data-prismux-gpu") === "0" ||
-    root?.getAttribute("data-pmx-occluded") === "1" ||
-    root?.getAttribute("data-pmx-window-blurred") === "1" ||
-    root?.getAttribute("data-pmx-reduced-motion") === "1"
-  ) {
-    return true;
-  }
-  if (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  ) {
-    return true;
-  }
-  return false;
 }
 
 function isDocumentDarkTheme(): boolean {
@@ -652,6 +630,7 @@ function createRoofCanvasController({
   let activeParticles: CompactionBurstParticle[] | null = null;
   let burstStartTs = 0;
   let burstPrevTs = 0;
+  let suspended = false;
   let burstEffectiveStart = initialRatio;
 
   const heightfield = new SeasonalHeightfield(
@@ -729,12 +708,6 @@ function createRoofCanvasController({
   };
 
   const tickBurst = (now: number) => {
-    if (isHostLowPowerOrReducedMotion()) {
-      rafId = 0;
-      activeParticles = null;
-      drawScene(targetRatio, null);
-      return;
-    }
     const elapsed = now - burstStartTs;
     const dtMs = Math.min(48, Math.max(8, now - burstPrevTs));
     const dtFactor = dtMs / 16.67;
@@ -795,12 +768,25 @@ function createRoofCanvasController({
   applyCanvasSize(cssWidth);
   drawScene(targetRatio, null);
 
+  const unsubscribeMotion = subscribeSeasonalMotion((next) => {
+    if (next === suspended) return;
+    suspended = next;
+    if (suspended) {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      if (pendingDepositTimer) window.clearTimeout(pendingDepositTimer);
+      pendingDepositTimer = 0;
+      rafId = 0;
+    } else if (activeParticles) {
+      const now = performance.now();
+      burstStartTs += now - burstPrevTs;
+      burstPrevTs = now;
+      rafId = window.requestAnimationFrame(tickBurst);
+    } else {
+      drawScene(targetRatio, null);
+    }
+  });
   const unsubscribeLanding = subscribeRoofParticleLanding((evt) => {
-    if (
-      !doesRoofLandingMatchTarget(evt, kind, festivalId) ||
-      rafId !== 0 ||
-      isHostLowPowerOrReducedMotion()
-    ) {
+    if (!doesRoofLandingMatchTarget(evt, kind, festivalId) || rafId !== 0 || suspended) {
       return;
     }
     if (targetRatio < 0.04 && evt.xNorm > 0.22 && evt.xNorm < 0.78) return;
@@ -847,7 +833,7 @@ function createRoofCanvasController({
   return {
     update: ({ ratio, startRatio, lastDropDelta, shouldPlayBurst }) => {
       targetRatio = ratio;
-      if (shouldPlayBurst) {
+      if (shouldPlayBurst && !suspended) {
         startBurst(startRatio, lastDropDelta);
       } else if (rafId === 0) {
         drawScene(targetRatio, null);
@@ -856,6 +842,7 @@ function createRoofCanvasController({
     dispose: () => {
       if (rafId) window.cancelAnimationFrame(rafId);
       if (pendingDepositTimer) window.clearTimeout(pendingDepositTimer);
+      unsubscribeMotion();
       unsubscribeLanding();
       unobserveResize();
       themeObserver?.disconnect();
@@ -908,9 +895,7 @@ function ComposerSeasonalRoofCanvas({
     initialRatioRef.current = ratio;
     const burstKey = `${compactionSeq}:${compactionPulseOverride ? 1 : 0}`;
     const shouldPlayBurst =
-      burstKey !== lastBurstKeyRef.current &&
-      (compactionSeq > 0 || compactionPulseOverride) &&
-      !isHostLowPowerOrReducedMotion();
+      burstKey !== lastBurstKeyRef.current && (compactionSeq > 0 || compactionPulseOverride);
     lastBurstKeyRef.current = burstKey;
 
     const startRatio = prevRatioRef.current;
@@ -922,7 +907,7 @@ function ComposerSeasonalRoofCanvas({
       lastDropDelta,
       shouldPlayBurst,
     });
-  }, [compactionPulseOverride, compactionSeq, festivalId, kind, lastDropDelta, ratio]);
+  }, [compactionPulseOverride, compactionSeq, lastDropDelta, ratio]);
 
   return (
     <canvas

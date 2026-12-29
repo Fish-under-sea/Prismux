@@ -1,3 +1,4 @@
+import { msg, useMessages } from "gt-react";
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { RefreshCwIcon } from "lucide-react";
@@ -10,7 +11,7 @@ import {
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { SettingsPageContainer } from "../../components/settings/settingsLayout";
-import { usePrismuxRuntime } from "../PrismuxRuntimeProvider";
+import { usePrismuxWallpaperRuntime } from "../PrismuxRuntimeProvider";
 import { createEngineAwareWallpaperHost } from "../PrismuxWallpaperBridge";
 
 const VALID_TABS: ReadonlySet<WallpaperSettingsTabId> = new Set([
@@ -41,7 +42,9 @@ function resolveTabFromLocation(hash: string, searchStr: string): WallpaperSetti
  * and one consolidated rescan action in the Tab bar trailing slot.
  */
 export function PrismuxWallpaperSettingsPage() {
-  const { daemon, wallpaperStore, wallpaperHost, daemonInfo, occluded } = usePrismuxRuntime();
+  const { daemon, wallpaperStore, wallpaperHost, daemonInfo, occluded } =
+    usePrismuxWallpaperRuntime();
+  const resolve = useMessages();
   const snap = useWallpaperStore(wallpaperStore);
   const location = useLocation();
   const navigate = useNavigate();
@@ -81,11 +84,11 @@ export function PrismuxWallpaperSettingsPage() {
   const isScanning = refreshing || snap.loading;
   const headerStatusBadge = occluded ? (
     <Badge variant="secondary" size="sm">
-      已挂起
+      {resolve(msg("Suspended"))}
     </Badge>
   ) : (
     <Badge variant={daemonInfo.ready ? "success" : "warning"} size="sm">
-      {daemonInfo.ready ? "服务在线" : "离线模式"}
+      {daemonInfo.ready ? resolve(msg("Service online")) : resolve(msg("Offline mode"))}
     </Badge>
   );
 
@@ -112,7 +115,7 @@ export function PrismuxWallpaperSettingsPage() {
             }}
           >
             <RefreshCwIcon className={isScanning ? "size-3.5 animate-spin" : "size-3.5"} />
-            {isScanning ? "扫描中…" : "重新扫描"}
+            {isScanning ? resolve(msg("Scanning…")) : resolve(msg("Rescan"))}
           </Button>
         }
       />

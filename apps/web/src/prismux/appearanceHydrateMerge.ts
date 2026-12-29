@@ -3,8 +3,26 @@ import type { WallpaperSettingsState } from "@prismux/wallpaper";
 
 const MAX_DIFF_DEPTH = 3;
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
+export function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** 归一化会重建嵌套对象。仅发布实际改变的分区，保留其余订阅者的快照引用。 */
+export function shareAppearanceSections(
+  previous: AppearanceConfig,
+  normalized: AppearanceConfig,
+): AppearanceConfig {
+  if (previous === normalized) return previous;
+  const shared = { ...normalized };
+  let changed = false;
+  for (const key of Object.keys(normalized) as Array<keyof AppearanceConfig>) {
+    if (valuesEqual(previous[key], normalized[key])) {
+      if (previous[key] !== normalized[key]) Object.assign(shared, { [key]: previous[key] });
+    } else {
+      changed = true;
+    }
+  }
+  return changed || Object.keys(previous).length !== Object.keys(shared).length ? shared : previous;
 }
 
 function valuesEqual(left: unknown, right: unknown): boolean {

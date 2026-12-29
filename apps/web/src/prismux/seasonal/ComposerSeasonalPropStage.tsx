@@ -11,6 +11,7 @@ import type {
   SeasonalSceneSnapshot,
 } from "@prismux/appearance";
 import { getActiveLocale } from "~/i18n/messages";
+import { subscribeSeasonalMotion } from "./seasonalMotion";
 import { observeResize } from "~/lib/observeResize";
 import { SeasonalPropArtwork } from "./SeasonalPropArtworks";
 import { emitRoofParticleLanding } from "./seasonalPhysicsEngine";
@@ -29,30 +30,6 @@ export const MAX_AMBIENT_PARTICLES = 22;
 export const AMBIENT_DEPTH_LAYERS = 3;
 const AMBIENT_FRAME_INTERVAL_MS = 33; // ~30fps upper bound
 const STAMP_PX = 48;
-
-function isHostLowPowerOrOccluded(): boolean {
-  if (typeof document === "undefined") return true;
-  if (document.hidden) return true;
-  const root = document.documentElement;
-  if (!root) return false;
-  if (
-    root.getAttribute("data-pmx-gpu") === "0" ||
-    root.getAttribute("data-prismux-gpu") === "0" ||
-    root.getAttribute("data-pmx-occluded") === "1" ||
-    root.getAttribute("data-pmx-window-blurred") === "1" ||
-    root.getAttribute("data-pmx-reduced-motion") === "1"
-  ) {
-    return true;
-  }
-  if (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  ) {
-    return true;
-  }
-  return false;
-}
 
 function isDocumentDarkTheme(): boolean {
   if (typeof document === "undefined") return true;
@@ -808,9 +785,9 @@ function mountAmbientCanvasLoop(
   trackPlan: AmbientParticleTrackPlan,
   accumulationKind: SeasonalAccumulationKind,
   festivalId: FestivalId | null,
-): () => void {
+): { pause: () => void; resume: () => void; dispose: () => void } | null {
   const ctx = canvas.getContext("2d");
-  if (!ctx) return () => {};
+  if (!ctx) return null;
 
   let cssWidth = Math.max(180, Math.round(canvas.getBoundingClientRect().width || 480));
   const cssHeight = AMBIENT_CANVAS_HEIGHT_PX;
@@ -905,12 +882,6 @@ function mountAmbientCanvasLoop(
   let lastTs = 0;
 
   const tick = (ts: number) => {
-    if (isHostLowPowerOrOccluded()) {
-      ctx.clearRect(0, 0, cssWidth, cssHeight);
-      rafId = 0;
-      return;
-    }
-
     if (ts - lastTs >= AMBIENT_FRAME_INTERVAL_MS) {
       const dt = lastTs === 0 ? 1 : Math.min(2.2, (ts - lastTs) / AMBIENT_FRAME_INTERVAL_MS);
       lastTs = ts;
@@ -996,12 +967,45 @@ function mountAmbientCanvasLoop(
     rafId = window.requestAnimationFrame(tick);
   };
 
-  rafId = window.requestAnimationFrame(tick);
-  return () => {
+  const pause = () => {
     if (rafId) window.cancelAnimationFrame(rafId);
-    unobserveResize();
-    themeObserver?.disconnect();
-    ctx.clearRect(0, 0, cssWidth, cssHeight);
+    rafId = 0;
+    lastTs = 0;
+  };
+  return {
+    pause,
+    resume() {
+      if (!rafId) rafId = window.requestAnimationFrame(tick);
+    },
+    dispose() {
+      pause();
+      unobserveResize();
+      themeObserver?.disconnect();
+      ctx.clearRect(0, 0, cssWidth, cssHeight);
+    },
+  };
+}
+
+function observeAmbientCanvas(
+  canvas: HTMLCanvasElement,
+  trackPlan: AmbientParticleTrackPlan,
+  accumulationKind: SeasonalAccumulationKind,
+  festivalId: FestivalId | null,
+) {
+  let loop: ReturnType<typeof mountAmbientCanvasLoop> = null;
+  const unsubscribe = subscribeSeasonalMotion((suspended) => {
+    canvas.style.visibility = suspended ? "hidden" : "";
+    if (suspended) {
+      loop?.pause();
+      return;
+    }
+    // 暂停时保留粒子、贴图和物理位置，首次可见时才分配画布资源。
+    loop ??= mountAmbientCanvasLoop(canvas, trackPlan, accumulationKind, festivalId);
+    loop?.resume();
+  });
+  return () => {
+    unsubscribe();
+    loop?.dispose();
   };
 }
 
@@ -1010,39 +1014,28 @@ function AmbientSeasonalCanvas({
   seasonParticleKind,
   accumulationKind,
   festivalId,
-  suspended,
 }: {
   readonly kind: SeasonalParticleKind;
   readonly seasonParticleKind: SeasonalParticleKind;
   readonly accumulationKind: SeasonalAccumulationKind;
   readonly festivalId: FestivalId | null;
-  readonly suspended: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const trackPlan = resolveAmbientParticleTracks(seasonParticleKind, kind, festivalId);
   const { primaryKind, secondaryKind, primaryShare, isDualTrack } = trackPlan;
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- drives HiDPI Canvas2D 3-depth single/dual-track ambient particle RAF loop and ResizeObserver sizing
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 画布拥有独立的动画帧、粒子贴图与窗口可见性监听，需要随挂载释放。
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || suspended) return;
-    return mountAmbientCanvasLoop(
+    if (!canvas) return;
+    return observeAmbientCanvas(
       canvas,
       { primaryKind, secondaryKind, primaryShare, isDualTrack },
       accumulationKind,
       festivalId,
     );
-  }, [
-    accumulationKind,
-    festivalId,
-    isDualTrack,
-    primaryKind,
-    primaryShare,
-    secondaryKind,
-    suspended,
-  ]);
+  }, [accumulationKind, festivalId, isDualTrack, primaryKind, primaryShare, secondaryKind]);
 
-  if (suspended) return null;
   return (
     <canvas
       ref={canvasRef}
@@ -1099,7 +1092,6 @@ export function ComposerSeasonalPropStage({
   );
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [stageWidthPx, setStageWidthPx] = useState<number>(640);
-  const [suspended, setSuspended] = useState<boolean>(() => isHostLowPowerOrOccluded());
   const [dismissedBurstSeq, setDismissedBurstSeq] = useState(0);
   const [dismissedBubbleSeq, setDismissedBubbleSeq] = useState(0);
 
@@ -1116,39 +1108,6 @@ export function ComposerSeasonalPropStage({
       setStageWidthPx((prev) => (Math.abs(prev - nextW) >= 4 ? nextW : prev));
     });
   }, [shouldRender, snapshotOverride]);
-
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- observes host low-power, occlusion, focus, visibility, and reduced-motion signals so ambient particles drop to 0 FPS immediately
-  useEffect(() => {
-    if (typeof document === "undefined" || typeof window === "undefined") return;
-    const sync = () => setSuspended(isHostLowPowerOrOccluded());
-    sync();
-    const observer = typeof MutationObserver === "function" ? new MutationObserver(sync) : null;
-    observer?.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: [
-        "data-pmx-gpu",
-        "data-prismux-gpu",
-        "data-pmx-occluded",
-        "data-pmx-window-blurred",
-        "data-pmx-reduced-motion",
-      ],
-    });
-    const mediaQuery =
-      typeof window.matchMedia === "function"
-        ? window.matchMedia("(prefers-reduced-motion: reduce)")
-        : null;
-    mediaQuery?.addEventListener?.("change", sync);
-    document.addEventListener("visibilitychange", sync);
-    window.addEventListener("focus", sync);
-    window.addEventListener("blur", sync);
-    return () => {
-      observer?.disconnect();
-      mediaQuery?.removeEventListener?.("change", sync);
-      document.removeEventListener("visibilitychange", sync);
-      window.removeEventListener("focus", sync);
-      window.removeEventListener("blur", sync);
-    };
-  }, []);
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- registers the mounted roof prop anchor into the external seasonal bridge registry for pet plugin coordination
   useEffect(() => {
@@ -1225,7 +1184,6 @@ export function ComposerSeasonalPropStage({
           seasonParticleKind={snapshot.season.particleKind}
           accumulationKind={snapshot.accumulationKind}
           festivalId={snapshot.festival?.id ?? null}
-          suspended={suspended}
         />
       ) : null}
 
