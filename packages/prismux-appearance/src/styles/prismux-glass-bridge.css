@@ -108,7 +108,7 @@ html[data-pmx-theme][data-theme-id]:not([data-theme-id=""]):not([data-theme-id="
 /* Zero-seam monolithic outer chrome (Left Sidebar + Top Tab Bar + Bottom Status Bar + Right Edge / Right Sidebar):
  * Eliminates ALL internal vertical/horizontal T-seams, cross-seams, and box-shadow hairlines between outer frame bars.
  * ONLY `[data-pmx-stage-frame='1']::after` draws the continuous 1px rounded inner frame ring around the center canvas. */
-html:has([data-pmx-stage-frame="1"])
+html[data-pmx-has-stage="1"]
   :is(
     [data-slot="sidebar"][data-side="left"]:not([data-variant="floating"])
       [data-slot="sidebar-container"],
@@ -117,7 +117,7 @@ html:has([data-pmx-stage-frame="1"])
     [data-app-sidebar],
     [data-app-sidebar] [data-slot="sidebar-inner"]
   ),
-html:has([data-workspace-split-grid="true"][data-split-active="1"])
+html:root[data-pmx-has-split="1"]
   :is(
     [data-slot="sidebar"][data-side="left"]:not([data-variant="floating"])
       [data-slot="sidebar-container"],
@@ -134,14 +134,14 @@ html:has([data-workspace-split-grid="true"][data-split-active="1"])
   box-shadow: none;
 }
 
-html:has([data-pmx-stage-frame="1"])
+html[data-pmx-has-stage="1"]
   :is(
     [data-workspace-tabbar],
     [data-chat-header],
     [data-pmx-titlebar],
     header[data-pmx-glass-zone="shellFrame"]
   ),
-html:has([data-workspace-split-grid="true"][data-split-active="1"])
+html:root[data-pmx-has-split="1"]
   :is(
     [data-workspace-tabbar]:not([data-split-interior-tabbar="1"]),
     [data-chat-header],
@@ -156,9 +156,9 @@ html:has([data-workspace-split-grid="true"][data-split-active="1"])
   box-shadow: none;
 }
 
-html:has([data-pmx-stage-frame="1"])
+html[data-pmx-has-stage="1"]
   :is([data-prismux-status-bar="true"], [data-prismux-status-bar], [data-pmx-status-bar]),
-html:has([data-workspace-split-grid="true"][data-split-active="1"])
+html:root[data-pmx-has-split="1"]
   :is([data-prismux-status-bar="true"], [data-prismux-status-bar], [data-pmx-status-bar]) {
   border-top: 0 !important;
   border-top-width: 0 !important;
@@ -168,16 +168,14 @@ html:has([data-workspace-split-grid="true"][data-split-active="1"])
   box-shadow: none;
 }
 
-html:has([data-pmx-stage-frame="1"]) [data-pmx-right-frame-edge="1"],
-html:has([data-workspace-split-grid="true"][data-split-active="1"])
-  [data-pmx-right-frame-edge="1"] {
+html[data-pmx-has-stage="1"] [data-pmx-right-frame-edge="1"],
+html:root[data-pmx-has-split="1"] [data-pmx-right-frame-edge="1"] {
   border: 0 !important;
   box-shadow: none;
 }
 
-html:has([data-pmx-stage-frame="1"])
-  :is([data-preview-panel-mode="inline"], [data-pmx-right-sidebar]),
-html:has([data-workspace-split-grid="true"][data-split-active="1"])
+html[data-pmx-has-stage="1"] :is([data-preview-panel-mode="inline"], [data-pmx-right-sidebar]),
+html:root[data-pmx-has-split="1"]
   :is([data-preview-panel-mode="inline"], [data-pmx-right-sidebar]) {
   border-left: 0 !important;
   border-left-width: 0 !important;
@@ -187,9 +185,8 @@ html:has([data-workspace-split-grid="true"][data-split-active="1"])
   box-shadow: none;
 }
 
-html:has([data-pmx-stage-frame="1"]) main[data-slot="sidebar-inset"],
-html:has([data-workspace-split-grid="true"][data-split-active="1"])
-  main[data-slot="sidebar-inset"] {
+html[data-pmx-has-stage="1"] main[data-slot="sidebar-inset"],
+html:root[data-pmx-has-split="1"] main[data-slot="sidebar-inset"] {
   border: 0 !important;
   box-shadow: none;
 }
@@ -198,17 +195,17 @@ html:has([data-workspace-split-grid="true"][data-split-active="1"])
  * Right Frame Edge, Inline Right Sidebar, and all 4 concave corners onto one unbroken frame tone (`--pmx-native-frame-bg`). */
 html:not([data-pmx-glass="1"]):not([data-pmx-wallpaper="1"]):not(
     [data-pmx-wallpaper-visible="1"]
-  ):has([data-pmx-stage-frame="1"]),
+  )[data-pmx-has-stage="1"],
 html:not([data-pmx-glass="1"]):not([data-pmx-wallpaper="1"]):not(
     [data-pmx-wallpaper-visible="1"]
-  ):has([data-workspace-split-grid="true"][data-split-active="1"]) {
+  ):root[data-pmx-has-split="1"] {
   --pmx-native-frame-bg: var(--sidebar);
   --pmx-stage-frame-bg: var(--pmx-native-frame-bg);
 }
 
 html:not([data-pmx-glass="1"]):not([data-pmx-wallpaper="1"]):not(
     [data-pmx-wallpaper-visible="1"]
-  ):has([data-pmx-stage-frame="1"])
+  )[data-pmx-has-stage="1"]
   :is(
     [data-app-sidebar] [data-slot="sidebar-inner"],
     [data-pmx-glass-zone="shellFrame"]:not(:has([data-slot="sidebar-inner"])),
@@ -220,7 +217,7 @@ html:not([data-pmx-glass="1"]):not([data-pmx-wallpaper="1"]):not(
   ),
 html:not([data-pmx-glass="1"]):not([data-pmx-wallpaper="1"]):not(
     [data-pmx-wallpaper-visible="1"]
-  ):has([data-workspace-split-grid="true"][data-split-active="1"])
+  ):root[data-pmx-has-split="1"]
   :is(
     [data-app-sidebar] [data-slot="sidebar-inner"],
     [data-pmx-glass-zone="shellFrame"]:not(:has([data-slot="sidebar-inner"])),
@@ -1970,13 +1967,13 @@ html[data-pmx-glass="1"]
 html[data-pmx-glass="1"]
   [data-preview-panel-mode="inline"]:is(
     :has([data-pmx-glass-zone="rightSidebar"]),
-    [data-preview-panel-maximized="true"]:has([data-pmx-stage-frame="1"]),
+    [data-preview-panel-maximized="true"][data-pmx-has-stage="1"],
     [data-preview-panel-maximized="true"]
   ),
 html[data-pmx-glass="1"][data-theme-id]
   [data-preview-panel-mode="inline"]:is(
     :has([data-pmx-glass-zone="rightSidebar"]),
-    [data-preview-panel-maximized="true"]:has([data-pmx-stage-frame="1"]),
+    [data-preview-panel-maximized="true"][data-pmx-has-stage="1"],
     [data-preview-panel-maximized="true"]
   ) {
   background-color: transparent;
@@ -2335,9 +2332,9 @@ html[data-pmx-glass="1"][data-theme-id] [data-pmx-shell-backdrop="1"] {
  * backdrop sheet owns 100% of shell fill & blur (preserving floating peek drawer & mobile sheet). */
 html[data-pmx-shell-cutout="1"]
   :is(
-    main[data-slot="sidebar-inset"]:has([data-pmx-stage-frame="1"]),
-    main[data-slot="sidebar-inset"]:has([data-workspace-split-grid="true"][data-split-active="1"]),
-    [data-workspace-split-container="true"]:has([data-pmx-stage-frame="1"]),
+    main[data-slot="sidebar-inset"][data-pmx-has-stage="1"],
+    main[data-slot="sidebar-inset"]:root[data-pmx-has-split="1"],
+    [data-workspace-split-container="true"][data-pmx-has-stage="1"],
     [data-workspace-split-container="true"]:has(
       [data-workspace-split-grid="true"][data-split-active="1"]
     ),

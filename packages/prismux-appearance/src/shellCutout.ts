@@ -15,6 +15,8 @@ const SPLIT_ARENA_HEADER_SELECTOR = '[data-split-arena-header="1"]';
 export const DEFAULT_RIGHT_SIDEBAR_SELECTOR =
   '[data-preview-panel-mode="inline"]:not([data-preview-panel-maximized="true"])';
 const SIDEBAR_GAP_SELECTOR = '[data-slot="sidebar-gap"], [data-slot="sidebar-container"]';
+const HAS_STAGE_ATTR = "data-pmx-has-stage";
+const HAS_SPLIT_ATTR = "data-pmx-has-split";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const MIN_VISIBLE_EXTENT_PX = 1;
@@ -639,6 +641,14 @@ export function installPrismuxShellCutout(
     }
   };
 
+  // 沿用遮罩的结构扫描，避免消息增删触发 html:has(...) 对整棵文档的样式重算。
+  // 节点即使暂时隐藏也仍然匹配，不能用可见遮罩的 active 状态代替。
+  const syncPresence = (attribute: string, present: boolean) => {
+    if ((html.getAttribute(attribute) === "1") === present) return;
+    if (present) html.setAttribute(attribute, "1");
+    else html.removeAttribute(attribute);
+  };
+
   // 只在结构变化时重建静态节点集合。过渡期间位置仍逐帧读取，分屏内部的拖拽也会触发观察器。
   const collectTargets = () => {
     const stages = targetDoc.querySelectorAll(stageSelector);
@@ -750,6 +760,8 @@ export function installPrismuxShellCutout(
     if (disposed || isHidden()) return lastGeometry;
     if (forceRefresh || !targets || !bodyTreeObserver) targets = collectTargets();
     const { stages, grids, right } = targets;
+    syncPresence(HAS_STAGE_ATTR, stages.length > 0);
+    syncPresence(HAS_SPLIT_ATTR, grids.length > 0);
 
     const { width: viewportWidth, height: viewportHeight } = readViewportSize();
     const stageRects: ShellCutoutRect[] = [];
@@ -1069,6 +1081,8 @@ export function installPrismuxShellCutout(
       svgEl.remove?.();
       stageRectPool.length = 0;
       rightRectPool.length = 0;
+      html.removeAttribute(HAS_STAGE_ATTR);
+      html.removeAttribute(HAS_SPLIT_ATTR);
       html.removeAttribute(PMX_SHELL_CUTOUT_ROOT_ATTR);
       lastGeometry = EMPTY_GEOMETRY;
     },

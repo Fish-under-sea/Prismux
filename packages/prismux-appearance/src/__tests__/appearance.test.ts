@@ -3053,11 +3053,11 @@ describe("Arc / AGY 2.0 monolithic outer frame, 4 concave corners & clear mainCa
     // Monolithic zero-seam chrome border removal (eliminating ALL internal T-seams & cross-seams in Figs 3–6)
     assert.match(
       bridgeCss,
-      /html:has\(\[data-pmx-stage-frame=['"]1['"]\]\)[\s\S]*?\[data-slot=['"]sidebar-container['"]\][\s\S]*?border-right-width:\s*0 !important/,
+      /html\[data-pmx-has-stage=['"]1['"]\][\s\S]*?\[data-slot=['"]sidebar-container['"]\][\s\S]*?border-right-width:\s*0 !important/,
     );
     assert.match(
       bridgeCss,
-      /html:has\(\[data-pmx-stage-frame=['"]1['"]\]\)[\s\S]*?\[data-workspace-tabbar\][\s\S]*?header\[data-pmx-glass-zone=['"]shellFrame['"]\][\s\S]*?border-bottom-width:\s*0 !important/,
+      /html\[data-pmx-has-stage=['"]1['"]\][\s\S]*?\[data-workspace-tabbar\][\s\S]*?header\[data-pmx-glass-zone=['"]shellFrame['"]\][\s\S]*?border-bottom-width:\s*0 !important/,
     );
     assert.match(
       bridgeCss,
@@ -3065,15 +3065,15 @@ describe("Arc / AGY 2.0 monolithic outer frame, 4 concave corners & clear mainCa
     );
     assert.match(
       bridgeCss,
-      /html:has\(\[data-pmx-stage-frame=['"]1['"]\]\)[\s\S]*?\[data-prismux-status-bar=['"]true['"]\][\s\S]*?border-top-width:\s*0 !important/,
+      /html\[data-pmx-has-stage=['"]1['"]\][\s\S]*?\[data-prismux-status-bar=['"]true['"]\][\s\S]*?border-top-width:\s*0 !important/,
     );
     assert.match(
       bridgeCss,
-      /html:has\(\[data-pmx-stage-frame=['"]1['"]\]\)\s*\[data-pmx-right-frame-edge=['"]1['"]\][\s\S]*?border:\s*0 !important/,
+      /html\[data-pmx-has-stage=['"]1['"]\]\s*\[data-pmx-right-frame-edge=['"]1['"]\][\s\S]*?border:\s*0 !important/,
     );
     assert.match(
       bridgeCss,
-      /html:has\(\[data-pmx-stage-frame=['"]1['"]\]\)[\s\S]*?\[data-preview-panel-mode=['"]inline['"]\][\s\S]*?border-left-width:\s*0 !important/,
+      /html\[data-pmx-has-stage=['"]1['"]\][\s\S]*?\[data-preview-panel-mode=['"]inline['"]\][\s\S]*?border-left-width:\s*0 !important/,
     );
     assert.match(bridgeCss, /--pmx-stage-frame-bg:\s*var\(--pmx-glass-zone-shell-frame-bg/);
     assert.match(
@@ -4031,6 +4031,7 @@ describe("Single-layer viewport SVG <mask> shell cutout backdrop (#468)", () => 
 
     // 1. Injected SVG + backdrop div exist in body with exact mask wiring & active root flag
     assert.equal(handle.isActive(), true);
+    assert.equal(env.htmlAttrs.get("data-pmx-has-stage"), "1");
     assert.equal(env.htmlAttrs.get(PMX_SHELL_CUTOUT_ROOT_ATTR), "1");
 
     const svgEl = env.body.children.find(
@@ -4105,12 +4106,14 @@ describe("Single-layer viewport SVG <mask> shell cutout backdrop (#468)", () => 
     env.flushRaf();
     assert.equal(handle.isActive(), false);
     assert.equal(backdropEl.getAttribute?.(PMX_CUTOUT_ACTIVE_ATTR), "0");
+    assert.equal(env.htmlAttrs.has("data-pmx-has-stage"), false);
     assert.equal(env.htmlAttrs.get(PMX_SHELL_CUTOUT_ROOT_ATTR), undefined);
 
     // 5. Idempotent disposal removes all DOM nodes, attributes, listeners & observers
     handle.dispose();
     handle.dispose();
     assert.equal(env.body.children.length, 0, "dispose must remove both <svg> and backdrop <div>");
+    assert.equal(env.htmlAttrs.has("data-pmx-has-stage"), false);
     assert.equal(env.htmlAttrs.get(PMX_SHELL_CUTOUT_ROOT_ATTR), undefined);
     assert.equal(env.isResizeDisconnected(), true);
     assert.ok(env.getMutationDisconnectedCount() >= 2);
@@ -4701,6 +4704,8 @@ describe("Single-layer viewport SVG <mask> shell cutout backdrop (#468)", () => 
 
     const handle = installPrismuxShellCutout(env.doc, { now: env.getNow });
     const geom = handle.getGeometry();
+    assert.equal(env.htmlAttrs.get("data-pmx-has-split"), "1");
+    assert.equal(env.htmlAttrs.has("data-pmx-has-stage"), false);
     assert.equal(geom.active, true, "split mode must activate single-layer shell cutout");
     assert.equal(
       env.htmlAttrs.get(PMX_SHELL_CUTOUT_ROOT_ATTR),
@@ -4732,6 +4737,7 @@ describe("Single-layer viewport SVG <mask> shell cutout backdrop (#468)", () => 
     splitActive = false;
     const afterInactive = handle.syncNow();
     assert.equal(afterInactive.active, false);
+    assert.equal(env.htmlAttrs.has("data-pmx-has-split"), false);
     assert.equal(env.htmlAttrs.has(PMX_SHELL_CUTOUT_ROOT_ATTR), false);
 
     handle.dispose();
