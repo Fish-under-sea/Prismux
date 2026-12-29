@@ -26,6 +26,9 @@ const UNUSED_REPOSITORY_MS = 30 * 24 * 60 * 60 * 1000;
 // can take minutes, and its staging folder's own mtime does not change while files land inside.
 const ABANDONED_STAGING_MS = 24 * 60 * 60 * 1000;
 const ABANDONED_TRASH_MS = 10 * 60 * 1000;
+// Finite caps guarantee a hung git command never permanently deadlocks the single `builds` semaphore.
+const METADATA_GIT_TIMEOUT_MS = 30_000;
+const CHECKOUT_GIT_TIMEOUT_MS = 5 * 60 * 1000;
 const STAT_BATCH = 512;
 const TREE_ID = /^[0-9a-f]{40}$/;
 // `<tree>-<fingerprint>`: checkouts of one tree under different settings never replace each other.
@@ -120,13 +123,14 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     cwd: string,
     args: ReadonlyArray<string>,
     env?: NodeJS.ProcessEnv,
+    timeoutMs = METADATA_GIT_TIMEOUT_MS,
   ) =>
     execute({
       operation: `WorktreeCheckoutCache.git.${operation}`,
       cwd,
       args,
       allowNonZeroExit: true,
-      timeoutMs: null,
+      timeoutMs,
       ...(env ? { env } : {}),
     }).pipe(
       Effect.map((result) => (result.exitCode === 0 ? result.stdout : null)),
@@ -445,6 +449,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
         args,
         env,
         allowNonZeroExit: true,
+        timeoutMs: CHECKOUT_GIT_TIMEOUT_MS,
         maxOutputBytes: MAX_LIST_BYTES,
         ...(stdin === undefined ? {} : { stdin }),
       }).pipe(Effect.map((result) => (result.exitCode === 0 ? result.stdout : null)));
@@ -472,6 +477,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       args: ["check-attr", "--all", "-z", "--stdin"],
       stdin: files.map((file) => `${file}\0`).join(""),
       allowNonZeroExit: true,
+      timeoutMs: CHECKOUT_GIT_TIMEOUT_MS,
       maxOutputBytes: MAX_LIST_BYTES,
     }).pipe(
       Effect.map((result) => (result.exitCode === 0 ? result.stdout : null)),
@@ -600,17 +606,23 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       if (yield* writesWithFilter(worktreePath, changes.written)) return null;
       // Hooks off: a hook the move adds runs with Git's checkout environment there, so its
       // presence afterwards means the caller falls back to that checkout.
-      const moved = yield* git("update", worktreePath, [
-        "-c",
-        `checkout.workers=${input.checkoutWorkers}`,
-        "-c",
-        "core.hooksPath=/dev/null",
-        "read-tree",
-        "-m",
-        "-u",
-        base.tree,
-        target.tree,
-      ]);
+      const moved = yield* git(
+        "update",
+        worktreePath,
+        [
+          "-c",
+          `checkout.workers=${input.checkoutWorkers}`,
+          "-c",
+          "core.hooksPath=/dev/null",
+          "read-tree",
+          "-m",
+          "-u",
+          base.tree,
+          target.tree,
+        ],
+        undefined,
+        CHECKOUT_GIT_TIMEOUT_MS,
+      );
       if (moved === null || (yield* fileSystem.exists(target.indexHook))) return null;
       return target;
     });
@@ -620,7 +632,13 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
         : Effect.void
     ).pipe(
       Effect.andThen(
-        git("rollback", input.cwd, ["worktree", "remove", "--force", "--", worktreePath]),
+        git(
+          "rollback",
+          input.cwd,
+          ["worktree", "remove", "--force", "--", worktreePath],
+          undefined,
+          CHECKOUT_GIT_TIMEOUT_MS,
+        ),
       ),
       Effect.flatMap((removed) =>
         removed === null
@@ -631,15 +649,21 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     // Registration and the rollback that undoes it can't be separated by an interruption.
     const target = yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
-        const registered = yield* git("register", input.cwd, [
-          "worktree",
-          "add",
-          "--no-checkout",
-          ...(input.lockReason ? ["--lock", "--reason", input.lockReason] : []),
-          "--",
-          worktreePath,
-          input.refName,
-        ]);
+        const registered = yield* git(
+          "register",
+          input.cwd,
+          [
+            "worktree",
+            "add",
+            "--no-checkout",
+            ...(input.lockReason ? ["--lock", "--reason", input.lockReason] : []),
+            "--",
+            worktreePath,
+            input.refName,
+          ],
+          undefined,
+          CHECKOUT_GIT_TIMEOUT_MS,
+        );
         if (registered === null) return null;
         return yield* restore(populate).pipe(
           Effect.catch((cause) =>
@@ -737,9 +761,15 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     const stagingIndex = path.join(staging, "index");
     yield* fileSystem.makeDirectory(staging);
     const withIndex = (args: ReadonlyArray<string>) =>
-      git("build", worktreePath, [...CACHE_INDEX_CONFIG, `--work-tree=${stagingFiles}`, ...args], {
-        GIT_INDEX_FILE: stagingIndex,
-      });
+      git(
+        "build",
+        worktreePath,
+        [...CACHE_INDEX_CONFIG, `--work-tree=${stagingFiles}`, ...args],
+        {
+          GIT_INDEX_FILE: stagingIndex,
+        },
+        CHECKOUT_GIT_TIMEOUT_MS,
+      );
 
     yield* Effect.gen(function* () {
       let built = false;

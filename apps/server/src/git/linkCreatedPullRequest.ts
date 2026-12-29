@@ -1,7 +1,6 @@
 import {
   type CommandId,
   type GitRunStackedActionResult,
-  type RepositoryIdentity,
   type ThreadId,
 } from "@prismux/core-contracts";
 import * as Cause from "effect/Cause";
@@ -11,7 +10,6 @@ import * as Option from "effect/Option";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
-import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 
 import { createdPullRequestKey, type CreatedPullRequestKey } from "./createdPullRequestKey.ts";
 

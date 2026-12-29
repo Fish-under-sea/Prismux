@@ -153,6 +153,35 @@ const REPOSITORY_SELECTORS = new Set([
 ]);
 
 /**
+ * Unsets `ELECTRON_RUN_AS_NODE` inherited from an Electron host so spawned CLIs, Git hooks,
+ * and helper scripts run with normal runtime semantics. Spread before a command's own `env`
+ * so explicit caller/test overrides still win.
+ */
+export const unsetElectronRunAsNodeEnv = (
+  inherited: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): NodeJS.ProcessEnv => {
+  const entries: Array<readonly [string, undefined]> = [];
+  let hasExact = false;
+  for (const name of Object.keys(inherited)) {
+    if (
+      platform === "win32"
+        ? name.toUpperCase() === "ELECTRON_RUN_AS_NODE"
+        : name === "ELECTRON_RUN_AS_NODE"
+    ) {
+      entries.push([name, undefined]);
+      if (name === "ELECTRON_RUN_AS_NODE") {
+        hasExact = true;
+      }
+    }
+  }
+  if (!hasExact) {
+    entries.push(["ELECTRON_RUN_AS_NODE", undefined]);
+  }
+  return Object.fromEntries(entries);
+};
+
+/**
  * Unsets repository selectors the server inherited, such as a Git hook's `GIT_DIR`, so Git finds
  * the repository from cwd. Spread it before a command's own env, which may still set them.
  */
@@ -235,6 +264,23 @@ export const make = Effect.gen(function* () {
     baseError: VcsProcessErrorContext,
   ) {
     let failedExit = false;
+    const inheritedEnv = process.env;
+    const unsetElectronEnv = unsetElectronRunAsNodeEnv(inheritedEnv, hostPlatform);
+    const unsetRepoEnv =
+      input.command === "git" ? unsetInheritedRepositoryEnv(inheritedEnv, hostPlatform) : {};
+    const mergedForGitConfig: NodeJS.ProcessEnv = {
+      ...inheritedEnv,
+      ...unsetElectronEnv,
+      ...unsetRepoEnv,
+      ...(input.command === "git" ? { LANGUAGE: "C" } : {}),
+      ...input.env,
+    };
+    const bareRepoEnv = explicitBareRepositoryEnv(mergedForGitConfig, hostPlatform);
+    const withBareRepoEnv: NodeJS.ProcessEnv = { ...mergedForGitConfig, ...bareRepoEnv };
+    const longPathEnv =
+      input.command === "git" && hostPlatform === "win32"
+        ? gitConfigEnv(withBareRepoEnv, "core.longpaths", "true", hostPlatform)
+        : {};
     const execution = processRunner
       .run({
         command: input.command,
@@ -245,14 +291,14 @@ export const make = Effect.gen(function* () {
         ...(input.onStdoutChunk !== undefined ? { onStdoutChunk: input.onStdoutChunk } : {}),
         ...(input.onSpawn !== undefined ? { onSpawn: input.onSpawn } : {}),
         env: {
-          ...(input.command === "git"
-            ? unsetInheritedRepositoryEnv(process.env, hostPlatform)
-            : {}),
+          ...unsetElectronEnv,
+          ...unsetRepoEnv,
           // Failures are read by English patterns; without LANG, macOS Git follows the system language.
           // LANGUAGE leaves LC_CTYPE, which hooks inherit, alone.
           ...(input.command === "git" ? { LANGUAGE: "C" } : {}),
           ...input.env,
-          ...explicitBareRepositoryEnv({ ...process.env, ...input.env }, hostPlatform),
+          ...bareRepoEnv,
+          ...longPathEnv,
         },
         timeout: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         maxOutputBytes: input.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES,

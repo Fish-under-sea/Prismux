@@ -5,11 +5,165 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
 import * as Random from "effect/Random";
 
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
+import { removeEmptyDirectory } from "./removeEmptyDirectory.ts";
 
 const INDEX_LIST_MAX_BYTES = 64 * 1024 * 1024;
+export const PRISMUX_TRASH_DIR_NAME = "prismux-trash";
+export const STALE_PRISMUX_TRASH_MAX_AGE_MS = 10 * 60 * 1000;
+
+const WINDOWS_RENAME_RETRY_DELAYS_MS = [0, 60, 150, 300, 600] as const;
+const WINDOWS_REMOVE_RETRY_DELAYS_MS = [0, 80, 200, 500, 1_000] as const;
+const WINDOWS_TRASH_REMOVE_DELAYS_MS = [0, 150, 450, 1_000] as const;
+const TRANSIENT_WINDOWS_FS_CODES = new Set(["EPERM", "EBUSY", "EACCES", "ENOTEMPTY"]);
+const NON_RETRYABLE_RENAME_CODES = new Set(["EXDEV", "ENOENT"]);
+
+/**
+ * Extracts a POSIX/Windows errno code from a Node error or Effect `PlatformError` cause chain.
+ * Prefers the underlying OS `code` over Effect's coarse reason tag so `EPERM`/`EBUSY`/`EXDEV`
+ * stay distinguishable without brittle string matching.
+ */
+export function extractErrnoCode(error: unknown): string | undefined {
+  const visited = new Set<unknown>();
+  let current: unknown = error;
+  while (current !== null && typeof current === "object" && !visited.has(current)) {
+    visited.add(current);
+    if ("code" in current) {
+      const code = (current as { readonly code?: unknown }).code;
+      if (typeof code === "string" && code.length > 0) {
+        return code;
+      }
+    }
+    if ("reason" in current) {
+      const reason = (current as { readonly reason?: unknown }).reason;
+      if (reason !== null && typeof reason === "object") {
+        if ("cause" in reason) {
+          const reasonCode = extractErrnoCode((reason as { readonly cause?: unknown }).cause);
+          if (reasonCode !== undefined) {
+            return reasonCode;
+          }
+        }
+        if ("_tag" in reason) {
+          const tag = (reason as { readonly _tag?: unknown })._tag;
+          if (tag === "NotFound") return "ENOENT";
+          if (tag === "PermissionDenied") return "EACCES";
+          if (tag === "AlreadyExists") return "EEXIST";
+          if (tag === "Busy") return "EBUSY";
+        }
+      }
+    }
+    if ("cause" in current) {
+      current = (current as { readonly cause?: unknown }).cause;
+    } else {
+      break;
+    }
+  }
+  return undefined;
+}
+
+export function isTransientWindowsFsError(error: unknown): boolean {
+  const code = extractErrnoCode(error);
+  return code !== undefined && TRANSIENT_WINDOWS_FS_CODES.has(code);
+}
+
+/**
+ * Recursively removes a directory with exponential backoff on transient Windows `EPERM`/`EBUSY`/
+ * `EACCES`/`ENOTEMPTY` locks. Treats `ENOENT` as already removed.
+ */
+export const removeDirectoryWithRetry = Effect.fn("WorktreeRemoval.removeDirectoryWithRetry")(
+  function* (
+    fileSystem: FileSystem.FileSystem,
+    target: string,
+    options?: {
+      readonly force?: boolean;
+      readonly delaysMs?: ReadonlyArray<number>;
+    },
+  ): Effect.fn.Return<void, PlatformError.PlatformError> {
+    const delaysMs = options?.delaysMs ?? WINDOWS_REMOVE_RETRY_DELAYS_MS;
+    const force = options?.force ?? true;
+    let lastError: PlatformError.PlatformError | undefined;
+    for (let attempt = 0; attempt < delaysMs.length; attempt++) {
+      const delayMs = delaysMs[attempt]!;
+      if (delayMs > 0) {
+        yield* Effect.sleep(`${delayMs} millis`);
+      }
+      const removed = yield* Effect.result(
+        fileSystem.remove(target, { recursive: true, ...(force ? { force: true } : {}) }),
+      );
+      if (removed._tag === "Success") {
+        return;
+      }
+      const code = extractErrnoCode(removed.failure);
+      if (code === "ENOENT") {
+        return;
+      }
+      lastError = removed.failure;
+      if (code === undefined || !TRANSIENT_WINDOWS_FS_CODES.has(code)) {
+        break;
+      }
+    }
+    if (lastError !== undefined) {
+      return yield* lastError;
+    }
+  },
+);
+
+// Entries staged by `removeLinkedWorktree` are prefixed with `<base36EpochMs>-<base36Nonce>-`.
+// Directory `rename()` preserves the old worktree mtime, so prefer the staging timestamp prefix.
+const STAGED_TRASH_PREFIX = /^([0-9a-z]{7,10})-[0-9a-z]{1,8}-/i;
+const MIN_EPOCH_MS = 1_000_000_000_000;
+const MAX_FUTURE_CLOCK_SKEW_MS = 60_000;
+
+/**
+ * Opportunistically removes stale directories left inside `<commonDir>/prismux-trash/`
+ * (default older than 10 minutes), then deletes the trash root if it becomes empty.
+ */
+export const sweepStalePrismuxTrash = Effect.fn("WorktreeRemoval.sweepStalePrismuxTrash")(
+  function* (commonDir: string, options?: { readonly maxAgeMs?: number }) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const maxAgeMs = options?.maxAgeMs ?? STALE_PRISMUX_TRASH_MAX_AGE_MS;
+    const trashRoot = path.join(commonDir, PRISMUX_TRASH_DIR_NAME);
+    const entries = yield* fileSystem
+      .readDirectory(trashRoot)
+      .pipe(Effect.orElseSucceed(() => null));
+    if (entries === null) {
+      return;
+    }
+
+    const nowMs = yield* Clock.currentTimeMillis;
+    for (const entry of entries) {
+      const entryPath = path.join(trashRoot, entry);
+      const prefix = STAGED_TRASH_PREFIX.exec(entry)?.[1];
+      const stagedAtMs = prefix !== undefined ? Number.parseInt(prefix, 36) : Number.NaN;
+      let referenceMs: number;
+      if (
+        Number.isFinite(stagedAtMs) &&
+        stagedAtMs >= MIN_EPOCH_MS &&
+        stagedAtMs <= nowMs + MAX_FUTURE_CLOCK_SKEW_MS
+      ) {
+        referenceMs = stagedAtMs;
+      } else {
+        const info = yield* fileSystem.stat(entryPath).pipe(Effect.option);
+        referenceMs = Option.flatMap(info, (stat) => stat.mtime).pipe(
+          Option.map((date) => date.getTime()),
+          Option.getOrElse(() => 0),
+        );
+      }
+      if (nowMs - referenceMs >= maxAgeMs) {
+        yield* removeDirectoryWithRetry(fileSystem, entryPath, {
+          force: true,
+          delaysMs: [0, 80, 200],
+        }).pipe(Effect.ignore);
+      }
+    }
+
+    yield* removeEmptyDirectory(trashRoot).pipe(Effect.ignore);
+  },
+);
 
 /**
  * git-annex replaces a linked worktree's `.git` file with a symlink to its admin
@@ -211,8 +365,8 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     .pipe(Effect.mapError(() => notAWorktree));
 
   // Windows 快速通道：先同卷原子重命名到主仓库 `.git/prismux-trash/`（O(1) < 2ms），
-  // 让原目录与父目录立即干净，再由后台 daemon 异步递归清理磁盘，避免大 worktree 卡死删除接口。
-  const trashRoot = path.join(commonDir, "prismux-trash");
+  // 让原目录与父目录立即干净，再由后台异步递归清理磁盘，避免大 worktree 卡死删除接口。
+  const trashRoot = path.join(commonDir, PRISMUX_TRASH_DIR_NAME);
   const nowMs = yield* Clock.currentTimeMillis;
   const nonce = yield* Random.nextIntBetween(0, 0x7fffffff);
   const trashEntry = path.join(
@@ -221,8 +375,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   );
   const tryAtomicStageToTrash = Effect.gen(function* () {
     yield* fileSystem.makeDirectory(trashRoot, { recursive: true });
-    let lastError: unknown = null;
-    for (const delayMs of [0, 60, 140]) {
+    for (const delayMs of WINDOWS_RENAME_RETRY_DELAYS_MS) {
       if (delayMs > 0) {
         yield* Effect.sleep(`${delayMs} millis`);
       }
@@ -230,10 +383,12 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
       if (moved._tag === "Success") {
         return true;
       }
-      lastError = moved.failure;
-      // 跨卷（EXDEV）或路径不存在直接回退，不做无意义等待
-      const errText = String(lastError);
-      if (errText.includes("EXDEV") || errText.includes("ENOENT")) {
+      const code = extractErrnoCode(moved.failure);
+      // 跨卷（EXDEV）、路径不存在（ENOENT）或非瞬态错误直接回退，不做无意义等待
+      if (
+        code !== undefined &&
+        (NON_RETRYABLE_RENAME_CODES.has(code) || !TRANSIENT_WINDOWS_FS_CODES.has(code))
+      ) {
         break;
       }
     }
@@ -244,28 +399,25 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   if (stagedToTrash) {
     yield* Effect.forkDetach(
       Effect.gen(function* () {
-        for (const delayMs of [0, 150, 450, 1000]) {
-          if (delayMs > 0) {
-            yield* Effect.sleep(`${delayMs} millis`);
-          }
-          const removed = yield* Effect.result(
-            fileSystem.remove(trashEntry, { recursive: true, force: true }),
-          );
-          if (removed._tag === "Success") {
-            break;
-          }
-        }
-        // 若回收目录已空则顺手清理，忽略非空或并发占用错误
-        yield* fileSystem.remove(trashRoot).pipe(Effect.ignore);
+        yield* removeDirectoryWithRetry(fileSystem, trashEntry, {
+          force: true,
+          delaysMs: WINDOWS_TRASH_REMOVE_DELAYS_MS,
+        }).pipe(Effect.ignore);
+        // 顺手清理超过 10 分钟的遗留回收目录，若回收根已空也会自动删除
+        yield* sweepStalePrismuxTrash(commonDir).pipe(Effect.ignore);
       }).pipe(Effect.ignore),
     );
   } else {
-    yield* fileSystem.remove(worktreePath, { recursive: true }).pipe(
+    yield* removeDirectoryWithRetry(fileSystem, worktreePath, {
+      force: false,
+      delaysMs: WINDOWS_REMOVE_RETRY_DELAYS_MS,
+    }).pipe(
       Effect.tapError(() =>
         fileSystem.writeFileString(gitFile, gitFileContents).pipe(Effect.ignore),
       ),
       Effect.mapError((cause) => refuse(`failed to delete '${worktreePath}'`, cause)),
     );
+    yield* Effect.forkDetach(sweepStalePrismuxTrash(commonDir).pipe(Effect.ignore));
   }
   // The folder is gone, so Git only drops the worktree's metadata.
   return yield* input.run(["worktree", "remove", "--force", "--force", "--", worktreePath]);

@@ -164,4 +164,36 @@ describe("assertCheckoutIdle", () => {
       ),
     ),
   );
+
+  it.effect("detects busy nested projects across Windows and POSIX path separators", () =>
+    Effect.gen(function* () {
+      const winNestedId = ProjectId.make("project-win-nested");
+      const error = yield* assertCheckoutIdle("test", "C:\\repo").pipe(
+        Effect.flip,
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.mock(GitWorkflowService.GitWorkflowService)({
+              repositoryRoot: () => Effect.succeed("C:/repo"),
+            }),
+            Layer.mock(ProjectService.ProjectService)({
+              snapshot: Effect.succeed({
+                projects: [{ id: winNestedId, workspaceRoot: "C:\\repo\\packages\\app" }],
+              } as never),
+            }),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              getShellSnapshot: (options) =>
+                Effect.succeed({
+                  threads:
+                    options?.projectId === winNestedId
+                      ? [thread("windows nested running", { projectId: winNestedId })]
+                      : [],
+                  archivedThreads: [],
+                } as never),
+            }),
+          ),
+        ),
+      );
+      expect(error.detail).toContain("'windows nested running'");
+    }),
+  );
 });

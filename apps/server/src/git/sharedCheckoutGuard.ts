@@ -14,6 +14,20 @@ type CheckoutThread = Pick<
   "id" | "title" | "projectId" | "worktreePath" | "activityRunStatus"
 >;
 
+function normalizeCheckoutPath(targetPath: string): string {
+  const normalized = targetPath.replace(/\\/g, "/").replace(/\/+$/, "");
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+}
+
+function isSameCheckoutPath(a: string, b: string): boolean {
+  return normalizeCheckoutPath(a) === normalizeCheckoutPath(b);
+}
+
+function hasCheckoutPath(paths: ReadonlyArray<string>, targetPath: string): boolean {
+  const normalizedTarget = normalizeCheckoutPath(targetPath);
+  return paths.some((candidate) => normalizeCheckoutPath(candidate) === normalizedTarget);
+}
+
 /** Threads with an active run whose working directory is one of `checkoutPaths`. */
 export function busyThreadsInCheckout<T extends CheckoutThread>(input: {
   readonly checkoutPaths: ReadonlyArray<string>;
@@ -25,7 +39,7 @@ export function busyThreadsInCheckout<T extends CheckoutThread>(input: {
       (thread.activityRunStatus ?? null) !== null &&
       (thread.worktreePath === null
         ? input.projectIds.has(thread.projectId)
-        : input.checkoutPaths.includes(thread.worktreePath)),
+        : hasCheckoutPath(input.checkoutPaths, thread.worktreePath)),
   );
 }
 
@@ -36,6 +50,12 @@ function describeBusyCheckout(titles: ReadonlyArray<string>): string {
       ? quoted.join(" and ")
       : `${quoted.slice(0, 2).join(", ")} and ${quoted.length - 2} more`;
   return `${names} ${quoted.length === 1 ? "is" : "are"} still working in this checkout. Wait for ${quoted.length === 1 ? "it" : "them"} to finish, or use a worktree for a separate branch.`;
+}
+
+function isNestedUnderRoot(workspaceRoot: string, root: string): boolean {
+  const normalizedRoot = normalizeCheckoutPath(root);
+  const normalizedWorkspace = normalizeCheckoutPath(workspaceRoot);
+  return normalizedWorkspace.startsWith(`${normalizedRoot}/`);
 }
 
 /** Switching a shared checkout's ref moves every thread working in it, mid-turn included. */
@@ -59,19 +79,23 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
     projects.filter(
       ({ workspaceRoot }) =>
         root !== null &&
-        !checkoutPaths.includes(workspaceRoot) &&
-        workspaceRoot.startsWith(`${root}/`),
+        !hasCheckoutPath(checkoutPaths, workspaceRoot) &&
+        isNestedUnderRoot(workspaceRoot, root),
     ),
     (project) =>
       gitWorkflow.repositoryRoot(project.workspaceRoot).pipe(
-        Effect.map((projectRoot) => (projectRoot === root ? [project] : [])),
+        Effect.map((projectRoot) =>
+          projectRoot !== null && root !== null && isSameCheckoutPath(projectRoot, root)
+            ? [project]
+            : [],
+        ),
         Effect.orElseSucceed(() => []),
       ),
     { concurrency: "unbounded" },
   );
   const projectIds = new Set(
     [
-      ...projects.filter(({ workspaceRoot }) => checkoutPaths.includes(workspaceRoot)),
+      ...projects.filter(({ workspaceRoot }) => hasCheckoutPath(checkoutPaths, workspaceRoot)),
       ...nested.flat(),
     ].map(({ id }) => id),
   );
