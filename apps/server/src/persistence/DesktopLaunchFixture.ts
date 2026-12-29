@@ -166,7 +166,7 @@ export const seedDesktopLaunchFixture = Effect.fn("DesktopLaunchFixture.seed")(f
     id: c.OTHER_THREAD_ID,
     title: c.OTHER_THREAD_TITLE,
     updatedAt: T0,
-    autoSettleDisabledAt: null,
+    autoSettleDisabledAt: T0,
   });
   const mainThreadCreatedPayload = buildThreadPayload({
     id: c.THREAD_ID,
@@ -178,7 +178,7 @@ export const seedDesktopLaunchFixture = Effect.fn("DesktopLaunchFixture.seed")(f
     id: c.THREAD_ID,
     title: c.THREAD_TITLE,
     updatedAt: T1,
-    autoSettleDisabledAt: null,
+    autoSettleDisabledAt: T0,
   });
 
   const otherUserMsgPayload = buildMessagePayload({

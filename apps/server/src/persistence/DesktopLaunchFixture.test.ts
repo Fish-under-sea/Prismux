@@ -63,7 +63,8 @@ describe("DesktopLaunchFixture 动态夹具库生成", () => {
             snapshot.projection.thread.title,
             DESKTOP_LAUNCH_FIXTURE_CONSTANTS.THREAD_TITLE,
           );
-          assert.isNull(snapshot.projection.thread.autoSettleDisabledAt);
+          // 必须保留 autoSettleDisabledAt，防止当前时间超过夹具时间戳后后台自动收尾/归档将冒烟会话清出侧栏。
+          assert.isNotNull(snapshot.projection.thread.autoSettleDisabledAt);
           const messageTexts = snapshot.projection.messages.map((message) => message.text);
           assert.include(messageTexts, DESKTOP_LAUNCH_FIXTURE_CONSTANTS.THREAD_USER_MESSAGE);
           assert.include(messageTexts, DESKTOP_LAUNCH_FIXTURE_CONSTANTS.THREAD_MESSAGE);
