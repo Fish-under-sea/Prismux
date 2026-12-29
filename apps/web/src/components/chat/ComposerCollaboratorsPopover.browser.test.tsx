@@ -111,7 +111,10 @@ const agyEntry = makeProviderEntry({
   instanceId: "antigravity",
   driverKind: "antigravity",
   displayName: "Antigravity",
-  models: [{ slug: "gemini-2.5-pro", name: "Gemini 2.5 Pro" }],
+  models: [
+    { slug: "gemini-2.5-pro", name: "Gemini 2.5 Pro" },
+    { slug: "claude-opus-5", name: "Claude Opus 5" },
+  ],
 });
 
 const claudeOAuthEntry = makeProviderEntry({
@@ -295,7 +298,7 @@ const GLASS_CARD_VARS: CSSProperties = {
 };
 
 describe("ComposerCollaboratorsPopover & inline slash-command chips (real Chrome)", () => {
-  it("selects multiple agents, switches models, clamps counts, and enforces AGY/OAuth waiver locks", async () => {
+  it("多代理协作保留 Gemini 单人入口，过滤 AGY 第三方模型并锁定 Claude 订阅协作", async () => {
     const onOpenWaiver = vi.fn();
     await using _screen = await render(
       <InteractiveCollaboratorsHarness onOpenWaiver={onOpenWaiver} />,
@@ -322,15 +325,24 @@ describe("ComposerCollaboratorsPopover & inline slash-command chips (real Chrome
     expect(popover!.getAttribute("data-pmx-glass-zone")).toBe("overlays");
     expect(popover!.getBoundingClientRect().width).toBeLessThanOrEqual(340);
 
-    // Locked AGY & OAuth rows cannot be toggled
+    // 未签免责时仍可选择官方 agy 的第一方 Gemini，Claude 个人订阅协作受限。
     const agyToggle = document.querySelector<HTMLButtonElement>(
       '[data-testid="composer-collab-toggle-antigravity"]',
     )!;
     const claudeToggle = document.querySelector<HTMLButtonElement>(
       '[data-testid="composer-collab-toggle-claudeAgent"]',
     )!;
-    expect(agyToggle.disabled).toBe(true);
+    expect(agyToggle.disabled).toBe(false);
     expect(claudeToggle.disabled).toBe(true);
+    await userEvent.click(agyToggle);
+    await userEvent.click(page.getByTestId("composer-collab-model-antigravity"));
+    const gemini = page.getByTestId("composer-collab-model-option-antigravity-gemini-2.5-pro");
+    await expect.element(gemini).toBeVisible();
+    await expect
+      .element(page.getByTestId("composer-collab-model-option-antigravity-claude-opus-5"))
+      .not.toBeInTheDocument();
+    await userEvent.click(gemini);
+    await userEvent.click(agyToggle);
 
     // Select DSH + increment to 2, select Codex + switch model via custom themed dropdown (zero native <select>)
     await userEvent.click(
@@ -368,10 +380,10 @@ describe("ComposerCollaboratorsPopover & inline slash-command chips (real Chrome
     expect(trigger!.dataset.pmxCollabTrigger).toBe("active");
     expect(trigger!.textContent).toContain("协作 · 3");
 
-    // Clicking locked AGY waiver action navigates directly to waiver anchor
+    // 受限的 Claude 协作入口仍须跳转到统一免责设置。
     await userEvent.click(
       document.querySelector<HTMLButtonElement>(
-        '[data-testid="composer-collab-waiver-antigravity"]',
+        '[data-testid="composer-collab-waiver-claudeAgent"]',
       )!,
     );
     expect(onOpenWaiver).toHaveBeenCalledWith(SUBSCRIPTION_WAIVER_ROUTE);
