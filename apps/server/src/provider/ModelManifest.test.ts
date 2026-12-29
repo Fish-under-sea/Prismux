@@ -15,6 +15,21 @@ import * as ModelManifest from "./ModelManifest.ts";
 
 describe("resolveProviderCatalog", () => {
   it.each([
+    ["codex", "gpt-6.3-astra", "GPT-6.3 Astra"],
+    ["antigravity", "gemini-4-neon", "Gemini 4 Neon"],
+  ] as const)("内置 %s 目录与当前模型列表均包含 %s", (driver, slug, name) => {
+    const manifest = ModelManifest.BUNDLED_MODEL_MANIFEST;
+    const catalog = ModelManifest.resolveProviderCatalog(manifest, ProviderDriverKind.make(driver));
+    assert.deepStrictEqual(
+      manifest.currentModels[driver]?.filter((id) => id === slug),
+      [slug],
+    );
+    const model = catalog?.models.find((entry) => entry.slug === slug);
+    assert.strictEqual(model?.name, name);
+    assert.strictEqual(model?.status, "current");
+  });
+
+  it.each([
     { releasedAt: "2026-01-01", now: "2026-01-01T00:00:00Z", badge: "new" },
     { releasedAt: "2026-01-01", now: "2026-01-07T23:59:59.999Z", badge: "new" },
     { releasedAt: "2026-01-01", now: "2026-01-08T00:00:00Z", badge: undefined },
