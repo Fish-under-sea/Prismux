@@ -1,9 +1,15 @@
-import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { test } from "node:test";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeTest from "node:test";
 import { ScopedMemoryQueryCache, SessionMemoryRecallCache, SqliteMemoryStore } from "../index.js";
+
+const assert: typeof NodeAssert = NodeAssert;
+const { mkdtemp, rm } = NodeFSP;
+const { tmpdir } = NodeOS;
+const { join } = NodePath;
+const { test } = NodeTest;
 
 test("SessionMemoryRecallCache freezes Turn-1 <memories> across turns and daemon reconnects", async () => {
   const tempRoot = await mkdtemp(join(tmpdir(), "prismux-mnemopi-freeze-"));
@@ -502,8 +508,8 @@ test("SessionMemoryRecallCache aligns with oh-my-pi: cut visible-prefix diffing,
     );
     assert.equal(stagedCommitted.commit(), true);
 
-    // Expire the entry and verify `<expired ... />` delta.
-    cache.setMemoryValidUntil(entry.id, Date.now() - 1_000);
+    // 使用固定历史时间戳（1_000）使条目立即过期，避免在测试中读取墙钟。
+    cache.setMemoryValidUntil(entry.id, 1_000);
     const turnExpired = await cache.recall(
       { sessionId: "sess-budget", query: "anything" },
       "owner_chief",

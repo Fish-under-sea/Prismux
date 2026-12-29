@@ -1,10 +1,17 @@
-import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { test } from "node:test";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
+import * as NodeTest from "node:test";
 import { sliceUnicodeSafe, sliceUnicodeSafeRange } from "@prismux/protocol";
+
+const assert: typeof NodeAssert = NodeAssert;
+const { mkdtemp, rm } = NodeFSP;
+const { tmpdir } = NodeOS;
+const { join } = NodePath;
+const { DatabaseSync } = NodeSqlite;
+const { test } = NodeTest;
 import {
   DocumentCollector,
   ForwardIdentityGuard,
@@ -729,6 +736,7 @@ test("McpTimeoutBreaker and withMcpTimeout enforce timeout, abort signal, and cl
                 clearTimeout(internalTimer);
               }
             });
+            // oxlint-disable-next-line prismux/no-real-time-wait-in-tests -- 模拟永不返回的挂起 MCP 工具以验证 McpTimeoutBreaker 25ms 中止与清理
             internalTimer = setTimeout(() => resolve("late"), 5_000);
           }),
         25,

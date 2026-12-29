@@ -19,12 +19,46 @@ const tables = [
 type Table = (typeof tables)[number];
 
 const active = new Map<string, DaemonStateDb>();
+
+function normalizeDirKey(dir: string): string {
+  return NodeProcess.platform === "win32" ? dir.toLowerCase() : dir;
+}
+
+function decodeCollectionRows(table: Table, rows: ReadonlyArray<Record<string, unknown>>): unknown {
+  const metaRow = rows[0];
+  if (!metaRow || String(metaRow.id) !== "") {
+    throw new Error(`守护进程状态表 ${table} 缺少集合元数据行`);
+  }
+  const { meta, order } = JSON.parse(String(metaRow.payload)) as {
+    meta: Record<string, unknown>;
+    order: string[];
+  };
+  const values = new Map(
+    rows.slice(1).map((row) => [String(row.id), JSON.parse(String(row.payload)) as unknown]),
+  );
+  if (table === "qq_group_policies") {
+    return {
+      ...meta,
+      groups: Object.fromEntries(order.map((key) => [key.slice(5), values.get(key)])),
+    };
+  }
+  const items = order.map((key) => values.get(key));
+  if (table === "storage_daily_snapshots") return items;
+  if (table === "dispatch_tasks") return { ...meta, tasks: items };
+  if (table === "chief_dream_runs") return { ...meta, history: items };
+  return meta;
+}
+
 export class DaemonStateDb {
   private readonly db: NodeSqlite.DatabaseSync;
   private readonly dir: string;
+  private readonly dirKey: string;
+  /** 记录只读保留型损坏旧文件的 (mtimeMs:size) 指纹，避免反复复制生成无限 .corrupt-* 文件。 */
+  private readonly corruptLegacyFingerprints = new Map<string, string>();
   private closed = false;
   constructor(root: string) {
     this.dir = NodePath.resolve(root, "data");
+    this.dirKey = normalizeDirKey(this.dir);
     NodeFS.mkdirSync(this.dir, { recursive: true });
     const db = (this.db = new NodeSqlite.DatabaseSync(NodePath.join(this.dir, "daemon-state.db")));
     try {
@@ -32,33 +66,42 @@ export class DaemonStateDb {
  PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA journal_size_limit=67108864;`);
       if (NodeProcess.platform === "win32") db.exec("PRAGMA mmap_size=0");
       if (NodeProcess.platform === "darwin") db.exec("PRAGMA checkpoint_fullfsync=ON");
-      this.transaction(() => {
-        const version = Number(db.prepare("PRAGMA user_version").get()?.user_version);
-        if (version > 1) throw new Error("守护进程状态库版本过高");
-        if (version === 0) {
-          db.exec(
-            `CREATE TABLE sync_channel_state(channel_kind TEXT PRIMARY KEY,last_synced_etag TEXT,last_synced_at INTEGER NOT NULL,base_config_json TEXT NOT NULL);`,
-          );
-          for (const table of tables)
+      const currentVersion = Number(db.prepare("PRAGMA user_version").get()?.user_version);
+      if (currentVersion > 1) throw new Error("守护进程状态库版本过高");
+      if (currentVersion === 0) {
+        this.transaction(() => {
+          const version = Number(db.prepare("PRAGMA user_version").get()?.user_version);
+          if (version > 1) throw new Error("守护进程状态库版本过高");
+          if (version === 0) {
             db.exec(
-              `CREATE TABLE ${table}(bucket TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(bucket,id)) WITHOUT ROWID`,
+              `CREATE TABLE sync_channel_state(channel_kind TEXT PRIMARY KEY,last_synced_etag TEXT,last_synced_at INTEGER NOT NULL,base_config_json TEXT NOT NULL);`,
             );
-          db.exec("PRAGMA user_version=1");
-        }
-      });
+            for (const table of tables)
+              db.exec(
+                `CREATE TABLE ${table}(bucket TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(bucket,id)) WITHOUT ROWID`,
+              );
+            db.exec("PRAGMA user_version=1");
+          }
+        });
+      }
     } catch (error) {
       db.close();
       throw error;
     }
   }
   static attach(root: string) {
+    const dirKey = normalizeDirKey(NodePath.resolve(root, "data"));
+    const previous = active.get(dirKey);
+    if (previous) {
+      previous.close();
+    }
     const state = new DaemonStateDb(root);
-    active.set(state.dir, state);
+    active.set(state.dirKey, state);
     return state;
   }
   static use<T>(root: string, fn: (state: DaemonStateDb) => T): T {
-    const db = active.get(NodePath.resolve(root, "data"));
-    if (db) return fn(db);
+    const db = active.get(normalizeDirKey(NodePath.resolve(root, "data")));
+    if (db && !db.closed) return fn(db);
     const standalone = new DaemonStateDb(root);
     try {
       return fn(standalone);
@@ -73,7 +116,13 @@ export class DaemonStateDb {
       this.db.exec("COMMIT");
       return result;
     } catch (error) {
-      this.db.exec("ROLLBACK");
+      if (this.db.isTransaction) {
+        try {
+          this.db.exec("ROLLBACK");
+        } catch {
+          // 保留原始业务/SQLite 异常，避免二次 ROLLBACK 异常掩盖根因
+        }
+      }
       throw error;
     }
   }
@@ -82,12 +131,14 @@ export class DaemonStateDb {
   }
   close() {
     if (this.closed) return;
-    if (active.get(this.dir) === this) active.delete(this.dir);
+    this.closed = true;
+    if (active.get(this.dirKey) === this) active.delete(this.dirKey);
     try {
       this.db.exec("PRAGMA wal_checkpoint(PASSIVE)");
+    } catch {
+      // 忽略关闭阶段 checkpoint 争用，确保底层连接必然关闭
     } finally {
       this.db.close();
-      this.closed = true;
     }
   }
   readonly syncChannelState = {
@@ -147,41 +198,56 @@ export class DaemonStateDb {
   }
   collection(table: Table, path: string, value?: unknown): unknown {
     const bucket = NodePath.basename(path);
-    return this.transaction(() => {
-      if (value !== undefined) {
+    if (value !== undefined) {
+      return this.transaction(() => {
         this.save(table, bucket, value);
         return value;
-      }
-      const rows = this.db
+      });
+    }
+    // 纯读路径直接无锁查询，避免高频读操作抢占 BEGIN IMMEDIATE 排他写锁。
+    const rows = this.db
+      .prepare(`SELECT id,payload FROM ${table} WHERE bucket=? ORDER BY id`)
+      .all(bucket) as Array<Record<string, unknown>>;
+    if (rows.length > 0) {
+      return decodeCollectionRows(table, rows);
+    }
+    // 无旧 JSON 文件可迁移时直接返回 undefined，避免每次读空集合都抢排他写锁。
+    let legacyStat: NodeFS.Stats;
+    try {
+      legacyStat = NodeFS.statSync(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    }
+    const legacyKey = `${table}:${normalizeDirKey(NodePath.resolve(path))}`;
+    const legacyFingerprint = `${legacyStat.mtimeMs}:${legacyStat.size}`;
+    if (
+      table === "storage_daily_snapshots" &&
+      this.corruptLegacyFingerprints.get(legacyKey) === legacyFingerprint
+    ) {
+      return undefined;
+    }
+    // 仅在首次懒迁移旧 JSON 文件时升级为 BEGIN IMMEDIATE 写事务，并二次校验防并发重复迁移。
+    return this.transaction(() => {
+      const lockedRows = this.db
         .prepare(`SELECT id,payload FROM ${table} WHERE bucket=? ORDER BY id`)
-        .all(bucket);
-      if (!rows.length) {
-        // 旧快照归核心服务所有，损坏时仅在守护进程目录保留副本。
-        const legacy = readJsonProtected(
-          path,
-          undefined,
-          table === "storage_daily_snapshots" ? this.dir : undefined,
-        );
-        if (legacy != null) this.save(table, bucket, legacy);
-        return legacy;
+        .all(bucket) as Array<Record<string, unknown>>;
+      if (lockedRows.length > 0) {
+        return decodeCollectionRows(table, lockedRows);
       }
-      const { meta, order } = JSON.parse(String(rows[0]!.payload)) as {
-        meta: Record<string, unknown>;
-        order: string[];
-      };
-      const values = new Map(
-        rows.slice(1).map((row) => [String(row.id), JSON.parse(String(row.payload)) as unknown]),
+      // 旧快照归核心服务所有，损坏时仅在守护进程目录保留副本。
+      const legacy = readJsonProtected(
+        path,
+        undefined,
+        table === "storage_daily_snapshots" ? this.dir : undefined,
       );
-      if (table === "qq_group_policies")
-        return {
-          ...meta,
-          groups: Object.fromEntries(order.map((key) => [key.slice(5), values.get(key)])),
-        };
-      const items = order.map((key) => values.get(key));
-      if (table === "storage_daily_snapshots") return items;
-      if (table === "dispatch_tasks") return { ...meta, tasks: items };
-      if (table === "chief_dream_runs") return { ...meta, history: items };
-      return meta;
+      if (legacy != null) {
+        this.corruptLegacyFingerprints.delete(legacyKey);
+        this.save(table, bucket, legacy);
+      } else if (table === "storage_daily_snapshots") {
+        this.corruptLegacyFingerprints.set(legacyKey, legacyFingerprint);
+      }
+      return legacy;
     });
   }
 }

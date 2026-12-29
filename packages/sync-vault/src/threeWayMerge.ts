@@ -61,6 +61,28 @@ const SYNC_DOMAIN_KEYS: readonly SyncDomainKey[] = [
   "usageLedger",
 ];
 
+function canonicalizeForTieBreak(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => canonicalizeForTieBreak(item));
+  }
+  if (typeof value === "object" && value !== null) {
+    const record = value as Record<string, unknown>;
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(record).sort()) {
+      const prop = record[key];
+      if (prop !== undefined) {
+        sorted[key] = canonicalizeForTieBreak(prop);
+      }
+    }
+    return sorted;
+  }
+  return value;
+}
+
+function stableSerializeForTieBreak(value: unknown): string {
+  return JSON.stringify(canonicalizeForTieBreak(value));
+}
+
 function effectiveMemoryTimestamp(record: MergeableMemoryRecord): number {
   return Math.max(record.updatedAt, record.deletedAt ?? 0);
 }
@@ -91,8 +113,10 @@ function pickPreferredMemoryRecord<T extends MergeableMemoryRecord>(current: T, 
     }
   }
 
-  // Deterministic commutative tie-breaker for idempotency.
-  return JSON.stringify(candidate) >= JSON.stringify(current) ? candidate : current;
+  // 同时间戳使用与键序无关的严格可交换平局规则，保证 merge(A, B) === merge(B, A)。
+  return stableSerializeForTieBreak(candidate) > stableSerializeForTieBreak(current)
+    ? candidate
+    : current;
 }
 
 /**
@@ -130,8 +154,7 @@ function usageLedgerTimestamp(entry: UsageLedgerEntry): number {
 
 /**
  * Deduplicates usage ledger entries by composite `(machineId, entryId)` key.
- * Prevents duplicate token/cost accumulation across multi-machine sync restores
- * (aligned with Magpie #6987).
+ * Prevents duplicate token/cost accumulation across multi-machine sync restores.
  */
 export function mergeUsageLedger<T extends UsageLedgerEntry>(
   local: readonly T[],
@@ -146,7 +169,15 @@ export function mergeUsageLedger<T extends UsageLedgerEntry>(
       byCompositeKey.set(compositeKey, entry);
       return;
     }
-    if (usageLedgerTimestamp(entry) > usageLedgerTimestamp(existing)) {
+    const existingTs = usageLedgerTimestamp(existing);
+    const candidateTs = usageLedgerTimestamp(entry);
+    if (candidateTs > existingTs) {
+      byCompositeKey.set(compositeKey, entry);
+    } else if (
+      candidateTs === existingTs &&
+      stableSerializeForTieBreak(entry) > stableSerializeForTieBreak(existing)
+    ) {
+      // 同时间戳使用与键序无关的确定性可交换平局规则，保证 merge(A, B) === merge(B, A)
       byCompositeKey.set(compositeKey, entry);
     }
   };
@@ -547,6 +578,33 @@ export function mergeSyncPayloads(
   return { merged, conflicts };
 }
 
+function effectiveRecordTimestamp(item: Record<string, unknown>): number {
+  const updatedAt = typeof item["updatedAt"] === "number" ? item["updatedAt"] : 0;
+  const deletedAt = typeof item["deletedAt"] === "number" ? item["deletedAt"] : 0;
+  return Math.max(updatedAt, deletedAt);
+}
+
+function pickPreferredIdKeyedRecord<T extends Record<string, unknown>>(
+  existing: T,
+  candidate: T,
+): T {
+  const existingTs = effectiveRecordTimestamp(existing);
+  const candidateTs = effectiveRecordTimestamp(candidate);
+  if (candidateTs > existingTs) return candidate;
+  if (existingTs > candidateTs) return existing;
+
+  // 同时间戳下软删除墓碑优先胜出，防止旧副本复活已删除的插件或外观预设。
+  const existingDeleted = existing["deletedAt"] != null;
+  const candidateDeleted = candidate["deletedAt"] != null;
+  if (candidateDeleted !== existingDeleted) {
+    return candidateDeleted ? candidate : existing;
+  }
+
+  return stableSerializeForTieBreak(candidate) > stableSerializeForTieBreak(existing)
+    ? candidate
+    : existing;
+}
+
 function mergeIdKeyedRecordArrays<T extends Record<string, unknown>>(
   local: readonly T[],
   remote: readonly T[],
@@ -557,25 +615,15 @@ function mergeIdKeyedRecordArrays<T extends Record<string, unknown>>(
     return typeof id === "string" && id.length > 0 ? id : JSON.stringify(item);
   };
   for (const item of local) {
-    byKey.set(getKey(item), item);
+    const key = getKey(item);
+    const existing = byKey.get(key);
+    byKey.set(key, existing ? pickPreferredIdKeyedRecord(existing, item) : item);
   }
   for (const item of remote) {
     const key = getKey(item);
     const existing = byKey.get(key);
-    if (!existing) {
-      byKey.set(key, item);
-      continue;
-    }
-    const existingTs = typeof existing["updatedAt"] === "number" ? existing["updatedAt"] : 0;
-    const itemTs = typeof item["updatedAt"] === "number" ? item["updatedAt"] : 0;
-    if (itemTs >= existingTs) {
-      byKey.set(key, item);
-    }
+    byKey.set(key, existing ? pickPreferredIdKeyedRecord(existing, item) : item);
   }
-  const out = new Array<T>(byKey.size);
-  let idx = 0;
-  for (const winner of byKey.values()) {
-    out[idx++] = cloneValue(winner);
-  }
-  return out;
+  const entries = Array.from(byKey.entries()).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return entries.map(([, winner]) => cloneValue(winner));
 }

@@ -23,12 +23,32 @@ export function readJsonProtected(
     if (!(error instanceof SyntaxError)) throw error;
     const base = copyBackupDir ? NodePath.join(copyBackupDir, NodePath.basename(file)) : file;
     let time = Date.now();
-    while (NodeFS.existsSync(`${base}.corrupt-${time}`)) time++;
-    const backup = `${base}.corrupt-${time}`;
-    console.warn("JSON 文件损坏，正在备份到", backup);
-    if (copyBackupDir) writeFileAtomicSync(backup, text, { exclusive: true });
-    else publishFileSync(file, backup);
-    return undefined;
+    for (let attempt = 0; ; attempt += 1) {
+      let backup = `${base}.corrupt-${time}`;
+      while (NodeFS.existsSync(backup)) {
+        time += 1;
+        backup = `${base}.corrupt-${time}`;
+      }
+      try {
+        if (copyBackupDir) {
+          writeFileAtomicSync(backup, text, { exclusive: true });
+        } else {
+          publishFileSync(file, backup);
+        }
+        console.warn("JSON 文件损坏，正在备份到", backup);
+        return undefined;
+      } catch (backupError) {
+        if (
+          copyBackupDir &&
+          attempt < 16 &&
+          (backupError as NodeJS.ErrnoException).code === "EEXIST"
+        ) {
+          time += 1;
+          continue;
+        }
+        throw backupError;
+      }
+    }
   }
 }
 
@@ -71,7 +91,10 @@ export class VersionedJsonStore {
     const next = (pending.get(key) ?? Promise.resolve())
       .catch(() => undefined)
       .then(() => {
-        this.read();
+        // 写入前仅在目标文件存在时校验版本，防止降级覆写更新版本配置
+        if (NodeFS.existsSync(this.file)) {
+          this.read();
+        }
         writeJsonAtomicSync(this.file, snapshot);
       })
       .finally(() => {

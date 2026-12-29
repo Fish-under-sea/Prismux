@@ -5,7 +5,7 @@ import http from "node:http";
 import https from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PassThrough } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
 import test from "node:test";
 import {
   assertDistinctBackupPassphrase,
@@ -21,6 +21,7 @@ import {
   inspectSealedBackupHeader,
   mergeConfigObject,
   mergeMemoryRecords,
+  mergeSyncPayloads,
   mergeUsageLedger,
   readStreamWithStallWatchdog,
   requestWithStallWatchdog,
@@ -1742,9 +1743,88 @@ test("同步基线按通道持久化并备份损坏状态", async (t) => {
   const state = { lastSyncedAt: 42, lastSyncedEtag: "etag", baseConfig: { enabled: true } };
   const store = new SyncChannelStateStore(path);
   store.set("github", state);
-  store.set("s3", { ...state, lastSyncedEtag: "other" });
-  assert.deepEqual(new SyncChannelStateStore(path).get("github"), state);
+  // 写入后外部修改原对象不应污染持久化副本
+  state.baseConfig["enabled"] = false;
+  store.set("s3", { lastSyncedAt: 42, lastSyncedEtag: "other", baseConfig: { enabled: true } });
+  assert.deepEqual(new SyncChannelStateStore(path).get("github"), {
+    lastSyncedAt: 42,
+    lastSyncedEtag: "etag",
+    baseConfig: { enabled: true },
+  });
   writeFileSync(path, "{");
   assert.equal(store.get("github"), undefined);
-  assert.ok(readdirSync(dir).some((f) => f.includes(".corrupt.")));
+  // 同一毫秒内二次损坏也应保留独立备份而非覆盖
+  writeFileSync(path, "{");
+  assert.equal(store.get("github"), undefined);
+  const corruptBackups = readdirSync(dir).filter((f) => f.includes(".corrupt."));
+  assert.ok(corruptBackups.length >= 2);
+});
+
+test("threeWayMerge 满足同时间戳交换律且 plugins/appearancePresets 传播删除墓碑", () => {
+  const usageA = [{ machineId: "m1", entryId: "u1", totalTokens: 100, updatedAt: 5000 }];
+  const usageB = [{ machineId: "m1", entryId: "u1", totalTokens: 200, updatedAt: 5000 }];
+  assert.deepEqual(mergeUsageLedger(usageA, usageB), mergeUsageLedger(usageB, usageA));
+
+  const payloadA = {
+    plugins: [{ id: "plugin-a", version: "1.0.0", updatedAt: 1000 }],
+    appearancePresets: [{ id: "preset-1", title: "Alpha", updatedAt: 2000 }],
+  };
+  const payloadB = {
+    plugins: [{ id: "plugin-a", version: "1.0.0", updatedAt: 1000, deletedAt: 1000 }],
+    appearancePresets: [{ id: "preset-1", title: "Beta", updatedAt: 2000 }],
+  };
+  const ab = mergeSyncPayloads(payloadA, payloadB);
+  const ba = mergeSyncPayloads(payloadB, payloadA);
+  assert.deepEqual(ab.merged, ba.merged);
+  assert.equal(ab.merged.plugins?.[0]?.["deletedAt"], 1000);
+});
+
+test("readStreamWithStallWatchdog 超出 maxBytes 上限时拒绝并中止流防 OOM", async () => {
+  const oversized = Readable.from([Buffer.alloc(1024, 1), Buffer.alloc(1024, 2)]);
+  await assert.rejects(
+    () => readStreamWithStallWatchdog(oversized, 5_000, 1024),
+    (err: unknown) => err instanceof RangeError && /maximum allowed size/i.test(err.message),
+  );
+});
+
+test("S3SyncChannel 拒绝将 HTTP 400 签名错误误降级为无条件 PUT", async () => {
+  let putCalls = 0;
+  let headCalls = 0;
+  const server = http.createServer((req, res) => {
+    if (req.method === "PUT") {
+      putCalls += 1;
+      res.writeHead(400, { "Content-Type": "application/xml" });
+      res.end("<Error><Code>SignatureDoesNotMatch</Code></Error>");
+      return;
+    }
+    if (req.method === "HEAD") {
+      headCalls += 1;
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  const { baseUrl } = await listenServer(server);
+  try {
+    const s3 = new S3SyncChannel({
+      enabled: true,
+      endpointUrl: baseUrl,
+      region: "auto",
+      bucket: "vault",
+      accessKeyId: "AK",
+      secretAccessKey: "SK",
+      forcePathStyle: true,
+      allowSelfSignedTls: false,
+    });
+    await assert.rejects(
+      () => s3.uploadConditional(Buffer.from("payload"), null),
+      (err: unknown) => err instanceof SyncHttpError && err.statusCode === 400,
+    );
+    assert.equal(putCalls, 1);
+    assert.equal(headCalls, 0);
+  } finally {
+    await closeServer(server);
+  }
 });

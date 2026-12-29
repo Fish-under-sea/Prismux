@@ -1,4 +1,4 @@
-import { getRandomValues } from "node:crypto";
+import * as NodeCrypto from "node:crypto";
 
 export const ULID_LENGTH = 26 as const;
 export const CROCKFORD_BASE32_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -10,7 +10,7 @@ const ULID_REGEX = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
 
 function fillRandomDigits(target: Uint8Array): void {
   const bytes = new Uint8Array(10);
-  getRandomValues(bytes);
+  NodeCrypto.getRandomValues(bytes);
   // Pack two 40-bit blocks (5 bytes each) into sixteen 5-bit Base32 digits.
   for (let block = 0; block < 2; block += 1) {
     const bOffset = block * 5;
