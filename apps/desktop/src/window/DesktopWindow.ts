@@ -29,6 +29,7 @@ import {
   readDisplayBoundsOrEmpty,
   windowBoundsEqual,
 } from "./WindowBounds.ts";
+import { isSystemOccluded, setSystemLocked, setSystemSuspended } from "./windowOcclusionState.ts";
 import * as DesktopAssets from "../app/DesktopAssets.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopPrimaryPaste from "../app/DesktopPrimaryPaste.ts";
@@ -1050,10 +1051,9 @@ export const make = Effect.gen(function* () {
       event.preventDefault();
       window.setTitle(environment.displayName);
     });
-    let systemOccluded = false;
     let lastEmittedOccluded: boolean | null = null;
     const computeWindowOccluded = (): boolean =>
-      systemOccluded || window.isMinimized() || !window.isVisible();
+      isSystemOccluded() || window.isMinimized() || !window.isVisible();
     const emitWindowOcclusion = (occluded: boolean, reason: string) => {
       if (window.isDestroyed()) return;
       lastEmittedOccluded = occluded;
@@ -1072,7 +1072,7 @@ export const make = Effect.gen(function* () {
       const nextOccluded = computeWindowOccluded();
       if (
         nextOccluded &&
-        !systemOccluded &&
+        !isSystemOccluded() &&
         !window.isMinimized() &&
         lastEmittedOccluded === false
       ) {
@@ -1169,19 +1169,19 @@ export const make = Effect.gen(function* () {
       yield* Effect.all(
         [
           powerMonitor.onSimpleEvent("lock-screen", () => {
-            systemOccluded = true;
+            setSystemLocked(true);
             emitWindowOcclusion(true, "lock-screen");
           }),
           powerMonitor.onSimpleEvent("unlock-screen", () => {
-            systemOccluded = false;
+            setSystemLocked(false);
             emitWindowOcclusion(computeWindowOccluded(), "unlock-screen");
           }),
           powerMonitor.onSimpleEvent("suspend", () => {
-            systemOccluded = true;
+            setSystemSuspended(true);
             emitWindowOcclusion(true, "suspend");
           }),
           powerMonitor.onSimpleEvent("resume", () => {
-            systemOccluded = false;
+            setSystemSuspended(false);
             emitWindowOcclusion(computeWindowOccluded(), "resume");
           }),
         ],

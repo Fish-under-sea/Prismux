@@ -1125,21 +1125,17 @@ export default function ChatView(props: ChatViewProps) {
                             }
                             canResume={chatSession.canResume}
                             isRevertingCheckpoint={isRevertingCheckpoint}
-                            sendDisabledReason={
-                              !canOperateThread
-                                ? gt("This connection cannot change threads.")
-                                : isEnvironmentChanging
-                                  ? gt("Preparing machine")
-                                  : isRevertingCheckpoint
-                                    ? gt("Rewinding conversation")
-                                    : feedbackUploading
-                                      ? gt("Sending feedback")
-                                      : threadDetailLoading
-                                        ? gt("Messages loading")
-                                        : worktreeSetupBlocksSend
-                                          ? gt("Preparing worktree")
-                                          : projectCloneSendBlockReason
-                            }
+                            sendDisabledReason={(() => {
+                              if (!canOperateThread) {
+                                return gt("This connection cannot change threads.");
+                              }
+                              if (isEnvironmentChanging) return gt("Preparing machine");
+                              if (isRevertingCheckpoint) return gt("Rewinding conversation");
+                              if (feedbackUploading) return gt("Sending feedback");
+                              if (threadDetailLoading) return gt("Messages loading");
+                              if (worktreeSetupBlocksSend) return gt("Preparing worktree");
+                              return projectCloneSendBlockReason;
+                            })()}
                             isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
                             bannerItems={
                               composerBannerItems.length === 0

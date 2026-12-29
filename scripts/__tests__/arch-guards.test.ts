@@ -1411,9 +1411,79 @@ NodeTest.describe("Architecture Governance Guards", () => {
             extensionDir: "apps/server/src/orchestration-v2/storage/*",
           },
           {
+            relPath: "apps/server/src/orchestration-v2/Orchestrator.ts",
+            maxLines: 460,
+            extensionDir: "apps/server/src/orchestration-v2/Adapters/orchestrator/*",
+          },
+          {
+            relPath: "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
+            maxLines: 450,
+            extensionDir: "apps/server/src/orchestration-v2/Adapters/claude/*",
+          },
+          {
+            relPath: "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts",
+            maxLines: 450,
+            extensionDir: "apps/server/src/orchestration-v2/Adapters/codex/*",
+          },
+          {
+            relPath: "packages/provider-acp/src/server/adapter.ts",
+            maxLines: 200,
+            extensionDir: "packages/provider-acp/src/server/adapter/*",
+          },
+          {
+            relPath: "packages/provider-opencode/src/server/v2/adapter.ts",
+            maxLines: 140,
+            extensionDir: "packages/provider-opencode/src/server/v2/*",
+          },
+          {
+            relPath: "packages/provider-pi/src/server/adapter.ts",
+            maxLines: 140,
+            extensionDir: "packages/provider-pi/src/server/adapter/*",
+          },
+          {
+            relPath: "apps/server/src/vcs/GitVcsDriverCore.ts",
+            maxLines: 310,
+            extensionDir: "apps/server/src/vcs/gitCore/*",
+          },
+          {
+            relPath: "apps/server/src/git/GitManager.ts",
+            maxLines: 270,
+            extensionDir: "apps/server/src/git/manager/*",
+          },
+          {
+            relPath: "apps/server/src/terminal/Manager.ts",
+            maxLines: 1520,
+            extensionDir: "apps/server/src/terminal/Terminal*.ts",
+          },
+          {
             relPath: "apps/daemon/src/server/DaemonRpcServer.ts",
             maxLines: 2200,
             extensionDir: "apps/daemon/src/server/routes/*",
+          },
+          {
+            relPath: "apps/daemon/src/server/OvernightRoutes.ts",
+            maxLines: 1020,
+            extensionDir: "apps/daemon/src/server/overnight/*",
+          },
+          {
+            relPath: "apps/daemon/src/server/DaemonBusinessRoutes.ts",
+            maxLines: 270,
+            extensionDir: "apps/daemon/src/server/business/*",
+          },
+          {
+            relPath: "apps/daemon/src/updater/AppUpdater.ts",
+            maxLines: 1490,
+            extensionDir: "apps/daemon/src/updater/updater*.ts",
+          },
+          {
+            relPath: "apps/daemon/src/workflows/OvernightFactory.ts",
+            maxLines: 1540,
+            extensionDir: "apps/daemon/src/workflows/overnight/*",
+          },
+          {
+            relPath: "apps/daemon/src/system/ServiceDiagnosticsService.ts",
+            maxLines: 1540,
+            extensionDir: "apps/daemon/src/system/*",
           },
           {
             relPath: "apps/web/src/prismux/daemonClient.ts",
@@ -1429,6 +1499,31 @@ NodeTest.describe("Architecture Governance Guards", () => {
             relPath: "apps/web/src/rightPanelStore.ts",
             maxLines: 1800,
             extensionDir: "apps/web/src/rightPanel/*",
+          },
+          {
+            relPath: "apps/web/src/components/Sidebar.tsx",
+            maxLines: 1600,
+            extensionDir: "apps/web/src/components/sidebar/*",
+          },
+          {
+            relPath: "apps/web/src/components/ChatView.tsx",
+            maxLines: 1980,
+            extensionDir: "apps/web/src/components/ChatView.*.ts",
+          },
+          {
+            relPath: "apps/web/src/prismux/settings/PrismuxOvernightFactorySettingsPage.tsx",
+            maxLines: 490,
+            extensionDir: "apps/web/src/prismux/settings/PrismuxOvernightFactory*.{ts,tsx}",
+          },
+          {
+            relPath: "apps/web/src/components/chat/ChatComposer.tsx",
+            maxLines: 1700,
+            extensionDir: "apps/web/src/components/chat/useComposer*.ts",
+          },
+          {
+            relPath: "apps/web/src/prismux/PrismuxRuntimeProvider.tsx",
+            maxLines: 1700,
+            extensionDir: "apps/web/src/prismux/runtime*.ts",
           },
         ];
 
@@ -1447,6 +1542,94 @@ NodeTest.describe("Architecture Governance Guards", () => {
           violations,
           [],
           `Modular facade ratchet violations:\n${violations.join("\n")}`,
+        );
+      },
+    );
+
+    NodeTest.it(
+      "forbids raw sync FS and sync child_process calls across runtime hot-path directories",
+      () => {
+        const hotPathDirs = [
+          "apps/daemon/src/server",
+          "apps/daemon/src/workflows",
+          "apps/daemon/src/updater",
+          "apps/daemon/src/dispatch",
+          "apps/server/src/device",
+        ] as const;
+
+        // 仅允许既有启动期一次性加载或域外同步兼容包装保留精确上限，禁止任何新增或扩散至其他文件。
+        const legacySyncRatchetByFile: ReadonlyMap<string, number> = new Map([
+          ["apps/daemon/src/server/overnight/overnightStorage.ts", 5],
+          ["apps/daemon/src/updater/AppUpdater.ts", 1],
+          ["apps/daemon/src/updater/updaterArchive.ts", 1],
+          ["apps/daemon/src/dispatch/ArtifactResultBackdoor.ts", 2],
+          ["apps/daemon/src/dispatch/TaskDispatchRouter.ts", 6],
+        ]);
+
+        const forbiddenSyncCallRe =
+          /\b(?:existsSync|readFileSync|writeFileSync|mkdirSync|rmSync|statSync|lstatSync|readdirSync|renameSync|openSync|readSync|writeSync|realpathSync|unlinkSync|copyFileSync|execSync|execFileSync|spawnSync)\s*\(/g;
+
+        const violations: string[] = [];
+        for (const relDir of hotPathDirs) {
+          const absDir = NodePath.resolve(REPO_ROOT, relDir);
+          if (!NodeFS.existsSync(absDir)) continue;
+          for (const file of walkProductionTsFiles(absDir)) {
+            const relPath = NodePath.relative(REPO_ROOT, file).replace(/\\/g, "/");
+            const stripped = stripCommentsPreservingStrings(NodeFS.readFileSync(file, "utf8"));
+            const matches = [...stripped.matchAll(forbiddenSyncCallRe)].map((m) => m[0]);
+            const maxAllowed = legacySyncRatchetByFile.get(relPath) ?? 0;
+            if (matches.length > maxAllowed) {
+              violations.push(
+                `${relPath}: found ${matches.length} sync FS/process call(s) (ratchet max ${maxAllowed}): ${[...new Set(matches)].join(", ")}`,
+              );
+            }
+          }
+        }
+
+        NodeAssert.deepEqual(
+          violations,
+          [],
+          `Detected forbidden sync FS or execSync/execFileSync/spawnSync calls in runtime hot paths:\n${violations.join("\n")}`,
+        );
+      },
+    );
+
+    NodeTest.it(
+      "forbids committing static .sqlite / .sqlite3 / .db binary fixtures into the repository",
+      () => {
+        const forbiddenExts = new Set([".sqlite", ".sqlite3", ".db"]);
+        const skippedDirs = new Set([
+          ".git",
+          ".work",
+          "node_modules",
+          "dist",
+          "dist-electron",
+          "target",
+          "prod-resources",
+        ]);
+        const found: string[] = [];
+
+        const walkForBinaryDb = (dir: string): void => {
+          for (const entry of NodeFS.readdirSync(dir, { withFileTypes: true })) {
+            if (entry.isDirectory()) {
+              if (skippedDirs.has(entry.name)) continue;
+              walkForBinaryDb(NodePath.join(dir, entry.name));
+              continue;
+            }
+            const ext = NodePath.extname(entry.name).toLowerCase();
+            if (forbiddenExts.has(ext)) {
+              found.push(
+                NodePath.relative(REPO_ROOT, NodePath.join(dir, entry.name)).replace(/\\/g, "/"),
+              );
+            }
+          }
+        };
+
+        walkForBinaryDb(REPO_ROOT);
+        NodeAssert.deepEqual(
+          found,
+          [],
+          `Static binary SQLite/DB fixtures must be generated dynamically from schema, not committed to repo:\n${found.join("\n")}`,
         );
       },
     );

@@ -14,6 +14,55 @@ interface ComposerLayoutInput {
   readonly showScrollToBottom: boolean;
 }
 
+const FOLDED_TODO_SELECTOR = "[data-agy-todo-scroll-folded]";
+
+function observeComposerOverlayLayout(
+  overlay: HTMLDivElement,
+  stack: HTMLElement | null,
+  canvas: HTMLElement | null,
+  showScrollToBottom: boolean,
+  updateHeight: () => void,
+): () => void {
+  const collectTargets = (): Element[] => {
+    const nextTargets: Element[] = [overlay];
+    if (stack) nextTargets.push(stack);
+    const folded = stack?.querySelector<HTMLElement>(FOLDED_TODO_SELECTOR);
+    if (folded) nextTargets.push(folded);
+    const button = showScrollToBottom && canvas?.querySelector<HTMLElement>("[data-scroll-to-end]");
+    if (button) nextTargets.push(button);
+    if (canvas && canvas !== overlay) nextTargets.push(canvas);
+    return nextTargets;
+  };
+
+  let observedFolded = stack?.querySelector<HTMLElement>(FOLDED_TODO_SELECTOR) ?? null;
+  let disconnectResize = observeResize(collectTargets(), updateHeight);
+  updateHeight();
+
+  if (!stack || typeof MutationObserver === "undefined") {
+    return disconnectResize;
+  }
+
+  const mutationObserver = new MutationObserver(() => {
+    const nextFolded = stack.querySelector<HTMLElement>(FOLDED_TODO_SELECTOR) ?? null;
+    if (nextFolded !== observedFolded) {
+      observedFolded = nextFolded;
+      disconnectResize();
+      disconnectResize = observeResize(collectTargets(), updateHeight);
+      updateHeight();
+    }
+  });
+  mutationObserver.observe(stack, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["data-agy-todo-scroll-folded"],
+  });
+  return () => {
+    mutationObserver.disconnect();
+    disconnectResize();
+  };
+}
+
 /** 输入栏、会话概览、终端和回到底部按钮共用一次布局读取。 */
 export function useChatComposerLayout({
   activeThreadKey,
@@ -106,13 +155,7 @@ export function useChatComposerLayout({
       publishComposerOverlayHeightStable(overlay.getBoundingClientRect().height);
     };
 
-    updateHeight();
-    const targets: Element[] = [overlay];
-    if (stack) targets.push(stack);
-    const button = showScrollToBottom && canvas?.querySelector<HTMLElement>("[data-scroll-to-end]");
-    if (button) targets.push(button);
-    if (canvas && canvas !== overlay) targets.push(canvas);
-    return observeResize(targets, updateHeight);
+    return observeComposerOverlayLayout(overlay, stack, canvas, showScrollToBottom, updateHeight);
   }, [
     activeThreadKey,
     composerMounted,

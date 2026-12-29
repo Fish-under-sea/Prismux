@@ -5,6 +5,7 @@
  * MIT License, Copyright (c) AqFox (Aquilix)
  */
 
+import { getBrowserLocalStorage } from "../../lib/storageFacade";
 import { APPEARANCE_STORAGE_KEY } from "../../themeStorage";
 
 export const PRISMUX_BOOT_SPLASH_ID = "pmx-boot-splash";
@@ -330,7 +331,7 @@ export function readCinematicBootSplashPreference(): boolean {
       return false;
     }
     try {
-      const raw = window.localStorage?.getItem(APPEARANCE_STORAGE_KEY);
+      const raw = getBrowserLocalStorage()?.getItem(APPEARANCE_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as { enableCinematicBootSplash?: unknown };
         if (parsed && typeof parsed === "object" && parsed.enableCinematicBootSplash === true) {

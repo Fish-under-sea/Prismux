@@ -43,6 +43,7 @@ import {
   updateSharedPrismuxTrayRunningAgentsCount,
 } from "../../prismux/PrismuxTrayController.ts";
 import * as DesktopSshEnvironment from "../../ssh/DesktopSshEnvironment.ts";
+import { computeAuthoritativeWindowOcclusion } from "../../window/windowOcclusionState.ts";
 import { toggleWebContentsDevTools } from "../../window/DesktopWindow.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
@@ -561,20 +562,9 @@ export const getPrismuxWindowOcclusion = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.prismux.getWindowOcclusion")(function* () {
     const electronWindow = yield* ElectronWindow.ElectronWindow;
     const windowOption = yield* electronWindow.currentMainOrFirst;
-    if (Option.isNone(windowOption) || windowOption.value.isDestroyed()) {
-      return { occluded: true, reason: "no-window" };
-    }
-    const win = windowOption.value;
-    if (win.isMinimized()) {
-      return { occluded: true, reason: "minimized" };
-    }
-    if (!win.isVisible()) {
-      return { occluded: true, reason: "hidden" };
-    }
-    return {
-      occluded: false,
-      reason: win.isFocused() ? "focused" : "visible",
-    };
+    return computeAuthoritativeWindowOcclusion(
+      Option.isSome(windowOption) ? windowOption.value : null,
+    );
   }),
 });
 

@@ -92,24 +92,34 @@ export function useChatSideThread({
     runShellCommandStable(command);
   });
   // Main-thread surfaces show this reason; `/side` sent anyway gets it as a toast.
-  const sideChatDisabledReason =
-    activeThread?.lineage.sideChat === true
-      ? gt("Side chats cannot start side chats.")
-      : isSubagentThread
-        ? gt("Subagent threads cannot start side chats.")
-        : serverConfig === null
-          ? gt("Side chats are not ready yet. Try again in a moment.")
-          : serverConfig.environment.capabilities.sideChats !== true
-            ? gt("Update this environment's Prismux server to use side chats.")
-            : sideChatsOffered && !isServerThread
-              ? gt("Side chats start after the first message.")
-              : sideChat.available &&
-                  orchestrationV2WorktreePending(
-                    activeThread?.worktreePath ?? null,
-                    serverProjection?.runs ?? [],
-                  )
-                ? gt("Available once the thread's worktree is set up.")
-                : null;
+  const resolveSideChatDisabledReason = (): string | null => {
+    if (activeThread?.lineage.sideChat === true) {
+      return gt("Side chats cannot start side chats.");
+    }
+    if (isSubagentThread) {
+      return gt("Subagent threads cannot start side chats.");
+    }
+    if (serverConfig === null) {
+      return gt("Side chats are not ready yet. Try again in a moment.");
+    }
+    if (serverConfig.environment.capabilities.sideChats !== true) {
+      return gt("Update this environment's Prismux server to use side chats.");
+    }
+    if (sideChatsOffered && !isServerThread) {
+      return gt("Side chats start after the first message.");
+    }
+    if (
+      sideChat.available &&
+      orchestrationV2WorktreePending(
+        activeThread?.worktreePath ?? null,
+        serverProjection?.runs ?? [],
+      )
+    ) {
+      return gt("Available once the thread's worktree is set up.");
+    }
+    return null;
+  };
+  const sideChatDisabledReason = resolveSideChatDisabledReason();
   const canStartSideChat = sideChatsOffered && sideChat.available && !sideChatDisabledReason;
   const askTerminalContextInBtwStable = useStableCallback(
     (selection: TerminalContextSelection, promptPrefix?: string) => {

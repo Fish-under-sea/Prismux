@@ -1218,29 +1218,35 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         onCitationSubmitAndSend={composerSubmission.submitCitationAndSendStable}
                         onCitationDraftSave={composerSubmission.saveCitationDraftToPromptStable}
                         onPaste={composerInputHandlers.onComposerPasteStable}
-                        placeholder={
-                          isComposerApprovalState
-                            ? activePendingApproval?.supportsFeedback
+                        placeholder={(() => {
+                          if (isComposerApprovalState) {
+                            return activePendingApproval?.supportsFeedback
                               ? gt("Send feedback to decline this request")
-                              : gt("Send a message to decline and redirect the agent")
-                            : activePendingProgress
-                              ? isChoiceOnlyPendingQuestion
-                                ? gt("Choose an option above")
-                                : activePendingProgress.activeQuestion?.options.length === 0
-                                  ? gt("Type your answer")
-                                  : gt(
-                                      "Type your own answer, or leave this blank to use the selected option",
-                                    )
-                              : projectSelectionRequired
-                                ? gt("Choose a project above to start a thread")
-                                : showProviderUnavailable
-                                  ? gt("Enable a provider in Settings to send a message")
-                                  : (runningIdlePlaceholder ??
-                                    offeredPromptSuggestion ??
-                                    (isBtwComposer
-                                      ? gt("Ask a side question, @ mention files, / commands")
-                                      : m(ORCA_COMPOSER_PLACEHOLDER)))
-                        }
+                              : gt("Send a message to decline and redirect the agent");
+                          }
+                          if (activePendingProgress) {
+                            if (isChoiceOnlyPendingQuestion) return gt("Choose an option above");
+                            if (activePendingProgress.activeQuestion?.options.length === 0) {
+                              return gt("Type your answer");
+                            }
+                            return gt(
+                              "Type your own answer, or leave this blank to use the selected option",
+                            );
+                          }
+                          if (projectSelectionRequired) {
+                            return gt("Choose a project above to start a thread");
+                          }
+                          if (showProviderUnavailable) {
+                            return gt("Enable a provider in Settings to send a message");
+                          }
+                          return (
+                            runningIdlePlaceholder ??
+                            offeredPromptSuggestion ??
+                            (isBtwComposer
+                              ? gt("Ask a side question, @ mention files, / commands")
+                              : m(ORCA_COMPOSER_PLACEHOLDER))
+                          );
+                        })()}
                         placeholderSuffix={
                           offeredPromptSuggestion !== null ? (
                             // The placeholder ignores pointer events so clicks reach the editor; only this hint opts back in.

@@ -722,6 +722,15 @@ function MountedMascotStage({
     seasonalTimers.setPaused(documentHidden);
   }, [documentHidden, seasonalTimers]);
 
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 屋檐进入 idle_showcase 时挂接外部原生定时器，在超时后回退为 none。
+  useEffect(() => {
+    if (seasonalPhase !== "idle_showcase") return undefined;
+    scheduleSeasonalTimer(() => {
+      setSeasonalPhase((latest) => (latest === "idle_showcase" ? "none" : latest));
+    }, MASCOT_SEASONAL_IDLE_SHOWCASE_MS);
+    return undefined;
+  }, [seasonalPhase, scheduleSeasonalTimer]);
+
   const cancelSeasonalActivity = useStableCallback(() => {
     clearSeasonalTimers();
     setSeasonalPhase("none");
@@ -1247,13 +1256,7 @@ function MountedMascotStage({
 
     const triggerIdleShowcase = () => {
       if (dragStateRef.current !== null) return;
-      setSeasonalPhase((current) => {
-        if (current !== "none") return current;
-        scheduleSeasonalTimer(() => {
-          setSeasonalPhase((latest) => (latest === "idle_showcase" ? "none" : latest));
-        }, MASCOT_SEASONAL_IDLE_SHOWCASE_MS);
-        return "idle_showcase";
-      });
+      setSeasonalPhase((current) => (current === "none" ? "idle_showcase" : current));
     };
 
     const previousRow = previousSeasonalRowRef.current;
@@ -1279,7 +1282,6 @@ function MountedMascotStage({
     isWorking,
     promptActive,
     reducedMotion,
-    scheduleSeasonalTimer,
     seasonalRow,
     stageEnabled,
   ]);

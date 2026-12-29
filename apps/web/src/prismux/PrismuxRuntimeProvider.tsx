@@ -1193,6 +1193,7 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
       }
 
       // 1. Hydrate appearance + wallpaper settings from Daemon without clobbering startup user edits.
+      let hydratedSuccessfully = false;
       let migratedWallpaperConfig = false;
       const hadStartupDirtyEdits = () =>
         dirtyAppearancePathsRef.current.size > 0 || dirtyWallpaperPathsRef.current.size > 0;
@@ -1200,6 +1201,7 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
       try {
         const raw = await prismuxDaemonClient.getAppearance();
         if (!signal.aborted && isPlainRecord(raw)) {
+          hydratedSuccessfully = true;
           const {
             appearance: remoteAppearance,
             wallpaperPatch,
@@ -1242,19 +1244,21 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
           });
         }
       } catch {
-        // Keep local cache if daemon appearance endpoint isn't ready yet.
+        // Keep local cache and retain dirty startup edits if daemon appearance endpoint isn't ready yet.
       }
-      hydratedFromDaemonRef.current = true;
-      const shouldFlushBackToDaemon =
-        migratedWallpaperConfig || shouldPersistStartupEdits || hadStartupDirtyEdits();
-      dirtyAppearancePathsRef.current.clear();
-      dirtyWallpaperPathsRef.current.clear();
-
       if (signal.aborted) return;
 
-      // Persist self-healed legacy wallpaper values or startup user edits made before hydration settled.
-      if (shouldFlushBackToDaemon) {
-        scheduleDaemonSave(appearanceRef.current, wallpaperStore.getSnapshot().settings);
+      if (hydratedSuccessfully) {
+        hydratedFromDaemonRef.current = true;
+        const shouldFlushBackToDaemon =
+          migratedWallpaperConfig || shouldPersistStartupEdits || hadStartupDirtyEdits();
+        dirtyAppearancePathsRef.current.clear();
+        dirtyWallpaperPathsRef.current.clear();
+
+        // Persist self-healed legacy wallpaper values or startup user edits made before hydration settled.
+        if (shouldFlushBackToDaemon) {
+          scheduleDaemonSave(appearanceRef.current, wallpaperStore.getSnapshot().settings);
+        }
       }
 
       // 2. Hydrate chief thread status immediately; ensure wallpaper inventory is hydrated when
