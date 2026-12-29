@@ -1,6 +1,10 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
+import {
+  SUBSCRIPTION_BLOCKED_REASON_CODES,
+  SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE,
+} from "./protocol.ts";
 
 import { AuthMcpClientAccess } from "./auth.ts";
 import {
@@ -1071,13 +1075,9 @@ export const OrchestratorMcpDeleteScheduledTaskResult = Schema.Struct({
 export type OrchestratorMcpDeleteScheduledTaskResult =
   typeof OrchestratorMcpDeleteScheduledTaskResult.Type;
 
-export const OrchestratorMcpSubscriptionBlockedReasonCode = Schema.Literals([
-  "AGY_UNATTENDED_FORBIDDEN",
-  "AGY_MULTI_USER_FORBIDDEN",
-  "AGY_THIRD_PARTY_MODEL_LOCKED",
-  "AGY_CONTROLLED_AGENT_LOCKED",
-  "EXTERNAL_SUBSCRIPTION_SWARM_LOCKED",
-]);
+export const OrchestratorMcpSubscriptionBlockedReasonCode = Schema.Literals(
+  SUBSCRIPTION_BLOCKED_REASON_CODES,
+);
 export type OrchestratorMcpSubscriptionBlockedReasonCode =
   typeof OrchestratorMcpSubscriptionBlockedReasonCode.Type;
 
@@ -1101,7 +1101,7 @@ export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFa
       "orchestration_error",
       "thread_credential_required",
       "target_required",
-      "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED",
+      SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE,
     ]),
     message: Schema.String,
     reasonCode: Schema.optional(OrchestratorMcpSubscriptionBlockedReasonCode),

@@ -2,6 +2,7 @@ import { BRAND } from "./brand.js";
 import type { DispatchThreadRequest, PrismuxDispatchEnvelope } from "./dispatch.js";
 import type { HookExecutionResult, HookInvocationContext, LifecycleHookEvent } from "./hooks.js";
 import type { CallerScope, MemoryQueryRequest, MemoryQueryResponse } from "./memory.js";
+import type { ProviderAuthMode } from "./providerProbe.js";
 
 export const PLUGIN_INSTALL_METADATA_FILENAME = ".prismux-install.json" as const;
 
@@ -386,12 +387,7 @@ export interface QqGroupComplianceSnapshot {
   readonly effectiveProvider: string;
   readonly effectiveModel?: string;
   readonly usesFallbackEngine: boolean;
-  readonly authMode:
-    | "api_or_custom"
-    | "local"
-    | "subscription_oauth"
-    | "unauthenticated"
-    | "unknown";
+  readonly authMode: ProviderAuthMode | "unknown";
   readonly isPersonalSubscription: boolean;
   readonly isGooglePersonalSubscription: boolean;
   readonly waiverSigned: boolean;
