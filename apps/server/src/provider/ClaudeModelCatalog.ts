@@ -345,7 +345,7 @@ export function withClaudeReportedFastMode(
       const existing = nextCaps?.optionDescriptors ?? [];
       const filtered = existing.filter((d) => d.id !== "effort");
       if (filtered.length !== existing.length) {
-        nextCaps = { ...(nextCaps ?? {}), optionDescriptors: filtered };
+        nextCaps = { ...nextCaps, optionDescriptors: filtered };
         modelChanged = true;
       }
     } else if (
@@ -379,7 +379,7 @@ export function withClaudeReportedFastMode(
         const nextDescriptors = prevEffort
           ? existing.map((d) => (d.id === "effort" ? nextEffortDescriptor : d))
           : [nextEffortDescriptor, ...existing];
-        nextCaps = { ...(nextCaps ?? {}), optionDescriptors: nextDescriptors };
+        nextCaps = { ...nextCaps, optionDescriptors: nextDescriptors };
         modelChanged = true;
       }
     }

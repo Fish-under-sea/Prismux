@@ -44,6 +44,9 @@ export const DISPATCH_MODES = ["send", "draft_only"] as const;
 
 export type DispatchMode = (typeof DISPATCH_MODES)[number];
 
+/** 表示沿用会话当前模型，不向 ACP 发送此占位符。 */
+export const ANTIGRAVITY_DEFAULT_MODEL_ID = "antigravity-default" as const;
+
 export const DISPATCH_TASK_STATUSES = [
   "queued",
   "dispatched",
@@ -65,22 +68,22 @@ export const SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE =
 export const SUBSCRIPTION_WAIVER_SETTINGS_ROUTE =
   "/settings/providers#subscription-risk-waiver" as const;
 
+/** 当前 MCP 会产生的原因码。历史协议仍能读取已停用的人工确认状态。 */
+export const SUBSCRIPTION_BLOCKED_REASON_CODES = [
+  "AGY_UNATTENDED_FORBIDDEN",
+  "AGY_MULTI_USER_FORBIDDEN",
+  "AGY_THIRD_PARTY_MODEL_LOCKED",
+  "AGY_CONTROLLED_AGENT_LOCKED",
+  "EXTERNAL_SUBSCRIPTION_SWARM_LOCKED",
+] as const;
+
 export type SubscriptionOrchestrationBlockedReasonCode =
-  | "AGY_UNATTENDED_FORBIDDEN"
-  | "AGY_MULTI_USER_FORBIDDEN"
-  | "AGY_THIRD_PARTY_MODEL_LOCKED"
-  | "AGY_CONTROLLED_AGENT_LOCKED"
-  | "AGY_HUMAN_CONFIRMATION_REQUIRED"
-  | "EXTERNAL_SUBSCRIPTION_SWARM_LOCKED";
+  | (typeof SUBSCRIPTION_BLOCKED_REASON_CODES)[number]
+  | "AGY_HUMAN_CONFIRMATION_REQUIRED";
 
 export type AntigravityGuardErrorCode =
   | "AGY_DISCLAIMER_REQUIRED"
-  | "AGY_UNATTENDED_FORBIDDEN"
-  | "AGY_MULTI_USER_FORBIDDEN"
-  | "AGY_THIRD_PARTY_MODEL_LOCKED"
-  | "AGY_CONTROLLED_AGENT_LOCKED"
-  | "AGY_HUMAN_CONFIRMATION_REQUIRED"
-  | "EXTERNAL_SUBSCRIPTION_SWARM_LOCKED"
+  | SubscriptionOrchestrationBlockedReasonCode
   | "OVERNIGHT_CIRCUIT_BREAKER_TRIPPED"
   | typeof SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE;
 
@@ -200,22 +203,26 @@ export interface DispatchTaskArtifact {
   testPassed?: boolean;
 }
 
-export interface PrismuxDispatchEnvelope {
+/** Daemon 与桌面 IPC 共享的必填字段，传输层各自声明扩展字段和历史兼容值。 */
+export interface DispatchEnvelopeFields {
   taskId: string;
-  status: DispatchTaskStatus;
   mode: DispatchMode;
   workspacePath: string;
-  worktreePath?: string;
-  branchName?: string;
   prompt: string;
   provider: string;
   modelId: string;
+  createdAt: string;
+  requiresHumanConfirmation: boolean;
+}
+
+export interface PrismuxDispatchEnvelope extends DispatchEnvelopeFields {
+  status: DispatchTaskStatus;
+  worktreePath?: string;
+  branchName?: string;
   reasoningEffort: DispatchReasoningEffort;
   callerKind: DispatchCallerKind;
   taskCategory?: DispatchTaskCategory;
-  createdAt: string;
   updatedAt?: string;
-  requiresHumanConfirmation: boolean;
   confirmationReason?: string;
   memoryContextSummary?: string;
   replyChannel?: DispatchReplyChannel;
@@ -355,16 +362,7 @@ export function isAntigravityProvider(provider: unknown): boolean {
 const ANTIGRAVITY_FIRST_PARTY_MODEL_RE =
   /^(?:(?:google|models|antigravity)[/:])?(?:gemini|gemma)(?:$|[-_./:\s])|^orchestrator(?:$|[-_./:\s(])|^antigravity(?:$|[-_./:\s])/i;
 
-/**
- * Returns `true` when `modelId` identifies a third-party non-Gemini model bundled inside
- * Google Antigravity (e.g. `claude-opus-5-5-high`, `claude-sonnet-5-5-medium`, `gpt-oss-*`).
- *
- * Under the 2026-12-01 Antigravity Section 6 terms, Google first-party Gemini models are
- * permitted across any third-party ACP client, whereas bundled third-party models (such as
- * Claude) are restricted to designated partner editors (JetBrains, Zed, Xcode, etc.).
- * Empty / placeholder defaults (`""`, `"default"`, `"auto"`, `"antigravity-default"`) resolve
- * to Antigravity's native Gemini default and return `false`.
- */
+/** 判断是否为 Antigravity 内置的第三方模型。空值和默认占位符沿用原生 Gemini。 */
 export function isAntigravityThirdPartyModel(modelId: unknown): boolean {
   if (typeof modelId !== "string") {
     return false;
@@ -374,7 +372,7 @@ export function isAntigravityThirdPartyModel(modelId: unknown): boolean {
     normalized.length === 0 ||
     normalized === "default" ||
     normalized === "auto" ||
-    normalized === "antigravity-default" ||
+    normalized === ANTIGRAVITY_DEFAULT_MODEL_ID ||
     normalized === "antigravity-commander"
   ) {
     return false;

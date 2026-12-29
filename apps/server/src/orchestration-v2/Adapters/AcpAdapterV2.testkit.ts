@@ -27,6 +27,7 @@ import * as EffectAcpErrors from "@prismux/effect-acp/errors";
 import * as AcpSessionRuntime from "@prismux/provider-acp/server/AcpSessionRuntime";
 import type { ProviderReplayGate } from "@prismux/provider-testing/replayGate";
 import { ACP_PROTOCOL, type AcpAdapterV2RuntimeInput } from "@prismux/provider-acp/server/adapter";
+import { buildPlanArtifactInstructions } from "@prismux/provider-core/server/runtimeInstructions";
 
 export const AcpReplayTranscript = Schema.Struct({
   provider: ProviderDriverKind,
@@ -40,6 +41,47 @@ export type AcpReplayTranscript = typeof AcpReplayTranscript.Type;
 
 const decodeAcpReplayTranscriptSchema = Schema.decodeUnknownEffect(AcpReplayTranscript);
 const encodeReplayTranscriptJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
+const isPromptRequest = Schema.is(
+  Schema.Struct({
+    kind: Schema.Literal("request"),
+    method: Schema.Literal("session/prompt"),
+    params: Schema.Struct({ prompt: Schema.Array(Schema.Unknown) }),
+  }),
+);
+const isPromptText = Schema.is(
+  Schema.Struct({ type: Schema.Literal("text"), text: Schema.String }),
+);
+
+// 录制时还没有本次回放的临时目录。只补齐已物化的运行时说明，保留原始帧的严格匹配。
+function withPlanArtifactInstructions(
+  transcript: AcpReplayTranscript,
+  policy: AcpAdapterV2RuntimeInput["runtimePolicy"],
+): AcpReplayTranscript {
+  const hint = buildPlanArtifactInstructions(policy);
+  if (!hint) return transcript;
+  return {
+    ...transcript,
+    entries: transcript.entries.map((entry) => {
+      if (entry.type !== "expect_outbound" || !isPromptRequest(entry.frame)) return entry;
+      const { frame } = entry;
+      const { prompt } = frame.params;
+      const notes = prompt.at(-1);
+      if (
+        prompt.length < 2 ||
+        !isPromptText(notes) ||
+        !notes.text.startsWith("<runtime_info>") ||
+        notes.text.includes("<plan_artifact_dir>")
+      )
+        return entry;
+      const updated = prompt.with(prompt.length - 1, {
+        ...notes,
+        text: `${notes.text}\n\n${hint}`,
+      });
+      return { ...entry, frame: { ...frame, params: { ...frame.params, prompt: updated } } };
+    }),
+  };
+}
 
 export class AcpReplayTranscriptDecodeError extends Schema.TaggedError<AcpReplayTranscriptDecodeError>()(
   "AcpReplayTranscriptDecodeError",
@@ -208,8 +250,9 @@ export function makeAcpReplayRuntime(input: {
   const transcriptPath = `${input.statusPath}.transcript.json`;
   return (runtimeInput) =>
     Effect.gen(function* () {
+      const transcript = withPlanArtifactInstructions(input.transcript, runtimeInput.runtimePolicy);
       yield* input.fileSystem
-        .writeFileString(transcriptPath, encodeReplayTranscriptJson(input.transcript))
+        .writeFileString(transcriptPath, encodeReplayTranscriptJson(transcript))
         .pipe(
           Effect.mapError(
             (cause) =>

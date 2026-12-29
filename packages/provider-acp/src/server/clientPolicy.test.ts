@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type * as EffectAcpSchema from "@prismux/effect-acp/compat";
+import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import {
@@ -14,6 +15,27 @@ import {
   makeAcpClientPolicyGrants,
   type AcpRuntimePolicy,
 } from "./clientPolicy.ts";
+
+const directoryLink = NodePath.sep === "\\" ? "junction" : "dir";
+
+function linkExternalFile(workspace: string, outsideFile: string): string {
+  const link = "linked-file.ts";
+  try {
+    NodeFS.symlinkSync(outsideFile, NodePath.join(workspace, link), "file");
+    return link;
+  } catch (error) {
+    if (
+      NodePath.sep === "\\" &&
+      error instanceof Error &&
+      "code" in error &&
+      error.code === "EPERM"
+    ) {
+      // Windows 未授予文件符号链接权限时，沿真实目录联接访问同一个外部文件。
+      return NodePath.join("linked-directory", NodePath.basename(outsideFile));
+    }
+    throw error;
+  }
+}
 
 function permissionRequest(
   kind: NonNullable<EffectAcpSchema.RequestPermissionRequest["toolCall"]["kind"]>,
@@ -231,8 +253,17 @@ describe("acpPermissionDisposition", () => {
       });
       const outsideFile = path.join(outside, "existing.ts");
       yield* fileSystem.writeFileString(outsideFile, "outside");
-      yield* fileSystem.symlink(outsideFile, path.join(workspace, "linked-file.ts"));
-      yield* fileSystem.symlink(outside, path.join(workspace, "linked-directory"));
+      NodeFS.symlinkSync(outside, path.join(workspace, "linked-directory"), directoryLink);
+      NodeFS.symlinkSync(
+        path.join(outside, "missing"),
+        path.join(workspace, "dangling"),
+        directoryLink,
+      );
+      const linkedFile = linkExternalFile(workspace, outsideFile);
+      assert.equal(
+        yield* fileSystem.realPath(path.join(workspace, linkedFile)),
+        yield* fileSystem.realPath(outsideFile),
+      );
 
       const realPolicy: AcpRuntimePolicy = {
         runtimeMode: "full-access",
@@ -246,10 +277,11 @@ describe("acpPermissionDisposition", () => {
       };
 
       assert.equal(
-        acpPermissionDisposition(
-          realPolicy,
-          permissionRequest("edit", [{ path: "linked-file.ts" }]),
-        ),
+        acpPermissionDisposition(realPolicy, permissionRequest("edit", [{ path: linkedFile }])),
+        "deny",
+      );
+      assert.equal(
+        acpPermissionDisposition(realPolicy, permissionRequest("edit", [{ path: "dangling" }])),
         "deny",
       );
       assert.equal(
@@ -268,6 +300,20 @@ describe("acpPermissionDisposition", () => {
         "deny",
         "physical symlink traversal must be resolved before parent segments",
       );
+      if (NodePath.sep === "\\") {
+        // 反向联接回到工作区也不能让 Windows 实际会写到外部的路径通过。
+        const nested = path.join(workspace, "nested");
+        yield* fileSystem.makeDirectory(nested);
+        const inbound = path.join(outside, "inbound");
+        NodeFS.symlinkSync(nested, inbound, directoryLink);
+        assert.equal(
+          acpPermissionDisposition(
+            realPolicy,
+            permissionRequest("edit", [{ path: `${inbound}\\..\\existing.ts` }]),
+          ),
+          "deny",
+        );
+      }
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
@@ -284,7 +330,7 @@ describe("acpPermissionDisposition", () => {
       const workspaceLink = path.join(workspaceLinkParent, "workspace-link");
       yield* fileSystem.makeDirectory(path.join(workspace, "src"), { recursive: true });
       yield* fileSystem.writeFileString(path.join(workspace, "src", "existing.ts"), "existing");
-      yield* fileSystem.symlink(workspace, workspaceLink);
+      NodeFS.symlinkSync(workspace, workspaceLink, directoryLink);
 
       const realPolicy: AcpRuntimePolicy = {
         runtimeMode: "full-access",
@@ -301,6 +347,13 @@ describe("acpPermissionDisposition", () => {
         acpPermissionDisposition(
           realPolicy,
           permissionRequest("edit", [{ path: "src/existing.ts" }]),
+        ),
+        "allow",
+      );
+      assert.equal(
+        acpPermissionDisposition(
+          realPolicy,
+          permissionRequest("edit", [{ path: "src/../src/existing.ts" }]),
         ),
         "allow",
       );

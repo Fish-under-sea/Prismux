@@ -190,13 +190,7 @@ const BundledOnlyModelManifest: ModelManifest["Service"] = {
 
 const layerBundledOnly = Layer.succeed(ModelManifest, BundledOnlyModelManifest);
 
-/**
- * Prismux hard-disables silent upstream model-manifest polling from external
- * GitHub repositories. The service reads any valid
- * local disk cache newer than the bundled manifest and never makes outbound
- * HTTP requests during `current`, `refresh`, `forceRefresh`, `refreshOnDemand`,
- * or `refreshInBackground`.
- */
+/** 所有刷新入口只读取内置目录与版本更新的有效本地缓存，禁止静默联网。 */
 export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;

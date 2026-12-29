@@ -195,7 +195,8 @@ export function parseElicitationForm(
     readonly property: Readonly<Record<string, unknown>>;
     readonly options: Option[];
   }> = [];
-  for (const [id, value] of Object.entries(unknownRecord(schema?.properties) ?? {})) {
+  const properties = unknownRecord(schema?.properties) ?? {};
+  for (const [id, value] of Object.entries(properties)) {
     const property = unknownRecord(value);
     const parsed = property === undefined ? undefined : parseField(property);
     // Question ids must survive the contract's trim to round-trip answers.
@@ -223,10 +224,19 @@ export function parseElicitationForm(
   for (const { id, property, options } of parsedFields) {
     if (folded.has(id)) continue;
     const kind = fields.get(id)?.kind;
+    const title = text(property.title);
+    const description = text(property.description);
+    // OMP 的成对提问把问题放在 title，把短标题放在 description。普通表单仍按 ACP 顺序展示。
+    const companion = companions.get(id);
+    const paired =
+      title !== undefined &&
+      companion !== undefined &&
+      /^q\d+$/.test(id) &&
+      unknownRecord(properties[companion])?.title === "Other (type your own)";
     questions.push({
       id,
-      header: text(property.title) ?? `Question ${questions.length + 1}`,
-      question: text(property.description) ?? message,
+      header: (paired ? description : title) ?? `Question ${questions.length + 1}`,
+      question: paired ? title : (description ?? message),
       options,
       ...(kind === "text" ||
       kind === "number" ||

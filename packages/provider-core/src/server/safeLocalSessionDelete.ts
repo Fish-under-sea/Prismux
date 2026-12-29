@@ -1,11 +1,11 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFS from "node:fs";
-import { createRequire } from "node:module";
+import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 
 const SAFE_SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{2,159}$/;
 const WINDOWS_RESERVED_DEVICE_NAME_PATTERN = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
-const nodeRequire = createRequire(import.meta.url);
+const nodeRequire = NodeModule.createRequire(import.meta.url);
 
 export function isPathStrictlyInside(parentDir: string, candidatePath: string): boolean {
   const resolvedParent = NodePath.resolve(parentDir);

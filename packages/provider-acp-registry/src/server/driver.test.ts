@@ -1606,9 +1606,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 
         yield* instance.snapshot.refresh;
         const initial = yield* instance.snapshot.getSnapshot;
-        expect(initial.slashCommands.map((cmd) => cmd.name)).toEqual(
-          expect.arrayContaining(["plan", "goal", "permission", "feedback"]),
-        );
+        expect(initial.slashCommands).toEqual([]);
         expect(initial.skills.map((skill) => skill.name)).toContain("tdd");
 
         expect(instance.snapshotForCwd).toBeDefined();
@@ -1620,15 +1618,15 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         expect(snapB.skills.map((skill) => skill.name)).toEqual(["beta-skill", "tdd"]);
         expect(snapB.skills.some((skill) => skill.name === "alpha-skill")).toBe(false);
 
-        // Publishing an empty live available_commands_update must never wipe DSH built-ins or disk skills
+        // 只展示 ACP 实际上报的命令，空技能列表仍需保留当前工作区和用户的磁盘技能。
         yield* coordinator.publishAvailableCommands(instance.instanceId, {
           slashCommands: [{ name: "compact", description: "Native compact" }],
           skills: [],
         });
         const afterLive = yield* instance.snapshotForCwd!(repoB);
-        expect(afterLive.slashCommands.map((cmd) => cmd.name)).toEqual(
-          expect.arrayContaining(["compact", "plan", "goal", "permission", "feedback"]),
-        );
+        expect(afterLive.slashCommands).toEqual([
+          { name: "compact", description: "Native compact" },
+        ]);
         expect(afterLive.skills.map((skill) => skill.name)).toEqual(["beta-skill", "tdd"]);
       }),
   );

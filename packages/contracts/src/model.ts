@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ProviderDriverKind } from "./providerInstance.ts";
+import { ANTIGRAVITY_DEFAULT_MODEL_ID, CANONICAL_PROVIDER_DISPLAY_NAMES } from "./protocol.ts";
 
 export const ProviderOptionDescriptorType = Schema.Literals(["select", "boolean"]);
 export type ProviderOptionDescriptorType = typeof ProviderOptionDescriptorType.Type;
@@ -134,7 +135,7 @@ export const PREFERRED_DEFAULT_CODEX_MODELS: ReadonlyArray<string> = [
 ];
 export const DEFAULT_TEXT_GENERATION_MODEL = "gpt-6-luna";
 /** Keep the official Antigravity session's current model. Never send this ID to ACP. */
-export const ANTIGRAVITY_DEFAULT_MODEL = "antigravity-default";
+export const ANTIGRAVITY_DEFAULT_MODEL = ANTIGRAVITY_DEFAULT_MODEL_ID;
 export const DEFAULT_TEXT_GENERATION_REASONING_EFFORT = "low";
 
 /** Let Muse pick the account's default model. Never send this ID to Muse. */
@@ -192,14 +193,14 @@ export const MODEL_SLUG_ALIASES_BY_PROVIDER: Partial<
 };
 
 export const PROVIDER_DISPLAY_NAMES: Partial<Record<ProviderDriverKind, string>> = {
-  [ProviderDriverKind.make("antigravity")]: "Antigravity",
-  [CODEX_DRIVER_KIND]: "Codex",
-  [CLAUDE_DRIVER_KIND]: "Claude",
-  [CURSOR_DRIVER_KIND]: "Cursor",
-  [GROK_DRIVER_KIND]: "Grok",
-  [KIRO_DRIVER_KIND]: "Kiro",
-  [MUSE_DRIVER_KIND]: "Muse Code",
+  [ProviderDriverKind.make("antigravity")]: CANONICAL_PROVIDER_DISPLAY_NAMES.antigravity,
+  [CODEX_DRIVER_KIND]: CANONICAL_PROVIDER_DISPLAY_NAMES.codex,
+  [CLAUDE_DRIVER_KIND]: CANONICAL_PROVIDER_DISPLAY_NAMES.claudeAgent,
+  [CURSOR_DRIVER_KIND]: CANONICAL_PROVIDER_DISPLAY_NAMES.cursor,
+  [GROK_DRIVER_KIND]: CANONICAL_PROVIDER_DISPLAY_NAMES.grok,
+  [KIRO_DRIVER_KIND]: CANONICAL_PROVIDER_DISPLAY_NAMES.kiro,
+  [MUSE_DRIVER_KIND]: CANONICAL_PROVIDER_DISPLAY_NAMES.muse,
   [ACP_REGISTRY_DRIVER_KIND]: "ACP Registry",
-  [PI_DRIVER_KIND]: "Pi",
-  [OPENCODE_DRIVER_KIND]: "OpenCode",
+  [PI_DRIVER_KIND]: CANONICAL_PROVIDER_DISPLAY_NAMES.pi,
+  [OPENCODE_DRIVER_KIND]: CANONICAL_PROVIDER_DISPLAY_NAMES.opencode,
 };

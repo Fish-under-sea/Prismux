@@ -433,11 +433,8 @@ export const CHIEF_SESSION_STATUSES = ["active", "archived"] as const;
 export type ChiefSessionStatus = (typeof CHIEF_SESSION_STATUSES)[number];
 
 /**
- * Distinguishes sessions routed directly into the desktop Chief Main Thread (e.g. unified owner
- * QQ DM / Email queue entries — excluded from isolated session-pool quota & archive metrics)
- * from standalone background / isolated sessions managed by ChiefSessionManager (e.g. QQ group
- * sandboxes, `#factory` Overnight Factory runs, dispatch traces, dream runs,
- * and offline headless fallback sessions).
+ * 主人私聊和邮件可路由到桌面主秘书线程，不计入独立会话池配额和归档指标。
+ * 群聊、夜间工场、派发与离线回退等独立会话由 ChiefSessionManager 管理。
  */
 export const CHIEF_SESSION_ROUTING_MODES = ["chief_main_thread", "isolated_session"] as const;
 

@@ -1,4 +1,11 @@
 import * as Schema from "effect/Schema";
+import {
+  DISPATCH_MODES,
+  type DispatchCallerKind,
+  type DispatchEnvelopeFields,
+  type DispatchReplyChannel,
+  type ProtocolDispatchEnvelope,
+} from "./protocol.ts";
 import type { PreviewCaptureFailureEncoded } from "./previewCapture.ts";
 import type { PreviewRenderedViewportSize } from "./preview.ts";
 
@@ -1231,51 +1238,38 @@ export const PrismuxSetTrayRunningAgentsResultSchema = Schema.Struct({
 });
 export type PrismuxSetTrayRunningAgentsResult = typeof PrismuxSetTrayRunningAgentsResultSchema.Type;
 
-export const PrismuxDispatchModeSchema = Schema.Literals(["send", "draft_only"]);
+export const PrismuxDispatchModeSchema = Schema.Literals(DISPATCH_MODES);
 export type PrismuxDispatchMode = typeof PrismuxDispatchModeSchema.Type;
 
-export type PrismuxDispatchCallerKind =
-  | "human_desktop"
-  | "antigravity_commander"
-  | "secretary_qq"
-  | "secretary_gmail"
-  | "overnight_factory"
-  | "cron"
-  | "agent_subtask"
-  | "internal_script"
-  | "post_stop_loop"
-  | (string & {});
+export type PrismuxDispatchCallerKind = DispatchCallerKind | (string & {});
 
-export interface PrismuxDispatchReplyChannelObject {
+// 老版本 IPC 类型允许显式 undefined，部分可选字段还会以 null 传输。
+type OptionalIpcFields<T, K extends keyof T, Extra = never> = {
+  readonly [P in K]?: T[P] | undefined | Extra;
+};
+
+export interface PrismuxDispatchReplyChannelObject extends OptionalIpcFields<
+  DispatchReplyChannel,
+  "targetId" | "recipient" | "inReplyTo" | "threadId" | "label"
+> {
   readonly kind: string;
-  readonly targetId?: string | undefined;
-  readonly recipient?: string | undefined;
-  readonly inReplyTo?: string | undefined;
-  readonly threadId?: string | undefined;
-  readonly label?: string | undefined;
 }
 
 export type PrismuxDispatchReplyChannel = string | PrismuxDispatchReplyChannelObject;
 
-export interface PrismuxDispatchEnvelope {
-  readonly taskId: string;
+export interface PrismuxDispatchEnvelope
+  extends
+    Readonly<DispatchEnvelopeFields>,
+    OptionalIpcFields<
+      ProtocolDispatchEnvelope,
+      "worktreePath" | "branchName" | "confirmationReason" | "memoryContextSummary" | "threadId",
+      null
+    > {
   readonly status: string;
-  readonly mode: PrismuxDispatchMode;
-  readonly workspacePath: string;
-  readonly worktreePath?: string | null | undefined;
-  readonly branchName?: string | null | undefined;
-  readonly prompt: string;
-  readonly provider: string;
-  readonly modelId: string;
   readonly reasoningEffort: string;
   readonly callerKind: PrismuxDispatchCallerKind;
   readonly taskCategory?: string | undefined;
-  readonly createdAt: string;
-  readonly requiresHumanConfirmation: boolean;
-  readonly confirmationReason?: string | null | undefined;
-  readonly memoryContextSummary?: string | null | undefined;
   readonly replyChannel?: PrismuxDispatchReplyChannel | null | undefined;
-  readonly threadId?: string | null | undefined;
 }
 
 export const PrismuxDispatchReplyChannelObjectSchema = Schema.Struct({

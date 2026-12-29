@@ -1424,15 +1424,10 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       ),
     );
 
-  // Monitor child process exit on EVERY platform (Windows, macOS, Linux): detached grandchildren
-  // or crashed wrappers can keep stdout open after the ACP child exits, which would otherwise
-  // hang in-flight `session/prompt` calls until the user manually clicks Stop.
-  // Keep the post-exit drain interruptible (never inside `Effect.ensuring`) so normal scope teardown
-  // interrupts this fiber in 0ms without blocking process finalizers.
-  const handleUnexpectedChildExit = (
-    exitError: EffectAcpErrors.AcpProcessExitedError,
-  ): Effect.Effect<void> =>
-    Effect.gen(function* () {
+  // 子进程退出后，后代仍可能持有 stdout。各平台都要监听退出，避免正在处理的提示词悬挂。
+  // 等待尾部响应时须允许正常关闭作用域中断，不能放进 Effect.ensuring 阻塞进程清理。
+  const handleUnexpectedChildExit = Effect.fn("AcpSessionRuntime.handleUnexpectedChildExit")(
+    function* (exitError: EffectAcpErrors.AcpProcessExitedError) {
       yield* stopScope;
       if (yield* Ref.get(stoppingRef)) return;
       if (Option.isSome(yield* Ref.get(terminationErrorRef))) return;
@@ -1441,7 +1436,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       if (Option.isSome(yield* Ref.get(terminationErrorRef))) return;
       yield* recordTermination(exitError);
       yield* Scope.close(runtimeScope, Exit.fail(exitError)).pipe(Effect.forkDetach, Effect.asVoid);
-    });
+    },
+  );
   yield* child.exitCode.pipe(
     Effect.matchEffect({
       onFailure: (cause) =>

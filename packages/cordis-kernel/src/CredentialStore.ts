@@ -1,19 +1,9 @@
-import * as NodeOS from "node:os";
-import {
-  createCipheriv,
-  createDecipheriv,
-  getCiphers,
-  hkdfSync,
-  randomBytes,
-  randomUUID,
-} from "node:crypto";
-import { chmodSync, existsSync, readFileSync } from "node:fs";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { basename, dirname, resolve } from "node:path";
 import type { PluginCredentialsHandle } from "@prismux/protocol";
+import { isForbiddenProtoKey, isSafePluginId } from "./runtime/hookIsolation.js";
 
-const SAFE_PLUGIN_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
 /** Legacy OpenSSL ChaCha20-Poly1305 envelope magic. */
 const CREDENTIAL_MAGIC_V1 = Buffer.from("PRXC01", "ascii");
 /** Cross-runtime AES-256-GCM envelope magic (supported by both OpenSSL Node and Electron BoringSSL). */
@@ -28,7 +18,7 @@ const CREDENTIAL_CIPHER_V2 = "aes-256-gcm" as const;
 let chacha20SupportedCache: boolean | null = null;
 function isChaCha20Supported(): boolean {
   if (chacha20SupportedCache === null) {
-    chacha20SupportedCache = getCiphers().includes(CREDENTIAL_CIPHER_V1);
+    chacha20SupportedCache = NodeCrypto.getCiphers().includes(CREDENTIAL_CIPHER_V1);
   }
   return chacha20SupportedCache;
 }
@@ -54,18 +44,32 @@ export function validateCredentialPluginId(pluginId: string): string {
   if (typeof pluginId !== "string" || pluginId.length === 0) {
     throw new PluginCredentialError("Plugin ID must be a non-empty string.");
   }
-  if (
-    pluginId.includes("..") ||
-    pluginId.includes("/") ||
-    pluginId.includes("\\") ||
-    pluginId.includes("\0") ||
-    !SAFE_PLUGIN_ID_PATTERN.test(pluginId)
-  ) {
+  if (!isSafePluginId(pluginId)) {
     throw new PluginCredentialError(
       `Invalid or unsafe plugin ID for credential storage: "${pluginId}".`,
     );
   }
   return pluginId;
+}
+
+function validateCredentialKey(key: string): string {
+  if (typeof key !== "string" || key.length === 0) {
+    throw new PluginCredentialError("Credential key must be a non-empty string.");
+  }
+  if (key.length > 256 || key.includes("\0") || isForbiddenProtoKey(key)) {
+    throw new PluginCredentialError(`Invalid or forbidden credential key: "${key}".`);
+  }
+  return key;
+}
+
+function toNullProtoStringMap(record: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = Object.create(null);
+  for (const [key, val] of Object.entries(record)) {
+    if (!isForbiddenProtoKey(key)) {
+      out[key] = val;
+    }
+  }
+  return out;
 }
 
 function isPlainStringRecord(value: unknown): value is Record<string, string> {
@@ -102,7 +106,7 @@ export class EncryptedPluginCredentialStore implements PluginCredentialStore {
       throw new PluginCredentialError("masterKey must not be empty.");
     }
 
-    this.credentialsDir = resolve(options.dataDir, "credentials");
+    this.credentialsDir = NodePath.resolve(options.dataDir, "credentials");
     this.masterKey = keyBuf;
   }
 
@@ -112,8 +116,11 @@ export class EncryptedPluginCredentialStore implements PluginCredentialStore {
 
   getCredentialFilePath(pluginId: string): string {
     const safeId = validateCredentialPluginId(pluginId);
-    const resolved = resolve(this.credentialsDir, `${safeId}.enc`);
-    if (dirname(resolved) !== this.credentialsDir || basename(resolved) !== `${safeId}.enc`) {
+    const resolved = NodePath.resolve(this.credentialsDir, `${safeId}.enc`);
+    if (
+      NodePath.dirname(resolved) !== this.credentialsDir ||
+      NodePath.basename(resolved) !== `${safeId}.enc`
+    ) {
       throw new PluginCredentialError(
         `Credential file path escaped credentials directory for "${pluginId}".`,
       );
@@ -127,48 +134,51 @@ export class EncryptedPluginCredentialStore implements PluginCredentialStore {
 
     const handle: PluginCredentialsHandle = {
       get: (key: string): Promise<string | null> => {
-        if (typeof key !== "string" || key.length === 0) {
-          return Promise.reject(
-            new PluginCredentialError("Credential key must be a non-empty string."),
-          );
+        let safeKey: string;
+        try {
+          safeKey = validateCredentialKey(key);
+        } catch (error) {
+          return Promise.reject(error);
         }
         return this.enqueue(safeId, () => {
           const map = this.readPluginMap(safeId, filePath);
-          return Object.prototype.hasOwnProperty.call(map, key) ? (map[key] ?? null) : null;
+          return Object.prototype.hasOwnProperty.call(map, safeKey) ? (map[safeKey] ?? null) : null;
         });
       },
 
       set: (key: string, value: string): Promise<void> => {
-        if (typeof key !== "string" || key.length === 0) {
-          return Promise.reject(
-            new PluginCredentialError("Credential key must be a non-empty string."),
-          );
+        let safeKey: string;
+        try {
+          safeKey = validateCredentialKey(key);
+        } catch (error) {
+          return Promise.reject(error);
         }
         if (typeof value !== "string") {
           return Promise.reject(new PluginCredentialError("Credential value must be a string."));
         }
         return this.enqueue(safeId, () => {
           const map = this.readPluginMap(safeId, filePath);
-          map[key] = value;
+          map[safeKey] = value;
           this.writePluginMap(safeId, filePath, map);
         });
       },
 
       delete: (key: string): Promise<void> => {
-        if (typeof key !== "string" || key.length === 0) {
-          return Promise.reject(
-            new PluginCredentialError("Credential key must be a non-empty string."),
-          );
+        let safeKey: string;
+        try {
+          safeKey = validateCredentialKey(key);
+        } catch (error) {
+          return Promise.reject(error);
         }
         return this.enqueue(safeId, () => {
-          if (!existsSync(filePath)) {
+          if (!NodeFS.existsSync(filePath)) {
             return;
           }
           const map = this.readPluginMap(safeId, filePath);
-          if (!Object.prototype.hasOwnProperty.call(map, key)) {
+          if (!Object.prototype.hasOwnProperty.call(map, safeKey)) {
             return;
           }
-          delete map[key];
+          delete map[safeKey];
           this.writePluginMap(safeId, filePath, map);
         });
       },
@@ -222,14 +232,14 @@ export class EncryptedPluginCredentialStore implements PluginCredentialStore {
       const aad = Buffer.from(`${CREDENTIAL_HKDF_INFO}:${safeId}`, "utf8");
       let plaintext: string;
       if (cipherAlgorithm === CREDENTIAL_CIPHER_V1) {
-        const decipher = createDecipheriv(CREDENTIAL_CIPHER_V1, pluginKey, iv, {
+        const decipher = NodeCrypto.createDecipheriv(CREDENTIAL_CIPHER_V1, pluginKey, iv, {
           authTagLength: CREDENTIAL_AUTH_TAG_BYTES,
         });
         decipher.setAAD(aad, { plaintextLength: ciphertext.byteLength });
         decipher.setAuthTag(authTag);
         plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
       } else {
-        const decipher = createDecipheriv(CREDENTIAL_CIPHER_V2, pluginKey, iv, {
+        const decipher = NodeCrypto.createDecipheriv(CREDENTIAL_CIPHER_V2, pluginKey, iv, {
           authTagLength: CREDENTIAL_AUTH_TAG_BYTES,
         });
         decipher.setAAD(aad);
@@ -243,7 +253,7 @@ export class EncryptedPluginCredentialStore implements PluginCredentialStore {
           `Decrypted credential payload for "${safeId}" is not a string map.`,
         );
       }
-      return { ...parsed };
+      return toNullProtoStringMap(parsed);
     } catch (error) {
       if (error instanceof PluginCredentialError) {
         throw error;
@@ -258,7 +268,7 @@ export class EncryptedPluginCredentialStore implements PluginCredentialStore {
   }
 
   private derivePluginKey(pluginId: string): Buffer {
-    const derived = hkdfSync(
+    const derived = NodeCrypto.hkdfSync(
       "sha256",
       this.masterKey,
       pluginId,
@@ -271,10 +281,10 @@ export class EncryptedPluginCredentialStore implements PluginCredentialStore {
   private encryptMapForPlugin(pluginId: string, map: Record<string, string>): Buffer {
     const pluginKey = this.derivePluginKey(pluginId);
     try {
-      const iv = randomBytes(CREDENTIAL_IV_BYTES);
+      const iv = NodeCrypto.randomBytes(CREDENTIAL_IV_BYTES);
       const plaintext = Buffer.from(JSON.stringify(map), "utf8");
       const aad = Buffer.from(`${CREDENTIAL_HKDF_INFO}:${pluginId}`, "utf8");
-      const cipher = createCipheriv(CREDENTIAL_CIPHER_V2, pluginKey, iv, {
+      const cipher = NodeCrypto.createCipheriv(CREDENTIAL_CIPHER_V2, pluginKey, iv, {
         authTagLength: CREDENTIAL_AUTH_TAG_BYTES,
       });
       cipher.setAAD(aad);
@@ -288,17 +298,45 @@ export class EncryptedPluginCredentialStore implements PluginCredentialStore {
     }
   }
 
-  private readPluginMap(pluginId: string, filePath: string): Record<string, string> {
-    if (!existsSync(filePath)) {
-      return {};
+  private assertNoSymlinkPath(targetPath: string, expectDirectory: boolean): void {
+    const stat = NodeFS.lstatSync(targetPath, { throwIfNoEntry: false });
+    if (!stat) return;
+    if (stat.isSymbolicLink()) {
+      throw new PluginCredentialError(`Credential storage refuses symlink path: "${targetPath}".`);
     }
-    const raw = readFileSync(filePath);
+    if (expectDirectory) {
+      if (!stat.isDirectory()) {
+        throw new PluginCredentialError(
+          `Credential storage directory path is not a regular directory: "${targetPath}".`,
+        );
+      }
+    } else if (!stat.isFile() || stat.nlink > 1) {
+      throw new PluginCredentialError(
+        `Credential file must be a standalone regular file: "${targetPath}".`,
+      );
+    }
+  }
+
+  private readPluginMap(pluginId: string, filePath: string): Record<string, string> {
+    this.assertNoSymlinkPath(this.credentialsDir, true);
+    const stat = NodeFS.lstatSync(filePath, { throwIfNoEntry: false });
+    if (!stat) {
+      return Object.create(null) as Record<string, string>;
+    }
+    if (stat.isSymbolicLink() || !stat.isFile() || stat.nlink > 1) {
+      throw new PluginCredentialError(
+        `Credential file must be a standalone regular file: "${filePath}".`,
+      );
+    }
+    const raw = NodeFS.readFileSync(filePath);
     return this.decryptRawForPlugin(pluginId, raw);
   }
 
   private writePluginMap(pluginId: string, filePath: string, map: Record<string, string>): void {
+    this.assertNoSymlinkPath(this.credentialsDir, true);
+    this.assertNoSymlinkPath(filePath, false);
     NodeFS.mkdirSync(this.credentialsDir, { recursive: true, mode: 0o700 });
-    if (NodePath.sep === "/") chmodSync(this.credentialsDir, 0o700);
+    if (NodePath.sep === "/") NodeFS.chmodSync(this.credentialsDir, 0o700);
     writePrivateFileAtomicSync(filePath, this.encryptMapForPlugin(pluginId, map));
   }
   private enqueue<T>(pluginId: string, task: () => T): Promise<T> {
@@ -325,7 +363,7 @@ export function writePrivateFileAtomicSync(targetPath: string, content: string |
   const dir = NodePath.dirname(targetPath);
   NodeFS.mkdirSync(dir, { recursive: true, mode: 0o700 });
 
-  const temp = NodePath.join(dir, `.tmp-${randomUUID()}.tmp`);
+  const temp = NodePath.join(dir, `.tmp-${NodeCrypto.randomUUID()}.tmp`);
   const fd = NodeFS.openSync(temp, "wx", 0o600);
   let published = false;
   try {
@@ -342,7 +380,7 @@ export function writePrivateFileAtomicSync(targetPath: string, content: string |
         break;
       } catch (error) {
         if (
-          NodeOS.platform() !== "win32" ||
+          NodePath.sep !== "\\" ||
           attempt >= 5 ||
           !["EBUSY", "EPERM", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")
         )

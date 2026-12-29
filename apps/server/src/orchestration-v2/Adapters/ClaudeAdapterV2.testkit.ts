@@ -981,7 +981,10 @@ function layerClaudeAgentSdkReplay(
   );
 }
 
-/** Replays write recorded Bash output to task_started files under a scenario-owned CLAUDE_CODE_TMPDIR. */
+// 回放目录由当前场景独占。读写双方共用虚拟 UID，避免依赖宿主平台的 getuid。
+const CLAUDE_REPLAY_UID = 1000;
+
+/** 将录制的 Bash 输出写入场景独立的 CLAUDE_CODE_TMPDIR。 */
 const writeReplayTaskOutputFiles = Effect.fn("ClaudeReplay.writeTaskOutputFiles")(function* (
   transcript: ClaudeAgentSdkReplayTranscript,
 ) {
@@ -1011,6 +1014,7 @@ const writeReplayTaskOutputFiles = Effect.fn("ClaudeReplay.writeTaskOutputFiles"
     path,
     null,
     yield* HostProcess.Platform,
+    CLAUDE_REPLAY_UID,
   );
   for (const frame of frames) {
     if (frame.type !== "system" || frame.subtype !== "task_started") continue;
@@ -1047,12 +1051,21 @@ function layerClaudeProviderAdapterRegistryReplay(
             {
               instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
               displayName: undefined,
-              environment: [{ name: "CLAUDE_CODE_TMPDIR", value: tmpRoot, sensitive: false }],
+              // 在独立回放环境显式启用工具搜索，使 SDK 打开帧与不带设置覆盖的录制一致。
+              environment: [
+                { name: "CLAUDE_CODE_TMPDIR", value: tmpRoot, sensitive: false },
+                { name: "ENABLE_TOOL_SEARCH", value: "true", sensitive: false },
+              ],
               enabled: true,
               config: DEFAULT_CLAUDE_SETTINGS,
             },
             {},
-          ).pipe(Effect.map((adapter) => [adapter])),
+          ).pipe(
+            Effect.provideService(HostProcess.UserId, CLAUDE_REPLAY_UID),
+            Effect.provideService(HostProcess.HomeDirectory, tmpRoot),
+            Effect.provideService(HostProcess.Environment, {}),
+            Effect.map((adapter) => [adapter]),
+          ),
         ),
       ),
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),

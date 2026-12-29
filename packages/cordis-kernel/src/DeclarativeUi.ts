@@ -229,11 +229,12 @@ export class DeclarativeAtomStore {
     const snapshot = this.getSnapshot();
     const listeners = this.keyListeners.get(key);
     if (listeners) {
-      for (const listener of [...listeners]) {
+      // 监听器可能在回调期间取消或新增订阅，本轮只通知派发前的快照。
+      for (const listener of Array.from(listeners)) {
         listener(value);
       }
     }
-    for (const listener of [...this.anyListeners]) {
+    for (const listener of Array.from(this.anyListeners)) {
       listener(key, value, snapshot);
     }
   }

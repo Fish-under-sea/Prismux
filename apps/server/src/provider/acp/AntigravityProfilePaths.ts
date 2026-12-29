@@ -37,10 +37,9 @@ export const antigravityProfileRoot = (profileDirectory: string) =>
   NodeFSP.realpath(profileDirectory).catch(() => undefined);
 
 /**
- * Candidate runtime subdirectories beneath `GEMINI_HOME` / `profileDirectory`.
- * Official `agy` / `agy acp` writes conversations and brain logs under `antigravity-cli/`,
- * while legacy / managed Prismux profiles use `antigravity-acp/`.
- * Strictly scoped to `conversations/` and `brain/` — never reads credentials, cookies, or `state.vscdb`.
+ * 在 `GEMINI_HOME` 或 `profileDirectory` 下，官方 agy 使用 `antigravity-cli/`，
+ * 旧版和托管配置使用 `antigravity-acp/`。只访问 conversations 和 brain 下的会话记录，
+ * 禁止读取凭据、Cookie 或编辑器私有状态库。
  */
 export const ANTIGRAVITY_RUNTIME_DATA_SUBDIRS = ["antigravity-cli", "antigravity-acp"] as const;
 export type AntigravityRuntimeDataSubdir = (typeof ANTIGRAVITY_RUNTIME_DATA_SUBDIRS)[number];

@@ -1,27 +1,17 @@
-import * as NodeOS from "node:os";
-import { createHash, randomUUID } from "node:crypto";
-import {
-  cpSync,
-  createReadStream,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
-import { cp, mkdir, rm, writeFile } from "node:fs/promises";
-import * as http from "node:http";
-import * as https from "node:https";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { Readable, Writable } from "node:stream";
-import { pipeline } from "node:stream/promises";
-import { createGunzip } from "node:zlib";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeHttp from "node:http";
+import * as NodeHttps from "node:https";
+import * as NodePath from "node:path";
+import * as NodeStream from "node:stream";
+import * as NodeStreamPromises from "node:stream/promises";
+import * as NodeZlib from "node:zlib";
 import {
   BRAND,
+  OFFICIAL_PLUGIN_IDS,
   PLUGIN_INSTALL_METADATA_FILENAME,
+  formatOfficialPluginPackageName,
   isPluginStatusRoute,
   UPDATE_ENDPOINTS,
   type InstalledPluginRecord,
@@ -47,6 +37,7 @@ import {
   migrateLegacyPluginDataDir,
   resolvePluginDataDir,
 } from "./pluginDataStorage.js";
+import { isForbiddenProtoKey, isSafePluginId } from "./runtime/hookIsolation.js";
 
 const TAR_BLOCK_SIZE = 512;
 const DEFAULT_REGISTRY_URL = UPDATE_ENDPOINTS.npmRegistry;
@@ -56,10 +47,12 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_ARCHIVE_BYTES = 64 * 1024 * 1024;
 const DEFAULT_MAX_UNCOMPRESSED_BYTES = 128 * 1024 * 1024;
 const DEFAULT_MAX_ENTRY_BYTES = 32 * 1024 * 1024;
+const DEFAULT_MAX_TAR_ENTRIES = 10_000;
+const DEFAULT_MAX_TAR_METADATA_BYTES = 64 * 1024;
 // 同一目录可能由手动安装和后台更新的不同实例共享。
 const pluginWrites = new Map<string, Promise<void>>();
 async function serializePluginWrite<T>(path: string, task: () => Promise<T>): Promise<T> {
-  const key = NodeOS.platform() === "win32" ? path.toLowerCase() : path;
+  const key = NodePath.sep === "\\" ? path.toLowerCase() : path;
   const previous = pluginWrites.get(key) ?? Promise.resolve();
   const run = previous.then(task);
   const settled = run.then(
@@ -76,7 +69,6 @@ async function serializePluginWrite<T>(path: string, task: () => Promise<T>): Pr
 const INSTALL_METADATA_FILENAME = PLUGIN_INSTALL_METADATA_FILENAME;
 const SNAPSHOTS_DIR_NAME = ".snapshots";
 const MAX_PLUGIN_SNAPSHOTS = 3;
-const SAFE_PLUGIN_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const SHA1_HEX_RE = /^[0-9a-f]{40}$/;
 const BASE64_DIGEST_RE = /^[A-Za-z0-9+/]+=*$/;
@@ -207,6 +199,8 @@ export interface LocalArchiveInstallOptions {
 }
 
 export interface InstalledPluginDetails extends InstalledPluginRecord {
+  /** 仅在安装器校验了目录指定的身份、版本及归档摘要之后记录。 */
+  verifiedOfficial?: true;
   audit: PermissionAuditCard;
   registryUsed?: string;
   usedFallbackRegistry?: boolean;
@@ -416,13 +410,7 @@ function validateSafePluginId(pluginId: unknown): string {
   if (typeof pluginId !== "string" || pluginId.length === 0) {
     throw new Error('plugin.manifest.json field "id" must be a non-empty string.');
   }
-  if (
-    pluginId.includes("..") ||
-    pluginId.includes("/") ||
-    pluginId.includes("\\") ||
-    pluginId.includes("\0") ||
-    !SAFE_PLUGIN_ID_PATTERN.test(pluginId)
-  ) {
+  if (!isSafePluginId(pluginId)) {
     throw new Error(`Unsafe or invalid plugin ID: "${pluginId}".`);
   }
   return pluginId;
@@ -541,7 +529,7 @@ function parseOctalNumber(raw: string): number {
 }
 
 function parsePaxRecords(buf: Buffer): Record<string, string> {
-  const attrs: Record<string, string> = {};
+  const attrs: Record<string, string> = Object.create(null);
   let pos = 0;
   while (pos < buf.length) {
     const spaceIdx = buf.indexOf(0x20, pos);
@@ -559,7 +547,9 @@ function parsePaxRecords(buf: Buffer): Record<string, string> {
     if (eqIdx !== -1) {
       const key = record.slice(0, eqIdx);
       const value = record.slice(eqIdx + 1);
-      attrs[key] = value;
+      if (!isForbiddenProtoKey(key)) {
+        attrs[key] = value;
+      }
     }
     pos += recLen;
   }
@@ -636,23 +626,36 @@ interface ExtractedArchiveStats {
  * regular files directly to `destDir` while rejecting symlinks, hardlinks, and Tar-Slip.
  */
 async function extractSafeTarFromStream(
-  tarInput: Readable,
+  tarInput: NodeStream.Readable,
   destDir: string,
-  options?: { maxEntryBytes?: number; gunzipMaxOutputBytes?: number },
+  options?: {
+    maxEntryBytes?: number;
+    maxUncompressedBytes?: number;
+    maxEntries?: number;
+    gunzipMaxOutputBytes?: number;
+  },
 ): Promise<ExtractedArchiveStats> {
   const maxEntryBytes = options?.maxEntryBytes ?? DEFAULT_MAX_ENTRY_BYTES;
-  const resolvedDest = resolve(destDir);
-  await mkdir(resolvedDest, { recursive: true });
+  const maxUncompressedBytes = options?.maxUncompressedBytes ?? DEFAULT_MAX_UNCOMPRESSED_BYTES;
+  const maxEntries = options?.maxEntries ?? DEFAULT_MAX_TAR_ENTRIES;
+  const resolvedDest = NodePath.resolve(destDir);
+  await NodeFSP.mkdir(resolvedDest, { recursive: true });
 
   const extractedFiles: string[] = [];
   const extractedDirs: string[] = [];
   const createdDirs = new Set<string>([resolvedDest]);
+  let totalTarBytes = 0;
+  let totalEntries = 0;
 
   const ensureDir = async (dirPath: string): Promise<void> => {
     if (createdDirs.has(dirPath)) {
       return;
     }
-    await mkdir(dirPath, { recursive: true });
+    const stat = NodeFS.lstatSync(dirPath, { throwIfNoEntry: false });
+    if (stat?.isSymbolicLink()) {
+      throw new TarSecurityError(`Staging directory path is a symlink: "${dirPath}".`);
+    }
+    await NodeFSP.mkdir(dirPath, { recursive: true });
     createdDirs.add(dirPath);
   };
 
@@ -667,8 +670,8 @@ async function extractSafeTarFromStream(
   let metaChunks: Buffer[] = [];
   let currentFileChunks: Buffer[] = [];
 
-  let nextPaxAttrs: Record<string, string> = {};
-  let globalPaxAttrs: Record<string, string> = {};
+  let nextPaxAttrs: Record<string, string> = Object.create(null);
+  const globalPaxAttrs: Record<string, string> = Object.create(null);
   let nextGnuLongName: string | null = null;
 
   const processBuffer = async (): Promise<void> => {
@@ -748,6 +751,26 @@ async function extractSafeTarFromStream(
             `Tar entry exceeds maximum allowed size (${effectiveSize} > ${maxEntryBytes}).`,
           );
         }
+        if (
+          (typeflag === "x" || typeflag === "g" || typeflag === "L") &&
+          effectiveSize > DEFAULT_MAX_TAR_METADATA_BYTES
+        ) {
+          throw new TarFormatError(
+            `Tar metadata entry exceeds maximum allowed size (${effectiveSize} > ${DEFAULT_MAX_TAR_METADATA_BYTES}).`,
+          );
+        }
+        totalEntries += 1;
+        if (totalEntries > maxEntries) {
+          throw new TarFormatError(
+            `Tar archive exceeds maximum allowed entry count (${maxEntries}).`,
+          );
+        }
+        totalTarBytes += TAR_BLOCK_SIZE + effectiveSize;
+        if (totalTarBytes > maxUncompressedBytes) {
+          throw new TarFormatError(
+            `Tar archive exceeds maximum allowed uncompressed size (${maxUncompressedBytes} bytes).`,
+          );
+        }
 
         const rawPath =
           nextGnuLongName ??
@@ -757,15 +780,15 @@ async function extractSafeTarFromStream(
         if (typeflag === "0" || typeflag === "5") {
           const normalized = normalizeAndValidateTarPath(rawPath, typeflag === "5");
           // Consume per-entry overrides only for real filesystem entries.
-          nextPaxAttrs = {};
+          nextPaxAttrs = Object.create(null);
           nextGnuLongName = null;
           currentPath = normalized;
 
           if (typeflag === "5") {
             if (normalized !== null) {
-              const targetDir = resolve(resolvedDest, normalized);
-              const rel = relative(resolvedDest, targetDir);
-              if (rel.startsWith("..") || isAbsolute(rel)) {
+              const targetDir = NodePath.resolve(resolvedDest, normalized);
+              const rel = NodePath.relative(resolvedDest, targetDir);
+              if (rel.startsWith("..") || NodePath.isAbsolute(rel)) {
                 throw new TarSecurityError(
                   `Directory path escaped staging directory: "${rawPath}".`,
                 );
@@ -788,13 +811,17 @@ async function extractSafeTarFromStream(
 
         if (effectiveSize === 0 && currentPaddingBytes === 0) {
           if (currentType === "0" && currentPath !== null) {
-            const targetFile = resolve(resolvedDest, currentPath);
-            const rel = relative(resolvedDest, targetFile);
-            if (rel.startsWith("..") || isAbsolute(rel) || rel === "") {
+            const targetFile = NodePath.resolve(resolvedDest, currentPath);
+            const rel = NodePath.relative(resolvedDest, targetFile);
+            if (rel.startsWith("..") || NodePath.isAbsolute(rel) || rel === "") {
               throw new TarSecurityError(`File path escaped staging directory: "${currentPath}".`);
             }
-            await ensureDir(dirname(targetFile));
-            await writeFile(targetFile, Buffer.alloc(0));
+            await ensureDir(NodePath.dirname(targetFile));
+            const existingTarget = NodeFS.lstatSync(targetFile, { throwIfNoEntry: false });
+            if (existingTarget?.isSymbolicLink()) {
+              throw new TarSecurityError(`Refusing to overwrite symlink target: "${currentPath}".`);
+            }
+            await NodeFSP.writeFile(targetFile, Buffer.alloc(0));
             extractedFiles.push(currentPath);
           }
           state = "header";
@@ -827,22 +854,23 @@ async function extractSafeTarFromStream(
               ...parsePaxRecords(Buffer.concat(metaChunks)),
             };
           } else if (currentType === "g") {
-            globalPaxAttrs = {
-              ...globalPaxAttrs,
-              ...parsePaxRecords(Buffer.concat(metaChunks)),
-            };
+            Object.assign(globalPaxAttrs, parsePaxRecords(Buffer.concat(metaChunks)));
           } else if (currentType === "L") {
             const longStr = Buffer.concat(metaChunks).toString("utf8");
             const nul = longStr.indexOf("\0");
             nextGnuLongName = nul === -1 ? longStr : longStr.slice(0, nul);
           } else if (currentType === "0" && currentPath !== null) {
-            const targetFile = resolve(resolvedDest, currentPath);
-            const rel = relative(resolvedDest, targetFile);
-            if (rel.startsWith("..") || isAbsolute(rel) || rel === "") {
+            const targetFile = NodePath.resolve(resolvedDest, currentPath);
+            const rel = NodePath.relative(resolvedDest, targetFile);
+            if (rel.startsWith("..") || NodePath.isAbsolute(rel) || rel === "") {
               throw new TarSecurityError(`File path escaped staging directory: "${currentPath}".`);
             }
-            await ensureDir(dirname(targetFile));
-            await writeFile(targetFile, Buffer.concat(currentFileChunks));
+            await ensureDir(NodePath.dirname(targetFile));
+            const existingTarget = NodeFS.lstatSync(targetFile, { throwIfNoEntry: false });
+            if (existingTarget?.isSymbolicLink()) {
+              throw new TarSecurityError(`Refusing to overwrite symlink target: "${currentPath}".`);
+            }
+            await NodeFSP.writeFile(targetFile, Buffer.concat(currentFileChunks));
             extractedFiles.push(currentPath);
           }
           metaChunks = [];
@@ -866,7 +894,7 @@ async function extractSafeTarFromStream(
     }
   };
 
-  const sink = new Writable({
+  const sink = new NodeStream.Writable({
     write(chunk: Buffer, _encoding, callback): void {
       pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
       void processBuffer().then(
@@ -884,12 +912,12 @@ async function extractSafeTarFromStream(
   });
 
   if (options?.gunzipMaxOutputBytes !== undefined) {
-    const gunzip = createGunzip({
+    const gunzip = NodeZlib.createGunzip({
       maxOutputLength: options.gunzipMaxOutputBytes,
     });
-    await pipeline(tarInput, gunzip, sink);
+    await NodeStreamPromises.pipeline(tarInput, gunzip, sink);
   } else {
-    await pipeline(tarInput, sink);
+    await NodeStreamPromises.pipeline(tarInput, sink);
   }
   return { files: extractedFiles, dirs: extractedDirs };
 }
@@ -909,16 +937,16 @@ interface StreamExtractResult {
  * archive size caps + Tar-Slip / symlink defenses.
  */
 async function streamArchiveToStaging(
-  source: Readable,
+  source: NodeStream.Readable,
   stagingDir: string,
   options: {
     maxArchiveBytes: number;
     maxUncompressedBytes: number;
   },
 ): Promise<StreamExtractResult> {
-  const hash256 = createHash("sha256");
-  const hash512 = createHash("sha512");
-  const hash1 = createHash("sha1");
+  const hash256 = NodeCrypto.createHash("sha256");
+  const hash512 = NodeCrypto.createHash("sha512");
+  const hash1 = NodeCrypto.createHash("sha1");
   let totalBytes = 0;
 
   const iterator = source[Symbol.asyncIterator]();
@@ -981,8 +1009,9 @@ async function streamArchiveToStaging(
       }
     }
 
-    const rawReadable = Readable.from(generateRawChunks());
+    const rawReadable = NodeStream.Readable.from(generateRawChunks());
     const stats = await extractSafeTarFromStream(rawReadable, stagingDir, {
+      maxUncompressedBytes: options.maxUncompressedBytes,
       gunzipMaxOutputBytes: isGzip ? options.maxUncompressedBytes : undefined,
     });
 
@@ -1001,8 +1030,8 @@ async function streamArchiveToStaging(
 
 interface HttpResponseStream {
   statusCode: number;
-  headers: http.IncomingHttpHeaders;
-  stream: http.IncomingMessage;
+  headers: NodeHttp.IncomingHttpHeaders;
+  stream: NodeHttp.IncomingMessage;
   finalUrl: string;
 }
 
@@ -1072,7 +1101,7 @@ function openHttpStream(
       return;
     }
 
-    const transport = parsedUrl.protocol === "https:" ? https : http;
+    const transport = parsedUrl.protocol === "https:" ? NodeHttps : NodeHttp;
     const req = transport.request(
       parsedUrl,
       {
@@ -1188,7 +1217,7 @@ async function fetchJsonViaHttp(
     return JSON.parse(text) as unknown;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`Invalid JSON response from ${url}: ${message}`);
+    throw new Error(`Invalid JSON response from ${url}: ${message}`, { cause: error });
   }
 }
 
@@ -1410,15 +1439,15 @@ function verifyExtractedIntegrity(
 }
 
 function readJsonFileRecord(filePath: string, label: string): Record<string, unknown> {
-  if (!existsSync(filePath)) {
+  if (!NodeFS.existsSync(filePath)) {
     throw new Error(`Plugin archive is missing required ${label}.`);
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(readFileSync(filePath, "utf8"));
+    parsed = JSON.parse(NodeFS.readFileSync(filePath, "utf8"));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`Invalid JSON in ${label}: ${message}`);
+    throw new Error(`Invalid JSON in ${label}: ${message}`, { cause: error });
   }
   if (!isPlainRecord(parsed)) {
     throw new Error(`${label} must be a JSON object.`);
@@ -1541,9 +1570,9 @@ function validateExtractedManifest(raw: Record<string, unknown>): PluginManifest
     realms: [...realmsRaw],
     permissions: [...permissionsRaw],
     modelVisible: modelVisibleRaw,
-    behaviors: isPlainRecord(raw["behaviors"])
-      ? (raw["behaviors"] as PluginManifest["behaviors"])
-      : undefined,
+    ...(isPlainRecord(raw["behaviors"])
+      ? { behaviors: raw["behaviors"] as PluginManifest["behaviors"] }
+      : {}),
     ...(settingsEntry !== undefined ? { settingsEntry } : {}),
     ...(uiRaw === "components" ? { ui: "components" as const } : {}),
   } as PluginManifest;
@@ -1555,11 +1584,11 @@ function resolvePluginRootInStaging(stagingDir: string, extractedFiles: readonly
   }
 
   const allInsidePackageDir = extractedFiles.every((filePath) => filePath.startsWith("package/"));
-  const packagedDir = join(stagingDir, "package");
+  const packagedDir = NodePath.join(stagingDir, "package");
   if (
     allInsidePackageDir &&
-    existsSync(join(packagedDir, "package.json")) &&
-    !existsSync(join(stagingDir, "package.json"))
+    NodeFS.existsSync(NodePath.join(packagedDir, "package.json")) &&
+    !NodeFS.existsSync(NodePath.join(stagingDir, "package.json"))
   ) {
     return packagedDir;
   }
@@ -1837,10 +1866,10 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
       throw new Error(`Invalid hostVersion SemVer 2.0 string: "${options.hostVersion}".`);
     }
 
-    this.pluginsDir = resolve(options.pluginsDir);
+    this.pluginsDir = NodePath.resolve(options.pluginsDir);
     this.pluginDataRoot =
       options.pluginDataRoot && options.pluginDataRoot.trim().length > 0
-        ? resolve(options.pluginDataRoot)
+        ? NodePath.resolve(options.pluginDataRoot)
         : derivePluginDataRootFromPluginsDir(this.pluginsDir);
     this.hostVersion = options.hostVersion;
     this.defaultRegistryUrl = normalizeBaseUrl(options.defaultRegistryUrl ?? DEFAULT_REGISTRY_URL);
@@ -1891,11 +1920,11 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
   }
 
   async loadOfficialCatalog(catalogPath: string): Promise<OfficialPluginCatalog> {
-    const resolved = resolve(catalogPath);
-    if (!existsSync(resolved)) {
+    const resolved = NodePath.resolve(catalogPath);
+    if (!NodeFS.existsSync(resolved)) {
       throw new Error(`Official plugin catalog not found: ${resolved}`);
     }
-    const raw = JSON.parse(readFileSync(resolved, "utf8")) as unknown;
+    const raw = JSON.parse(NodeFS.readFileSync(resolved, "utf8")) as unknown;
     if (!isPlainRecord(raw) || raw["schemaVersion"] !== 1 || !Array.isArray(raw["plugins"])) {
       throw new Error(`Invalid official plugin catalog schema: ${resolved}`);
     }
@@ -1918,7 +1947,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
     }
 
     const buf = Buffer.isBuffer(archiveBytes) ? archiveBytes : Buffer.from(archiveBytes);
-    const actualSha = createHash("sha256").update(buf).digest("hex");
+    const actualSha = NodeCrypto.createHash("sha256").update(buf).digest("hex");
     if (actualSha !== expectedSha) {
       throw new ChecksumMismatchError(expectedSha, actualSha, "sha256");
     }
@@ -1934,7 +1963,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
       throw new EngineIncompatibleError(entryEngineResult);
     }
 
-    const details = await this.installFromReadable(Readable.from([buf]), {
+    const details = await this.installFromReadable(NodeStream.Readable.from([buf]), {
       packageNameHint: entry.packageName,
       expectedSha256: expectedSha,
       expectedPluginId: entry.id,
@@ -1964,7 +1993,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
       throw new TarFormatError("Local plugin archive is empty.");
     }
     const hostVersion = options?.hostVersion ?? this.hostVersion;
-    const details = await this.installFromReadable(Readable.from([buf]), {
+    const details = await this.installFromReadable(NodeStream.Readable.from([buf]), {
       packageNameHint: options?.fileName?.trim() || "local-plugin.wb-plugin",
       expectedSha256: options?.expectedSha256,
       expectedPluginId: options?.expectedPluginId,
@@ -1984,14 +2013,14 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
 
     if (
       /^file:/i.test(specInput) ||
-      isAbsolute(specInput) ||
+      NodePath.isAbsolute(specInput) ||
       /^[A-Za-z]:[\\/]/.test(specInput) ||
       specInput.includes("\\") ||
       specInput === "." ||
       specInput === ".." ||
       specInput.startsWith("./") ||
       specInput.startsWith("../") ||
-      existsSync(specInput)
+      NodeFS.existsSync(specInput)
     ) {
       throw new Error(
         "Local filesystem paths and file:// URLs are forbidden in installFromNpm; use installLocalArchive with archive bytes instead.",
@@ -2129,22 +2158,22 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
 
   async getInstalledRecord(pluginId: string): Promise<InstalledPluginDetails | null> {
     const safeId = validateSafePluginId(pluginId);
-    const metaPath = resolve(this.pluginsDir, safeId, INSTALL_METADATA_FILENAME);
-    if (!existsSync(metaPath)) {
+    const metaPath = NodePath.resolve(this.pluginsDir, safeId, INSTALL_METADATA_FILENAME);
+    if (!NodeFS.existsSync(metaPath)) {
       return null;
     }
     return this.readInstalledMetadata(metaPath, safeId);
   }
   private readInstalledMetadata(metaPath: string, id: string): InstalledPluginDetails | null {
     try {
-      const record = JSON.parse(readFileSync(metaPath, "utf8")) as InstalledPluginDetails;
+      const record = JSON.parse(NodeFS.readFileSync(metaPath, "utf8")) as InstalledPluginDetails;
       if (
         record?.manifest?.id !== id ||
         typeof record.manifest.version !== "string" ||
         !record.manifest.version.trim()
       )
         throw new Error("插件标识或版本无效");
-      return record;
+      return { ...record, installPath: NodePath.dirname(metaPath) };
     } catch {
       console.warn(`跳过损坏或无法读取的插件安装记录：${metaPath}`);
       return null;
@@ -2152,17 +2181,17 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
   }
 
   async listInstalled(): Promise<InstalledPluginDetails[]> {
-    if (!existsSync(this.pluginsDir)) {
+    if (!NodeFS.existsSync(this.pluginsDir)) {
       return [];
     }
-    const entries = readdirSync(this.pluginsDir, { withFileTypes: true });
+    const entries = NodeFS.readdirSync(this.pluginsDir, { withFileTypes: true });
     const records: InstalledPluginDetails[] = [];
     for (const entry of entries) {
       if (!entry.isDirectory() || entry.name.startsWith(".")) {
         continue;
       }
-      const metaPath = join(this.pluginsDir, entry.name, INSTALL_METADATA_FILENAME);
-      if (existsSync(metaPath)) {
+      const metaPath = NodePath.join(this.pluginsDir, entry.name, INSTALL_METADATA_FILENAME);
+      if (NodeFS.existsSync(metaPath)) {
         const record = this.readInstalledMetadata(metaPath, entry.name);
         if (record) records.push(record);
       }
@@ -2172,24 +2201,24 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
 
   listSnapshots(pluginId: string): string[] {
     const safeId = validateSafePluginId(pluginId);
-    const pluginSnapRoot = resolve(this.pluginsDir, SNAPSHOTS_DIR_NAME, safeId);
-    if (!existsSync(pluginSnapRoot)) {
+    const pluginSnapRoot = NodePath.resolve(this.pluginsDir, SNAPSHOTS_DIR_NAME, safeId);
+    if (!NodeFS.existsSync(pluginSnapRoot)) {
       return [];
     }
-    const entries = readdirSync(pluginSnapRoot, { withFileTypes: true });
+    const entries = NodeFS.readdirSync(pluginSnapRoot, { withFileTypes: true });
     const versions: Array<{ version: string; mtimeMs: number }> = [];
     for (const entry of entries) {
       if (!entry.isDirectory()) {
         continue;
       }
-      const metaPath = join(pluginSnapRoot, entry.name, INSTALL_METADATA_FILENAME);
-      if (!existsSync(metaPath)) {
+      const metaPath = NodePath.join(pluginSnapRoot, entry.name, INSTALL_METADATA_FILENAME);
+      if (!NodeFS.existsSync(metaPath)) {
         continue;
       }
       try {
-        const parsed = JSON.parse(readFileSync(metaPath, "utf8")) as InstalledPluginDetails;
+        const parsed = JSON.parse(NodeFS.readFileSync(metaPath, "utf8")) as InstalledPluginDetails;
         const ver = parsed.manifest?.version ?? entry.name;
-        const mtimeMs = statSync(metaPath).mtimeMs;
+        const mtimeMs = NodeFS.statSync(metaPath).mtimeMs;
         versions.push({ version: ver, mtimeMs });
       } catch {
         // Ignore corrupted snapshot entries.
@@ -2200,10 +2229,10 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
 
   async rollback(pluginId: string, targetVersion?: string): Promise<InstalledPluginDetails> {
     const safeId = validateSafePluginId(pluginId);
-    return serializePluginWrite(resolve(this.pluginsDir, safeId), async () => {
+    return serializePluginWrite(NodePath.resolve(this.pluginsDir, safeId), async () => {
       const current = await this.getInstalledRecord(safeId);
-      const pluginSnapRoot = resolve(this.pluginsDir, SNAPSHOTS_DIR_NAME, safeId);
-      if (!existsSync(pluginSnapRoot)) {
+      const pluginSnapRoot = NodePath.resolve(this.pluginsDir, SNAPSHOTS_DIR_NAME, safeId);
+      if (!NodeFS.existsSync(pluginSnapRoot)) {
         throw new Error(`插件 "${safeId}" 没有可回滚的历史版本快照。`);
       }
 
@@ -2213,20 +2242,20 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
         throw new Error(`插件 "${safeId}" 没有找到可回滚的目标版本快照。`);
       }
 
-      const snapDir = resolve(pluginSnapRoot, sanitizeSnapshotSegment(desiredVersion));
-      const snapMetaPath = join(snapDir, INSTALL_METADATA_FILENAME);
-      if (!existsSync(snapMetaPath)) {
+      const snapDir = NodePath.resolve(pluginSnapRoot, sanitizeSnapshotSegment(desiredVersion));
+      const snapMetaPath = NodePath.join(snapDir, INSTALL_METADATA_FILENAME);
+      if (!NodeFS.existsSync(snapMetaPath)) {
         throw new Error(`插件 "${safeId}" 的目标版本快照 v${desiredVersion} 不存在或已损坏。`);
       }
 
       const snapshotRecord = JSON.parse(
-        readFileSync(snapMetaPath, "utf8"),
+        NodeFS.readFileSync(snapMetaPath, "utf8"),
       ) as InstalledPluginDetails;
-      const stagingDir = resolve(this.pluginsDir, `.rollback-${randomUUID()}`);
-      const targetDir = resolve(this.pluginsDir, safeId);
+      const stagingDir = NodePath.resolve(this.pluginsDir, `.rollback-${NodeCrypto.randomUUID()}`);
+      const targetDir = NodePath.resolve(this.pluginsDir, safeId);
 
       try {
-        await cp(snapDir, stagingDir, { recursive: true, force: true });
+        await NodeFSP.cp(snapDir, stagingDir, { recursive: true, force: true });
         const restored: InstalledPluginDetails = {
           ...snapshotRecord,
           distribution: "managed",
@@ -2237,8 +2266,8 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
             ? { previousVersion: current.manifest.version }
             : {}),
         };
-        await writeFile(
-          join(stagingDir, INSTALL_METADATA_FILENAME),
+        await NodeFSP.writeFile(
+          NodePath.join(stagingDir, INSTALL_METADATA_FILENAME),
           `${JSON.stringify(restored, null, 2)}\n`,
           "utf8",
         );
@@ -2251,35 +2280,40 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
         );
         return restored;
       } finally {
-        await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
+        await NodeFSP.rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
       }
     });
   }
 
   async uninstall(pluginId: string, options?: UninstallPluginOptions): Promise<void> {
     const safeId = validateSafePluginId(pluginId);
-    return serializePluginWrite(resolve(this.pluginsDir, safeId), async () => {
-      const targetDir = resolve(this.pluginsDir, safeId);
-      const rel = relative(this.pluginsDir, targetDir);
-      if (rel.startsWith("..") || isAbsolute(rel) || rel === "" || rel.includes(sep)) {
+    return serializePluginWrite(NodePath.resolve(this.pluginsDir, safeId), async () => {
+      const targetDir = NodePath.resolve(this.pluginsDir, safeId);
+      const rel = NodePath.relative(this.pluginsDir, targetDir);
+      if (
+        rel.startsWith("..") ||
+        NodePath.isAbsolute(rel) ||
+        rel === "" ||
+        rel.includes(NodePath.sep)
+      ) {
         throw new Error(`Unsafe plugin uninstall path: "${targetDir}".`);
       }
-      await rm(targetDir, { recursive: true, force: true });
-      const snapDir = resolve(this.pluginsDir, SNAPSHOTS_DIR_NAME, safeId);
-      await rm(snapDir, { recursive: true, force: true });
+      await NodeFSP.rm(targetDir, { recursive: true, force: true });
+      const snapDir = NodePath.resolve(this.pluginsDir, SNAPSHOTS_DIR_NAME, safeId);
+      await NodeFSP.rm(snapDir, { recursive: true, force: true });
 
       if (options?.purgeData === true) {
         const dataDir = this.getPluginDataDir(safeId);
-        const dataRel = relative(this.pluginDataRoot, dataDir);
+        const dataRel = NodePath.relative(this.pluginDataRoot, dataDir);
         if (
           dataRel.startsWith("..") ||
-          isAbsolute(dataRel) ||
+          NodePath.isAbsolute(dataRel) ||
           dataRel === "" ||
-          dataRel.includes(sep)
+          dataRel.includes(NodePath.sep)
         ) {
           throw new Error(`Unsafe plugin data purge path: "${dataDir}".`);
         }
-        await rm(dataDir, { recursive: true, force: true });
+        await NodeFSP.rm(dataDir, { recursive: true, force: true });
       }
     });
   }
@@ -2426,7 +2460,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
   }
 
   private async installFromReadable(
-    source: Readable,
+    source: NodeStream.Readable,
     options: {
       packageNameHint: string;
       expectedSha256?: string;
@@ -2444,9 +2478,9 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
       hostVersion: string;
     },
   ): Promise<InstalledPluginDetails> {
-    mkdirSync(this.pluginsDir, { recursive: true });
-    const stagingDir = resolve(this.pluginsDir, `.staging-${randomUUID()}`);
-    mkdirSync(stagingDir, { recursive: true });
+    NodeFS.mkdirSync(this.pluginsDir, { recursive: true });
+    const stagingDir = NodePath.resolve(this.pluginsDir, `.staging-${NodeCrypto.randomUUID()}`);
+    NodeFS.mkdirSync(stagingDir, { recursive: true });
 
     try {
       const extracted = await streamArchiveToStaging(source, stagingDir, {
@@ -2463,7 +2497,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
 
       let pluginRoot = resolvePluginRootInStaging(stagingDir, extracted.files);
       let packageJson = readJsonFileRecord(
-        join(pluginRoot, "package.json"),
+        NodePath.join(pluginRoot, "package.json"),
         "package.json",
       ) as PluginPackageJsonLike;
 
@@ -2489,10 +2523,10 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
       // Transparently unwrap the nested `.wb-plugin` under the same security guarantees.
       const nestedWbArchive = findNestedWbPluginArchive(pluginRoot, packageJson);
       if (nestedWbArchive !== null) {
-        const unwrappedDir = resolve(stagingDir, ".unwrapped");
-        mkdirSync(unwrappedDir, { recursive: true });
+        const unwrappedDir = NodePath.resolve(stagingDir, ".unwrapped");
+        NodeFS.mkdirSync(unwrappedDir, { recursive: true });
         const innerExtracted = await streamArchiveToStaging(
-          createReadStream(nestedWbArchive),
+          NodeFS.createReadStream(nestedWbArchive),
           unwrappedDir,
           {
             maxArchiveBytes: this.maxArchiveBytes,
@@ -2511,7 +2545,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
         }
         pluginRoot = resolvePluginRootInStaging(unwrappedDir, innerExtracted.files);
         packageJson = readJsonFileRecord(
-          join(pluginRoot, "package.json"),
+          NodePath.join(pluginRoot, "package.json"),
           "package.json",
         ) as PluginPackageJsonLike;
         const innerEngineResult = checkPackageEngineCompatibility(packageJson, options.hostVersion);
@@ -2528,7 +2562,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
       }
 
       const manifestRaw = readJsonFileRecord(
-        join(pluginRoot, "plugin.manifest.json"),
+        NodePath.join(pluginRoot, "plugin.manifest.json"),
         "plugin.manifest.json",
       );
       const manifest = validateExtractedManifest(manifestRaw);
@@ -2589,9 +2623,9 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
         throw new PermissionAuditRequiredError(audit);
       }
 
-      const targetDir = resolve(this.pluginsDir, manifest.id);
-      const relTarget = relative(this.pluginsDir, targetDir);
-      if (relTarget.startsWith("..") || isAbsolute(relTarget) || relTarget === "") {
+      const targetDir = NodePath.resolve(this.pluginsDir, manifest.id);
+      const relTarget = NodePath.relative(this.pluginsDir, targetDir);
+      if (relTarget.startsWith("..") || NodePath.isAbsolute(relTarget) || relTarget === "") {
         throw new Error(`Unsafe plugin installation target: "${targetDir}".`);
       }
 
@@ -2609,13 +2643,22 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
           installPath: targetDir,
           installedAt: Date.now(),
           sha256: effectiveSha256,
+          ...(options.expectedPluginId === manifest.id &&
+          options.expectedPackageName === packageName &&
+          options.expectedVersion === manifest.version &&
+          OFFICIAL_PLUGIN_IDS.some((id) => id === manifest.id) &&
+          packageName === formatOfficialPluginPackageName(manifest.id) &&
+          (options.expectedInnerSha256 ?? options.expectedSha256)?.trim().toLowerCase() ===
+            effectiveSha256
+            ? { verifiedOfficial: true }
+            : {}),
           audit,
           ...(previousVersion !== undefined ? { previousVersion } : {}),
           ignoredInstallScripts: [...audit.ignoredInstallScripts],
         };
 
-        writeFileSync(
-          join(pluginRoot, INSTALL_METADATA_FILENAME),
+        NodeFS.writeFileSync(
+          NodePath.join(pluginRoot, INSTALL_METADATA_FILENAME),
           `${JSON.stringify(details, null, 2)}\n`,
           "utf8",
         );
@@ -2629,7 +2672,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
         return details;
       });
     } finally {
-      rmSync(stagingDir, { recursive: true, force: true });
+      NodeFS.rmSync(stagingDir, { recursive: true, force: true });
     }
   }
 
@@ -2638,35 +2681,35 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
     pluginId: string,
     nextVersion: string,
   ): Promise<void> {
-    const existingMetaPath = join(existingDir, INSTALL_METADATA_FILENAME);
-    if (!existsSync(existingMetaPath)) {
+    const existingMetaPath = NodePath.join(existingDir, INSTALL_METADATA_FILENAME);
+    if (!NodeFS.existsSync(existingMetaPath)) {
       return;
     }
     try {
       const existingRecord = JSON.parse(
-        readFileSync(existingMetaPath, "utf8"),
+        NodeFS.readFileSync(existingMetaPath, "utf8"),
       ) as InstalledPluginDetails;
       const prevVer = existingRecord.manifest?.version;
       if (typeof prevVer !== "string" || prevVer.length === 0 || prevVer === nextVersion) {
         return;
       }
 
-      const snapRoot = resolve(this.pluginsDir, SNAPSHOTS_DIR_NAME, pluginId);
-      await mkdir(snapRoot, { recursive: true });
-      const snapTarget = join(snapRoot, sanitizeSnapshotSegment(prevVer));
-      await rm(snapTarget, { recursive: true, force: true });
-      await cp(existingDir, snapTarget, { recursive: true, force: true });
+      const snapRoot = NodePath.resolve(this.pluginsDir, SNAPSHOTS_DIR_NAME, pluginId);
+      await NodeFSP.mkdir(snapRoot, { recursive: true });
+      const snapTarget = NodePath.join(snapRoot, sanitizeSnapshotSegment(prevVer));
+      await NodeFSP.rm(snapTarget, { recursive: true, force: true });
+      await NodeFSP.cp(existingDir, snapTarget, { recursive: true, force: true });
 
       // Keep at most MAX_PLUGIN_SNAPSHOTS snapshots per plugin (most recent first).
-      const allSnaps = readdirSync(snapRoot, { withFileTypes: true })
+      const allSnaps = NodeFS.readdirSync(snapRoot, { withFileTypes: true })
         .filter((e) => e.isDirectory())
         .map((e) => {
-          const dir = join(snapRoot, e.name);
-          return { dir, mtimeMs: statSync(dir).mtimeMs };
+          const dir = NodePath.join(snapRoot, e.name);
+          return { dir, mtimeMs: NodeFS.statSync(dir).mtimeMs };
         })
         .sort((a, b) => b.mtimeMs - a.mtimeMs);
       for (const stale of allSnaps.slice(MAX_PLUGIN_SNAPSHOTS)) {
-        await rm(stale.dir, { recursive: true, force: true });
+        await NodeFSP.rm(stale.dir, { recursive: true, force: true });
       }
     } catch {
       // Snapshot failure should never block an install/upgrade.
@@ -2679,7 +2722,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
     pluginId: string,
     nextVersion: string,
   ): Promise<void> {
-    const hasExisting = existsSync(targetDir);
+    const hasExisting = NodeFS.existsSync(targetDir);
     if (!hasExisting) {
       await moveDirectoryResilient(stagedPluginRoot, targetDir);
       return;
@@ -2694,7 +2737,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
         pluginId,
         targetDataDir: persistentDataDir,
         installPath: targetDir,
-        snapshotsRoot: resolve(this.pluginsDir, SNAPSHOTS_DIR_NAME, pluginId),
+        snapshotsRoot: NodePath.resolve(this.pluginsDir, SNAPSHOTS_DIR_NAME, pluginId),
       });
     } catch {
       // Best-effort legacy migration should never block an install/upgrade.
@@ -2702,12 +2745,15 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
 
     await this.saveVersionSnapshot(targetDir, pluginId, nextVersion);
 
-    const backupDir = resolve(this.pluginsDir, `.backup-${pluginId}-${randomUUID()}`);
+    const backupDir = NodePath.resolve(
+      this.pluginsDir,
+      `.backup-${pluginId}-${NodeCrypto.randomUUID()}`,
+    );
     await moveDirectoryResilient(targetDir, backupDir);
     try {
       await moveDirectoryResilient(stagedPluginRoot, targetDir);
     } catch (error) {
-      if (!existsSync(targetDir) && existsSync(backupDir)) {
+      if (!NodeFS.existsSync(targetDir) && NodeFS.existsSync(backupDir)) {
         try {
           await moveDirectoryResilient(backupDir, targetDir);
         } catch {
@@ -2716,7 +2762,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
       }
       throw error;
     }
-    await rm(backupDir, { recursive: true, force: true });
+    await NodeFSP.rm(backupDir, { recursive: true, force: true });
   }
 }
 
@@ -2729,15 +2775,15 @@ function findNestedWbPluginArchive(
   if (
     hasMain ||
     hasExports ||
-    existsSync(join(pluginRoot, "dist", "index.js")) ||
-    existsSync(join(pluginRoot, "index.js"))
+    NodeFS.existsSync(NodePath.join(pluginRoot, "dist", "index.js")) ||
+    NodeFS.existsSync(NodePath.join(pluginRoot, "index.js"))
   ) {
     return null;
   }
 
   let wbCandidates: string[];
   try {
-    wbCandidates = readdirSync(pluginRoot, { withFileTypes: true })
+    wbCandidates = NodeFS.readdirSync(pluginRoot, { withFileTypes: true })
       .filter((entry) => entry.isFile() && entry.name.endsWith(".wb-plugin"))
       .map((entry) => entry.name)
       .sort();
@@ -2748,7 +2794,7 @@ function findNestedWbPluginArchive(
   if (wbCandidates.length !== 1) {
     return null;
   }
-  return join(pluginRoot, wbCandidates[0]!);
+  return NodePath.join(pluginRoot, wbCandidates[0]!);
 }
 
 function sanitizeSnapshotSegment(version: string): string {
@@ -2774,7 +2820,7 @@ async function moveDirectoryResilient(src: string, dest: string): Promise<void> 
   let lastError: unknown;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
-      renameSync(src, dest);
+      NodeFS.renameSync(src, dest);
       return;
     } catch (error) {
       lastError = error;
@@ -2790,8 +2836,8 @@ async function moveDirectoryResilient(src: string, dest: string): Promise<void> 
   // Fallback for Windows AV/indexer locks or cross-device EXDEV moves:
   // copy cleanly into destination and remove source.
   try {
-    cpSync(src, dest, { recursive: true, force: true });
-    rmSync(src, { recursive: true, force: true });
+    NodeFS.cpSync(src, dest, { recursive: true, force: true });
+    NodeFS.rmSync(src, { recursive: true, force: true });
   } catch {
     throw lastError;
   }
@@ -2799,7 +2845,7 @@ async function moveDirectoryResilient(src: string, dest: string): Promise<void> 
 
 export function isOfficialPluginDirStat(pluginDir: string): boolean {
   try {
-    return statSync(pluginDir).isDirectory();
+    return NodeFS.statSync(pluginDir).isDirectory();
   } catch {
     return false;
   }

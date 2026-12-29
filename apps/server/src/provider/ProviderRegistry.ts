@@ -39,6 +39,7 @@ import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMuta
 import {
   hydrateCachedProvider,
   isCachedProviderCorrelated,
+  isSameWorkspaceSnapshotCwd,
   orderProviderSnapshots,
   readProviderStatusCache,
   resolveProviderStatusCachePath,
@@ -155,28 +156,18 @@ const hasModelCapabilities = (model: ServerProvider["models"][number]): boolean 
 
 const MAX_WORKSPACE_SNAPSHOTS_PER_PROVIDER = 16;
 
-function normalizeWorkspaceSnapshotCwd(cwd: string): string {
-  const trimmed = cwd.trim();
-  if (process.platform === "win32") {
-    return trimmed.replaceAll("/", "\\").replace(/\\+$/, "").toLowerCase();
-  }
-  return trimmed.replace(/\/+$/, "");
-}
-
-function isSameWorkspaceSnapshotCwd(left: string, right: string): boolean {
-  return (
-    left === right || normalizeWorkspaceSnapshotCwd(left) === normalizeWorkspaceSnapshotCwd(right)
-  );
-}
-
-function dropProviderWorkspaceSnapshot(provider: ServerProvider, cwd: string): ServerProvider {
+function dropProviderWorkspaceSnapshot(
+  provider: ServerProvider,
+  cwd: string,
+  platform?: NodeJS.Platform,
+): ServerProvider {
   return provider.workspaceSnapshots?.some((snapshot) =>
-    isSameWorkspaceSnapshotCwd(snapshot.cwd, cwd),
+    isSameWorkspaceSnapshotCwd(snapshot.cwd, cwd, platform),
   )
     ? {
         ...provider,
         workspaceSnapshots: provider.workspaceSnapshots.filter(
-          (snapshot) => !isSameWorkspaceSnapshotCwd(snapshot.cwd, cwd),
+          (snapshot) => !isSameWorkspaceSnapshotCwd(snapshot.cwd, cwd, platform),
         ),
       }
     : provider;
@@ -186,9 +177,10 @@ export function upsertProviderWorkspaceSnapshot(
   provider: ServerProvider,
   cwd: string,
   scopedSnapshot: ProviderWorkspaceSnapshot,
+  platform?: NodeJS.Platform,
 ): ServerProvider {
   const previousSnapshot = provider.workspaceSnapshots?.find((snapshot) =>
-    isSameWorkspaceSnapshotCwd(snapshot.cwd, cwd),
+    isSameWorkspaceSnapshotCwd(snapshot.cwd, cwd, platform),
   );
   const optionDescriptors = scopedSnapshot.optionDescriptors ?? previousSnapshot?.optionDescriptors;
   const models = scopedSnapshot.workspaceModelsPending
@@ -225,7 +217,7 @@ export function upsertProviderWorkspaceSnapshot(
     ...provider,
     workspaceSnapshots: [
       ...(provider.workspaceSnapshots ?? []).filter(
-        (snapshot) => !isSameWorkspaceSnapshotCwd(snapshot.cwd, cwd),
+        (snapshot) => !isSameWorkspaceSnapshotCwd(snapshot.cwd, cwd, platform),
       ),
       workspaceSnapshot,
     ].slice(-MAX_WORKSPACE_SNAPSHOTS_PER_PROVIDER),
@@ -388,6 +380,7 @@ const retainsReadyCatalog = (
 export const mergeProviderSnapshot = (
   previousProvider: ServerProvider | undefined,
   nextProvider: ServerProvider,
+  platform?: NodeJS.Platform,
 ): ServerProvider => {
   if (!previousProvider) {
     return nextProvider;
@@ -423,7 +416,7 @@ export const mergeProviderSnapshot = (
           ...(previousWorkspaceSnapshots ?? []).filter(
             ({ cwd }) =>
               !nextWorkspaceSnapshots.some((snapshot) =>
-                isSameWorkspaceSnapshotCwd(snapshot.cwd, cwd),
+                isSameWorkspaceSnapshotCwd(snapshot.cwd, cwd, platform),
               ),
           ),
           ...nextWorkspaceSnapshots,
@@ -620,6 +613,7 @@ export const layer = Layer.effect(
         manifest.compatibility,
         ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
       );
+    const hostPlatform = yield* HostProcess.Platform;
     const providersRef = yield* Ref.make<ReadonlyArray<ServerProvider>>(
       bootProviders.map((provider) => classifyCompatibility(provider, initialManifest)),
     );
@@ -715,7 +709,7 @@ export const layer = Layer.effect(
               key,
               options?.replace === true
                 ? provider
-                : mergeProviderSnapshot(mergedProviders.get(key), provider),
+                : mergeProviderSnapshot(mergedProviders.get(key), provider, hostPlatform),
             );
           }
 
@@ -1242,7 +1236,9 @@ export const layer = Layer.effect(
       readonly rescan?: ProviderInstance;
     }) {
       const workspaceSnapshotOf = (candidate: ServerProvider | undefined) =>
-        candidate?.workspaceSnapshots?.find((s) => isSameWorkspaceSnapshotCwd(s.cwd, input.cwd));
+        candidate?.workspaceSnapshots?.find((s) =>
+          isSameWorkspaceSnapshotCwd(s.cwd, input.cwd, hostPlatform),
+        );
       // What clients saw before the awaited scan, which may already have published the change.
       const heldBeforeWait = input.rescan
         ? workspaceSnapshotOf(
@@ -1262,7 +1258,7 @@ export const layer = Layer.effect(
           providers.map((candidate) =>
             candidate.instanceId === input.instanceId
               ? candidate
-              : dropProviderWorkspaceSnapshot(candidate, input.cwd),
+              : dropProviderWorkspaceSnapshot(candidate, input.cwd, hostPlatform),
           ),
         );
       }
@@ -1327,13 +1323,18 @@ export const layer = Layer.effect(
                   ) {
                     return candidate;
                   }
-                  const scanned = upsertProviderWorkspaceSnapshot(candidate, input.cwd, {
-                    ...scopedSnapshot,
-                    checkedAt: scannedAt,
-                    // Without driver command discovery, retain previous commands after failed health checks and retry.
-                    slashCommandsPending:
-                      scopedSnapshot.slashCommandsPending ?? scopedSnapshot.status === "error",
-                  });
+                  const scanned = upsertProviderWorkspaceSnapshot(
+                    candidate,
+                    input.cwd,
+                    {
+                      ...scopedSnapshot,
+                      checkedAt: scannedAt,
+                      // Without driver command discovery, retain previous commands after failed health checks and retry.
+                      slashCommandsPending:
+                        scopedSnapshot.slashCommandsPending ?? scopedSnapshot.status === "error",
+                    },
+                    hostPlatform,
+                  );
                   // Clients keep fetched snapshots, so a changed rescan must tell them to fetch again.
                   const rescanned = workspaceSnapshotOf(scanned);
                   const held = heldBeforeWait ?? scanBase;

@@ -6,6 +6,7 @@ import {
   type ProviderReplayTranscript,
   type ProviderReplayEntry as ProviderReplayEntryType,
 } from "@prismux/core-contracts";
+import * as HostProcess from "@prismux/core-shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -113,10 +114,12 @@ function replayValueMatches(expected: unknown, actual: unknown): boolean {
   return Object.is(expected, actual);
 }
 
-const ADAPTER_REQUEST_ID = /^t3-(?:prompt-)?\d+$/u;
+// 旧录制和现行 Pi 适配器使用不同前缀，仅适配器分配的请求计数器允许重绑定。
+const ADAPTER_REQUEST_ID = /^(?:t3|prismux)-(?:prompt-)?\d+$/u;
 
 function adapterRequestId(frame: unknown): string | undefined {
-  const id = isRecord(frame) ? frame.id : undefined;
+  if (!isRecord(frame) || frame.type === "extension_ui_response") return undefined;
+  const id = frame.id;
   return typeof id === "string" && ADAPTER_REQUEST_ID.test(id) ? id : undefined;
 }
 
@@ -182,7 +185,12 @@ interface PiReplayProcess {
 }
 
 /** Adapter fibers can reorder stdin writes; hold matches within the turn until reached, and fail unmatched writes. */
-class PiReplayController {
+export class PiReplayController {
+  // 模拟进程使用显式路径，避免宿主 PATH 里的 pi.cmd 把参数合入 shell 命令。
+  static binaryPath(platform: NodeJS.Platform): string {
+    return platform === "win32" ? "./pi.exe" : "pi";
+  }
+
   private cursor = 0;
   private failure: unknown = null;
   private readonly consumed = new Set<number>();
@@ -313,7 +321,7 @@ class PiReplayController {
       emitted = true;
       if (!process.open) continue;
       const frame = entry.frame;
-      const recordedId = isRecord(frame) ? frame.id : undefined;
+      const recordedId = isRecord(frame) && frame.type === "response" ? frame.id : undefined;
       const reboundId = typeof recordedId === "string" ? process.ids.get(recordedId) : undefined;
       const rebound =
         isRecord(frame) && reboundId !== undefined ? { ...frame, id: reboundId } : frame;
@@ -417,7 +425,7 @@ export const PiOrchestratorReplayHarness: OrchestratorV2ProviderReplayHarness<
   makeProviderAdapterRegistryLayer: (transcript) =>
     layer({
       scenario: transcript.scenario,
-      binaryPath: "pi",
+      binaryPath: PiReplayController.binaryPath(HostProcess.Platform.defaultValue()),
       launchArgs: metadataString(transcript, "launchArgs"),
       spawner: Layer.effect(
         ChildProcessSpawner.ChildProcessSpawner,

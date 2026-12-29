@@ -34,6 +34,7 @@ import * as EffectAcpErrors from "@prismux/effect-acp/errors";
 
 import { makeProviderFailure } from "@prismux/provider-core/server/failure";
 import * as McpProviderSessions from "@prismux/provider-core/server/McpProviderSessions";
+import type { McpToolExposureMode } from "@prismux/provider-core/server/mcpSession";
 import * as TestProviderHost from "@prismux/provider-testing/TestProviderHost";
 import {
   makeProviderReplayGate,
@@ -1479,7 +1480,7 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("gives HTTP-capable agents T3's MCP server over HTTP", () =>
+  it.effect("按 ACP 能力协商 Prismux MCP 传输，并在恢复时更新授权", () =>
     Effect.gen(function* () {
       const selfInvocation = yield* resolveSelfInvocation();
       const mockAgentPath = yield* (yield* Path.Path).fromFileUrl(
@@ -1565,26 +1566,18 @@ describe("AcpRegistryAdapterV2", () => {
         };
         return { new: sent("session/new"), load: sent("session/load") };
       });
-      const plainHttp = (authorization: string) => [
-        {
-          type: "http",
-          name: "prismux",
-          url: endpoint,
-          headers: [{ name: "Authorization", value: authorization }],
-        },
-      ];
-      const http = (authorization: string) => [
+      const http = (authorization: string, exposure: McpToolExposureMode) => [
         {
           type: "http",
           name: "prismux",
           url: endpoint,
           headers: [
             { name: "Authorization", value: authorization },
-            { name: "prismux-tool-exposure", value: "deferred" },
+            { name: "prismux-tool-exposure", value: exposure },
           ],
         },
       ];
-      const stdio = (authorization: string) => [
+      const stdio = (authorization: string, exposure: McpToolExposureMode) => [
         {
           name: "prismux",
           command: selfInvocation.command,
@@ -1593,13 +1586,17 @@ describe("AcpRegistryAdapterV2", () => {
             { name: "ELECTRON_RUN_AS_NODE", value: "1" },
             { name: "PRISMUX_ACP_MCP_ENDPOINT", value: endpoint },
             { name: "PRISMUX_ACP_MCP_AUTHORIZATION", value: authorization },
+            { name: "PRISMUX_ACP_MCP_TOOL_EXPOSURE", value: exposure },
           ],
         },
       ];
 
       assert.deepEqual(
         yield* sessionMcpServers({ agentId: "github-copilot-cli" }, { PRISMUX_ACP_MCP_HTTP: "1" }),
-        { new: http("Bearer opened-token"), load: http("Bearer rotated-token") },
+        {
+          new: http("Bearer opened-token", "deferred"),
+          load: http("Bearer rotated-token", "deferred"),
+        },
       );
       const acp = [{ type: "acp", name: "prismux", serverId: "prismux" }];
       assert.deepEqual(
@@ -1610,40 +1607,24 @@ describe("AcpRegistryAdapterV2", () => {
         { new: acp, load: acp },
       );
       assert.deepEqual(yield* sessionMcpServers({ agentId: "github-copilot-cli" }), {
-        new: stdio("Bearer opened-token"),
-        load: stdio("Bearer rotated-token"),
+        new: stdio("Bearer opened-token", "deferred"),
+        load: stdio("Bearer rotated-token", "deferred"),
       });
-      assert.deepEqual(
-        yield* sessionMcpServers({ agentId: "gemini" }, { PRISMUX_ACP_MCP_HTTP: "1" }),
-        {
-          new: stdio("Bearer opened-token"),
-          load: stdio("Bearer rotated-token"),
-        },
-      );
-      // Command Code cannot start the stdio bridge on Windows: it spawns MCP commands through
-      // cmd.exe, which splits the unquoted T3 executable path at the space.
-      const commandCode = {
-        source: "local",
-        commandPath: "C:\\tools\\cmdc.exe",
-        commandArgs: ["acp"],
-      };
-      // Command Code is not Copilot: no deferred tool-exposure header.
-      assert.deepEqual(yield* sessionMcpServers(commandCode, { PRISMUX_ACP_MCP_HTTP: "1" }), {
-        new: plainHttp("Bearer opened-token"),
-        load: plainHttp("Bearer rotated-token"),
-      });
-      assert.deepEqual(yield* sessionMcpServers(commandCode), {
-        new: stdio("Bearer opened-token"),
-        load: stdio("Bearer rotated-token"),
-      });
-      // Any other local agent keeps the stdio bridge.
-      assert.deepEqual(
-        yield* sessionMcpServers(
-          { source: "local", commandPath: "C:\\tools\\node.exe", commandArgs: ["agent.mjs"] },
-          { PRISMUX_ACP_MCP_HTTP: "1" },
-        ),
-        { new: stdio("Bearer opened-token"), load: stdio("Bearer rotated-token") },
-      );
+      // 其他代理始终使用 gateway 工具集。显式声明 HTTP 时直连，未声明时仍经 stdio 桥接。
+      for (const config of [
+        { agentId: "gemini" },
+        { source: "local", commandPath: "C:\\tools\\cmdc.exe", commandArgs: ["acp"] },
+        { source: "local", commandPath: "C:\\tools\\node.exe", commandArgs: ["agent.mjs"] },
+      ]) {
+        assert.deepEqual(yield* sessionMcpServers(config, { PRISMUX_ACP_MCP_HTTP: "1" }), {
+          new: http("Bearer opened-token", "gateway"),
+          load: http("Bearer rotated-token", "gateway"),
+        });
+        assert.deepEqual(yield* sessionMcpServers(config), {
+          new: stdio("Bearer opened-token", "gateway"),
+          load: stdio("Bearer rotated-token", "gateway"),
+        });
+      }
     }).pipe(Effect.provide(layerTest)),
   );
 

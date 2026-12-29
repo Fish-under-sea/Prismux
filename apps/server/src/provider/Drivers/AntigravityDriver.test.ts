@@ -23,6 +23,10 @@ import { HttpClient } from "effect/http";
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import {
+  ANTIGRAVITY_WAIVER_REQUIRED_DETAIL,
+  resolveAntigravitySubscriptionWaiverPath,
+} from "../../textGeneration/AntigravityTextGeneration.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import { resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport.ts";
 import * as ProviderEventLoggers from "@prismux/provider-core/server/ProviderEventLoggers";
@@ -306,10 +310,15 @@ const layerTest = ProviderHostLive.layer.pipe(
 
 it.layer(layerTest)("AntigravityDriver", (it) => {
   it.effect.skipIf(windowsHost)(
-    "refreshes the selected executable and limits form capabilities to chat",
+    "切换可执行文件时恢复原模型，按 Switch A 授权刷新标题生成能力且仅向聊天会话开放表单",
     () =>
       Effect.gen(function* () {
-        const h = yield* makeHarness();
+        const fs = yield* FileSystem.FileSystem;
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "prismux-agy-home-" });
+        const environment = { HOME: home, PRISMUX_DATA_DIR: home };
+        const h = yield* makeHarness({
+          environment: Object.entries(environment).map(([name, value]) => ({ name, value })),
+        });
         yield* h.refresh();
         const snapshot = yield* h.instance.snapshot.getSnapshot;
         expect(snapshot.status).toBe("ready");
@@ -321,9 +330,27 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(snapshot.models[0]?.aliases).toContain(ANTIGRAVITY_DEFAULT_MODEL);
         expect(snapshot.models.every((model) => model.isLegacy !== true)).toBe(true);
         expect(snapshot.slashCommands.map((command) => command.name)).toEqual(["plan", "logout"]);
-        expect(snapshot.supportsTextGeneration).toBe(true);
+        expect(snapshot.supportsTextGeneration).toBe(false);
+        const titleInput = {
+          cwd: h.profileDirectory,
+          message: "Name this thread",
+          modelSelection: { instanceId: h.instance.instanceId, model: "gemini-test-low" },
+        };
+        const denied = yield* h.instance.textGeneration
+          .generateThreadTitle(titleInput)
+          .pipe(Effect.flip);
+        expect(denied.detail).toBe(ANTIGRAVITY_WAIVER_REQUIRED_DETAIL);
+        expect(h.acquisitions).toHaveLength(1);
+
+        const waiverPath = resolveAntigravitySubscriptionWaiverPath({ environment });
+        yield* fs.makeDirectory(h.path.dirname(waiverPath), { recursive: true });
+        yield* fs.writeFileString(
+          waiverPath,
+          JSON.stringify({ signed: true, allowAntigravityAsControlledAgent: true }),
+        );
         h.controls.selected = h.second;
         yield* h.refresh();
+        expect((yield* h.instance.snapshot.getSnapshot).supportsTextGeneration).toBe(true);
 
         expect(h.acquisitions).toEqual([
           { binaryPath: "", path: h.instancePath },
@@ -341,25 +368,28 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         }
         expect(h.releases).toEqual([h.first.version, h.second.version]);
         const requests = yield* h.readRequests;
-        expect(requests.map((request) => request.method)).toEqual([
-          "initialize",
-          "session/new",
-          "initialize",
-          "session/new",
-        ]);
+        const refreshSequence = [
+          ["initialize", undefined, undefined],
+          ["session/new", undefined, undefined],
+          ["session/set_config_option", "model", "gemini-test-high"],
+          ["session/set_config_option", "model", "gemini-test-low"],
+        ];
+        expect(
+          requests.map(({ method, params }) => [method, params?.configId, params?.value]),
+        ).toEqual([...refreshSequence, ...refreshSequence]);
         expect(
           requests
             .filter((request) => request.method === "session/new")
             .map((request) => request.params?.mcpServers),
         ).toEqual([[], []]);
         yield* h.assertClosed;
-        yield* h.instance.textGeneration
-          .generateThreadTitle({
-            cwd: h.profileDirectory,
-            message: "Name this thread",
-            modelSelection: { instanceId: h.instance.instanceId, model: "gemini-test-low" },
-          })
-          .pipe(Effect.ignore);
+        // 通用 ACP 模拟程序返回固定的 mock-session-1。授权后应完成握手，并拒绝非原生会话 ID。
+        const invalidSession = yield* h.instance.textGeneration
+          .generateThreadTitle(titleInput)
+          .pipe(Effect.flip);
+        expect(invalidSession.detail).toBe(
+          "Antigravity returned an invalid text helper session ID.",
+        );
         const workspace = yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-chat-" });
         const threadId = ThreadId.make("thread-antigravity-capabilities");
         const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({

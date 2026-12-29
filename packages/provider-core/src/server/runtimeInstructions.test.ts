@@ -1,10 +1,47 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  buildPlanArtifactInstructions,
   buildRuntimeInstructions,
   PULL_REQUEST_LINKING_INSTRUCTIONS,
   TASK_PROGRESS_PANEL_INSTRUCTIONS,
 } from "./runtimeInstructions.ts";
+
+describe("计划产物目录提示", () => {
+  const runtime = { harness: "acpRegistry", model: "default", pullRequestLinking: false };
+  const prefix = buildRuntimeInstructions(runtime);
+
+  it.each([
+    { root: "  /project/.prismux/计划  ", path: "/project/.prismux/计划" },
+    { root: "D:\\work folder\\A&B", path: "D:\\work folder\\A&B" },
+    { root: "/repo/<bad>\n\t\u2028name", path: "/repo/‹bad›???name" },
+  ])("只在原始提示末尾追加转义后的首个目录 $root", ({ root, path }) => {
+    const runtimePolicy = {
+      cwd: "/project",
+      interactionMode: "plan" as const,
+      managedArtifactRoots: [root, "/ignored"],
+    };
+    const expected = `<plan_artifact_dir>When saving implementation_plan.md or walkthrough.md in Plan Mode, prefer writing inside ${path} so artifacts stay alongside this project workspace.</plan_artifact_dir>`;
+    assert.equal(buildPlanArtifactInstructions(runtimePolicy), expected);
+    assert.equal(
+      buildRuntimeInstructions({ ...runtime, runtimePolicy }),
+      `${prefix}\n\n${expected}`,
+    );
+  });
+
+  it("普通会话和首个目录为空的计划会话都保持原始前缀", () => {
+    for (const policy of [
+      { interactionMode: "default", managedArtifactRoots: ["/work"] },
+      { interactionMode: "plan" },
+      { interactionMode: "plan", managedArtifactRoots: [] },
+      { interactionMode: "plan", managedArtifactRoots: [" \t ", "/ignored"] },
+    ] as const) {
+      const runtimePolicy = { ...policy, cwd: null };
+      assert.equal(buildPlanArtifactInstructions(runtimePolicy), "");
+      assert.equal(buildRuntimeInstructions({ ...runtime, runtimePolicy }), prefix);
+    }
+  });
+});
 
 describe("buildRuntimeInstructions", () => {
   it("leaves PR linking to a session that already carries it, and keeps runtime identity", () => {

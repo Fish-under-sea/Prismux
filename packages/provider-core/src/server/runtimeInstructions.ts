@@ -67,11 +67,7 @@ export function buildRuntimeInstructions(runtime: {
   });
   const workspace =
     runtime.runtimePolicy === undefined ? "" : buildWorkspaceInstructions(runtime.runtimePolicy);
-  const artifactRoot = runtime.runtimePolicy?.managedArtifactRoots?.[0]?.trim();
-  const artifactHint =
-    artifactRoot && runtime.runtimePolicy?.interactionMode === "plan"
-      ? `<plan_artifact_dir>When saving implementation_plan.md or walkthrough.md in Plan Mode, prefer writing inside ${folderPath(artifactRoot)} so artifacts stay alongside this project workspace.</plan_artifact_dir>`
-      : "";
+  const artifactHint = buildPlanArtifactInstructions(runtime.runtimePolicy);
   return [
     runtimeInfo,
     ...(includeTaskProgress ? [TASK_PROGRESS_PANEL_INSTRUCTIONS] : []),
@@ -107,6 +103,18 @@ function folderLabel(name: string): string {
 
 const folderPath = (value: string) =>
   value.replaceAll(LINE_BREAKING, "?").replaceAll("<", "‹").replaceAll(">", "›");
+
+/** 目录由会话策略决定，实时请求与回放都需在工作区确定后生成相同的末尾提示。 */
+export function buildPlanArtifactInstructions(
+  runtimePolicy:
+    | Pick<ProviderAdapterV2RuntimePolicy, "interactionMode" | "managedArtifactRoots">
+    | undefined,
+): string {
+  const artifactRoot = runtimePolicy?.managedArtifactRoots?.[0]?.trim();
+  return artifactRoot && runtimePolicy?.interactionMode === "plan"
+    ? `<plan_artifact_dir>When saving implementation_plan.md or walkthrough.md in Plan Mode, prefer writing inside ${folderPath(artifactRoot)} so artifacts stay alongside this project workspace.</plan_artifact_dir>`
+    : "";
+}
 
 /** Lists a multi-folder thread's folders. Empty for single-folder threads, so their text is unchanged. */
 export function buildWorkspaceInstructions(

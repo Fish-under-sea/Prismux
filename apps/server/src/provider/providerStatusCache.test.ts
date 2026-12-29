@@ -8,7 +8,19 @@ import {
 import { createModelCapabilities } from "@prismux/core-shared/model";
 import { assert, it } from "@effect/vitest";
 
-import { hydrateCachedProvider, isCachedProviderCorrelated } from "./providerStatusCache.ts";
+import {
+  hydrateCachedProvider,
+  isCachedProviderCorrelated,
+  isSameWorkspaceSnapshotCwd,
+} from "./providerStatusCache.ts";
+
+it("工作区快照沿用宿主平台的大小写和分隔符规则，不解析相对路径", () => {
+  assert.isTrue(isSameWorkspaceSnapshotCwd(" C:/Work/Folder/ ", "c:\\work\\folder", "win32"));
+  assert.isTrue(isSameWorkspaceSnapshotCwd(" /work/Folder// ", "/work/Folder", "linux"));
+  assert.isFalse(isSameWorkspaceSnapshotCwd("/work/Folder", "/work/folder", "linux"));
+  assert.isFalse(isSameWorkspaceSnapshotCwd("./folder", "folder", "win32"));
+  assert.isFalse(isSameWorkspaceSnapshotCwd("C:/Work", "c:\\work", "darwin"));
+});
 
 const emptyCapabilities = createModelCapabilities({ optionDescriptors: [] });
 const CODEX_DRIVER = ProviderDriverKind.make("codex");

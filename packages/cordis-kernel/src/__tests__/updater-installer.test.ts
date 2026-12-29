@@ -1,12 +1,12 @@
-import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import * as http from "node:http";
-import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { test } from "node:test";
-import { gzipSync } from "node:zlib";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
+import type * as NodeNet from "node:net";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeTest from "node:test";
+import * as NodeZlib from "node:zlib";
 import { UPDATE_ENDPOINTS } from "@prismux/protocol";
 import {
   CordisStreamingInstaller,
@@ -14,6 +14,8 @@ import {
   probePluginRegistries,
   resolveRegistryOrder,
 } from "../index.js";
+
+const { test } = NodeTest;
 
 function createTestUstarArchive(entries: ReadonlyArray<{ path: string; content: string }>): Buffer {
   const blocks: Buffer[] = [];
@@ -82,25 +84,25 @@ function createPluginTarball(
       content: "export function apply() {}\n",
     },
   ]);
-  const tarball = gzipSync(tar);
+  const tarball = NodeZlib.gzipSync(tar);
   return {
     tarball,
-    sha256: createHash("sha256").update(tarball).digest("hex"),
+    sha256: NodeCrypto.createHash("sha256").update(tarball).digest("hex"),
   };
 }
 
 async function startHttpServer(
-  handler: http.RequestListener,
-): Promise<{ server: http.Server; baseUrl: string }> {
-  const server = http.createServer(handler);
+  handler: NodeHttp.RequestListener,
+): Promise<{ server: NodeHttp.Server; baseUrl: string }> {
+  const server = NodeHttp.createServer(handler);
   await new Promise<void>((resolvePromise) => {
     server.listen(0, "127.0.0.1", () => resolvePromise());
   });
-  const addr = server.address() as AddressInfo;
+  const addr = server.address() as NodeNet.AddressInfo;
   return { server, baseUrl: `http://127.0.0.1:${addr.port}` };
 }
 
-async function closeHttpServer(server: http.Server): Promise<void> {
+async function closeHttpServer(server: NodeHttp.Server): Promise<void> {
   server.closeAllConnections();
   await new Promise<void>((resolvePromise, rejectPromise) => {
     server.close((err) => {
@@ -112,23 +114,23 @@ async function closeHttpServer(server: http.Server): Promise<void> {
 
 test("resolveRegistryOrder orders npmjs and npmmirror according to auto/domestic/global", () => {
   const domestic = resolveRegistryOrder("domestic");
-  assert.equal(domestic.primary, UPDATE_ENDPOINTS.npmMirrorRegistry);
-  assert.equal(domestic.fallback, UPDATE_ENDPOINTS.npmRegistry);
-  assert.deepEqual(domestic.order, [
+  NodeAssert.equal(domestic.primary, UPDATE_ENDPOINTS.npmMirrorRegistry);
+  NodeAssert.equal(domestic.fallback, UPDATE_ENDPOINTS.npmRegistry);
+  NodeAssert.deepEqual(domestic.order, [
     UPDATE_ENDPOINTS.npmMirrorRegistry,
     UPDATE_ENDPOINTS.npmRegistry,
   ]);
 
   const global = resolveRegistryOrder("global");
-  assert.equal(global.primary, UPDATE_ENDPOINTS.npmRegistry);
-  assert.equal(global.fallback, UPDATE_ENDPOINTS.npmMirrorRegistry);
-  assert.deepEqual(global.order, [
+  NodeAssert.equal(global.primary, UPDATE_ENDPOINTS.npmRegistry);
+  NodeAssert.equal(global.fallback, UPDATE_ENDPOINTS.npmMirrorRegistry);
+  NodeAssert.deepEqual(global.order, [
     UPDATE_ENDPOINTS.npmRegistry,
     UPDATE_ENDPOINTS.npmMirrorRegistry,
   ]);
 
   const autoStatic = resolveRegistryOrder("auto");
-  assert.deepEqual(autoStatic.order, [
+  NodeAssert.deepEqual(autoStatic.order, [
     UPDATE_ENDPOINTS.npmRegistry,
     UPDATE_ENDPOINTS.npmMirrorRegistry,
   ]);
@@ -138,7 +140,7 @@ test("resolveRegistryOrder orders npmjs and npmmirror according to auto/domestic
     "http://127.0.0.1:4100/",
     "http://127.0.0.1:4200/",
   );
-  assert.deepEqual(customDomestic.order, ["http://127.0.0.1:4200", "http://127.0.0.1:4100"]);
+  NodeAssert.deepEqual(customDomestic.order, ["http://127.0.0.1:4200", "http://127.0.0.1:4100"]);
 });
 
 test("probePluginRegistries selects fastest reachable registry and falls back on unhealthy mirror", async () => {
@@ -178,10 +180,10 @@ test("probePluginRegistries selects fastest reachable registry and falls back on
       timeoutMs: 2_000,
       allowInsecureLoopbackForTesting: true,
     });
-    assert.equal(fastReport.recommendedRegistryId, "npmmirror");
-    assert.equal(fastReport.recommendedUrl, fastMirror.baseUrl);
-    assert.equal(fastReport.fallbackUrl, slowNpmjs.baseUrl);
-    assert.deepEqual(fastReport.order, [fastMirror.baseUrl, slowNpmjs.baseUrl]);
+    NodeAssert.equal(fastReport.recommendedRegistryId, "npmmirror");
+    NodeAssert.equal(fastReport.recommendedUrl, fastMirror.baseUrl);
+    NodeAssert.equal(fastReport.fallbackUrl, slowNpmjs.baseUrl);
+    NodeAssert.deepEqual(fastReport.order, [fastMirror.baseUrl, slowNpmjs.baseUrl]);
 
     const healthyNpmReport = await probePluginRegistries({
       npmRegistryUrl: slowNpmjs.baseUrl,
@@ -189,9 +191,9 @@ test("probePluginRegistries selects fastest reachable registry and falls back on
       timeoutMs: 2_000,
       allowInsecureLoopbackForTesting: true,
     });
-    assert.equal(healthyNpmReport.recommendedRegistryId, "npmjs");
-    assert.equal(healthyNpmReport.recommendedUrl, slowNpmjs.baseUrl);
-    assert.equal(healthyNpmReport.fallbackUrl, failingNpmjs.baseUrl);
+    NodeAssert.equal(healthyNpmReport.recommendedRegistryId, "npmjs");
+    NodeAssert.equal(healthyNpmReport.recommendedUrl, slowNpmjs.baseUrl);
+    NodeAssert.equal(healthyNpmReport.fallbackUrl, failingNpmjs.baseUrl);
   } finally {
     await closeHttpServer(slowNpmjs.server);
     await closeHttpServer(fastMirror.server);
@@ -200,13 +202,13 @@ test("probePluginRegistries selects fastest reachable registry and falls back on
 });
 
 test("installFromNpm honors auto/domestic/global preference and falls back on 404 or 5xx while preserving security gates", async () => {
-  const workDir = mkdtempSync(join(tmpdir(), "prismux-dual-registry-"));
-  const pluginsDir = join(workDir, "plugins");
+  const workDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "prismux-dual-registry-"));
+  const pluginsDir = NodePath.join(workDir, "plugins");
 
   const pkg = createPluginTarball("prismux-plugin-mirror-demo", "mirror-demo", false);
   const riskyPkg = createPluginTarball("prismux-plugin-risky-mirror", "risky-mirror", true);
-  const pkgSri = `sha512-${createHash("sha512").update(pkg.tarball).digest("base64")}`;
-  const riskyPkgSri = `sha512-${createHash("sha512").update(riskyPkg.tarball).digest("base64")}`;
+  const pkgSri = `sha512-${NodeCrypto.createHash("sha512").update(pkg.tarball).digest("base64")}`;
+  const riskyPkgSri = `sha512-${NodeCrypto.createHash("sha512").update(riskyPkg.tarball).digest("base64")}`;
 
   let npmjsHits = 0;
   let npmmirrorHits = 0;
@@ -350,11 +352,11 @@ test("installFromNpm honors auto/domestic/global preference and falls back on 40
       distribution: "managed",
       confirmedAudit: true,
     });
-    assert.equal(domesticRes.registryUsed, npmmirrorServer.baseUrl);
-    assert.equal(domesticRes.usedFallbackRegistry, false);
-    assert.equal(npmjsHits, 0);
-    assert.ok(npmmirrorHits >= 2);
-    assert.deepEqual(domesticRes.ignoredInstallScripts, ["postinstall"]);
+    NodeAssert.equal(domesticRes.registryUsed, npmmirrorServer.baseUrl);
+    NodeAssert.equal(domesticRes.usedFallbackRegistry, false);
+    NodeAssert.equal(npmjsHits, 0);
+    NodeAssert.ok(npmmirrorHits >= 2);
+    NodeAssert.deepEqual(domesticRes.ignoredInstallScripts, ["postinstall"]);
 
     // 2. domestic falls back to npmjs when npmmirror returns 503
     mirrorMode = "503";
@@ -369,10 +371,10 @@ test("installFromNpm honors auto/domestic/global preference and falls back on 40
       distribution: "managed",
       confirmedAudit: true,
     });
-    assert.equal(domesticFallbackRes.registryUsed, npmjsServer.baseUrl);
-    assert.equal(domesticFallbackRes.usedFallbackRegistry, true);
-    assert.ok(npmmirrorHits >= 1);
-    assert.ok(npmjsHits >= 2);
+    NodeAssert.equal(domesticFallbackRes.registryUsed, npmjsServer.baseUrl);
+    NodeAssert.equal(domesticFallbackRes.usedFallbackRegistry, true);
+    NodeAssert.ok(npmmirrorHits >= 1);
+    NodeAssert.ok(npmjsHits >= 2);
 
     // 3. global hits npmjs first and falls back to npmmirror on 404
     mirrorMode = "ok";
@@ -387,10 +389,10 @@ test("installFromNpm honors auto/domestic/global preference and falls back on 40
       distribution: "managed",
       confirmedAudit: true,
     });
-    assert.equal(globalFallbackRes.registryUsed, npmmirrorServer.baseUrl);
-    assert.equal(globalFallbackRes.usedFallbackRegistry, true);
-    assert.ok(npmjsHits >= 1);
-    assert.ok(npmmirrorHits >= 2);
+    NodeAssert.equal(globalFallbackRes.registryUsed, npmmirrorServer.baseUrl);
+    NodeAssert.equal(globalFallbackRes.usedFallbackRegistry, true);
+    NodeAssert.ok(npmjsHits >= 1);
+    NodeAssert.ok(npmmirrorHits >= 2);
 
     // 4. auto probes both and selects faster healthy npmmirror as primary
     npmjsMode = "slow";
@@ -403,11 +405,11 @@ test("installFromNpm honors auto/domestic/global preference and falls back on 40
       distribution: "managed",
       confirmedAudit: true,
     });
-    assert.equal(autoRes.registryUsed, npmmirrorServer.baseUrl);
-    assert.equal(autoRes.usedFallbackRegistry, false);
+    NodeAssert.equal(autoRes.registryUsed, npmmirrorServer.baseUrl);
+    NodeAssert.equal(autoRes.usedFallbackRegistry, false);
 
     // 5. Security audit gate for modelVisible=true still blocks even under domestic mirror
-    await assert.rejects(
+    await NodeAssert.rejects(
       () =>
         installer.installFromNpm({
           packageNameOrTarball: "prismux-plugin-risky-mirror",
@@ -417,10 +419,10 @@ test("installFromNpm honors auto/domestic/global preference and falls back on 40
         }),
       PermissionAuditRequiredError,
     );
-    assert.equal(existsSync(join(pluginsDir, "risky-mirror")), false);
+    NodeAssert.equal(NodeFS.existsSync(NodePath.join(pluginsDir, "risky-mirror")), false);
   } finally {
     await closeHttpServer(npmjsServer.server);
     await closeHttpServer(npmmirrorServer.server);
-    rmSync(workDir, { recursive: true, force: true });
+    NodeFS.rmSync(workDir, { recursive: true, force: true });
   }
 });

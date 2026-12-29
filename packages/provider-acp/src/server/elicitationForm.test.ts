@@ -45,6 +45,24 @@ describe("parseElicitationForm", () => {
     );
   }
 
+  it("普通 ACP 自定义选项保持标题和问题的顺序", () => {
+    const form = parseElicitationForm(
+      {
+        type: "object",
+        properties: {
+          q0: { type: "string", title: "配色", description: "选哪个颜色？", enum: ["蓝色"] },
+          q0__other: { type: "string", title: "自定义配色" },
+        },
+      },
+      "确认配色",
+    );
+    assert.deepStrictEqual(
+      form?.questions.map(({ header, question }) => [header, question]),
+      [["配色", "选哪个颜色？"]],
+    );
+    assert.deepStrictEqual(form?.content({ q0: "红色" }), { q0__other: "红色" });
+  });
+
   it("asks each question once when a choice has a free-text companion field", () => {
     // OMP's ask dialog follows each choice `q<n>` with a free-text `q<n>__other` field.
     const ask = (question: string, header: string) => ({
@@ -70,10 +88,11 @@ describe("parseElicitationForm", () => {
     );
     assert(form !== undefined);
     assert.deepStrictEqual(
-      form.questions.map((question) =>
-        [question.header, question.question].some((text) => text.endsWith("?")),
-      ),
-      [true, true],
+      form.questions.map(({ header, question }) => [header, question]),
+      [
+        ["Database", "Use Postgres for the new service?"],
+        ["Deploy", "Deploy to staging first?"],
+      ],
     );
     assert.deepStrictEqual(form.content({ q0: "Yes", q1: "Only on Fridays" }), {
       q0: "Yes",

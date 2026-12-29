@@ -81,6 +81,38 @@ const seedPendingTranscripts = Effect.gen(function* () {
   yield* importer.reconcileShells;
 });
 
+it.effect("旧线程预览只计一次最新用户消息，并发补载时保持原始顺序", () =>
+  Effect.gen(function* () {
+    const importer = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    yield* seedPendingTranscripts;
+    const threadId = ThreadId.make("thread:first");
+    const preview = yield* projections.getThreadProjection(threadId);
+    assert.deepStrictEqual(
+      preview.messages.map((message) => message.id),
+      ["thread:first:latest"],
+    );
+    assert.deepStrictEqual(
+      preview.turnItems.map((item) => item.ordinal),
+      [2],
+    );
+    const results = yield* Effect.all(
+      [importer.ensureTranscript(threadId), importer.ensureTranscript(threadId)],
+      { concurrency: 2 },
+    );
+    assert.deepStrictEqual(results.map((result) => result.importedMessageCount).toSorted(), [0, 1]);
+    const full = yield* projections.getThreadProjection(threadId);
+    assert.deepStrictEqual(
+      full.messages.map((message) => message.id),
+      ["thread:first:old", "thread:first:latest"],
+    );
+    assert.deepStrictEqual(
+      full.turnItems.map((item) => item.ordinal),
+      [1, 2],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("routes shell selectors to readers while imports stay writable", () =>
   Effect.gen(function* () {
     const importer = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;

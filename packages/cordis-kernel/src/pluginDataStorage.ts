@@ -1,9 +1,9 @@
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import { isSafePluginId } from "./runtime/hookIsolation.js";
+import { containsPath } from "./runtime/paths.js";
 
 export const PLUGIN_DATA_DIR_NAME = "plugin-data" as const;
-
-const SAFE_PLUGIN_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
 
 /**
  * Top-level entries belonging to the installed plugin package bundle itself.
@@ -16,6 +16,7 @@ const PLUGIN_PACKAGE_OWNED_NAMES = new Set<string>([
   "pnpm-lock.yaml",
   "yarn.lock",
   "manifest.json",
+  "plugin.manifest.json",
   ".prismux-install.json",
   "dist",
   "src",
@@ -58,16 +59,15 @@ export interface LegacyPluginDataMigrationResult {
 }
 
 function assertSafePluginIdSegment(pluginId: string): string {
-  const trimmed = pluginId.trim();
-  if (trimmed.length === 0 || !SAFE_PLUGIN_ID_PATTERN.test(trimmed) || trimmed.includes("..")) {
+  const trimmed = typeof pluginId === "string" ? pluginId.trim() : "";
+  if (!isSafePluginId(trimmed)) {
     throw new Error(`Invalid plugin id for data directory resolution: "${pluginId}".`);
   }
   return trimmed;
 }
 
 function isWithinParentDir(parentDir: string, candidatePath: string): boolean {
-  const rel = relative(resolve(parentDir), resolve(candidatePath));
-  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+  return containsPath(NodePath.resolve(parentDir), NodePath.resolve(candidatePath), false);
 }
 
 /**
@@ -77,11 +77,11 @@ function isWithinParentDir(parentDir: string, candidatePath: string): boolean {
  *   so data never escapes outside the caller's temporary workspace root.
  */
 export function derivePluginDataRootFromPluginsDir(pluginsDir: string): string {
-  const resolvedPluginsDir = resolve(pluginsDir);
-  if (basename(resolvedPluginsDir).toLowerCase() === "plugins") {
-    return resolve(dirname(resolvedPluginsDir), PLUGIN_DATA_DIR_NAME);
+  const resolvedPluginsDir = NodePath.resolve(pluginsDir);
+  if (NodePath.basename(resolvedPluginsDir).toLowerCase() === "plugins") {
+    return NodePath.resolve(NodePath.dirname(resolvedPluginsDir), PLUGIN_DATA_DIR_NAME);
   }
-  return resolve(resolvedPluginsDir, `.${PLUGIN_DATA_DIR_NAME}`);
+  return NodePath.resolve(resolvedPluginsDir, `.${PLUGIN_DATA_DIR_NAME}`);
 }
 
 /**
@@ -95,20 +95,25 @@ export function resolvePluginDataDir(
   const safeId = assertSafePluginIdSegment(pluginId);
 
   if (options.pluginDataRoot && options.pluginDataRoot.trim().length > 0) {
-    const root = resolve(options.pluginDataRoot);
-    const target = resolve(root, safeId);
-    const rel = relative(root, target);
-    if (rel.startsWith("..") || isAbsolute(rel) || rel === "" || rel.includes(sep)) {
+    const root = NodePath.resolve(options.pluginDataRoot);
+    const target = NodePath.resolve(root, safeId);
+    const rel = NodePath.relative(root, target);
+    if (
+      rel.startsWith("..") ||
+      NodePath.isAbsolute(rel) ||
+      rel === "" ||
+      rel.includes(NodePath.sep)
+    ) {
       throw new Error(`Unsafe plugin data path resolved for "${safeId}": "${target}".`);
     }
     return target;
   }
 
   if (options.installPath && options.installPath.trim().length > 0) {
-    const resolvedInstall = resolve(options.installPath);
-    const parentPluginsDir = dirname(resolvedInstall);
+    const resolvedInstall = NodePath.resolve(options.installPath);
+    const parentPluginsDir = NodePath.dirname(resolvedInstall);
     const derivedRoot = derivePluginDataRootFromPluginsDir(parentPluginsDir);
-    return resolve(derivedRoot, safeId);
+    return NodePath.resolve(derivedRoot, safeId);
   }
 
   return undefined;
@@ -134,21 +139,33 @@ function copyMissingTree(
   destPath: string,
   relPrefix: string,
   migratedFiles: string[],
+  sourceRealRoot: string,
 ): void {
   let stat;
   try {
-    stat = lstatSync(srcPath);
+    stat = NodeFS.lstatSync(srcPath);
   } catch {
     return;
   }
-  if (stat.isSymbolicLink()) {
+  if (
+    stat.isSymbolicLink() ||
+    NodeFS.lstatSync(destPath, { throwIfNoEntry: false })?.isSymbolicLink()
+  ) {
+    return;
+  }
+  try {
+    const srcReal = NodeFS.realpathSync(srcPath);
+    if (!containsPath(sourceRealRoot, srcReal, true)) {
+      return;
+    }
+  } catch {
     return;
   }
 
   if (stat.isDirectory()) {
     let children;
     try {
-      children = readdirSync(srcPath, { withFileTypes: true });
+      children = NodeFS.readdirSync(srcPath, { withFileTypes: true });
     } catch {
       return;
     }
@@ -158,10 +175,11 @@ function copyMissingTree(
       }
       const childRel = relPrefix ? `${relPrefix}/${child.name}` : child.name;
       copyMissingTree(
-        join(srcPath, child.name),
-        join(destPath, child.name),
+        NodePath.join(srcPath, child.name),
+        NodePath.join(destPath, child.name),
         childRel,
         migratedFiles,
+        sourceRealRoot,
       );
     }
     return;
@@ -171,27 +189,27 @@ function copyMissingTree(
     return;
   }
 
-  if (existsSync(destPath)) {
+  if (NodeFS.existsSync(destPath)) {
     return;
   }
 
-  mkdirSync(dirname(destPath), { recursive: true });
-  copyFileSync(srcPath, destPath);
+  NodeFS.mkdirSync(NodePath.dirname(destPath), { recursive: true });
+  NodeFS.copyFileSync(srcPath, destPath, NodeFS.constants.COPYFILE_EXCL);
   migratedFiles.push(relPrefix);
 }
 
 function listSnapshotsNewestFirst(snapshotsRoot: string): string[] {
-  if (!existsSync(snapshotsRoot)) {
+  if (!NodeFS.existsSync(snapshotsRoot)) {
     return [];
   }
   try {
-    return readdirSync(snapshotsRoot, { withFileTypes: true })
+    return NodeFS.readdirSync(snapshotsRoot, { withFileTypes: true })
       .filter((entry) => entry.isDirectory())
       .map((entry) => {
-        const dir = join(snapshotsRoot, entry.name);
+        const dir = NodePath.join(snapshotsRoot, entry.name);
         let mtimeMs = 0;
         try {
-          mtimeMs = statSync(dir).mtimeMs;
+          mtimeMs = NodeFS.statSync(dir).mtimeMs;
         } catch {
           mtimeMs = 0;
         }
@@ -204,35 +222,33 @@ function listSnapshotsNewestFirst(snapshotsRoot: string): string[] {
   }
 }
 
-/**
- * Idempotently migrates legacy plugin user data stored inside an old `installPath`
- * (or previous upgrade snapshots under `.snapshots/<pluginId>/*`) into the persistent
- * `targetDataDir` (`~/.prismux/plugin-data/<pluginId>`).
- *
- * Guarantees:
- * - Never overwrites files that already exist in `targetDataDir`.
- * - Never copies package-owned code/metadata (`dist/`, `package.json`, `.prismux-install.json`, etc.).
- * - Never mutates or deletes the source directories.
- */
+/** 从旧安装目录和快照补齐用户数据。跳过插件代码与元数据，保留已有文件和源目录。 */
 export function migrateLegacyPluginDataDir(
   options: MigrateLegacyPluginDataOptions,
 ): LegacyPluginDataMigrationResult {
   const safeId = assertSafePluginIdSegment(options.pluginId);
-  const resolvedTarget = resolve(options.targetDataDir);
+  const resolvedTarget = NodePath.resolve(options.targetDataDir);
+  if (NodeFS.lstatSync(resolvedTarget, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    return { migratedFiles: [], sourcesChecked: [] };
+  }
   const candidateSources: string[] = [];
 
   if (options.installPath && options.installPath.trim().length > 0) {
-    const resolvedInstall = resolve(options.installPath);
-    if (resolvedInstall !== resolvedTarget && existsSync(resolvedInstall)) {
+    const resolvedInstall = NodePath.resolve(options.installPath);
+    if (resolvedInstall !== resolvedTarget && NodeFS.existsSync(resolvedInstall)) {
       candidateSources.push(resolvedInstall);
     }
   }
 
   const inferredSnapshotsRoot =
     options.snapshotsRoot && options.snapshotsRoot.trim().length > 0
-      ? resolve(options.snapshotsRoot)
+      ? NodePath.resolve(options.snapshotsRoot)
       : options.installPath && options.installPath.trim().length > 0
-        ? resolve(dirname(resolve(options.installPath)), ".snapshots", safeId)
+        ? NodePath.resolve(
+            NodePath.dirname(NodePath.resolve(options.installPath)),
+            ".snapshots",
+            safeId,
+          )
         : undefined;
 
   if (inferredSnapshotsRoot) {
@@ -249,8 +265,11 @@ export function migrateLegacyPluginDataDir(
   for (const sourceDir of candidateSources) {
     sourcesChecked.push(sourceDir);
     let entries;
+    let sourceRealRoot: string;
     try {
-      entries = readdirSync(sourceDir, { withFileTypes: true });
+      if (!NodeFS.lstatSync(sourceDir).isDirectory()) continue;
+      sourceRealRoot = NodeFS.realpathSync(sourceDir);
+      entries = NodeFS.readdirSync(sourceDir, { withFileTypes: true });
     } catch {
       continue;
     }
@@ -259,13 +278,13 @@ export function migrateLegacyPluginDataDir(
       if (isPackageOwnedTopLevelEntry(entry.name)) {
         continue;
       }
-      const srcEntry = join(sourceDir, entry.name);
-      const destEntry = join(resolvedTarget, entry.name);
+      const srcEntry = NodePath.join(sourceDir, entry.name);
+      const destEntry = NodePath.join(resolvedTarget, entry.name);
       if (!isWithinParentDir(resolvedTarget, destEntry)) {
         continue;
       }
       try {
-        copyMissingTree(srcEntry, destEntry, entry.name, migratedFiles);
+        copyMissingTree(srcEntry, destEntry, entry.name, migratedFiles, sourceRealRoot);
       } catch {
         // Best-effort migration should never abort plugin mount or upgrade.
       }

@@ -1,8 +1,8 @@
-import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { test } from "node:test";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeTest from "node:test";
 import type { InstalledPluginRecord, PluginManifest } from "@prismux/protocol";
 import {
   CordisPluginHost,
@@ -21,6 +21,8 @@ import {
   type DeclarativeUiNode,
   type DeclarativeUiPanelSpec,
 } from "../index.js";
+
+const { test } = NodeTest;
 
 function buildFullValidSpec(): DeclarativeUiPanelSpec {
   return {
@@ -100,7 +102,7 @@ function buildFullValidSpec(): DeclarativeUiPanelSpec {
 }
 
 test("validateDeclarativePanelSpec & validateDeclarativeUiTree parse all 8 primitives and return defensive clones", () => {
-  assert.deepEqual(DECLARATIVE_UI_NODE_TYPES, [
+  NodeAssert.deepEqual(DECLARATIVE_UI_NODE_TYPES, [
     "Stack",
     "Card",
     "Text",
@@ -113,20 +115,20 @@ test("validateDeclarativePanelSpec & validateDeclarativeUiTree parse all 8 primi
 
   const inputSpec = buildFullValidSpec();
   const validated = validateDeclarativePanelSpec(inputSpec);
-  assert.equal(validated.ui, "components");
-  assert.equal(validated.atoms?.length, 3);
-  assert.equal(validated.actions?.length, 2);
-  assert.equal(validated.root.type, "Stack");
-  assert.notEqual(validated.root, inputSpec.root, "validator must return defensive clone");
+  NodeAssert.equal(validated.ui, "components");
+  NodeAssert.equal(validated.atoms?.length, 3);
+  NodeAssert.equal(validated.actions?.length, 2);
+  NodeAssert.equal(validated.root.type, "Stack");
+  NodeAssert.notEqual(validated.root, inputSpec.root, "validator must return defensive clone");
 
   const treeOnly = validateDeclarativeUiTree(inputSpec.root);
-  assert.equal(treeOnly.type, "Stack");
+  NodeAssert.equal(treeOnly.type, "Stack");
 });
 
 test("Declarative UI validators reject unknown nodes, non-JSON-safe props, prototype pollution, HTML/SVG/CSS injection, and excess depth", () => {
   // 1. Unknown node types
   for (const badType of ["Html", "Svg", "Script", "Iframe", "div", "RawComponent"]) {
-    assert.throws(
+    NodeAssert.throws(
       () => validateDeclarativeUiTree({ type: badType, content: "x" }),
       (err: unknown) =>
         err instanceof DeclarativeUiValidationError && err.code === "UNKNOWN_NODE_TYPE",
@@ -134,39 +136,39 @@ test("Declarative UI validators reject unknown nodes, non-JSON-safe props, proto
   }
 
   // 2. Non-JSON-safe props (functions, Symbol values & keys, BigInt, NaN, Infinity, Date, circular)
-  assert.throws(
+  NodeAssert.throws(
     () => assertJsonSafeProps({ cb: () => "boom" }),
     (err: unknown) =>
       err instanceof DeclarativeUiValidationError && err.code === "NON_JSON_SAFE_VALUE",
   );
-  assert.throws(
+  NodeAssert.throws(
     () => assertJsonSafeProps({ sym: Symbol("secret") }),
     (err: unknown) =>
       err instanceof DeclarativeUiValidationError && err.code === "NON_JSON_SAFE_VALUE",
   );
-  assert.throws(
+  NodeAssert.throws(
     () => assertJsonSafeProps({ [Symbol("hidden")]: "x" }),
     (err: unknown) =>
       err instanceof DeclarativeUiValidationError && err.code === "NON_JSON_SAFE_VALUE",
   );
-  assert.throws(
+  NodeAssert.throws(
     () => assertJsonSafeProps({ count: BigInt(42) }),
     (err: unknown) =>
       err instanceof DeclarativeUiValidationError && err.code === "NON_JSON_SAFE_VALUE",
   );
-  assert.throws(
+  NodeAssert.throws(
     () => assertJsonSafeProps({ ratio: Number.NaN }),
     (err: unknown) =>
       err instanceof DeclarativeUiValidationError && err.code === "NON_JSON_SAFE_VALUE",
   );
-  assert.throws(
-    () => assertJsonSafeProps({ createdAt: new Date() }),
+  NodeAssert.throws(
+    () => assertJsonSafeProps({ createdAt: new Date(0) }),
     (err: unknown) =>
       err instanceof DeclarativeUiValidationError && err.code === "NON_JSON_SAFE_VALUE",
   );
   const cyclic: Record<string, unknown> = { ok: 1 };
   cyclic["self"] = cyclic;
-  assert.throws(
+  NodeAssert.throws(
     () => assertJsonSafeProps(cyclic),
     (err: unknown) =>
       err instanceof DeclarativeUiValidationError && err.code === "CIRCULAR_REFERENCE",
@@ -174,12 +176,12 @@ test("Declarative UI validators reject unknown nodes, non-JSON-safe props, proto
 
   // 3. Prototype pollution keys (__proto__, constructor, prototype)
   const protoPayload = JSON.parse('{"__proto__":{"polluted":true}}') as unknown;
-  assert.throws(
+  NodeAssert.throws(
     () => assertJsonSafeProps(protoPayload),
     (err: unknown) =>
       err instanceof DeclarativeUiValidationError && err.code === "PROTOTYPE_POLLUTION_KEY",
   );
-  assert.throws(
+  NodeAssert.throws(
     () => assertJsonSafeProps({ constructor: { prototype: { pwn: 1 } } }),
     (err: unknown) =>
       err instanceof DeclarativeUiValidationError && err.code === "PROTOTYPE_POLLUTION_KEY",
@@ -187,12 +189,12 @@ test("Declarative UI validators reject unknown nodes, non-JSON-safe props, proto
   const protoNode = JSON.parse(
     '{"type":"Text","content":"ok","__proto__":{"polluted":true}}',
   ) as unknown;
-  assert.throws(
+  NodeAssert.throws(
     () => validateDeclarativeUiTree(protoNode),
     (err: unknown) =>
       err instanceof DeclarativeUiValidationError && err.code === "PROTOTYPE_POLLUTION_KEY",
   );
-  assert.equal(({} as Record<string, unknown>)["polluted"], undefined);
+  NodeAssert.equal(({} as Record<string, unknown>)["polluted"], undefined);
 
   // 4. Raw HTML / SVG / script / CSS / inline DOM event handler injection keys
   const injectionPayloads: unknown[] = [
@@ -205,7 +207,7 @@ test("Declarative UI validators reject unknown nodes, non-JSON-safe props, proto
     { type: "Button", label: "Go", actionId: "go", payload: { rawHtml: "<b>x</b>" } },
   ];
   for (const payload of injectionPayloads) {
-    assert.throws(
+    NodeAssert.throws(
       () => validateDeclarativeUiTree(payload),
       (err: unknown) =>
         err instanceof DeclarativeUiValidationError && err.code === "FORBIDDEN_INJECTION_KEY",
@@ -217,13 +219,13 @@ test("Declarative UI validators reject unknown nodes, non-JSON-safe props, proto
   for (let i = 0; i < 15; i += 1) {
     deepNode = { type: "Stack", children: [deepNode] };
   }
-  assert.throws(
+  NodeAssert.throws(
     () => validateDeclarativeUiTree(deepNode, { maxDepth: 8 }),
     (err: unknown) =>
       err instanceof DeclarativeUiValidationError && err.code === "MAX_DEPTH_EXCEEDED",
   );
 
-  assert.throws(
+  NodeAssert.throws(
     () =>
       validateDeclarativeUiTree({
         type: "Stack",
@@ -236,7 +238,7 @@ test("Declarative UI validators reject unknown nodes, non-JSON-safe props, proto
       err instanceof DeclarativeUiValidationError && err.code === "DUPLICATE_SIBLING_ID",
   );
 
-  assert.throws(
+  NodeAssert.throws(
     () =>
       validateDeclarativeUiTree(
         {
@@ -253,10 +255,10 @@ test("Declarative UI validators reject unknown nodes, non-JSON-safe props, proto
   );
 
   // Scoped & versioned atom migration (Orca declarative-atoms alignment)
-  assert.equal(normalizeAtomPersistScope(undefined), "plugin");
-  assert.equal(normalizeAtomPersistScope(true), "plugin");
-  assert.equal(normalizeAtomPersistScope(false), "memory");
-  assert.equal(normalizeAtomPersistScope("workspace"), "workspace");
+  NodeAssert.equal(normalizeAtomPersistScope(undefined), "plugin");
+  NodeAssert.equal(normalizeAtomPersistScope(true), "plugin");
+  NodeAssert.equal(normalizeAtomPersistScope(false), "memory");
+  NodeAssert.equal(normalizeAtomPersistScope("workspace"), "workspace");
 
   const versionedSpec = validateDeclarativePanelSpec({
     ui: "components",
@@ -270,12 +272,12 @@ test("Declarative UI validators reject unknown nodes, non-JSON-safe props, proto
     theme: { version: 1, value: "legacy-light" },
     ephemeral: 99,
   });
-  assert.equal(
+  NodeAssert.equal(
     resetStore.get("theme"),
     "glass",
     "version mismatch without migrator resets to default",
   );
-  assert.equal(resetStore.get("ephemeral"), 0, "memory-scoped atom ignores persisted snapshot");
+  NodeAssert.equal(resetStore.get("ephemeral"), 0, "memory-scoped atom ignores persisted snapshot");
 
   const migratedStore = new DeclarativeAtomStore(
     versionedSpec.atoms,
@@ -284,12 +286,12 @@ test("Declarative UI validators reject unknown nodes, non-JSON-safe props, proto
     (_key, stored, fromV, toV) =>
       fromV === 1 && toV === 2 && stored === "legacy-dark" ? "dark-v2" : undefined,
   );
-  assert.equal(migratedStore.get("theme"), "dark-v2");
+  NodeAssert.equal(migratedStore.get("theme"), "dark-v2");
   resetStore.dispose();
   migratedStore.dispose();
 
   // 6. Atom/action cross-check & invalid ui mode
-  assert.throws(
+  NodeAssert.throws(
     () =>
       validateDeclarativePanelSpec({
         ui: "raw-html",
@@ -298,7 +300,7 @@ test("Declarative UI validators reject unknown nodes, non-JSON-safe props, proto
     (err: unknown) =>
       err instanceof DeclarativeUiValidationError && err.code === "UNSUPPORTED_UI_MODE",
   );
-  assert.throws(
+  NodeAssert.throws(
     () =>
       validateDeclarativePanelSpec({
         ui: "components",
@@ -308,7 +310,7 @@ test("Declarative UI validators reject unknown nodes, non-JSON-safe props, proto
     (err: unknown) =>
       err instanceof DeclarativeUiValidationError && err.code === "INVALID_ATOM_DEFINITION",
   );
-  assert.throws(
+  NodeAssert.throws(
     () =>
       validateDeclarativePanelSpec({
         ui: "components",
@@ -321,7 +323,7 @@ test("Declarative UI validators reject unknown nodes, non-JSON-safe props, proto
 });
 
 test("CordisPluginHost mounts declarative UI panels via ctx.effect() with zero residual state on unmount or apply rollback", async () => {
-  const workDir = mkdtempSync(join(tmpdir(), "prismux-decl-host-"));
+  const workDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "prismux-decl-host-"));
   try {
     const credStore = new EncryptedPluginCredentialStore({
       dataDir: workDir,
@@ -352,7 +354,7 @@ test("CordisPluginHost mounts declarative UI panels via ctx.effect() with zero r
     });
 
     // Manifest with invalid ui mode must fail validation
-    assert.equal(
+    NodeAssert.equal(
       uiHost.validateManifest({
         id: "bad-ui-manifest",
         version: "1.0.0",
@@ -372,19 +374,21 @@ test("CordisPluginHost mounts declarative UI panels via ctx.effect() with zero r
       modelVisible: false,
       ui: "components",
     } as PluginManifest;
-    assert.equal(uiHost.validateManifest(manifest), true);
+    NodeAssert.equal(uiHost.validateManifest(manifest), true);
 
     const record: InstalledPluginRecord = {
       manifest,
       packageName: "prismux-plugin-decl-demo",
       distribution: "managed",
       enabled: true,
-      installPath: join(workDir, "plugins", "decl-demo"),
-      installedAt: Date.now(),
+      installPath: NodePath.join(workDir, "plugins", "decl-demo"),
+      installedAt: 1_700_000_000_000,
     };
 
-    const observedActions: Array<{ actionId: string; endpoint: DeclarativeAtomValue | undefined }> =
-      [];
+    const observedActions: Array<{
+      actionId: string;
+      endpoint: DeclarativeAtomValue | undefined;
+    }> = [];
     const observedAtomChanges: Array<{ key: string; value: DeclarativeAtomValue }> = [];
     let endpointSubCalls = 0;
 
@@ -413,36 +417,36 @@ test("CordisPluginHost mounts declarative UI panels via ctx.effect() with zero r
 
     await uiHost.mountPlugin(record, mod, credStore.openForPlugin("decl-demo"));
 
-    assert.equal(uiHost.getDeclarativePanels("decl-demo").length, 1);
-    assert.deepEqual(uiHost.getDeclarativeRuntimeCounts("decl-demo"), {
+    NodeAssert.equal(uiHost.getDeclarativePanels("decl-demo").length, 1);
+    NodeAssert.deepEqual(uiHost.getDeclarativeRuntimeCounts("decl-demo"), {
       declarativePanels: 1,
       atomSubscriptions: 2, // 1 onAtomChange + 1 subscribeAtom("endpoint")
       actionHandlers: 1,
     });
-    assert.equal(uiHost.getActiveResourceCounts().panels, 1);
-    assert.equal(uiHost.getActiveResourceCounts().routes, 1);
-    assert.equal(uiHost.getActiveResourceCounts().hooks, 1);
-    assert.ok(uiHost.getActiveResourceCounts().effects >= 3);
+    NodeAssert.equal(uiHost.getActiveResourceCounts().panels, 1);
+    NodeAssert.equal(uiHost.getActiveResourceCounts().routes, 1);
+    NodeAssert.equal(uiHost.getActiveResourceCounts().hooks, 1);
+    NodeAssert.ok(uiHost.getActiveResourceCounts().effects >= 3);
 
     // Mutate atom -> persists only persist!==false atoms, notifies subscribers
     uiHost.setDeclarativePanelAtom("decl-main", "endpoint", "https://prismux.local");
     uiHost.setDeclarativePanelAtom("decl-main", "retryLimit", 5);
-    assert.equal(endpointSubCalls, 1);
-    assert.equal(observedAtomChanges.length, 2);
-    assert.deepEqual(persistedStore.get("decl-demo:decl-main"), {
+    NodeAssert.equal(endpointSubCalls, 1);
+    NodeAssert.equal(observedAtomChanges.length, 2);
+    NodeAssert.deepEqual(persistedStore.get("decl-demo:decl-main"), {
       enabled: true,
       endpoint: "https://prismux.local",
     });
 
     // Dispatch controlled action
     await uiHost.dispatchDeclarativeAction("decl-main", "panel:save", { source: "test" });
-    assert.deepEqual(observedActions, [
+    NodeAssert.deepEqual(observedActions, [
       { actionId: "panel:save", endpoint: "https://prismux.local" },
     ]);
 
     // Unmount -> ZERO residual panels, subscriptions, handlers, routes, hooks, effects
     await uiHost.unmountPlugin("decl-demo");
-    assert.deepEqual(uiHost.getActiveResourceCounts(), {
+    NodeAssert.deepEqual(uiHost.getActiveResourceCounts(), {
       routes: 0,
       hooks: 0,
       panels: 0,
@@ -450,20 +454,23 @@ test("CordisPluginHost mounts declarative UI panels via ctx.effect() with zero r
       timers: 0,
       effects: 0,
     });
-    assert.deepEqual(uiHost.getDeclarativeRuntimeCounts(), {
+    NodeAssert.deepEqual(uiHost.getDeclarativeRuntimeCounts(), {
       declarativePanels: 0,
       atomSubscriptions: 0,
       actionHandlers: 0,
     });
-    assert.equal(uiHost.getDeclarativePanels().length, 0);
-    assert.deepEqual(adapterEvents, ["register:decl-main", "dispose:decl-main"]);
+    NodeAssert.equal(uiHost.getDeclarativePanels().length, 0);
+    NodeAssert.deepEqual(adapterEvents, ["register:decl-main", "dispose:decl-main"]);
 
     // Remounting hydrates persisted atoms cleanly
     await uiHost.mountPlugin(record, mod, credStore.openForPlugin("decl-demo"));
-    assert.equal(uiHost.getDeclarativePanelAtoms("decl-main")["endpoint"], "https://prismux.local");
-    assert.equal(uiHost.getDeclarativePanelAtoms("decl-main")["retryLimit"], 3);
+    NodeAssert.equal(
+      uiHost.getDeclarativePanelAtoms("decl-main")["endpoint"],
+      "https://prismux.local",
+    );
+    NodeAssert.equal(uiHost.getDeclarativePanelAtoms("decl-main")["retryLimit"], 3);
     await uiHost.uninstallPlugin("decl-demo");
-    assert.deepEqual(uiHost.getDeclarativeRuntimeCounts(), {
+    NodeAssert.deepEqual(uiHost.getDeclarativeRuntimeCounts(), {
       declarativePanels: 0,
       atomSubscriptions: 0,
       actionHandlers: 0,
@@ -477,7 +484,7 @@ test("CordisPluginHost mounts declarative UI panels via ctx.effect() with zero r
       permissions: ["ui:panel"],
       modelVisible: false,
     };
-    await assert.rejects(
+    await NodeAssert.rejects(
       () =>
         uiHost.mountPlugin(
           {
@@ -485,8 +492,8 @@ test("CordisPluginHost mounts declarative UI panels via ctx.effect() with zero r
             packageName: "prismux-plugin-decl-flaky",
             distribution: "managed",
             enabled: true,
-            installPath: join(workDir, "plugins", "decl-flaky"),
-            installedAt: Date.now(),
+            installPath: NodePath.join(workDir, "plugins", "decl-flaky"),
+            installedAt: 1_700_000_000_000,
           },
           {
             manifest: flakyManifest,
@@ -503,7 +510,7 @@ test("CordisPluginHost mounts declarative UI panels via ctx.effect() with zero r
       /Simulated declarative apply failure/,
     );
 
-    assert.deepEqual(uiHost.getActiveResourceCounts(), {
+    NodeAssert.deepEqual(uiHost.getActiveResourceCounts(), {
       routes: 0,
       hooks: 0,
       panels: 0,
@@ -511,12 +518,12 @@ test("CordisPluginHost mounts declarative UI panels via ctx.effect() with zero r
       timers: 0,
       effects: 0,
     });
-    assert.deepEqual(uiHost.getDeclarativeRuntimeCounts(), {
+    NodeAssert.deepEqual(uiHost.getDeclarativeRuntimeCounts(), {
       declarativePanels: 0,
       atomSubscriptions: 0,
       actionHandlers: 0,
     });
   } finally {
-    rmSync(workDir, { recursive: true, force: true });
+    NodeFS.rmSync(workDir, { recursive: true, force: true });
   }
 });
