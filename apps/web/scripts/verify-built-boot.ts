@@ -20,6 +20,7 @@ const browser = await chromium.launch();
 try {
   const page = await browser.newPage();
   const errors: string[] = [];
+  const unexpected = new Set<string>();
   page.on("pageerror", (error) => errors.push(error.stack ?? error.message));
   page.on("console", (message) => {
     if (message.type() === "error") errors.push(message.text());
@@ -28,7 +29,17 @@ try {
   // Serve dist with an SPA fallback; the client has no server here, so other requests fail fast.
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
-    if (url.origin !== origin) return route.abort();
+    // 构建阶段检查静态依赖，此处另抓预加载和过早执行的动态请求。
+    if (url.origin !== origin) {
+      if (url.protocol === "https:" || url.protocol === "http:") unexpected.add(url.origin);
+      return route.abort();
+    }
+    if (
+      /\/(?:boot-agents\/|v1\/plugins\/runtime\/(?:composer-mascots|qq)\/|assets\/(?:cinematicStage|QqBotPluginWorkspace|QqGroupLiveMonitorView|QqSidebarStatus|ComposerMascotRoofStage|ComposerMascotSettingsContent|composerMascotConfig)-)/.test(
+        url.pathname,
+      )
+    )
+      unexpected.add(url.pathname);
     const file = NodePath.join(distDir, decodeURIComponent(url.pathname));
     const isAsset =
       file.startsWith(distDir) && NodeFS.statSync(file, { throwIfNoEntry: false })?.isFile();
@@ -50,7 +61,10 @@ try {
     for (const error of errors) console.error(error);
     process.exitCode = 1;
   } else {
-    console.log("The built web client booted and mounted React.");
+    if (unexpected.size > 0) {
+      throw new Error(`默认冷启动提前加载了可选模块或外部资源\n${[...unexpected].join("\n")}`);
+    }
+    console.log("生产构建完成 React 挂载，首屏未加载电影开屏、QQ 或桌宠模块。");
   }
 } finally {
   await browser.close();

@@ -24,6 +24,7 @@ import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
 import { tailwindPlugins } from "./vite/tailwind";
+import { injectBootTheme } from "./vite/bootTheme";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.logic";
 
@@ -259,6 +260,19 @@ function chunkCycleGuardPlugin(): Plugin {
     name: "prismux:chunk-cycle-guard",
     apply: "build",
     generateBundle(_options, bundle) {
+      // 同一趟静态依赖遍历同时检查首屏、聊天及设置入口。动态导入的分包单独校验。
+      const src = import.meta.dirname.replaceAll("\\", "/") + "/src/";
+      const hostEntries = new Set([
+        "bootstrap.ts",
+        "main.tsx",
+        "components/Sidebar.tsx",
+        "components/ChatView.tsx",
+        "components/chat/ChatComposer.tsx",
+        "prismux/settings/PrismuxPluginsSettingsPage.tsx",
+        "routes/_chat.qq-groups.tsx",
+        "routes/_chat.settings.plugin.$pluginId.tsx",
+      ]);
+      const optional = new Map<string, string>();
       const done = new Set<string>();
       const visit = (fileName: string, path: string[]) => {
         if (done.has(fileName)) return;
@@ -269,6 +283,26 @@ function chunkCycleGuardPlugin(): Plugin {
         const chunk = bundle[fileName];
         if (chunk?.type !== "chunk") return;
         for (const imported of chunk.imports) visit(imported, [...path, fileName]);
+        const modules = chunk.moduleIds
+          .map((id) => id.replaceAll("\\", "/"))
+          .filter((id) => id.startsWith(src))
+          .map((id) => id.slice(src.length).split("?", 1)[0]!);
+        const gated =
+          modules.find(
+            (id) =>
+              id.startsWith("prismux/qq/") ||
+              id.startsWith("prismux/settings/plugins/qq/") ||
+              id === "prismux/boot/cinematicStage.ts" ||
+              id === "prismux/settings/ComposerMascotSettingsContent.tsx" ||
+              /^components\/chat\/(?:ComposerMascotRoofStage|composerMascot(?:Config|Harness|Fsm))\.tsx?$/.test(
+                id,
+              ),
+          ) ?? chunk.imports.map((dep) => optional.get(dep)).find(Boolean);
+        if (gated) {
+          const host = modules.find((id) => hostEntries.has(id));
+          if (host) this.error(`${host} 静态引入了按需模块 ${gated}，请检查 ${fileName} 的依赖。`);
+          optional.set(fileName, gated);
+        }
         done.add(fileName);
       };
       for (const fileName of Object.keys(bundle)) visit(fileName, []);
@@ -307,7 +341,7 @@ function bootstrapTitlePlugin(): Plugin {
         development,
       });
       const title = formatAppDisplayName({ baseName: "Prismux", stageLabel });
-      return html.replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`);
+      return injectBootTheme(html).replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`);
     },
   };
 }

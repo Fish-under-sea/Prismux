@@ -1,5 +1,11 @@
 import { expect, it, vi } from "vite-plus/test";
 
+// 冷启动失败时直接显示原始错误，避免错误页依赖完整浏览器 DOM。
+vi.mock("./lib/bootError", () => ({
+  showBootError(error: unknown) {
+    throw error;
+  },
+}));
 vi.mock("./appInit", () => ({ startAppServices: () => ({ load: async () => {} }) }));
 vi.mock("./AppRoot", () => ({ AppRoot: () => null }));
 vi.mock("./i18n/runtime", () => ({ whenLocaleReady: async () => {} }));
@@ -18,7 +24,8 @@ async function bootThenFailLazyChunk(sessionStorage: Map<string, string>) {
     location: { reload },
   });
   vi.stubGlobal("window", page);
-  vi.stubGlobal("document", { getElementById: () => ({}) });
+  const root = {};
+  vi.stubGlobal("document", { getElementById: (id: string) => (id === "root" ? root : null) });
   try {
     const { boot } = await import("./bootstrap");
     await boot;

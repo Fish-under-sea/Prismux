@@ -1,3 +1,9 @@
+import {
+  CUSTOM_THEMES_STORAGE_KEY,
+  ENVIRONMENT_THEMES_STORAGE_KEY,
+  LEGACY_CHAT_DARK_THEME_ID,
+  LEGACY_THEME_ID_ALIASES,
+} from "./themeStorage";
 import { pipe } from "effect/Function";
 import {
   THEME_CSS_MAX_LENGTH,
@@ -44,19 +50,14 @@ import { themeServerEnvironmentThemesAtom } from "./state/server";
 export { EMBER_THEME, GROVE_THEME, IRIS_THEME, OCEAN_THEME, PRISMUX_CHAT_THEME, THEME_COLOR_ROLES };
 export type { ThemeAppearance, ThemeColorRole, ThemeColors, ThemeDefinition, ThemeVariants };
 
-const PRISMUX_CHAT_THEME_ID = "prismux-chat" as const;
-const GROVE_THEME_ID = "grove" as const;
-const OCEAN_THEME_ID = "ocean" as const;
-const EMBER_THEME_ID = "ember" as const;
-const IRIS_THEME_ID = "iris" as const;
 export const THEME_FILE_VERSION = 1 as const;
-export const CUSTOM_THEMES_STORAGE_KEY = "prismux:themes:v1";
-export const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "prismux:theme-follow-system";
-export const THEME_APPEARANCE_MODE_STORAGE_KEY = "prismux:theme-appearance-mode";
-export const THEME_HALVES_STORAGE_KEY = "prismux:theme-halves:v1";
-export const ENVIRONMENT_THEMES_STORAGE_KEY = "prismux:environment-themes:v1";
-
-const LEGACY_CHAT_DARK_THEME_ID = "t3-chat-dark";
+export {
+  CUSTOM_THEMES_STORAGE_KEY,
+  ENVIRONMENT_THEMES_STORAGE_KEY,
+  THEME_APPEARANCE_MODE_STORAGE_KEY,
+  THEME_FOLLOW_SYSTEM_STORAGE_KEY,
+  THEME_HALVES_STORAGE_KEY,
+} from "./themeStorage";
 
 export const ThemePreference = Schema.String;
 export type ThemePreference = typeof ThemePreference.Type;
@@ -424,15 +425,6 @@ export function subscribeToCustomThemes(listener: () => void): () => void {
     window.removeEventListener("storage", handleStorage);
   };
 }
-
-const LEGACY_THEME_ID_ALIASES: Readonly<Record<string, string>> = {
-  "t3-chat": PRISMUX_CHAT_THEME_ID,
-  [LEGACY_CHAT_DARK_THEME_ID]: PRISMUX_CHAT_THEME_ID,
-  "t3-grove": GROVE_THEME_ID,
-  "t3-ocean": OCEAN_THEME_ID,
-  "t3-ember": EMBER_THEME_ID,
-  "t3-iris": IRIS_THEME_ID,
-};
 
 function normalizeThemeId(themeId: string): string {
   return Object.hasOwn(LEGACY_THEME_ID_ALIASES, themeId)

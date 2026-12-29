@@ -1,3 +1,4 @@
+import { THEME_STORAGE_KEY as STORAGE_KEY } from "../themeStorage";
 import { pipe } from "effect/Function";
 import type { DesktopBridge } from "@prismux/core-contracts";
 import { safeErrorLogAttributes } from "@prismux/client-runtime/errors";
@@ -38,7 +39,6 @@ type ThemeSnapshot = {
 
 type DesktopThemeBridge = Pick<DesktopBridge, "setTheme">;
 
-const STORAGE_KEY = "prismux:theme";
 const MEDIA_QUERY = "(prefers-color-scheme: dark)";
 const DEFAULT_THEME_SNAPSHOT: ThemeSnapshot = {
   theme: "dark",
