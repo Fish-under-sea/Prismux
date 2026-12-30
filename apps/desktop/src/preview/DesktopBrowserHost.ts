@@ -73,10 +73,14 @@ interface AttachedTab {
   focusUses: number;
   /** Each pending command, by the extra session waiting on it; the main connection's have none. */
   readonly focusPending: Map<object, string | undefined>;
+  /** Pending non-capture CDP commands that need background rAF/timers unthrottled on hidden guests. */
+  readonly automationPending: Map<object, string | undefined>;
   /** Screenshots Chromium was sent and has not answered; each keeps its wake lock until then. */
   readonly capturing: Set<object>;
   /** Whether the client keeps the guest painting, as published on `painting`. */
   painting: boolean;
+  /** Whether the guest must stay unthrottled for active non-capture automation commands. */
+  unthrottled: boolean;
   /**
    * Driven by the agent since its thread's last turn ended or the guest last throttled. A
    * turn's start can reach us after its first command, so this holds focus once it does.
@@ -131,6 +135,11 @@ export class DesktopBrowserHost extends Context.Service<
       readonly key: DesktopBrowserTabKey;
       readonly active: boolean;
     }>;
+    /** Whether a hidden guest needs background throttling lifted while automation commands run. */
+    readonly unthrottled?: Stream.Stream<{
+      readonly key: DesktopBrowserTabKey;
+      readonly active: boolean;
+    }>;
   }
 >()("@prismux/desktop/preview/DesktopBrowserHost") {}
 
@@ -143,6 +152,10 @@ export const make = Effect.gen(function* () {
     readonly y: number;
   }>(16);
   const painting = yield* PubSub.unbounded<{
+    readonly key: DesktopBrowserTabKey;
+    readonly active: boolean;
+  }>();
+  const unthrottled = yield* PubSub.unbounded<{
     readonly key: DesktopBrowserTabKey;
     readonly active: boolean;
   }>();
@@ -269,14 +282,36 @@ export const make = Effect.gen(function* () {
     runFork(PubSub.publish(painting, { key: tab.key, active }));
   };
 
+  /**
+   * Hidden offscreen guests throttle requestAnimationFrame even with focus emulation enabled,
+   * which blocks Playwright actionability checks (such as locator.click) until timeout. Lift
+   * background throttling while non-capture commands are in flight without flipping visual capture.
+   */
+  const syncUnthrottled = (tab: AttachedTab) => {
+    const active = tabs.get(keyOf(tab.key)) === tab && tab.automationPending.size > 0;
+    if (tab.unthrottled === active) return;
+    tab.unthrottled = active;
+    runFork(PubSub.publish(unthrottled, { key: tab.key, active }));
+  };
+
   /** A command may wait on the page's next frame, so the guest stays focused until it settles. */
-  const holdFocus = <A>(tab: AttachedTab, owner: string | undefined, work: () => Promise<A>) => {
+  const holdFocus = <A>(
+    tab: AttachedTab,
+    owner: string | undefined,
+    work: () => Promise<A>,
+    unthrottle = false,
+  ) => {
     const pending = {};
     tab.focusPending.set(pending, owner);
+    if (unthrottle) {
+      tab.automationPending.set(pending, owner);
+      syncUnthrottled(tab);
+    }
     tab.focusUses += 1;
     setFocusEmulation(tab, true);
     releaseFocusWhenIdle(tab);
     return work().finally(() => {
+      if (tab.automationPending.delete(pending)) syncUnthrottled(tab);
       if (!tab.focusPending.delete(pending)) return;
       tab.focusUses += 1;
       releaseFocusWhenIdle(tab);
@@ -321,8 +356,10 @@ export const make = Effect.gen(function* () {
    */
   const dropFocusHolds = (tab: AttachedTab) => {
     tab.focusPending.clear();
+    tab.automationPending.clear();
     releaseFocusWhenIdle(tab);
     syncPainting(tab);
+    syncUnthrottled(tab);
   };
 
   const dropRelay = (tab: AttachedTab) => {
@@ -344,8 +381,12 @@ export const make = Effect.gen(function* () {
     for (const [pending, holder] of tab.focusPending) {
       if (holder === owner) tab.focusPending.delete(pending);
     }
+    for (const [pending, holder] of tab.automationPending) {
+      if (holder === owner) tab.automationPending.delete(pending);
+    }
     releaseFocusWhenIdle(tab);
     syncPainting(tab);
+    syncUnthrottled(tab);
   };
 
   /**
@@ -454,7 +495,7 @@ export const make = Effect.gen(function* () {
                     throw cause;
                   },
                 )
-              : holdFocus(tab, owner, forward);
+              : holdFocus(tab, owner, forward, true);
         },
         sessionDetached: (owner) => {
           detachedOwners.add(owner);
@@ -526,6 +567,7 @@ export const make = Effect.gen(function* () {
     tab.debuggee.debugger.off("message", tab.onMessage);
     tab.debuggee.webContents.off("did-navigate", tab.onNewDocument);
     syncPainting(tab);
+    syncUnthrottled(tab);
     if (announced) emit({ type: "detached", ...key });
   };
 
@@ -547,8 +589,10 @@ export const make = Effect.gen(function* () {
       focusChange: null,
       focusUses: 0,
       focusPending: new Map(),
+      automationPending: new Map(),
       capturing: new Set(),
       painting: false,
+      unthrottled: false,
       agentUsed: false,
       focusReleasing: false,
       screencasts: new Map(),
@@ -720,6 +764,7 @@ export const make = Effect.gen(function* () {
   return DesktopBrowserHost.of({
     pointers: Stream.fromPubSub(pointers),
     painting: Stream.fromPubSub(painting),
+    unthrottled: Stream.fromPubSub(unthrottled),
     // Subscribes before announcing, so no attach falls between the two.
     events: Stream.unwrap(
       Effect.gen(function* () {

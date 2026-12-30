@@ -712,7 +712,7 @@ function DshReasoningWorkEntryRow({
                   className={cn(
                     "min-w-0 flex-1 overflow-hidden whitespace-nowrap text-xs leading-5 text-muted-foreground/80",
                     isReasoningLive &&
-                      "live-tool-shine [mask-image:linear-gradient(to_right,black_calc(100%-48px),transparent)]",
+                      "[mask-image:linear-gradient(to_right,black_calc(100%-48px),transparent)]",
                   )}
                 >
                   <span

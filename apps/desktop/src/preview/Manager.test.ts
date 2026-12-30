@@ -2661,6 +2661,100 @@ describe("PreviewManager", () => {
   );
 
   effectIt.effect(
+    "unthrottles a hidden server tab during non-capture CDP commands without toggling capturing",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* DesktopBrowserHost.DesktopBrowserHost;
+        const serverTab = { threadId: "thread-1", tabId: "server-tab-1" };
+        const action = Promise.withResolvers<unknown>();
+        const windowThrottling = vi.fn<(enabled: boolean) => void>();
+        const mainWebContents = Object.assign(makeTestHostWebContents(), {
+          setBackgroundThrottling: windowThrottling,
+        });
+        const contents = Object.assign(
+          makeTestPreviewWebContents(
+            async () => {
+              throw new Error("unused");
+            },
+            42,
+            mainWebContents,
+          ),
+          {
+            isDevToolsOpened: () => false,
+            getUserAgent: () => "Electron",
+            focusedFrame: null,
+          },
+        );
+        contents.debugger.sendCommand = vi.fn((method: string) =>
+          method === "Target.getTargetInfo"
+            ? Promise.resolve({ targetInfo: { targetId: "GUEST" } })
+            : method === "Runtime.callFunctionOn"
+              ? action.promise
+              : Promise.resolve({}),
+        ) as unknown as typeof contents.debugger.sendCommand;
+        fromId.mockReturnValue(contents);
+        const manager = yield* PreviewManager.PreviewManager;
+        yield* manager.setMainWindow({
+          isDestroyed: () => false,
+          once: vi.fn(),
+          webContents: mainWebContents,
+        } as never);
+        const capturing = yield* Queue.unbounded<boolean>();
+        yield* manager.subscribeStateChanges((_tabId, state) =>
+          Queue.offer(capturing, state.capturing).pipe(Effect.asVoid),
+        );
+        const attached = yield* Deferred.make<void>();
+        const replied = yield* Deferred.make<void>();
+        yield* host.events.pipe(
+          Stream.runForEach((line) => {
+            const event = JSON.parse(new TextDecoder().decode(line)) as {
+              readonly type?: string;
+              readonly message?: string;
+            };
+            return Effect.all(
+              [
+                event.type === "attached" ? Deferred.succeed(attached, undefined) : Effect.void,
+                event.type === "cdp" && event.message?.includes('"id":1')
+                  ? Deferred.succeed(replied, undefined)
+                  : Effect.void,
+              ],
+              { discard: true },
+            );
+          }),
+          Effect.forkScoped,
+        );
+        yield* manager.createTab("tab_1", { serverTab });
+        yield* manager.registerWebview("tab_1", 42);
+        yield* Deferred.await(attached);
+        yield* Queue.clear(capturing);
+
+        yield* host.handleCommandLine(
+          JSON.stringify({
+            type: "cdp",
+            ...serverTab,
+            message: JSON.stringify({
+              id: 1,
+              method: "Runtime.callFunctionOn",
+              sessionId: "prismux-preview-page",
+            }),
+          }),
+        );
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        expect(windowThrottling.mock.calls).toEqual([[false]]);
+        expect(contents.setBackgroundThrottling.mock.calls).toEqual([[false]]);
+        expect(yield* Queue.clear(capturing)).toEqual([]);
+
+        action.resolve({ result: { value: true } });
+        yield* Deferred.await(replied);
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        expect(windowThrottling.mock.calls).toEqual([[false], [true]]);
+        expect(contents.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
+      }).pipe(Effect.provide(managerLayer())),
+  );
+
+  effectIt.effect(
     "opens a new-tab link in the background only when the agent's input led to it",
     () =>
       Effect.gen(function* () {

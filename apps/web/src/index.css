@@ -1041,6 +1041,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(prismux-
       4.5rem 100%,
       100% 100%;
     background-repeat: no-repeat;
+    -webkit-background-clip: text;
     background-clip: text;
     animation: live-tool-shine 2.2s steps(30) infinite;
     animation-play-state: var(--visible-animation-state, paused);
@@ -3298,7 +3299,11 @@ html
   }
 }
 
-/* Guarantee WCAG >= 4.5:1 readability on reasoning summary preview over wallpapers/glass */
+/* Guarantee crisp readability on reasoning summary preview across solid, wallpaper, and glass modes */
+.pmx-reasoning-pill [data-reasoning-summary-preview="true"] {
+  color: color-mix(in srgb, var(--contrast-foreground) 72%, transparent);
+}
+
 html:is([data-pmx-glass="1"], [data-pmx-wallpaper="1"], [data-pmx-wallpaper-visible="1"])
   .pmx-reasoning-pill
   [data-reasoning-summary-preview="true"],
@@ -3306,7 +3311,7 @@ html
   :is([data-pmx-glass="1"], [data-pmx-wallpaper="1"], [data-pmx-wallpaper-visible="1"])
   .pmx-reasoning-pill
   [data-reasoning-summary-preview="true"] {
-  color: color-mix(in srgb, var(--contrast-foreground) 84%, transparent);
+  color: color-mix(in srgb, var(--contrast-foreground) 88%, transparent);
 }
 
 .pmx-reasoning-header {

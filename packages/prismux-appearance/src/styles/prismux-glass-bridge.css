@@ -1016,29 +1016,33 @@ html[data-pmx-glass="1"][data-theme-id] main[data-slot="sidebar-inset"][data-pmx
 
 /* ── 2. Eight Unified Workbench Liquid Glass Zones ────────────────────────── */
 
-/* 折叠推理行直接透出壁纸。只在字形外侧绘制一层底色，保留透明行和原有强调色。 */
+/* 折叠推理行与相邻工具行保持一致的透明清透字形，避免小字号硬描边污染笔画或造成视觉跳变；
+ * 仅在液态玻璃模式下叠加轻柔投影，保证亮/暗壁纸上的自然可读性。 */
 @media (forced-colors: none) {
-  :where([data-pmx-glass="1"])
+  html.dark[data-pmx-glass="1"]:not([data-pmx-gpu="0"]):not([data-prismux-gpu="0"]):not(
+      [data-pmx-reduced-transparency="1"]
+    )
     .pmx-reasoning-pill
-    :is([data-reasoning-title], [data-reasoning-summary-preview]:not([data-streaming="true"])) {
-    paint-order: stroke fill;
-    -webkit-text-stroke: 2px
-      color-mix(
-        in srgb,
-        var(--pmx-glass-base-card-solid, var(--pmx-glass-tint, var(--card))) 92%,
-        transparent
-      );
+    :is([data-reasoning-title], [data-reasoning-summary-preview]),
+  html[data-pmx-theme="dark"][data-pmx-glass="1"]:not([data-pmx-gpu="0"]):not(
+      [data-prismux-gpu="0"]
+    ):not([data-pmx-reduced-transparency="1"])
+    .pmx-reasoning-pill
+    :is([data-reasoning-title], [data-reasoning-summary-preview]) {
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.34);
+  }
 
-    /* 描边中心与字形边缘重合，保留约一个物理像素的外沿。 */
-    @media (min-resolution: 1.25dppx) {
-      -webkit-text-stroke-width: 1.6px;
-    }
-    @media (min-resolution: 1.5dppx) {
-      -webkit-text-stroke-width: 1.34px;
-    }
-    @media (min-resolution: 2dppx) {
-      -webkit-text-stroke-width: 1px;
-    }
+  html:not(.dark)[data-pmx-glass="1"]:not([data-pmx-gpu="0"]):not([data-prismux-gpu="0"]):not(
+      [data-pmx-reduced-transparency="1"]
+    )
+    .pmx-reasoning-pill
+    :is([data-reasoning-title], [data-reasoning-summary-preview]),
+  html[data-pmx-theme="light"][data-pmx-glass="1"]:not([data-pmx-gpu="0"]):not(
+      [data-prismux-gpu="0"]
+    ):not([data-pmx-reduced-transparency="1"])
+    .pmx-reasoning-pill
+    :is([data-reasoning-title], [data-reasoning-summary-preview]) {
+    text-shadow: 0 1px 2px rgba(255, 255, 255, 0.55);
   }
 }
 

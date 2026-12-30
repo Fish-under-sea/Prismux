@@ -1502,4 +1502,39 @@ describe("DesktopBrowserHost", () => {
       });
     }),
   );
+
+  it.effect(
+    "unthrottles hidden guests during non-capture automation commands without emitting painting",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* DesktopBrowserHost.make;
+        const debuggee = makeDebuggee();
+        host.attach(key, debuggee.tab);
+        const painting = yield* watchPainting(host);
+        const unthrottled: Array<boolean> = [];
+        yield* host.unthrottled!.pipe(
+          Stream.runForEach(({ active }) => Effect.sync(() => unthrottled.push(active))),
+          Effect.forkScoped,
+        );
+        yield* Effect.yieldNow;
+
+        yield* command(host, 1, "Runtime.callFunctionOn");
+        yield* settle;
+        expect(unthrottled).toEqual([true]);
+        expect(painting).toEqual([]);
+
+        debuggee.release();
+        yield* settle;
+        expect(unthrottled).toEqual([true, false]);
+        expect(painting).toEqual([]);
+
+        // Detaching while a command is still pending also releases the unthrottle hold.
+        yield* command(host, 2, "Runtime.callFunctionOn");
+        yield* settle;
+        expect(unthrottled).toEqual([true, false, true]);
+        host.detach(key);
+        yield* settle;
+        expect(unthrottled).toEqual([true, false, true, false]);
+      }),
+  );
 });

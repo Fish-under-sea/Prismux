@@ -638,6 +638,50 @@ describe("ElectronBrowserHost", () => {
     });
   });
 
+  it("后台捕获超高自适应填充标签时在宿主窗口内等比落位，保持逻辑 CSS 视口不被裁切", async () => {
+    using _state = setup();
+    const tabId = "tab_hidden_tall_capture";
+    const runtimeId = previewRuntimeTabId(threadRef, "server-tall", tabId);
+    reconcilePreviewServerSessions(threadRef, {
+      sessions: [{ ...snapshot(tabId, "2026-01-01T00:00:01.000Z"), viewport: { _tag: "fill" } }],
+      serverEpoch: "server-tall",
+      revision: 1,
+    });
+    const surface = acquireBrowserSurface(runtimeId);
+    // 模拟窄侧栏（如 450x755 -> 逻辑 1280x2148），高于当前浏览器测试窗口高度。
+    surface.present({ x: 0, y: 0, width: 450, height: 755 }, true);
+    await using screen = await renderHost();
+    const webview = screen.container.querySelector("webview")!;
+    const wrapper = webview.closest<HTMLElement>("[data-preview-rendering]")!;
+    const expected = resolveAdaptiveFillViewportSize({ width: 450, height: 755 });
+    await vi.waitFor(() => {
+      const fillContent = useBrowserSurfaceStore.getState().byTabId[runtimeId]?.fillContent;
+      expect(fillContent && Math.round(fillContent.height / fillContent.scale)).toBe(
+        expected.height,
+      );
+      expect([webview.style.width, webview.style.height]).toEqual([
+        `${expected.width}px`,
+        `${expected.height}px`,
+      ]);
+    });
+
+    // 切到后台并触发捕获活动：wrapper 尺寸收敛在宿主窗口以内，同时 webview 保持 1280x2148 逻辑尺寸与 matrix3d。
+    await act(() => {
+      surface.release();
+      useBrowserSurfaceStore.getState().acquireActivity(runtimeId);
+    });
+    await vi.waitFor(() => {
+      expect(wrapper.getAttribute("data-preview-rendering")).toBe("active");
+      expect(Number.parseFloat(wrapper.style.height)).toBeLessThanOrEqual(window.innerHeight + 0.5);
+      expect(Number.parseFloat(wrapper.style.width)).toBeLessThanOrEqual(window.innerWidth + 0.5);
+    });
+    expect([webview.style.width, webview.style.height]).toEqual([
+      `${expected.width}px`,
+      `${expected.height}px`,
+    ]);
+    expect(webview.style.transform).toMatch(/^matrix3d\(/);
+  });
+
   it("never moves a tab's webview when the server reorders tabs by last update", async () => {
     using _state = setup();
     reconcilePreviewServerSessions(threadRef, {
