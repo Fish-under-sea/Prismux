@@ -56,8 +56,8 @@ catalog:
   tailwindcss: 4.3.3
   tldts: 7.4.2
   undici: 8.12.4
-  vite: npm:@voidzero-dev/vite-plus-core@1.5.1
-  vite-plus: 1.5.1
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.5000
+  vite-plus: 1.12.0
   ws: 8.23.1
   yaml: ^2.9.0
   # Markdown pipeline: the server counts find matches with the same parser the
@@ -142,11 +142,11 @@ overrides:
   # 构建工具及其签名子依赖统一使用安全版本，保留 semver 5/6 的兼容分支。
   "semver@^7": 7.8.6
   plist: "catalog:"
-  "node-gyp>tar": 8.1.12
-  "app-builder-lib>tar": 8.1.12
-  "minimatch@^9": 11.0.10
-  "minimatch@^10": 11.0.10
-  "minimatch@^11": 11.0.10
+  "node-gyp>tar": 8.2.3
+  "app-builder-lib>tar": 8.2.3
+  "minimatch@^9": 11.0.31
+  "minimatch@^10": 11.0.31
+  "minimatch@^11": 11.0.31
   katex: 0.19.1
   xml2js: 0.6.2
   # 锁定 Hono v4 最新安全维护版，修复 GHSA-fchq-xxfc-3c5m（Dependabot #42）及后续 v4 安全公告。
@@ -208,3 +208,4 @@ minimumReleaseAgeExclude:
   - "@effect/sql-pg@4.1.5"
   - "@effect/vitest@4.1.5"
   - effect@4.1.5
+  - minimatch@11.0.31

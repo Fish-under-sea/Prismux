@@ -508,9 +508,9 @@ export default defineConfig(({ command }) => {
           }
         : {}),
     },
-    // Tailwind needs devSourcemap to avoid Rolldown SOURCEMAP_BROKEN on sourcemapped builds.
-    css: {
-      devSourcemap: buildSourcemap !== false,
+    // 构建启用源码映射时，Tailwind 也要生成 CSS 映射，避免 Rolldown 报 SOURCEMAP_BROKEN。
+    dev: {
+      sourcemap: { css: buildSourcemap !== false },
     },
     build: {
       outDir: "dist",

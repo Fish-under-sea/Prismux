@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
-import * as http from "node:http";
-import * as https from "node:https";
+import * as NodeCrypto from "node:crypto";
+import * as NodeHttp from "node:http";
+import * as NodeHttps from "node:https";
 import { ChecksumMismatchError } from "@prismux/cordis-kernel";
 import {
   UPDATE_ENDPOINTS,
@@ -260,9 +260,11 @@ function validateOfficialDownloadUrl(
   const host = parsedUrl.hostname.toLowerCase();
   const isLoopback = isLoopbackHostname(host);
   if (parsedUrl.protocol !== "https:") {
-    if (
-      !(parsedUrl.protocol === "http:" && security.allowInsecureLoopbackForTesting && isLoopback)
-    ) {
+    if (!(
+      parsedUrl.protocol === "http:" &&
+      security.allowInsecureLoopbackForTesting &&
+      isLoopback
+    )) {
       throw new Error(
         `Insecure or unsupported protocol "${parsedUrl.protocol}" for ${rawUrl} (HTTPS required).`,
       );
@@ -294,7 +296,7 @@ function fetchBinaryWithRedirects(
       return;
     }
 
-    const transport = parsedUrl.protocol === "https:" ? https : http;
+    const transport = parsedUrl.protocol === "https:" ? NodeHttps : NodeHttp;
     const req = transport.request(
       parsedUrl,
       {
@@ -461,7 +463,7 @@ export async function downloadOfficialPluginReleaseArchive(
         continue;
       }
 
-      const actualSha = createHash("sha256").update(bytes).digest("hex");
+      const actualSha = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
       if (actualSha !== expectedSha) {
         tamperError = new ChecksumMismatchError(expectedSha, actualSha, "sha256");
         attempts.push({

@@ -457,10 +457,10 @@ export const trySpawnShell = Effect.fn("terminal.trySpawn")(function* (
   if (!candidate) {
     return yield* (
       lastError ??
-        new PtyAdapter.PtySpawnError({
-          adapter: "terminal-manager",
-          attemptedShells: [],
-        })
+      new PtyAdapter.PtySpawnError({
+        adapter: "terminal-manager",
+        attemptedShells: [],
+      })
     );
   }
 

@@ -11,7 +11,7 @@ import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
 import * as NodeZlib from "node:zlib";
 
-import { satisfiesSemverRange } from "../../packages/shared/src/semver.ts";
+import { compareSemverVersions } from "../../packages/shared/src/semver.ts";
 import { createDeterministicTar } from "../pack-plugin.ts";
 
 import {
@@ -46,26 +46,31 @@ after(() => {
 describe("桌面打包依赖安全回归", () => {
   it("锁文件中所有直接和传递依赖均满足修复版本下限", () => {
     const lock = NodeFS.readFileSync(NodePath.join(REPO_ROOT, "pnpm-lock.yaml"), "utf8");
-    const floors = {
-      tar: ">=8.0.2",
-      plist: ">=5.0.1",
-      semver: "<7.0.0 || >=7.8.6",
-      hono: ">=4.13.28",
+    const floors: Record<string, { from?: string; fixed: string }> = {
+      "vite-plus": { fixed: "1.12.0" },
+      tar: { fixed: "8.2.1" },
+      minimatch: { from: "11.0.0", fixed: "11.0.25" },
+      plist: { fixed: "5.0.1" },
+      semver: { from: "7.0.0", fixed: "7.8.6" },
+      hono: { fixed: "4.13.28" },
     };
-    const unsafe: string[] = [];
+    const unsafe = new Set<string>();
     const matchedPackages = new Set<string>();
-    const entries = [...lock.matchAll(/^  (tar|plist|semver|hono)@([\d.]+):\r?$/gm)];
-    assert.ok(entries.length > 0);
+    // 同时检查 packages 和 snapshots，保留预发布标识，忽略括号内的补丁和同伴依赖。
+    const entries = lock.matchAll(/^  ['"]?([\w-]+)@(\d+\.\d+\.\d+[\w.+-]*)(?=['"]?:|\()/gm);
     for (const [, name, version] of entries) {
-      matchedPackages.add(name!);
-      if (!satisfiesSemverRange(version!, floors[name as keyof typeof floors])) {
-        unsafe.push(`${name}@${version}`);
+      if (!name || !version || !Object.hasOwn(floors, name)) continue;
+      matchedPackages.add(name);
+      const { from, fixed } = floors[name]!;
+      if (from && compareSemverVersions(version, from) < 0) continue;
+      if (compareSemverVersions(version, fixed) < 0) {
+        unsafe.add(`${name}@${version}`);
       }
     }
     for (const name of Object.keys(floors)) {
       assert.ok(matchedPackages.has(name), `pnpm-lock.yaml 中未检测到 ${name} 条目`);
     }
-    assert.deepEqual(unsafe, []);
+    assert.deepEqual([...unsafe], []);
   });
 
   const desktop = NodeModule.createRequire(NodePath.join(REPO_ROOT, "apps/desktop/package.json"));

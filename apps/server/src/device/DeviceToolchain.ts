@@ -312,10 +312,10 @@ const installTool = Effect.fn("DeviceToolchain.installTool")(function* (
       }
       return yield* (
         lastError ??
-          new DeviceToolchainInstallError({
-            tool: spec.name,
-            step: "running npm install",
-          })
+        new DeviceToolchainInstallError({
+          tool: spec.name,
+          step: "running npm install",
+        })
       );
     }
     const stagedEntry = path.join(stagingDir, "node_modules", spec.name, ...spec.entry);

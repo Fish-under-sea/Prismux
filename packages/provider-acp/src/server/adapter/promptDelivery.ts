@@ -264,7 +264,7 @@ export function makeAcpPromptDelivery({
                 }
                 yield* (
                   services.options.testHooks?.afterPromptSettledWithBackgroundWork?.() ??
-                    Effect.void
+                  Effect.void
                 );
                 return;
               }

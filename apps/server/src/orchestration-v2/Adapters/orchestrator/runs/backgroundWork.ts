@@ -154,14 +154,16 @@ export function makeBackgroundWork(
       if (Option.isNone(session) || session.value.hasPendingBackgroundWorkForThread === undefined) {
         return false;
       }
-      return yield* session.value
-        .hasPendingBackgroundWorkForThread(providerThread)
-        // 探测失败不能证明工作已结束；仅放行外部取消中断。
-        .pipe(
-          Effect.catchCause((cause) =>
-            Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.succeed(true),
-          ),
-        );
+      return yield* (
+        session.value
+          .hasPendingBackgroundWorkForThread(providerThread)
+          // 探测失败不能证明工作已结束；仅放行外部取消中断。
+          .pipe(
+            Effect.catchCause((cause) =>
+              Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.succeed(true),
+            ),
+          )
+      );
     });
     for (const item of pendingBackgroundTurnItems({
       turnItems: input.projection.turnItems,
