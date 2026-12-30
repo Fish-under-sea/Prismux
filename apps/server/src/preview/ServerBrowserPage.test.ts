@@ -1179,7 +1179,7 @@ describe("server browser element refs", () => {
         `);
         if (!clear) {
           await page.locator('input[type="text"]').evaluate((el) => {
-            (el as HTMLInputElement).setSelectionRange(3, 3);
+            el.setSelectionRange(3, 3);
           });
         }
         await ServerBrowserPage.type(page, {

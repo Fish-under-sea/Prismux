@@ -1822,7 +1822,7 @@ const describeMatchedTypeTargets = async (
             } else if (tag === "textarea") {
               editableTextCount += 1;
               descriptors.push("textarea");
-            } else if ((element as HTMLElement).isContentEditable) {
+            } else if ("isContentEditable" in element && element.isContentEditable) {
               editableTextCount += 1;
               descriptors.push(`${tag}[contenteditable]`);
             } else {
