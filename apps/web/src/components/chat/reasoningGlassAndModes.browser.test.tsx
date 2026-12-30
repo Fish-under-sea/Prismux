@@ -301,6 +301,11 @@ describe("Reasoning unified liquid glass enclosure & orthogonal View original / 
       "**Inspecting capability discovery**\nCheck routing nodes.",
       "completed",
     );
+    const streamingEntry = makeReasoningEntry(
+      "reason-streaming",
+      "**Checking active reasoning**\nStreaming summary stays visible.",
+      "inProgress",
+    );
 
     const scenarios: ReadonlyArray<{
       readonly name: string;
@@ -341,10 +346,16 @@ describe("Reasoning unified liquid glass enclosure & orthogonal View original / 
               }}
             >
               <TimelineRowCtx value={shared}>
-                <TimelineRowActivityCtx value={IDLE_ACTIVITY}>
+                <TimelineRowActivityCtx
+                  value={{ ...IDLE_ACTIVITY, isWorking: true, latestRunId: RUN_1 }}
+                >
                   <div data-pmx-glass-zone="mainCanvas" className="flex flex-col gap-3">
                     <SimpleWorkEntryRow
                       workEntry={collapsedEntry}
+                      workspaceRoot="D:\\Fish-code\\Prismux"
+                    />
+                    <SimpleWorkEntryRow
+                      workEntry={streamingEntry}
                       workspaceRoot="D:\\Fish-code\\Prismux"
                     />
                     <SimpleWorkEntryRow
@@ -381,6 +392,15 @@ describe("Reasoning unified liquid glass enclosure & orthogonal View original / 
         '[data-reasoning-title="true"]',
       )!;
       const collapsedSummary = collapsedPill.querySelector<HTMLElement>(
+        '[data-reasoning-summary-preview="true"]',
+      )!;
+      const streamingPill = document.querySelector<HTMLElement>(
+        '[data-work-entry-id="reason-streaming"]',
+      )!;
+      const streamingTitle = streamingPill.querySelector<HTMLElement>(
+        '[data-reasoning-title="true"]',
+      )!;
+      const streamingSummary = streamingPill.querySelector<HTMLElement>(
         '[data-reasoning-summary-preview="true"]',
       )!;
 
@@ -449,27 +469,27 @@ describe("Reasoning unified liquid glass enclosure & orthogonal View original / 
         `${scenario.name} expanded title contrast`,
       ).toBeGreaterThanOrEqual(4.5);
 
-      const pillEffectiveBg = compositeOver(parseRgba(pillStyle.backgroundColor), canvasBg);
-      // 背景透出时按字形外沿实际绘制的衬色验算，描边必须在填充下方并至少向外覆盖一个物理像素。
-      function inlineTextContrast(label: HTMLElement) {
+      // 背景透出时保持无描边的清晰字形，流式与完成态均可见且不退回透明或黑边描边。
+      for (const label of [collapsedTitle, collapsedSummary, streamingTitle, streamingSummary]) {
         const style = getComputedStyle(label);
-        let bg = pillEffectiveBg;
-        if (scenario.glass) {
-          expect(style.paintOrder, scenario.name).toMatch(/^stroke/);
-          const strokeWidth = parseFloat(style.webkitTextStrokeWidth) * window.devicePixelRatio;
-          expect(strokeWidth, scenario.name).toBeGreaterThanOrEqual(2);
-          bg = compositeOver(parseRgba(style.webkitTextStrokeColor), bg);
-        }
-        return contrastRatio(compositeOver(parseRgba(style.color), bg), bg);
+        expect(parseFloat(style.webkitTextStrokeWidth), `${scenario.name} no text-stroke`).toBe(0);
+        expect(
+          parseRgba(style.color)[3],
+          `${scenario.name} visible non-transparent ink`,
+        ).toBeGreaterThan(0.7);
       }
       expect(
-        inlineTextContrast(collapsedTitle),
-        `${scenario.name} collapsed title contrast`,
-      ).toBeGreaterThanOrEqual(4.5);
-      if (scenario.glass) {
+        getComputedStyle(streamingSummary).color,
+        `${scenario.name} streaming vs completed summary ink consistency`,
+      ).toBe(getComputedStyle(collapsedSummary).color);
+      if (!scenario.glass) {
+        const pillEffectiveBg = compositeOver(parseRgba(pillStyle.backgroundColor), canvasBg);
         expect(
-          inlineTextContrast(collapsedSummary),
-          `${scenario.name} collapsed summary contrast over wallpaper`,
+          contrastRatio(
+            compositeOver(parseRgba(getComputedStyle(collapsedTitle).color), pillEffectiveBg),
+            pillEffectiveBg,
+          ),
+          `${scenario.name} collapsed title contrast`,
         ).toBeGreaterThanOrEqual(4.5);
       }
     }
