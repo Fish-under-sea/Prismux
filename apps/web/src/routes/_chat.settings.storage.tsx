@@ -1,4 +1,8 @@
-import { AuthDiagnosticsReadScope } from "@prismux/core-contracts";
+import {
+  AuthDiagnosticsReadScope,
+  AuthEnvironmentMaintainScope,
+  AuthSettingsWriteScope,
+} from "@prismux/core-contracts";
 import { createFileRoute } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 
@@ -29,31 +33,42 @@ function StorageSettingsPage() {
   }
   return (
     <SettingsPageContainer>
-      <StorageCleanupSections />
-      <LocalStorageSection />
+      <StorageSections />
     </SettingsPageContainer>
   );
 }
 
-function LocalStorageSection() {
+function StorageSections() {
   const gt = useGT();
   const primaryId = usePrimaryEnvironmentId();
   const { connectedEnvironments } = useSettingsScope();
   const targetId = useSettingsSearchTargetId();
   const canRead = useEnvironmentScope(primaryId, AuthDiagnosticsReadScope);
-  if (primaryId === null || !canRead) return null;
+  const canMaintain = useEnvironmentScope(primaryId, AuthEnvironmentMaintainScope);
+  const canWrite = useEnvironmentScope(primaryId, AuthSettingsWriteScope);
+  if (primaryId === null || !canRead) return <StorageCleanupSections />;
   if (connectedEnvironments.some((env) => env.environmentId === primaryId)) {
-    return <StorageTreemapSection />;
+    return (
+      <StorageTreemapSection
+        canMaintain={canMaintain && canWrite}
+        renderCleanupRules={(local) => (
+          <StorageCleanupSections localMaintenance={{ ...local, environmentId: primaryId }} />
+        )}
+      />
+    );
   }
-  if (targetId !== "storage-treemap") return null;
+  if (targetId !== "storage-treemap") return <StorageCleanupSections />;
   return (
-    <SettingsScopeNotice
-      inline
-      target="environment"
-      targetId={targetId}
-      eligibleEnvironmentIds={[primaryId]}
-    >
-      {gt("Choose this computer to inspect its local storage.")}
-    </SettingsScopeNotice>
+    <>
+      <StorageCleanupSections />
+      <SettingsScopeNotice
+        inline
+        target="environment"
+        targetId={targetId}
+        eligibleEnvironmentIds={[primaryId]}
+      >
+        {gt("Choose this computer to inspect its local storage.")}
+      </SettingsScopeNotice>
+    </>
   );
 }

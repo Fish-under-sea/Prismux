@@ -255,11 +255,12 @@ describe("StorageTreemapSection drill-down and cleanup builders", () => {
     expect(html).toContain("Logs retention");
     expect(html).toContain("Clean regenerable cache");
     expect(html).toContain("Compact database");
-    expect(html).toContain("storage-scope-tab-prismux");
-    expect(html).toContain("storage-scope-tab-agents");
-    expect(html).toContain("storage-scope-tab-projects");
-    expect(html).toContain("storage-scope-tab-all");
-    expect(html).toContain("Auto-cleanup rules");
+    expect(html).toContain('role="radiogroup"');
+    expect(html.match(/role="radio"/g)).toHaveLength(4);
+    expect(html).toContain("Local maintenance");
+    expect(html).toContain("Custom cleanup…");
+    expect(html).not.toContain("Clean recordings &amp; screenshots…");
+    expect(html).not.toContain("Run guardrails now");
     expect(html).toContain('data-storage-quota-guard="1"');
     expect(html).toContain('data-storage-guardrail-grid="1"');
     expect(html).toContain("sm:grid-cols-2");

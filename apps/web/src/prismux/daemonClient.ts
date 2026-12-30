@@ -287,8 +287,11 @@ export class PrismuxDaemonClient extends DaemonTransport {
     return this.system.fetchSystemResources(forceRefresh);
   }
 
-  getStorageInventory(refresh = false): Promise<DaemonStorageInventoryResponse> {
-    return this.system.getStorageInventory(refresh);
+  getStorageInventory(
+    refresh = false,
+    signal?: AbortSignal,
+  ): Promise<DaemonStorageInventoryResponse> {
+    return this.system.getStorageInventory(refresh, signal);
   }
 
   cleanStorage(payload: DaemonStorageCleanRequest): Promise<DaemonStorageCleanResponse> {

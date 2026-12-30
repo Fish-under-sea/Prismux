@@ -1043,8 +1043,11 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
     expect(m(msg("Project assets"))).toBe("已添加项目资产");
     expect(m(msg("All overview"))).toBe("全部总览");
     expect(zhCatalog["7f7a453713573e62"]).toBe("近期体积激增项（7 天）");
-    expect(zhCatalog["fcf658dae1a1308e"]).toBe("自动清理规则");
-    expect(m(msg("Run guardrails now"))).toBe("立即执行护栏巡检");
+    expect(m(msg("Clean up by rule"))).toBe("按规则清理");
+    expect(m(msg("Run cleanup"))).toBe("执行清理");
+    expect(m(msg("Custom cleanup…"))).toBe("自定义清理…");
+    expect(m(msg("Local maintenance"))).toBe("本机维护");
+    expect(m(msg("Orphan attachment retention"))).toBe("清理孤立附件");
   });
 
   it("translates mobile emulator picker, running topbar, cold-boot stream, and idle auto-shutdown labels", () => {

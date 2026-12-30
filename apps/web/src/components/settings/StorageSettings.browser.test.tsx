@@ -1,6 +1,10 @@
 import { act, fakeTimers, render, type Screen } from "../../../test/render";
 import { RegistryProvider } from "@effect/atom-react";
-import { DEFAULT_SERVER_SETTINGS, type StorageCleanupReport } from "@prismux/core-contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  type StorageCleanupReport,
+} from "@prismux/core-contracts";
 import { type ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -11,6 +15,8 @@ const state = vi.hoisted(() => ({
   settings: {} as typeof DEFAULT_SERVER_SETTINGS,
   targets: [] as Array<{ environmentId: string; settings: typeof DEFAULT_SERVER_SETTINGS }>,
   run: vi.fn(),
+  denied: new Set<string>(),
+  legacy: false,
   update: vi.fn(),
   report: null as StorageCleanupReport | null,
 }));
@@ -20,6 +26,7 @@ vi.mock(import("../../state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const report = Atom.make(() => ({ _tag: "Success", value: state.report, waiting: false }));
   const allowed = Atom.make(true);
+  const denied = Atom.make(false);
   return {
     ...actual,
     serverEnvironment: {
@@ -27,7 +34,7 @@ vi.mock(import("../../state/server"), async (original) => {
       storageCleanupReport: (() => report) as never,
       runStorageCleanup: {
         ...actual.serverEnvironment.runStorageCleanup,
-        permissionAtom: () => allowed,
+        permissionAtom: (id) => (id === null || state.denied.has(id) ? denied : allowed),
       },
     },
   };
@@ -48,6 +55,7 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
           capabilities: {
             storageCleanup: true,
             storageCleanupRun: true,
+            orphanAttachmentRetention: !state.legacy,
             settledWorktreeCleanup: true,
           },
         },
@@ -78,7 +86,7 @@ vi.mock(import("./settingsLayout"), async (original) => ({
       {description}
       {status && (
         <div
-          data-testid={`${title === "Delete old browser artifacts" ? "artifact" : "logs"}-retention-status`}
+          data-testid={`${title === "Delete old recordings, screenshots & captures" ? "artifact" : "logs"}-retention-status`}
         >
           {status}
         </div>
@@ -95,6 +103,12 @@ vi.mock(import("../ui/toast"), async (original) => {
 });
 
 import { StorageCleanupSections } from "./StorageSettings";
+import { StorageTreemapSection } from "./StorageTreemapSection";
+import {
+  prismuxDaemonClient,
+  PrismuxDaemonError,
+  type DaemonStorageInventoryResponse,
+} from "../../prismux/daemonClient";
 
 function setup() {
   state.settings = {
@@ -108,6 +122,7 @@ function setup() {
       worktreeUnchanged: false,
       artifactOnDelete: false,
       artifactArchivedAfterDays: null,
+      orphanAttachmentRetentionDays: null,
       browserArtifactsAfterDays: null,
       logsAfterDays: null,
     },
@@ -118,6 +133,8 @@ function setup() {
     settings: state.settings,
   }));
   state.report = null;
+  state.denied.clear();
+  state.legacy = false;
   state.run.mockReset();
   state.update.mockReset();
 }
@@ -148,7 +165,7 @@ const panel = () => (
 );
 const deleteButton = (container: HTMLElement) =>
   Array.from(container.querySelectorAll("button")).find(
-    (button) => button.textContent === "Delete now",
+    (button) => button.textContent === "Run cleanup",
   )!;
 
 it("keeps cleanup disabled when settled retention and all other rules are off", async () => {
@@ -161,7 +178,85 @@ it("keeps cleanup disabled when settled retention and all other rules are off", 
   expect(state.run).not.toHaveBeenCalled();
 });
 
-const rule = "Delete old browser artifacts";
+it("只向已启用规则且有权限的机器发送请求，本机维护只执行一次", async () => {
+  setup();
+  setRetentionValues([null, 14, 14], [null, null, null], ["env-a", "env-b", "env-c"]);
+  state.denied.add("env-c");
+  state.run.mockResolvedValue({ _tag: "Success", value: { entries: [] } });
+  const runLocal = vi.fn(async () => {});
+  await using screen = await render(
+    <RegistryProvider>
+      <StorageCleanupSections
+        localMaintenance={{
+          environmentId: EnvironmentId.make("env-a"),
+          enabled: true,
+          busy: false,
+          run: runLocal,
+        }}
+      />
+    </RegistryProvider>,
+  );
+  const button = screen.getByRole("button", { name: "Run cleanup" });
+  await userEvent.click(button);
+  expect(state.run.mock.calls.map(([args]) => args.environmentId)).toEqual(["env-b"]);
+  expect(runLocal).toHaveBeenCalledTimes(1);
+});
+
+it("本机不可写时禁止借其他机器的权限触发本机维护", async () => {
+  setup();
+  state.denied.add("env-a");
+  const runLocal = vi.fn(async () => {});
+  await using screen = await render(
+    <RegistryProvider>
+      <StorageCleanupSections
+        localMaintenance={{
+          environmentId: EnvironmentId.make("env-a"),
+          enabled: true,
+          busy: false,
+          run: runLocal,
+        }}
+      />
+    </RegistryProvider>,
+  );
+  const button = deleteButton(screen.container);
+  expect(button.disabled).toBe(true);
+  await act(async () => button.click());
+  expect(runLocal).not.toHaveBeenCalled();
+});
+
+it("清理选项只出现一次，单独开启归档清理也可执行", async () => {
+  setup();
+  state.targets[0]!.settings = {
+    ...state.settings,
+    storageCleanup: { ...state.settings.storageCleanup, artifactArchivedAfterDays: 21 },
+  };
+  state.settings = state.targets[0]!.settings;
+  state.run.mockResolvedValue({ _tag: "Success", value: { entries: [] } });
+  await using screen = await render(panel());
+  await expect
+    .element(screen.getByRole("switch", { name: "Clean archived thread artifacts" }))
+    .toBeChecked();
+  await expect
+    .element(screen.getByRole("switch", { name: "Delete session artifacts with deleted threads" }))
+    .not.toBeChecked();
+  await userEvent.click(screen.getByRole("button", { name: "Run cleanup" }));
+  expect(state.run.mock.calls.map(([args]) => args.environmentId)).toEqual(["env-a"]);
+});
+
+it("孤立附件使用服务端保留天数，旧环境隐藏不支持的规则", async () => {
+  setup();
+  await using screen = await render(panel());
+  const name = "Orphan attachment retention";
+  await userEvent.click(screen.getByRole("switch", { name }));
+  await userEvent.fill(screen.getByLabelText(`${name} in days`), "24");
+  await userEvent.keyboard("{Enter}");
+  expect(saves()).toEqual([{ orphanAttachmentRetentionDays: 24 }]);
+  state.legacy = true;
+  await screen.rerender(panel());
+  await expect.element(screen.getByRole("switch", { name })).not.toBeInTheDocument();
+});
+
+const rule = "Delete old recordings, screenshots & captures";
 const ruleSwitch = (screen: Screen) => screen.getByRole("switch", { name: rule });
 const daysInput = (screen: Screen) => screen.getByLabelText(`${rule} in days`);
 const saves = () => state.update.mock.calls.map(([patch]) => patch.storageCleanup);
@@ -360,4 +455,139 @@ it("settles mixed retention statuses independently across selected machines", as
   await screen.rerender(panel());
   await advance(300);
   await expect.element(screen.getByTestId("logs-retention-status")).not.toBeInTheDocument();
+});
+
+it("自定义清理从空选择开始，仅提交用户确认的录屏目录，旧版本不能重复执行规则", async () => {
+  setup();
+  const config = {
+    stateDbWalMaintenance: true,
+    autoCleanDisposableOverQuota: false,
+    lastRunAt: null,
+    lastRunFreedBytes: 0,
+    lastRunRemovedCount: 0,
+    sessionMediaRetentionDays: 14,
+  };
+  const inventory: DaemonStorageInventoryResponse = {
+    scannedAt: "2026-12-01T12:00:00.000Z",
+    durationMs: 5,
+    totalBytes: 300,
+    reclaimableDisposableBytes: 0,
+    reclaimableManagedBytes: 300,
+    protectedBytes: 0,
+    warningThresholdBytes: 1000,
+    roots: [],
+    policies: [],
+    autoCleanup: config,
+    categories: [
+      {
+        id: "media",
+        name: "Recordings",
+        path: "/test/recordings",
+        bytes: 100,
+        fileCount: 1,
+        tier: "managed",
+        categoryId: "session-media",
+        cleanable: true,
+        cleanAction: "clean-session-media",
+      },
+      {
+        id: "worktrees",
+        name: "Worktrees",
+        path: "/test/worktrees",
+        bytes: 200,
+        fileCount: 1,
+        tier: "managed",
+        categoryId: "worktrees",
+        cleanable: true,
+        cleanAction: "clean-worktrees",
+      },
+    ],
+  };
+  using clean = vi
+    .spyOn(prismuxDaemonClient, "cleanStorage")
+    .mockResolvedValue({ ok: true, inventory, freedBytes: 100, removedCount: 1, errors: [] });
+  await using screen = await render(
+    <RegistryProvider>
+      <StorageTreemapSection
+        inventory={inventory}
+        canMaintain
+        renderCleanupRules={(local) => (
+          <StorageCleanupSections
+            localMaintenance={{ ...local, environmentId: EnvironmentId.make("env-a") }}
+          />
+        )}
+      />
+    </RegistryProvider>,
+  );
+  await expect.element(screen.getByRole("button", { name: "Run cleanup" })).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Custom cleanup…" }));
+  const confirm = screen.getByRole("button", { name: "Confirm cleanup" });
+  await expect.element(confirm).toBeDisabled();
+  await userEvent.click(screen.getByRole("checkbox", { name: /Recordings/ }));
+  expect(clean).not.toHaveBeenCalled();
+  await userEvent.click(confirm);
+  expect(clean).toHaveBeenCalledExactlyOnceWith({ targetIds: ["media"] });
+});
+
+it("只有本机规则启用时显示本机维护结果，即使没有服务端报告也不显示未运行", async () => {
+  setup();
+  const runLocal = vi.fn(async () => {});
+  await using screen = await render(
+    <RegistryProvider>
+      <StorageCleanupSections
+        localMaintenance={{
+          environmentId: EnvironmentId.make("env-a"),
+          enabled: true,
+          busy: false,
+          run: runLocal,
+          lastRunAt: "2026-12-01T00:00:00Z",
+          lastRunFreedBytes: 1024,
+        }}
+      />
+    </RegistryProvider>,
+  );
+  expect(screen.container.textContent).toContain("Local maintenance");
+  expect(screen.container.textContent).not.toContain("Cleanup hasn't run yet.");
+  await userEvent.click(screen.getByRole("button", { name: "Run cleanup" }));
+  expect(runLocal).toHaveBeenCalledTimes(1);
+  expect(state.run).not.toHaveBeenCalled();
+});
+
+it("本机维护服务未连接时可重试，不展示空的配额和清理工具", async () => {
+  setup();
+  using read = vi
+    .spyOn(prismuxDaemonClient, "getStorageInventory")
+    .mockRejectedValue(
+      new PrismuxDaemonError("offline", { status: 503, code: "DAEMON_UNAVAILABLE" }),
+    );
+  await using screen = await render(
+    <RegistryProvider>
+      <StorageTreemapSection canMaintain />
+    </RegistryProvider>,
+  );
+  await expect.element(screen.getByText("Daemon not connected")).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Custom cleanup…" }))
+    .not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Rescan local storage" }));
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("离开存储页面时中止尚未完成的本机扫描请求", async () => {
+  setup();
+  using read = vi
+    .spyOn(prismuxDaemonClient, "getStorageInventory")
+    .mockImplementation(() => new Promise(() => {}));
+  {
+    await using screen = await render(
+      <RegistryProvider>
+        <StorageTreemapSection canMaintain />
+      </RegistryProvider>,
+    );
+    await expect
+      .element(screen.getByRole("button", { name: "Rescan local storage" }))
+      .toBeDisabled();
+    expect(read.mock.calls[0]?.[1]?.aborted).toBe(false);
+  }
+  expect(read.mock.calls[0]?.[1]?.aborted).toBe(true);
 });

@@ -317,17 +317,21 @@ export const SETTINGS_SEARCH_ITEMS = [
     scope: "environment-defaults",
     primaryEnvironmentOnly: true,
     searchTerms: [
-      msg("Auto-cleanup rules"),
+      msg("Local maintenance"),
+      msg("Custom cleanup…"),
       msg("Compact database"),
       msg("Clean regenerable cache"),
     ],
   },
   {
     id: "storage-delete-now",
-    title: msg("Delete now"),
+    title: msg("Clean up by rule"),
     to: "/settings/storage",
     scope: "environment-defaults",
-    searchTerms: [msg("storage cleanup run now results report removed kept failed")],
+    searchTerms: [
+      msg("Run cleanup"),
+      msg("storage cleanup run now results report removed kept failed"),
+    ],
   },
   {
     id: "storage-worktrees",
@@ -364,6 +368,9 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/storage",
     scope: "environment-defaults",
     searchTerms: [
+      msg("Orphan attachment retention"),
+      msg("Clean archived thread artifacts"),
+      msg("Delete session artifacts with deleted threads"),
       msg(
         "disk storage delete old browser artifacts screenshots captures rotated logs cleanup retention",
       ),

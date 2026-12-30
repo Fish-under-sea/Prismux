@@ -356,9 +356,6 @@ export interface DaemonStorageSurgeEntryDto {
 
 export interface DaemonStorageAutoCleanupConfigDto {
   readonly stateDbWalMaintenance: boolean;
-  readonly orphanAttachmentRetentionDays: number;
-  readonly archivedArtifactRetentionDays: number;
-  readonly sessionMediaRetentionDays?: number | undefined;
   readonly autoCleanDisposableOverQuota: boolean;
   readonly lastRunAt?: string | null | undefined;
   readonly lastRunFreedBytes?: number | undefined;
@@ -835,9 +832,15 @@ export function createSystemClient(transport: DaemonTransportLike) {
       return transport.requestJson<DaemonSystemResourcesResponse>(`/v1/system/resources${suffix}`);
     },
 
-    getStorageInventory(refresh = false): Promise<DaemonStorageInventoryResponse> {
+    getStorageInventory(
+      refresh = false,
+      signal?: AbortSignal,
+    ): Promise<DaemonStorageInventoryResponse> {
       const suffix = refresh ? "?refresh=1" : "";
-      return transport.requestJson<DaemonStorageInventoryResponse>(`/v1/system/storage${suffix}`);
+      return transport.requestJson<DaemonStorageInventoryResponse>(
+        `/v1/system/storage${suffix}`,
+        signal ? { signal } : undefined,
+      );
     },
 
     cleanStorage(payload: DaemonStorageCleanRequest): Promise<DaemonStorageCleanResponse> {
