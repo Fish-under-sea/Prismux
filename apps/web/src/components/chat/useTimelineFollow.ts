@@ -35,7 +35,8 @@ import {
   type TimelineViewport,
 } from "./timelineViewport";
 import { resolveTimelineIsAtEnd, type MessagesTimelineRow } from "./MessagesTimeline.logic";
-import { measuredEndOffset, settleListScroll } from "./useTimelinePositionRestore";
+import { startTimelineJump, type TimelineJumpTarget } from "./timelineJump";
+import { measuredEndOffset } from "./useTimelinePositionRestore";
 import {
   releaseChatTimelineAnchor,
   shouldReleaseTimelineAnchorForToolActivity,
@@ -73,7 +74,7 @@ function createVisitScrollState(
     // initialScrollAtEnd is settling; hiding is always immediate.
     showScrollDebouncer: new Debouncer(() => showScrollToBottom(visit), { wait: 150 }),
     turnStartShown: false,
-    suppressTurnStartProgrammatic: false,
+    jump: null as ReturnType<typeof startTimelineJump> | null,
     positionedAnchor: null as MessageId | null,
     settledAnchor: null as MessageId | null,
     releaseAnchorScrollHold: null as (() => void) | null,
@@ -235,6 +236,14 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     );
   };
   const visitScrollRef = useRef<VisitScrollState | null>(null);
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 跨会话复用同一视口，恢复新会话的位置前须取消旧动画帧并归还视口
+  useLayoutEffect(
+    () => () => {
+      const scroll = visitScrollRef.current;
+      if (scroll?.visit === visit) scroll.jump?.stop();
+    },
+    [visit],
+  );
   /** Only from handlers: the bookkeeping of the visit they run in. */
   const visitScroll = () => {
     if (visitScrollRef.current?.visit !== visit) {
@@ -318,7 +327,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   };
   const showScrollToTurnStartIfTargetAvailable = () => {
     const scroll = visitScroll();
-    if (scroll.suppressTurnStartProgrammatic || viewportRef.current?.isProgrammaticScrollHeld()) {
+    if (viewportRef.current?.isProgrammaticScrollHeld()) {
       return;
     }
     // 已经展示时沿用更小的隐藏迟滞阈值，避免继续上滑靠近本轮开头时被提前关掉。
@@ -355,58 +364,58 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     pageScrollControllerRef.current?.releaseActiveKey();
   };
   const onComposerPageScrollReleaseStable = useStableCallback(onComposerPageScrollRelease);
+  const jumpTo = (target: TimelineJumpTarget, animated: boolean) => {
+    const list = legendListRef.current;
+    const viewport = viewportRef.current;
+    if (!list || !viewport) return;
+    const scroll = visitScroll();
+    pageScrollControllerRef.current?.dispose();
+    // 通知位置恢复和折叠展开逻辑让出视口，再取消可能尚在排队的列表命令。
+    viewport.navigate({ releasesFollow: target.kind === "turn" });
+    // 已经在跟随且没有位移时，取消列表滚动会切断跟随，也不会有触底事件重新启用它。
+    if (
+      target.kind === "end" &&
+      list.getState().isFollowingEnd &&
+      measuredEndOffset(viewport.scrollNode) - viewport.scrollNode.scrollTop <= 1
+    )
+      return;
+    list.cancelScroll();
+    scroll.jump = startTimelineJump({
+      list,
+      viewport,
+      target,
+      animated,
+      waitForLayout: target.kind === "end" && timelineAnchorMessageId !== null,
+      onFinish: () => {
+        scroll.jump = null;
+      },
+    });
+  };
   const scrollToCurrentTurnStart = (animated: boolean = false) => {
     const list = legendListRef.current;
     if (!list) return;
     const target = resolveCurrentTurnStartTarget(TURN_START_HIDE_THRESHOLD_PX);
     hideScrollToTurnStart();
     if (target === null) return;
-    releaseFollowForNavigation();
-    const scroll = visitScroll();
-    scroll.suppressTurnStartProgrammatic = true;
-    const releaseHold = viewportRef.current?.holdProgrammaticScroll() ?? (() => {});
-    void Promise.resolve(
-      list.scrollToIndex({
-        index: target.index,
-        animated: animated && !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-        viewPosition: 0,
-        viewOffset: CHAT_LIST_ANCHOR_OFFSET,
-      }),
-    ).finally(() => {
-      // 延后一帧释放，防止跳转动画尾帧的原生 scroll 事件反向触发胶囊显示。
-      requestAnimationFrame(() => {
-        releaseHold();
-        if (visitScrollRef.current === scroll) {
-          scroll.suppressTurnStartProgrammatic = false;
-        }
-      });
-    });
+    const rows = list.getState().data as ReadonlyArray<MessagesTimelineRow>;
+    const row = rows[target.index];
+    if (row)
+      jumpTo(
+        { kind: "turn", rowId: row.id, distanceAboveViewportPx: target.distanceAboveViewportPx },
+        animated,
+      );
   };
   const scrollToEnd = (animated: boolean = false) => {
-    // Stops a running position restore; follow itself is re-armed below.
-    viewportRef.current?.navigate({ releasesFollow: false });
+    const scroll = visitScroll();
+    // 页脚、输入框和流式消息的变化会在下一帧实测，无需重启动画。
+    if (scroll.jump?.kind === "end") return;
+    stopAnchorPositioning(scroll);
+    jumpTo({ kind: "end" }, animated);
     followStore.dispatch(visit, { type: "followEnd" });
-    visitScroll().showScrollDebouncer.cancel();
+    scroll.showScrollDebouncer.cancel();
     setShowScrollToBottom(false);
     hideScrollToTurnStart();
     setTimelineAnchor(releaseChatTimelineAnchor);
-    // The anchored end space must be gone before the scroll measures, or the
-    // list lands short of the real end.
-    requestAnimationFrame(() => {
-      const list = legendListRef.current;
-      if (!list) return;
-      void Promise.resolve(
-        list.scrollToEnd?.({
-          animated: animated && !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-        }),
-      ).then(() =>
-        settleListScroll(
-          list,
-          measuredEndOffset,
-          () => readCurrentFollow().mode !== "following" || legendListRef.current !== list,
-        ),
-      );
-    });
   };
   const scrollToEndStable = useStableCallback(scrollToEnd);
   // The list does not follow footer layout, so the resting composer cannot scroll it. Growth
@@ -419,13 +428,49 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     if (grew && readCurrentFollow().mode === "following") scrollToEndStable();
   }, [composerTimelineInset, readCurrentFollow, scrollToEndStable]);
 
+  const onIsAtEndChange = (isAtEnd: boolean) => {
+    const scroll = visitScroll();
+    if (!isAtEnd && readFollow().mode === "following") {
+      scroll.showScrollDebouncer.cancel();
+      setShowScrollToBottom(false);
+      return;
+    }
+    const { before, after } = followStore.dispatch(visit, {
+      type: isAtEnd ? "reachedEnd" : "leftEnd",
+    });
+    if (after === before) return;
+    if (after.mode === "following") {
+      setTimelineAnchor(releaseChatTimelineAnchor);
+      scroll.showScrollDebouncer.cancel();
+      setShowScrollToBottom(false);
+      hideScrollToTurnStart();
+    } else {
+      scroll.showScrollDebouncer.maybeExecute();
+    }
+  };
+  const onIsAtEndChangeStable = useStableCallback(onIsAtEndChange);
+
   const handleNavigation = (navigation: TimelineNavigation) => {
+    const jump = visitScrollRef.current?.jump;
+    jump?.stop();
     const awayFromEnd = () => resolveTimelineIsAtEnd(legendListRef.current?.getState()) === false;
     const releases = navigationReleasesFollow(navigation, {
       contentScrollsUp: timelineRealContentOverflowsViewport,
       awayFromEnd,
     });
-    if (releases) releaseFollowForNavigation();
+    // 首帧前接管时，列表可能尚未上报离底，按实际视口恢复阅读态与回底按钮。
+    const node = viewportRef.current?.scrollNode;
+    const interruptedAway =
+      jump?.kind === "end" &&
+      navigation.source !== "command" &&
+      node &&
+      resolveTimelineIsAtEnd({
+        contentLength: node.scrollHeight,
+        scroll: node.scrollTop,
+        scrollLength: node.clientHeight,
+      }) === false;
+    if (releases || interruptedAway) releaseFollowForNavigation();
+    if (interruptedAway) onIsAtEndChange(false);
     if (
       (navigation.source === "wheel" && navigation.direction === "up") ||
       (navigation.source === "key" && navigation.direction === "up" && navigation.key !== "Home") ||
@@ -444,7 +489,6 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     (direction: TimelineScrollMoveDirection, currentScrollTop: number) => {
       const scroll = visitScroll();
       if (
-        scroll.suppressTurnStartProgrammatic ||
         scroll.releaseAnchorScrollHold !== null ||
         viewportRef.current?.isProgrammaticScrollHeld()
       ) {
@@ -471,17 +515,25 @@ export function useTimelineFollow(input: TimelineFollowInput) {
    */
   const attachTimelineViewport = (viewport: TimelineViewport) => {
     viewportRef.current = viewport;
-    const unsubscribe = viewport.subscribe(handleNavigationStable);
     const trackScrollDirection = createTimelineScrollDirectionTracker({
       top: viewport.scrollNode.scrollTop,
       height: viewport.scrollNode.scrollHeight,
     });
+    const unsubscribe = viewport.subscribe((navigation) => {
+      if (visitScrollRef.current?.jump) {
+        // 点击和手势可能合并成一次滚动事件，先扣除程序化位移，避免把上滑误判成下滑。
+        trackScrollDirection({
+          top: viewport.scrollNode.scrollTop,
+          height: viewport.scrollNode.scrollHeight,
+          programmatic: true,
+        });
+      }
+      handleNavigationStable(navigation);
+    });
     const onNativeScroll = () => {
       const scroll = visitScrollRef.current;
       const programmatic =
-        scroll?.suppressTurnStartProgrammatic === true ||
-        Boolean(scroll?.releaseAnchorScrollHold) ||
-        viewport.isProgrammaticScrollHeld();
+        Boolean(scroll?.releaseAnchorScrollHold) || viewport.isProgrammaticScrollHeld();
       const top = viewport.scrollNode.scrollTop;
       const direction = trackScrollDirection({
         top,
@@ -504,6 +556,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
       if (pageScrollControllerRef.current === controller) pageScrollControllerRef.current = null;
       if (viewportRef.current === viewport) viewportRef.current = null;
       const scroll = visitScrollRef.current;
+      scroll?.jump?.stop();
       scroll?.releaseAnchorScrollHold?.();
       if (scroll) scroll.releaseAnchorScrollHold = null;
     };
@@ -511,10 +564,13 @@ export function useTimelineFollow(input: TimelineFollowInput) {
 
   const onTimelineAnchorReady = (messageId: MessageId, anchorIndex: number) => {
     setLaidOutAnchor(messageId);
+    // 补测可能再次发出就绪通知，已释放的跟随不能重新占用视口。
+    if (readFollow().mode !== "following" || timelineAnchorMessageId !== messageId) return;
     const scroll = visitScroll();
     if (scroll.positionedAnchor === messageId) {
       return;
     }
+    scroll.jump?.stop();
     stopAnchorPositioning(scroll);
     scroll.positionedAnchor = messageId;
     // The positioning scroll moves up when the anchor sits above the view.
@@ -605,28 +661,6 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   };
   const onTimelineFooterGrowStable = useStableCallback(onTimelineFooterGrow);
 
-  const onIsAtEndChange = (isAtEnd: boolean) => {
-    const scroll = visitScroll();
-    if (!isAtEnd && readFollow().mode === "following") {
-      scroll.showScrollDebouncer.cancel();
-      setShowScrollToBottom(false);
-      return;
-    }
-    const { before, after } = followStore.dispatch(visit, {
-      type: isAtEnd ? "reachedEnd" : "leftEnd",
-    });
-    if (after === before) return;
-    if (after.mode === "following") {
-      setTimelineAnchor(releaseChatTimelineAnchor);
-      scroll.showScrollDebouncer.cancel();
-      setShowScrollToBottom(false);
-      hideScrollToTurnStart();
-    } else {
-      scroll.showScrollDebouncer.maybeExecute();
-    }
-  };
-  const onIsAtEndChangeStable = useStableCallback(onIsAtEndChange);
-
   // timelineEntries leave out reasoning rows (their text is not in the
   // structure), and reasoning counts as tool activity, like any work row.
   const runningTurnHasReasoning =
@@ -663,6 +697,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
 
   /** Arms the anchor for a message the user just sent, before its run exists. */
   const anchorNewTurn = (threadKey: string, messageId: MessageId) => {
+    visitScroll().jump?.stop();
     followStore.dispatch(visit, { type: "followEnd" });
     visitScroll().showScrollDebouncer.cancel();
     setShowScrollToBottom(false);

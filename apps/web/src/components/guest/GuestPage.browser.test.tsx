@@ -231,7 +231,7 @@ describe("GuestPage", () => {
 
     await expect.element(screen.getByText("All checks pass.")).toBeVisible();
     // A finished turn folds its work, as it does for the owner; the command is inside.
-    await userEvent.click(screen.getByRole("button", { name: /Worked for/ }));
+    await userEvent.click(screen.getByRole("button", { name: /^Completed in/ }));
     await expect.element(screen.getByText("vp run check:changed")).toBeVisible();
     // Expanding the command shows its output, read through the guest route.
     await userEvent.click(screen.getByText("vp run check:changed"));
@@ -339,7 +339,17 @@ describe("GuestPage", () => {
     node.dispatchEvent(new WheelEvent("wheel", { deltaY: -400, bubbles: true }));
     node.scrollTop = node.scrollTop - 400;
     node.dispatchEvent(new Event("scroll"));
-    await expect.element(screen.getByRole("button", { name: /scroll to/i })).toBeVisible();
+    const backToLatest = screen.getByRole("button", { name: /Back to latest/i });
+    await expect.element(backToLatest).toBeVisible();
+    await screen.getByRole("button", { name: /Back to turn start/i }).click();
+    await vi.waitFor(() => expect(node.scrollTop).toBeLessThan(50));
+    await backToLatest.click();
+    await expectAtEnd();
+
+    // 访客再次上滑阅读历史，验证发送消息仍会主动回到底部。
+    node.dispatchEvent(new WheelEvent("wheel", { deltaY: -400, bubbles: true }));
+    node.scrollTop -= 400;
+    await expect.element(backToLatest).toBeVisible();
 
     // The guest sends; their message waits at the end for the owner.
     const waiting = {

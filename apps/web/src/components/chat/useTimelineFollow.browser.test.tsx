@@ -1,9 +1,11 @@
 import { type LegendListRef } from "@legendapp/list/react";
+import { MessageId } from "@prismux/core-contracts";
 import { useEffect, useRef, useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { cdp } from "vite-plus/test/browser";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { ScrollToTurnStartButton } from "./TimelineOverlays";
 import { attachTimelineViewport, type TimelineViewport } from "./timelineViewport";
 import { useTimelineFollow } from "./useTimelineFollow";
@@ -21,7 +23,11 @@ interface TurnStartFollowHarnessApi {
   readonly scrollNode: HTMLElement;
   readonly viewport: TimelineViewport;
   readonly setSpacerHeight: (height: number) => void;
-  readonly scrollToIndexSpy: ReturnType<typeof vi.fn>;
+  readonly toStart: () => void;
+  readonly toEnd: () => void;
+  readonly growFooter: () => void;
+  readonly readingHistory: () => boolean;
+  readonly anchorReady: (id: MessageId, index: number) => void;
 }
 
 const DEFAULT_ROWS: ReadonlyArray<FakeRowSpec> = [
@@ -33,6 +39,7 @@ const DEFAULT_ROWS: ReadonlyArray<FakeRowSpec> = [
 
 function TurnStartFollowHarness(props: {
   readonly initialScrollTop: number;
+  readonly threadKey?: string;
   readonly headerHeight?: number;
   readonly rows?: ReadonlyArray<FakeRowSpec>;
   readonly onMount?: (api: TurnStartFollowHarnessApi) => void;
@@ -46,8 +53,8 @@ function TurnStartFollowHarness(props: {
   const follow = useTimelineFollow({
     legendListRef,
     composerTimelineInset: 0,
-    routeThreadKey: "env:thread-turn-start",
-    activeThreadKey: "env:thread-turn-start",
+    routeThreadKey: props.threadKey ?? "env:thread-turn-start",
+    activeThreadKey: props.threadKey ?? "env:thread-turn-start",
     isServerThread: false,
     serverProjection: null,
     threadStatus: "live",
@@ -62,18 +69,16 @@ function TurnStartFollowHarness(props: {
     props.onMount?.(api);
   });
   const attachViewport = useStableCallback(follow.attachTimelineViewport);
+  const toStart = useStableCallback(() => follow.scrollToCurrentTurnStart(true));
+  const toEnd = useStableCallback(() => follow.scrollToEnd(true));
+  const readingHistory = useStableCallback(() => follow.timelineReadingHistory);
+  const growFooter = follow.onTimelineFooterGrowStable;
+  const anchorReady = follow.onTimelineAnchorReadyStable;
 
   useEffect(() => {
     const node = scrollNodeRef.current;
     if (!node) return;
     node.scrollTop = props.initialScrollTop;
-    const scrollToIndexSpy = vi.fn(
-      async ({ index, viewOffset = 0 }: { index: number; viewOffset?: number }) => {
-        const row = rows[index];
-        if (!row) return;
-        node.scrollTop = Math.max(0, headerHeight + row.top - viewOffset);
-      },
-    );
     const listData = rows.map((row) => ({
       kind: "message" as const,
       id: row.id,
@@ -82,11 +87,6 @@ function TurnStartFollowHarness(props: {
     const listStub = {
       getScrollableNode: () => node,
       cancelScroll: noop,
-      scrollToEnd: async () => {},
-      scrollToOffset: async ({ offset }: { offset: number }) => {
-        node.scrollTop = offset;
-      },
-      scrollToIndex: scrollToIndexSpy,
       getState: () => ({
         data: listData,
         // 故意保持滞后的 state.scroll，验证实时 DOM 滚动偏移优先于旧状态。
@@ -94,6 +94,7 @@ function TurnStartFollowHarness(props: {
         scrollLength: node.clientHeight,
         contentLength: node.scrollHeight,
         startBuffered: 0,
+        indexByKey: (id: string) => rows.findIndex((row) => row.id === id),
         positionAtIndex: (index: number) => rows[index]?.top,
         sizeAtIndex: (index: number) => rows[index]?.height,
         elementAtIndex: (index: number) => rowRefs.current[index] ?? undefined,
@@ -106,14 +107,28 @@ function TurnStartFollowHarness(props: {
       scrollNode: node,
       viewport,
       setSpacerHeight,
-      scrollToIndexSpy,
+      toStart,
+      toEnd,
+      growFooter,
+      readingHistory,
+      anchorReady,
     });
     return () => {
       detach();
       viewport.dispose();
       legendListRef.current = null;
     };
-  }, [attachViewport, handleMount, headerHeight, props.initialScrollTop, rows]);
+  }, [
+    anchorReady,
+    attachViewport,
+    growFooter,
+    handleMount,
+    props.initialScrollTop,
+    readingHistory,
+    rows,
+    toEnd,
+    toStart,
+  ]);
 
   return (
     <div style={{ position: "relative", height: 400, width: 480 }}>
@@ -227,9 +242,7 @@ describe("useTimelineFollow turn-start button", () => {
 
     // 点击按钮跳转到本轮开头并保持隐藏，不会被程序化上滚重新唤起。
     await screen.getByRole("button", { name: /Back to turn start/i }).click();
-    expect(api!.scrollToIndexSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ index: 2, viewPosition: 0, viewOffset: 16 }),
-    );
+    expect(scroller.scrollTop).toBe(1008);
     await expect.poll(() => document.querySelector("[data-scroll-to-turn-start]")).toBeNull();
   });
 
@@ -257,5 +270,144 @@ describe("useTimelineFollow turn-start button", () => {
       scroller.scrollTop = 1240;
     });
     await expect.element(screen.getByRole("button", { name: /Back to turn start/i })).toBeVisible();
+  });
+});
+
+describe("时间线跳转的定位与接管", () => {
+  it("流式增长与页脚变化沿用同一段减速，抵达实测底部后立即交还视口", async () => {
+    let api!: TurnStartFollowHarnessApi;
+    await using _screen = await render(
+      <TurnStartFollowHarness
+        initialScrollTop={300}
+        onMount={(mounted) => {
+          api = mounted;
+        }}
+      />,
+      { router: false },
+    );
+    const { scrollNode, viewport } = api;
+    const spacer = scrollNode.firstElementChild as HTMLElement;
+    using _timers = fakeTimers();
+    api.toEnd();
+    const firstTop = scrollNode.scrollTop;
+    expect(firstTop).toBeGreaterThan(1200);
+    expect(firstTop).toBeLessThan(1624);
+    for (const height of [2100, 2160, 2300]) {
+      const before = scrollNode.scrollTop;
+      spacer.style.height = `${height}px`;
+      api.growFooter();
+      await act(() => vi.advanceTimersByTime(32));
+      expect(scrollNode.scrollTop).toBeGreaterThan(before);
+      expect(scrollNode.scrollTop).toBeLessThan(height - 400);
+    }
+    await act(() => vi.advanceTimersByTime(96));
+    expect(viewport.isProgrammaticScrollHeld()).toBe(false);
+    expect(scrollNode.scrollTop).toBe(1900);
+  });
+
+  it("按行标识校准重测后的轮首，向下滚轮能立即接管下一次上跳", async () => {
+    let api!: TurnStartFollowHarnessApi;
+    await using _screen = await render(
+      <TurnStartFollowHarness
+        initialScrollTop={1600}
+        onMount={(mounted) => {
+          api = mounted;
+        }}
+      />,
+      { router: false },
+    );
+    const { scrollNode, viewport } = api;
+    api.toStart();
+    const row = scrollNode.firstElementChild!.children[2] as HTMLElement;
+    row.style.top = "1134px";
+    await expect.poll(() => viewport.isProgrammaticScrollHeld()).toBe(false);
+    expect(scrollNode.scrollTop).toBe(1118);
+    using _timers = fakeTimers();
+    scrollNode.scrollTop = 1600;
+    api.toStart();
+    expect(viewport.isProgrammaticScrollHeld()).toBe(true);
+    scrollNode.dispatchEvent(new WheelEvent("wheel", { deltaY: 80 }));
+    expect(viewport.isProgrammaticScrollHeld()).toBe(false);
+    scrollNode.scrollTop = 1420;
+    await act(() => vi.advanceTimersByTime(300));
+    expect(scrollNode.scrollTop).toBe(1420);
+  });
+
+  it("切换会话复用同一视口时，旧跳转不改写新位置", async () => {
+    let api!: TurnStartFollowHarnessApi;
+    const mount = (mounted: TurnStartFollowHarnessApi) => {
+      api = mounted;
+    };
+    await using screen = await render(
+      <TurnStartFollowHarness initialScrollTop={1500} onMount={mount} />,
+      { router: false },
+    );
+    using _timers = fakeTimers();
+    api.toEnd();
+    const { scrollNode, viewport } = api;
+    expect(viewport.isProgrammaticScrollHeld()).toBe(true);
+    await screen.rerender(
+      <TurnStartFollowHarness initialScrollTop={1500} onMount={mount} threadKey="env:other" />,
+    );
+    expect(api.viewport).toBe(viewport);
+    expect(viewport.isProgrammaticScrollHeld()).toBe(false);
+    scrollNode.scrollTop = 380;
+    await act(() => vi.advanceTimersByTime(300));
+    expect(scrollNode.scrollTop).toBe(380);
+  });
+
+  it("回底首帧前上滑立即恢复历史阅读，旧任务不能把视口拉回底部", async () => {
+    let api!: TurnStartFollowHarnessApi;
+    await using screen = await render(
+      <TurnStartFollowHarness
+        initialScrollTop={300}
+        onMount={(mounted) => {
+          api = mounted;
+        }}
+      />,
+      { router: false },
+    );
+    const { scrollNode, viewport } = api;
+    api.toEnd();
+    scrollNode.dispatchEvent(new WheelEvent("wheel", { deltaY: -80 }));
+    expect(viewport.isProgrammaticScrollHeld()).toBe(false);
+    await act(() =>
+      waitNextScroll(scrollNode, () => {
+        scrollNode.scrollTop = 1200;
+      }),
+    );
+    await expect.poll(api.readingHistory).toBe(true);
+    expect(scrollNode.scrollTop).toBe(1200);
+    expect(screen.container.querySelector("[data-scroll-to-turn-start]")).not.toBeNull();
+    // 锚点补测会再次通知就绪，不能夺回用户已接管的视口。
+    api.anchorReady(MessageId.make("u2"), 2);
+    expect(viewport.isProgrammaticScrollHeld()).toBe(false);
+  });
+
+  it("减少动效时两个方向都同步到位，快速反向点击取消上一目标", async () => {
+    const session = cdp();
+    await session.send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+    });
+    try {
+      let api!: TurnStartFollowHarnessApi;
+      await using _screen = await render(
+        <TurnStartFollowHarness
+          initialScrollTop={1500}
+          onMount={(mounted) => {
+            api = mounted;
+          }}
+        />,
+        { router: false },
+      );
+      api.toStart();
+      expect(api.scrollNode.scrollTop).toBe(1008);
+      api.toEnd();
+      expect(api.scrollNode.scrollTop).toBe(1624);
+      await expect.poll(() => api.viewport.isProgrammaticScrollHeld()).toBe(false);
+      expect(api.scrollNode.scrollTop).toBe(1624);
+    } finally {
+      await session.send("Emulation.setEmulatedMedia", { features: [] });
+    }
   });
 });

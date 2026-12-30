@@ -181,6 +181,31 @@ describe("resolveCurrentTurnStartScrollTarget", () => {
     });
   });
 
+  it("历史很长时只读取对数级的行坐标，重测后仍按实时位置选中本轮", () => {
+    const rows = Array.from({ length: 8192 }, () => multiTurnRows[0]);
+    let reads = 0;
+    let height = 100;
+    const state = {
+      ...makeState(640_040, rows),
+      positionAtIndex: (index: number) => {
+        reads++;
+        return index * height;
+      },
+    };
+    expect(resolveCurrentTurnStartScrollTarget(state)?.index).toBe(6400);
+    height = 200;
+    expect(resolveCurrentTurnStartScrollTarget(state)?.index).toBe(3200);
+    expect(reads).toBeLessThan(40);
+  });
+
+  it("分页开头在首条用户消息之前时，不把上轮残余内容当作本轮", () => {
+    expect(
+      resolveCurrentTurnStartScrollTarget(
+        makeState(300, multiTurnRows.slice(1), [0, 800, 950, 1100]),
+      ),
+    ).toBeNull();
+  });
+
   it("falls back to row 0 when a timeline has no user message rows", () => {
     const assistantOnlyRows = [
       { kind: "message", message: { role: "assistant" } },

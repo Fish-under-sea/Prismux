@@ -795,6 +795,7 @@ it("时间线上滑小于清单高度时保持阅读位置，到底自动展开�
       '[data-agy-todo-checklist="dock"] [data-agy-todo-toggle]',
     );
   const expanded = () => toggle()?.ariaExpanded;
+  await expect.element(app.getByTestId("composer-editor")).toBeInTheDocument();
   await expect.poll(expanded).toBe("true");
   const list = app.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
   const gap = () => list.scrollHeight - list.clientHeight - list.scrollTop;
@@ -810,8 +811,10 @@ it("时间线上滑小于清单高度时保持阅读位置，到底自动展开�
   await expect.poll(expanded).toBe("false");
   await vi.waitFor(() => expect(app.container.querySelector("[data-scroll-to-end]")).toBeTruthy());
   expect(Math.abs(gap() - 64)).toBeLessThan(2);
-  list.scrollTop = list.scrollHeight;
+  // 清单展开会改变输入区高度，回底按钮应随最终布局对齐。
+  await act(() => app.container.querySelector<HTMLButtonElement>("[data-scroll-to-end]")!.click());
   await expect.poll(expanded).toBe("true");
+  await vi.waitFor(() => expect(gap()).toBeLessThan(2));
   await act(() => toggle()!.click());
   expect(expanded()).toBe("false");
   await vi.waitFor(() => expect(gap()).toBeLessThan(2));

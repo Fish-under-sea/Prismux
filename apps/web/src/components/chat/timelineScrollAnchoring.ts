@@ -161,6 +161,21 @@ function isUserTurnStartRow(row: unknown): boolean {
   return candidate.kind === "message" && candidate.message?.role === "user";
 }
 
+// 同一份不可变行数据会被滚轮、原生滚动和点击反复查询。只缓存行号，坐标随测量实时读取。
+const turnStartIndices = new WeakMap<readonly unknown[], readonly number[]>();
+
+function getTurnStartIndices(rows: readonly unknown[]) {
+  const cached = turnStartIndices.get(rows);
+  if (cached) return cached;
+  const indices: number[] = [];
+  for (let index = 0; index < rows.length; index++) {
+    if (isUserTurnStartRow(rows[index])) indices.push(index);
+  }
+  if (indices.length === 0) indices.push(0);
+  turnStartIndices.set(rows, indices);
+  return indices;
+}
+
 /** Resolves the active turn's start row above the viewport top, or null if already near it. */
 export function resolveCurrentTurnStartScrollTarget(
   state: TimelineListMeasurementState | undefined,
@@ -187,31 +202,25 @@ export function resolveCurrentTurnStartScrollTarget(
   const minDistancePx = options?.minDistancePx ?? TURN_START_SHOW_THRESHOLD_PX;
   const viewportTop = scroll + anchorOffset;
 
-  const turnStartIndices: number[] = [];
-  for (let index = 0; index < state.data.length; index += 1) {
-    if (isUserTurnStartRow(state.data[index])) {
-      turnStartIndices.push(index);
-    }
+  const candidates = getTurnStartIndices(state.data);
+  let low = 0;
+  let high = candidates.length;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    const top = state.positionAtIndex(candidates[middle]!);
+    // 重新布局期间坐标可能暂缺，退回逐行寻找已知位置。
+    if (top === undefined || !Number.isFinite(top)) break;
+    if (top <= viewportTop + 4) low = middle + 1;
+    else high = middle;
   }
-  const candidates = turnStartIndices.length > 0 ? turnStartIndices : [0];
-
-  let activeIndex: number | null = null;
-  let activeTop: number | null = null;
-  for (const index of candidates) {
+  for (let cursor = high - 1; cursor >= 0; cursor--) {
+    const index = candidates[cursor]!;
     const top = state.positionAtIndex(index);
-    if (typeof top !== "number" || !Number.isFinite(top)) continue;
-    if (top <= viewportTop + 4) {
-      activeIndex = index;
-      activeTop = top;
-    } else {
-      break;
-    }
+    if (top === undefined || !Number.isFinite(top) || top > viewportTop + 4) continue;
+    const distanceAboveViewportPx = Math.min(scrollTop, viewportTop - top);
+    return distanceAboveViewportPx < minDistancePx ? null : { index, distanceAboveViewportPx };
   }
-
-  if (activeIndex === null || activeTop === null) return null;
-  const distanceAboveViewportPx = Math.min(scrollTop, viewportTop - activeTop);
-  if (distanceAboveViewportPx < minDistancePx) return null;
-  return { index: activeIndex, distanceAboveViewportPx };
+  return null;
 }
 
 export type TimelineScrollMode = "following-end" | "anchoring-new-turn" | "free-scrolling";
