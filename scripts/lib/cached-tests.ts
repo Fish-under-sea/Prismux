@@ -45,10 +45,17 @@ export function readRunSummary(cacheRoot: string, run: string): TaskRunSummary |
   }
 }
 
+// Git 和 Vitest 使用正斜杠，Windows 上的 path.relative 则返回反斜杠。
+const normalizeTestPath = (file: string) => file.replaceAll(NodePath.sep, "/");
+
 export function matchesTestPath(file: string, filters: Array<string>) {
+  const path = normalizeTestPath(file);
   return (
     filters.length === 0 ||
-    filters.some((filter) => filter === "" || file === filter || file.startsWith(`${filter}/`))
+    filters.some((filter) => {
+      const prefix = normalizeTestPath(filter);
+      return prefix === "" || path === prefix || path.startsWith(`${prefix}/`);
+    })
   );
 }
 
@@ -73,10 +80,11 @@ export function cachedTestTasks(
   ) {
     throw new Error("Invalid cached test request");
   }
-  const uncached = "uncached" in request ? request.uncached : [];
-  if (!Array.isArray(uncached) || !uncached.every((file) => typeof file === "string")) {
+  const excluded = "uncached" in request ? request.uncached : [];
+  if (!Array.isArray(excluded) || !excluded.every((file) => typeof file === "string")) {
     throw new Error("Invalid uncached test files");
   }
+  const uncached = new Set(excluded.map(normalizeTestPath));
   const files: Array<string> = [];
   for (const file of request.files) {
     if (
@@ -87,7 +95,7 @@ export function cachedTestTasks(
     ) {
       throw new Error("Cached tests must be test files inside the checkout");
     }
-    files.push(file);
+    files.push(normalizeTestPath(file));
   }
   const tasks: Record<string, CachedTestTask> = {};
   const sorted = [...new Set(files)].sort();
@@ -119,19 +127,23 @@ export function cachedTestTasks(
     if (!command.startsWith("vp test run")) {
       throw new Error(`Unsupported test command in ${directory}`);
     }
-    const cacheable = entries.filter((file) => !uncached.includes(file));
+    const cacheable = entries.filter((file) => !uncached.has(file));
     const groups: Array<Array<string>> = [];
     for (let index = 0; index < cacheable.length; index += request.groupSize) {
       groups.push(cacheable.slice(index, index + request.groupSize));
     }
-    groups.push(...entries.filter((file) => uncached.includes(file)).map((file) => [file]));
+    groups.push(...entries.filter((file) => uncached.has(file)).map((file) => [file]));
     for (const group of groups) {
       const key = NodeCrypto.createHash("sha256").update(group.join("\0")).digest("hex");
+      const args = group.map((file) => {
+        const relative = NodePath.relative(directory, NodePath.join(root, file));
+        return `'${normalizeTestPath(relative).replaceAll("'", "'\"'\"'")}'`;
+      });
       tasks[`test-cache:${key}`] = {
         dependsOn: [runTask],
-        command: `${command} ${group.map((file) => `'${NodePath.relative(directory, NodePath.join(root, file)).replaceAll("'", "'\"'\"'")}'`).join(" ")}`,
+        command: `${command} ${args.join(" ")}`,
         ...(directory === root ? {} : { cwd: NodePath.relative(root, directory) }),
-        cache: uncached.includes(group[0]!)
+        cache: uncached.has(group[0]!)
           ? false
           : {
               // Vitest reads and rewrites these caches while running otherwise unchanged tests.

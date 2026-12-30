@@ -20,6 +20,25 @@ describe("cachedTestTasks", () => {
     }
     expect(matchesTestPath("apps/server/src/auth/utils.test.ts", ["apps/server"])).toBe(true);
     expect(matchesTestPath("apps/server-other/a.test.ts", ["apps/server"])).toBe(false);
+    const relative = NodePath.join("apps", "server");
+    expect(matchesTestPath("apps/server/src/auth/utils.test.ts", [relative])).toBe(true);
+    expect(matchesTestPath(NodePath.join(relative, "src/auth/utils.test.ts"), [relative])).toBe(
+      true,
+    );
+  });
+  it("按系统路径指定的测试文件不参与缓存", () => {
+    const tasks = cachedTestTasks(
+      JSON.stringify({
+        run: "r",
+        files: ["src/a.test.ts"],
+        uncached: [NodePath.join("src", "a.test.ts")],
+        groupSize: 1,
+      }),
+    );
+    const task = Object.values(tasks).find(
+      (task) => task.command === "vp test run 'src/a.test.ts'",
+    );
+    expect(task?.cache).toBe(false);
   });
   it("keeps a file's cache task stable when unrelated tests are added", () => {
     const first = cachedTestTasks(
@@ -137,7 +156,7 @@ describe("cachedTestTasks", () => {
       await NodeFSP.symlink(
         NodePath.join(root, "node_modules/vite-plus"),
         NodePath.join(directory, "node_modules/vite-plus"),
-        "dir",
+        NodePath.sep === "\\" ? "junction" : "dir",
       );
       await NodeFSP.writeFile(NodePath.join(directory, "package.json"), '{"type":"module"}');
       await NodeFSP.writeFile(
