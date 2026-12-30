@@ -55,6 +55,7 @@ import {
 } from "@prismux/core-shared/nodeRuntime";
 import * as Path from "effect/Path";
 import {
+  agentDeviceImeHelperApkPath,
   DeviceToolchainInstallError,
   ensureAgentDevice,
   ensureDeviceHub,
@@ -112,10 +113,12 @@ import * as ServerSettings from "../serverSettings.ts";
 import { isLocalSshDeviceHost, remoteSshDeviceHosts } from "./localSshDeviceHost.ts";
 
 import {
+  checkedDeviceRunner,
   normalizeDeviceLocale,
   readDeviceDetail,
   restoreAndroidUserIme,
   runDeviceAction,
+  withTemporaryAndroidImeHelper,
 } from "./DeviceActions.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as SecretResolver from "@prismux/secret-provider-core/server/SecretResolver";
@@ -2559,44 +2562,81 @@ export const make = Effect.gen(function* () {
       !input.args.includes("--test-ime")
         ? [...input.args, "--no-test-ime"]
         : input.args;
-    // 运行时、宿主和会话准备可能跨越接管，真正下发前再核对一次控制代次。
-    if (input.expectedGeneration !== undefined) yield* service.assertAgentControl(input);
-    const result = yield* runner
-      .run({
-        command: nodePath,
-        args: [
-          entryPath,
-          ...withAgentDeviceTarget(effectiveArgs, [...deviceTargetArgs, ...target.args]),
-        ],
-        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
-        timeout: "45 seconds",
-        timeoutBehavior: "timedOutResult",
-      })
-      .pipe(
-        Effect.mapError(
-          (cause) =>
-            new DeviceOperationError({
-              operation: "agent-device",
-              reason: "command_failed",
-              cause,
-            }),
-        ),
-      );
-    // Restore user's real default IME immediately after Android text/open commands so soft keyboard stays visible.
-    if (
-      input.platform === "android" &&
-      (input.args[0] === "fill" || input.args[0] === "type" || input.args[0] === "open")
-    ) {
+    const executeCommand = Effect.gen(function* () {
+      // 运行时、宿主和会话准备可能跨越接管，真正下发前再核对一次控制代次。
+      if (input.expectedGeneration !== undefined) yield* service.assertAgentControl(input);
+      const result = yield* runner
+        .run({
+          command: nodePath,
+          args: [
+            entryPath,
+            ...withAgentDeviceTarget(effectiveArgs, [...deviceTargetArgs, ...target.args]),
+          ],
+          env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+          timeout: "45 seconds",
+          timeoutBehavior: "timedOutResult",
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new DeviceOperationError({
+                operation: "agent-device",
+                reason: "command_failed",
+                cause,
+              }),
+          ),
+        );
+      return {
+        code: result.code ?? 1,
+        stdout: result.stdout,
+        stderr: result.stderr,
+      };
+    });
+
+    const androidSerial = target.agentDeviceId ?? input.deviceId;
+    if (input.platform === "android" && (input.args[0] === "fill" || input.args[0] === "type")) {
       const ready = yield* service.currentReadiness(input.hostId);
       if (ready) {
-        yield* restoreAndroidUserIme(ready.run, input.deviceId).pipe(Effect.ignore);
+        const localBundledApk =
+          input.hostId === LOCAL_DEVICE_HOST_ID
+            ? yield* Effect.suspend(() => {
+                const candidate = agentDeviceImeHelperApkPath(path, entryPath);
+                return fs.exists(candidate).pipe(
+                  Effect.map((exists) => (exists ? candidate : null)),
+                  Effect.orElseSucceed(() => null),
+                );
+              })
+            : null;
+        const imeHelperApkPath = ready.helpers.agentDeviceImeHelperApk ?? localBundledApk;
+        const checkControl =
+          input.expectedGeneration !== undefined ? service.assertAgentControl(input) : undefined;
+        // 在 Android fill/type 期间临时启用辅助输入法，使 agent-device 走 UTF-8 Base64 test-ime
+        // 而非易被中文拼音输入法拦截的 adb input text；结束后无条件恢复用户原输入法。
+        return yield* withTemporaryAndroidImeHelper({
+          run: checkedDeviceRunner(ready.run, checkControl),
+          cleanup: ready.run,
+          serial: androidSerial,
+          imeHelperApkPath,
+          requireInputStarted: false,
+          use: () => executeCommand,
+        });
       }
     }
-    return {
-      code: result.code ?? 1,
-      stdout: result.stdout,
-      stderr: result.stderr,
-    };
+
+    if (input.platform === "android" && input.args[0] === "open") {
+      return yield* executeCommand.pipe(
+        Effect.ensuring(
+          service.currentReadiness(input.hostId).pipe(
+            Effect.flatMap((ready) =>
+              ready ? restoreAndroidUserIme(ready.run, androidSerial) : Effect.void,
+            ),
+            Effect.ignore,
+          ),
+        ),
+      );
+    }
+
+    return yield* executeCommand;
   });
 
   const appendAudit: DeviceService["Service"]["appendAudit"] = Effect.fn(

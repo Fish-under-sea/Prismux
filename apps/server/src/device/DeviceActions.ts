@@ -17,6 +17,14 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import { detectHostHttpProxy, normalizeProxyForAndroidEmulator } from "./AndroidAvdManager.ts";
+import {
+  findAndroidEmulatorGrpcEndpoint,
+  isAndroidShellClipboardUnsupported,
+  parseAndroidEmulatorConsolePort,
+  pickFreeLoopbackPort,
+  setAndroidEmulatorClipboardViaGrpc,
+  type EmulatorGrpcEndpoint,
+} from "./AndroidClipboard.ts";
 import type { DeviceHostReady } from "./DeviceHost.ts";
 
 type HostRun = DeviceHostReady["run"];
@@ -459,7 +467,7 @@ export const runDeviceAction = Effect.fn("DeviceActions.run")(function* (
   if (platform === "ios") return yield* runIos(checkControl ? { ...ready, run } : ready, input);
   // Android 清除定位只写本地缓存，不经过宿主执行器。
   if (input.type === "clearLocation" && checkControl) yield* checkControl;
-  return yield* runAndroid(run, input, ready.run);
+  return yield* runAndroid(ready, run, input, ready.run, checkControl);
 });
 
 const simctl = (run: ActionRunner, udid: string, args: ReadonlyArray<string>, operation: string) =>
@@ -716,10 +724,260 @@ export const restoreAndroidUserIme = Effect.fn("DeviceActions.restoreAndroidUser
   return target;
 });
 
-function escapeAndroidInputTextAscii(text: string): string {
-  // `adb shell input text` treats `%s` as space and requires shell-safe escaping.
-  return text.replaceAll(" ", "%s");
+const ANDROID_IME_HELPER_MAX_CHUNK_CODE_POINTS = 1024;
+const ANDROID_IME_BIND_MAX_ATTEMPTS = 16;
+const ANDROID_IME_BIND_POLL_DELAY = "75 millis";
+const ANDROID_IME_INPUT_START_MAX_EXTRA_ATTEMPTS = 4;
+const ANDROID_IME_REGISTER_MAX_ATTEMPTS = 25;
+
+export type AndroidImeHelperBindingState = "ready" | "bound_waiting_input" | "pending" | "unknown";
+
+/** 按 Unicode 码点切分超长文本，避免代理对被截断或触发辅助输入法单次载荷上限。 */
+export function splitTextForAndroidImeHelper(text: string): ReadonlyArray<string> {
+  if (text.length <= ANDROID_IME_HELPER_MAX_CHUNK_CODE_POINTS) return [text];
+  const codePoints = Array.from(text);
+  const chunks: Array<string> = [];
+  for (
+    let index = 0;
+    index < codePoints.length;
+    index += ANDROID_IME_HELPER_MAX_CHUNK_CODE_POINTS
+  ) {
+    chunks.push(codePoints.slice(index, index + ANDROID_IME_HELPER_MAX_CHUNK_CODE_POINTS).join(""));
+  }
+  return chunks;
 }
+
+/**
+ * 解析 `dumpsys input_method` 中 `agent-device` 辅助输入法的绑定与输入连接就绪态。
+ * 返回 `unknown` 表示输出缺失或格式不可解析（例如单测 stub 或精简系统输出）。
+ */
+export function parseAndroidImeHelperBinding(
+  dumpsysOutput: string | undefined,
+): AndroidImeHelperBindingState {
+  if (!dumpsysOutput || dumpsysOutput.trim().length === 0) return "unknown";
+  const methodMatch =
+    /\b(?:mCurMethodId|mCurId|mCurrentInputMethodId|curMethodId)=([^\s,]+)/iu.exec(dumpsysOutput);
+  const boundMatch = /\bmBoundToMethod=(true|false)\b/iu.exec(dumpsysOutput);
+  const curMethodMatch = /\bmCurMethod=([^\s,]+)/iu.exec(dumpsysOutput);
+  const inputStartedMatch = /\bmInputStarted=(true|false)\b/iu.exec(dumpsysOutput);
+  if (!methodMatch && !boundMatch && !curMethodMatch && !inputStartedMatch) {
+    return "unknown";
+  }
+  if (methodMatch && !isAgentDeviceTestIme(methodMatch[1])) {
+    return "pending";
+  }
+  if (boundMatch?.[1]?.toLowerCase() === "false") {
+    return "pending";
+  }
+  if (curMethodMatch?.[1]?.toLowerCase() === "null") {
+    return "pending";
+  }
+  const isBound =
+    boundMatch?.[1]?.toLowerCase() === "true" ||
+    (curMethodMatch !== null && curMethodMatch[1]!.toLowerCase() !== "null") ||
+    (!boundMatch &&
+      !curMethodMatch &&
+      methodMatch !== null &&
+      isAgentDeviceTestIme(methodMatch[1]));
+  if (!isBound) {
+    return "pending";
+  }
+  if (inputStartedMatch?.[1]?.toLowerCase() === "false") {
+    return "bound_waiting_input";
+  }
+  return "ready";
+}
+
+/** 解析并按需拉起本机 Android 模拟器的 gRPC 剪贴板通道。 */
+export const resolveLocalEmulatorGrpcEndpoint = Effect.fn(
+  "DeviceActions.resolveLocalEmulatorGrpcEndpoint",
+)(function* <E>(run: Runner<E>, serial: string): Effect.fn.Return<EmulatorGrpcEndpoint | null, E> {
+  if (parseAndroidEmulatorConsolePort(serial) === null) {
+    return null;
+  }
+  const existing = yield* Effect.promise(() => findAndroidEmulatorGrpcEndpoint(serial));
+  if (existing !== null) {
+    return existing;
+  }
+  const port = yield* Effect.tryPromise({
+    try: () => pickFreeLoopbackPort(),
+    catch: () => null,
+  }).pipe(Effect.orElseSucceed(() => null));
+  if (port === null) {
+    return null;
+  }
+  const res: { readonly stdout: string; readonly stderr: string; readonly code: number } | null =
+    yield* run("adb", ["-s", serial, "emu", "grpc", String(port)], {
+      timeoutMs: 5_000,
+    }).pipe(Effect.catchDefect(() => Effect.succeed(null)));
+  if (res === null || res.code !== 0 || `${res.stdout}\n${res.stderr}`.includes("KO:")) {
+    return null;
+  }
+  for (let probe = 0; probe < 12; probe += 1) {
+    const activated = yield* Effect.promise(() => findAndroidEmulatorGrpcEndpoint(serial));
+    if (activated !== null) {
+      return activated;
+    }
+    yield* Effect.sleep("50 millis");
+  }
+  const reportedPort = Number(
+    /["']?port["']?\s*:\s*["']?(\d+)/iu.exec(`${res.stdout}\n${res.stderr}`)?.[1] ??
+      /\bport\s+(\d+)/iu.exec(`${res.stdout}\n${res.stderr}`)?.[1],
+  );
+  return {
+    port:
+      Number.isInteger(reportedPort) && reportedPort > 0 && reportedPort <= 65_535
+        ? reportedPort
+        : port,
+    token: null,
+  };
+});
+
+const ensureAndroidImeHelperEnabled = Effect.fn("DeviceActions.ensureAndroidImeHelperEnabled")(
+  function* <E>(
+    run: Runner<E>,
+    serial: string,
+    imeHelperApkPath?: string | null,
+  ): Effect.fn.Return<boolean, E> {
+    const ime = androidImeShell(run, serial);
+    const enabled = yield* ime(["ime", "enable", AGENT_DEVICE_IME_HELPER]);
+    if (enabled !== undefined) return true;
+    if (!imeHelperApkPath) return false;
+    const installed = yield* runAdb(run, serial, ["install", "-r", imeHelperApkPath]);
+    if (installed.code !== 0) return false;
+    for (let attempt = 0; attempt < ANDROID_IME_REGISTER_MAX_ATTEMPTS; attempt += 1) {
+      const listed = yield* ime(["ime", "list", "-a", "-s"]);
+      const registered = (listed ?? "")
+        .split(/\r?\n/u)
+        .some((line) => line.trim() === AGENT_DEVICE_IME_HELPER);
+      if (registered) break;
+      if (attempt + 1 < ANDROID_IME_REGISTER_MAX_ATTEMPTS) {
+        yield* Effect.sleep("100 millis");
+      }
+    }
+    return (yield* ime(["ime", "enable", AGENT_DEVICE_IME_HELPER])) !== undefined;
+  },
+);
+
+const waitForAndroidImeHelperBound = Effect.fn("DeviceActions.waitForAndroidImeHelperBound")(
+  function* <E>(
+    run: Runner<E>,
+    serial: string,
+    options?: { readonly requireInputStarted?: boolean | undefined },
+  ): Effect.fn.Return<boolean, E> {
+    const shell = androidImeShell(run, serial);
+    let boundWaitingPolls = 0;
+    for (let attempt = 0; attempt < ANDROID_IME_BIND_MAX_ATTEMPTS; attempt += 1) {
+      const dump = yield* shell(["dumpsys", "input_method"]);
+      const state = parseAndroidImeHelperBinding(dump);
+      if (state === "ready" || state === "unknown") {
+        return true;
+      }
+      if (state === "bound_waiting_input") {
+        if (options?.requireInputStarted !== true) {
+          return true;
+        }
+        boundWaitingPolls += 1;
+        if (boundWaitingPolls >= ANDROID_IME_INPUT_START_MAX_EXTRA_ATTEMPTS) {
+          return true;
+        }
+      }
+      if (attempt + 1 < ANDROID_IME_BIND_MAX_ATTEMPTS) {
+        yield* Effect.sleep(ANDROID_IME_BIND_POLL_DELAY);
+      }
+    }
+    return false;
+  },
+);
+
+/**
+ * 在单次文本注入或填表期间临时切换至 `agent-device` 辅助输入法，避免 Gboard 中文拼音等输入法拦截按键并误合成；
+ * 无论成功、失败、人工接管或取消，release 阶段均无条件恢复原输入法，不残留劫持状态。
+ */
+export const withTemporaryAndroidImeHelper = Effect.fn(
+  "DeviceActions.withTemporaryAndroidImeHelper",
+)(function* <A, E, R>(input: {
+  readonly run: ActionRunner;
+  readonly cleanup: Runner;
+  readonly serial: string;
+  readonly imeHelperApkPath?: string | null | undefined;
+  readonly requireInputStarted?: boolean | undefined;
+  readonly use: (helperReady: boolean) => Effect.Effect<A, E, R>;
+}): Effect.fn.Return<A, E | DeviceControlInterruptedError, R> {
+  const { run, cleanup, serial } = input;
+  // 仅实际尝试切换过输入法才恢复。切换前中断不能触碰用户的当前输入法。
+  const previousIme = yield* resolveAndroidUserIme(run, serial);
+  const enabled = yield* ensureAndroidImeHelperEnabled(run, serial, input.imeHelperApkPath);
+  if (!enabled) {
+    return yield* input.use(false);
+  }
+  const ime = androidImeShell(run, serial);
+  return yield* Effect.acquireUseRelease(
+    ime(["ime", "set", AGENT_DEVICE_IME_HELPER]),
+    (switched) => {
+      if (switched === undefined) {
+        return input.use(false);
+      }
+      return waitForAndroidImeHelperBound(run, serial, {
+        requireInputStarted: input.requireInputStarted,
+      }).pipe(Effect.flatMap((bound) => input.use(bound)));
+    },
+    () =>
+      (previousIme
+        ? androidImeShell(cleanup, serial)(["ime", "set", previousIme])
+        : restoreAndroidUserIme(cleanup, serial)
+      ).pipe(Effect.asVoid),
+  );
+});
+
+const pasteViaAndroidClipboard = Effect.fn("DeviceActions.pasteViaAndroidClipboard")(function* (
+  ready: DeviceHostReady,
+  run: ActionRunner,
+  serial: string,
+  text: string,
+  checkControl?: Effect.Effect<unknown, DeviceControlInterruptedError>,
+): Effect.fn.Return<void, DeviceOperationError | DeviceControlInterruptedError> {
+  let clipboardUpdated = false;
+  if (
+    ready.helpers.localEmulatorGrpc === true &&
+    parseAndroidEmulatorConsolePort(serial) !== null
+  ) {
+    const grpcEndpoint = yield* resolveLocalEmulatorGrpcEndpoint(run, serial);
+    if (grpcEndpoint) {
+      if (checkControl) yield* checkControl;
+      clipboardUpdated = yield* Effect.tryPromise({
+        try: () => setAndroidEmulatorClipboardViaGrpc(grpcEndpoint, text),
+        catch: () => false,
+      }).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      );
+    }
+  }
+  if (!clipboardUpdated) {
+    const clipResult = yield* runAdb(run, serial, [
+      "shell",
+      "cmd",
+      "clipboard",
+      "set",
+      "text",
+      androidShellWord(text),
+    ]);
+    if (
+      clipResult.code !== 0 ||
+      isAndroidShellClipboardUnsupported(clipResult.stdout, clipResult.stderr)
+    ) {
+      const code = clipResult.code === 0 ? 1 : clipResult.code;
+      return yield* new DeviceOperationError({
+        operation: INPUT_TEXT_OPERATION,
+        reason: "command_failed",
+        exitCode: code,
+        cause: { code },
+      });
+    }
+  }
+  yield* adb(run, serial, ["shell", "input", "keyevent", "279"], INPUT_TEXT_OPERATION);
+});
 
 // 可选操作只容忍命令退出失败，交接导致的中断必须立即向上返回。
 const optionalCommand = (
@@ -727,9 +985,11 @@ const optionalCommand = (
 ) => command.pipe(Effect.catchTags({ DeviceOperationError: () => Effect.undefined }));
 
 const runAndroid = Effect.fn("DeviceActions.runAndroid")(function* (
+  ready: DeviceHostReady,
   run: ActionRunner,
   input: DeviceActionInput,
   cleanup: Runner,
+  checkControl?: Effect.Effect<unknown, DeviceControlInterruptedError>,
 ) {
   const serial = input.deviceId;
   const shell = (args: ReadonlyArray<string>, operation: string) =>
@@ -931,48 +1191,44 @@ const runAndroid = Effect.fn("DeviceActions.runAndroid")(function* (
     case "inputText": {
       const text = input.text;
       if (!text) return;
-      // Fast ASCII path never switches default_input_method.
-      if (/^[\x20-\x7e]+$/u.test(text) && !/[&|;<>()`$"\\']/u.test(text)) {
-        yield* shell(["input", "text", escapeAndroidInputTextAscii(text)], INPUT_TEXT_OPERATION);
-        return;
-      }
-      // 仅实际尝试切换过输入法才恢复。切换前中断不能触碰用户的当前输入法。
-      const previousIme = yield* resolveAndroidUserIme(run, serial);
-      const ime = androidImeShell(run, serial);
-      yield* ime(["ime", "enable", AGENT_DEVICE_IME_HELPER]);
-      yield* Effect.acquireUseRelease(
-        ime(["ime", "set", AGENT_DEVICE_IME_HELPER]),
-        (switched) => {
-          if (switched === undefined) {
-            // 只有设备实际拒绝临时输入法时才使用剪贴板，粘贴键单独校验控制权。
-            return shell(["cmd", "clipboard", "set", "text", text], INPUT_TEXT_OPERATION).pipe(
-              Effect.flatMap(() => shell(["input", "keyevent", "279"], INPUT_TEXT_OPERATION)),
+      // 所有文本（含纯 ASCII URL / 英文 / 符号 / 混合中文）统一走不触发输入法拼音合成的通道，
+      // 避免 Gboard 等中文/非拉丁输入法拦截 `adb shell input text` 键事件并误合成中文或全角标点。
+      const chunks = splitTextForAndroidImeHelper(text);
+      yield* withTemporaryAndroidImeHelper({
+        run,
+        cleanup,
+        serial,
+        imeHelperApkPath: ready.helpers.agentDeviceImeHelperApk,
+        requireInputStarted: true,
+        use: (helperReady) => {
+          if (helperReady) {
+            return Effect.forEach(
+              chunks,
+              (chunk) =>
+                shell(
+                  [
+                    "am",
+                    "broadcast",
+                    "-p",
+                    "com.callstack.agentdevice.imehelper",
+                    "-a",
+                    "com.callstack.agentdevice.imehelper.ACTION_INPUT_TEXT_B64",
+                    "--es",
+                    "protocol",
+                    "android-ime-helper-v1",
+                    "--es",
+                    "text",
+                    Buffer.from(chunk, "utf8").toString("base64"),
+                  ],
+                  INPUT_TEXT_OPERATION,
+                ),
+              { discard: true },
             );
           }
-          return shell(
-            [
-              "am",
-              "broadcast",
-              "-p",
-              "com.callstack.agentdevice.imehelper",
-              "-a",
-              "com.callstack.agentdevice.imehelper.ACTION_INPUT_TEXT_B64",
-              "--es",
-              "protocol",
-              "android-ime-helper-v1",
-              "--es",
-              "text",
-              Buffer.from(text, "utf8").toString("base64"),
-            ],
-            INPUT_TEXT_OPERATION,
-          );
+          // 仅设备拒绝或无法绑定临时输入法时才回退剪贴板粘贴，粘贴键单独校验控制权。
+          return pasteViaAndroidClipboard(ready, run, serial, text, checkControl);
         },
-        () =>
-          (previousIme
-            ? androidImeShell(cleanup, serial)(["ime", "set", previousIme])
-            : restoreAndroidUserIme(cleanup, serial)
-          ).pipe(Effect.asVoid),
-      );
+      });
       return;
     }
     case "restoreIme":

@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeHttp2 from "node:http2";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
@@ -8,18 +10,23 @@ import {
 } from "@prismux/core-contracts";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { decodeEmulatorClipData } from "./AndroidClipboard.ts";
 import {
   AGENT_DEVICE_IME_HELPER,
   normalizeDeviceLocale,
   parseAndroidActiveLocale,
+  parseAndroidImeHelperBinding,
   parseAndroidNetworkDiagnostics,
   readDeviceDetail,
   runDeviceAction,
+  splitTextForAndroidImeHelper,
 } from "./DeviceActions.ts";
 import type { DeviceHostReady } from "./DeviceHost.ts";
 
@@ -102,7 +109,7 @@ describe("runDeviceAction", () => {
     { name: "手动切换输入法", input: { type: "setIme", imeId: userIme }, steps: 2 },
     { name: "手动恢复输入法", input: { type: "restoreIme" }, steps: 5 },
     { name: "清除缓存定位", input: { type: "clearLocation" }, steps: 1 },
-    { name: "ASCII 输入", input: { type: "inputText", text: "safe" }, steps: 1 },
+    { name: "ASCII 输入", input: { type: "inputText", text: "safe" }, steps: 4 },
     { name: "iOS 输入", input: { type: "inputText", text: "样本" }, steps: 1, platform: "ios" },
   ] as const;
   it.effect.each(
@@ -145,19 +152,16 @@ describe("runDeviceAction", () => {
       });
       yield* runDeviceAction(ready, "android", { type: "inputText", deviceId, text }, Effect.void);
       const steps = calls.map(({ args }) => args.slice(3));
-      if (path === "ascii") {
-        expect(steps).toEqual([["input", "text", "hello%sworld"]]);
-        return;
-      }
       expect(steps.slice(0, 3)).toEqual([
         ["settings", "get", "secure", "default_input_method"],
         ["ime", "enable", AGENT_DEVICE_IME_HELPER],
         ["ime", "set", AGENT_DEVICE_IME_HELPER],
       ]);
-      if (path === "ime") {
-        expect(steps).toHaveLength(5);
-        expect(steps[3]?.slice(0, 3)).toEqual(["am", "broadcast", "-p"]);
-        expect(steps[3]?.at(-1)).toBe(Buffer.from(text).toString("base64"));
+      if (path === "ascii" || path === "ime") {
+        expect(steps).toHaveLength(6);
+        expect(steps[3]).toEqual(["dumpsys", "input_method"]);
+        expect(steps[4]?.slice(0, 3)).toEqual(["am", "broadcast", "-p"]);
+        expect(steps[4]?.at(-1)).toBe(Buffer.from(text, "utf8").toString("base64"));
       } else {
         expect(steps.slice(3, -1)).toEqual([
           ["cmd", "clipboard", "set", "text", `'${text}'`],
@@ -254,6 +258,7 @@ describe("runDeviceAction", () => {
         "settings get",
         "ime enable",
         "ime set",
+        "dumpsys input_method",
         "am broadcast",
         "ime set",
       ]);
@@ -572,6 +577,263 @@ describe("readDeviceDetail", () => {
       ).toBe(true);
     }),
   );
+
+  it.effect(
+    "Issue #105: 中文拼音 Gboard 激活时，纯 ASCII URL 与混合文本均走临时 imehelper 精确注入并恢复原输入法",
+    () =>
+      Effect.gen(function* () {
+        const gboard =
+          "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME";
+        for (const text of [
+          "https://lite.duckduckgo.com/lite/",
+          "https://example.com/搜索?q=a&b='1' $(pwd)",
+        ]) {
+          const { ready, calls } = makeReady((call) => {
+            const key = call.args.join(" ");
+            if (key.endsWith("default_input_method")) return { stdout: `${gboard}\n` };
+            if (key.endsWith("dumpsys input_method")) {
+              return {
+                stdout: `mCurMethodId=${AGENT_DEVICE_IME_HELPER}\nmBoundToMethod=true\nmInputStarted=true\n`,
+              };
+            }
+            return { code: 0, stdout: "" };
+          });
+          yield* runDeviceAction(ready, "android", {
+            type: "inputText",
+            deviceId: "emulator-5554",
+            text,
+          });
+          expect(calls.some((call) => call.args.slice(3, 5).join(" ") === "input text")).toBe(
+            false,
+          );
+          const broadcast = calls.find((call) =>
+            call.args.some((arg) => arg.includes("ACTION_INPUT_TEXT_B64")),
+          );
+          expect(broadcast).toBeDefined();
+          expect(broadcast?.args.at(-1)).toBe(Buffer.from(text, "utf8").toString("base64"));
+          expect(calls.at(-1)?.args.slice(3)).toEqual(["ime", "set", gboard]);
+        }
+      }),
+  );
+
+  it.effect(
+    "Issue #105: 新建 AVD 尚未安装 imehelper 时自动安装内置 APK，等待注册与绑定就绪后再注入并恢复 Gboard",
+    () =>
+      Effect.gen(function* () {
+        const gboard =
+          "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME";
+        const apkPath = "/tools/agent-device/android/ime-helper/dist/helper.apk";
+        const url = "https://lite.duckduckgo.com/lite/";
+        let installed = false;
+        let dumpsysPoll = 0;
+        const { ready, calls } = makeReady(
+          (call) => {
+            const key = call.args.join(" ");
+            if (key.endsWith("default_input_method")) return { stdout: `${gboard}\n` };
+            if (key.includes(`ime enable ${AGENT_DEVICE_IME_HELPER}`)) {
+              return installed
+                ? { code: 0, stdout: "enabled\n" }
+                : { code: 1, stderr: "Unknown id" };
+            }
+            if (call.args[2] === "install" && call.args[4] === apkPath) {
+              installed = true;
+              return { code: 0, stdout: "Success\n" };
+            }
+            if (key.endsWith("ime list -a -s")) {
+              return {
+                stdout: installed ? `${gboard}\n${AGENT_DEVICE_IME_HELPER}\n` : `${gboard}\n`,
+              };
+            }
+            if (key.endsWith("dumpsys input_method")) {
+              dumpsysPoll += 1;
+              if (dumpsysPoll === 1) {
+                return { stdout: `mCurMethodId=${gboard}\nmBoundToMethod=true\n` };
+              }
+              if (dumpsysPoll === 2) {
+                return {
+                  stdout: `mCurMethodId=${AGENT_DEVICE_IME_HELPER}\nmBoundToMethod=true\nmInputStarted=false\n`,
+                };
+              }
+              return {
+                stdout: `mCurMethodId=${AGENT_DEVICE_IME_HELPER}\nmBoundToMethod=true\nmInputStarted=true\n`,
+              };
+            }
+            return { code: 0, stdout: "" };
+          },
+          {
+            serveSimAxSettings: null,
+            serveSimCli: null,
+            agentDeviceImeHelperApk: apkPath,
+          },
+        );
+        const fiber = yield* runDeviceAction(ready, "android", {
+          type: "inputText",
+          deviceId: "emulator-5554",
+          text: url,
+        }).pipe(Effect.forkChild);
+        yield* TestClock.adjust(Duration.millis(75));
+        yield* TestClock.adjust(Duration.millis(75));
+        yield* Fiber.join(fiber);
+
+        expect(calls.some((call) => call.args.slice(2).join(" ") === `install -r ${apkPath}`)).toBe(
+          true,
+        );
+        expect(dumpsysPoll).toBe(3);
+        const broadcast = calls.find((call) =>
+          call.args.some((arg) => arg.includes("ACTION_INPUT_TEXT_B64")),
+        );
+        expect(broadcast?.args.at(-1)).toBe(Buffer.from(url, "utf8").toString("base64"));
+        expect(calls.at(-1)?.args.slice(3)).toEqual(["ime", "set", gboard]);
+      }),
+  );
+
+  it.effect(
+    "Issue #105: AOSP Android 15 缺少 imehelper 且 cmd clipboard 不受支持时，不得静默粘贴旧剪贴板并返回成功",
+    () =>
+      Effect.gen(function* () {
+        const gboard =
+          "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME";
+        const url = "https://lite.duckduckgo.com/lite/";
+        const { ready, calls } = makeReady((call) => {
+          const key = call.args.join(" ");
+          if (key.endsWith("default_input_method")) return { stdout: `${gboard}\n` };
+          if (key.includes(AGENT_DEVICE_IME_HELPER)) return { code: 1, stderr: "Unknown id" };
+          if (key.includes("cmd clipboard set text")) {
+            return { code: 0, stderr: "No shell command implementation.\n" };
+          }
+          return { code: 0, stdout: "" };
+        });
+        const error = yield* Effect.flip(
+          runDeviceAction(ready, "android", {
+            type: "inputText",
+            deviceId: "emulator-5554",
+            text: url,
+          }),
+        );
+        expect(error._tag).toBe("DeviceOperationError");
+        expect(JSON.stringify(error)).not.toContain(url);
+        expect(calls.some((call) => call.args.includes("279"))).toBe(false);
+        expect(
+          calls.some(
+            (call) =>
+              call.args.slice(3, 5).join(" ") === "ime set" &&
+              call.args.at(-1) === AGENT_DEVICE_IME_HELPER,
+          ),
+        ).toBe(false);
+      }),
+  );
+
+  it.live(
+    "Issue #105: 缺少 imehelper 时本机模拟器回退 gRPC 剪贴板写入并发送 KEYCODE_PASTE，绕过中文输入法",
+    () =>
+      Effect.gen(function* () {
+        const gboard =
+          "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME";
+        const url = "https://lite.duckduckgo.com/lite/";
+        let receivedClip = "";
+        const server = yield* Effect.acquireRelease(
+          Effect.promise(
+            () =>
+              new Promise<{ readonly server: NodeHttp2.Http2Server; readonly port: number }>(
+                (resolve, reject) => {
+                  const s = NodeHttp2.createServer();
+                  s.on("stream", (stream) => {
+                    const chunks: Buffer[] = [];
+                    stream.on("data", (chunk: Buffer | string) => {
+                      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+                    });
+                    stream.on("end", () => {
+                      const raw = Buffer.concat(chunks);
+                      const msgLen = raw.readUInt32BE(1);
+                      receivedClip = decodeEmulatorClipData(raw.subarray(5, 5 + msgLen));
+                      stream.respond(
+                        { ":status": 200, "content-type": "application/grpc" },
+                        { waitForTrailers: true },
+                      );
+                      stream.on("wantTrailers", () => {
+                        stream.sendTrailers({ "grpc-status": "0" });
+                      });
+                      stream.end(Buffer.alloc(5));
+                    });
+                  });
+                  s.once("error", reject);
+                  s.listen(0, "127.0.0.1", () => {
+                    const addr = s.address();
+                    if (!addr || typeof addr === "string") {
+                      reject(new Error("gRPC mock server did not bind"));
+                      return;
+                    }
+                    resolve({ server: s, port: addr.port });
+                  });
+                },
+              ),
+          ),
+          ({ server }) => Effect.sync(() => server.close()),
+        );
+
+        const { ready, calls } = makeReady(
+          (call) => {
+            const key = call.args.join(" ");
+            if (key.endsWith("default_input_method")) return { stdout: `${gboard}\n` };
+            if (key.includes(AGENT_DEVICE_IME_HELPER)) return { code: 1, stderr: "Unknown id" };
+            if (call.args[2] === "emu" && call.args[3] === "grpc") {
+              return { code: 0, stdout: `port: ${server.port}\n` };
+            }
+            return { code: 0, stdout: "" };
+          },
+          {
+            serveSimAxSettings: null,
+            serveSimCli: null,
+            localEmulatorGrpc: true,
+          },
+        );
+
+        yield* runDeviceAction(ready, "android", {
+          type: "inputText",
+          deviceId: "emulator-59998",
+          text: url,
+        });
+        expect(receivedClip).toBe(url);
+        expect(calls.some((call) => call.args.includes("clipboard"))).toBe(false);
+        expect(calls.at(-1)?.args.slice(3)).toEqual(["input", "keyevent", "279"]);
+      }).pipe(Effect.scoped),
+  );
+
+  it("解析 Android 辅助输入法绑定状态并按码点切分超长文本", () => {
+    expect(parseAndroidImeHelperBinding(undefined)).toBe("unknown");
+    expect(parseAndroidImeHelperBinding("")).toBe("unknown");
+    expect(parseAndroidImeHelperBinding("unrelated output")).toBe("unknown");
+    expect(
+      parseAndroidImeHelperBinding(
+        "mCurMethodId=com.google.android.inputmethod.latin/.LatinIME\nmBoundToMethod=true",
+      ),
+    ).toBe("pending");
+    expect(
+      parseAndroidImeHelperBinding(
+        `mCurMethodId=${AGENT_DEVICE_IME_HELPER}\nmBoundToMethod=false\nmCurMethod=null`,
+      ),
+    ).toBe("pending");
+    expect(
+      parseAndroidImeHelperBinding(
+        `mCurMethodId=${AGENT_DEVICE_IME_HELPER}\nmBoundToMethod=true\nmInputStarted=false`,
+      ),
+    ).toBe("bound_waiting_input");
+    expect(
+      parseAndroidImeHelperBinding(
+        `mCurMethodId=${AGENT_DEVICE_IME_HELPER}\nmBoundToMethod=true\nmInputStarted=true`,
+      ),
+    ).toBe("ready");
+
+    expect(splitTextForAndroidImeHelper("https://lite.duckduckgo.com/lite/")).toEqual([
+      "https://lite.duckduckgo.com/lite/",
+    ]);
+    const emojis = "🌊".repeat(1030);
+    const chunks = splitTextForAndroidImeHelper(emojis);
+    expect(chunks).toHaveLength(2);
+    expect(Array.from(chunks[0]!)).toHaveLength(1024);
+    expect(Array.from(chunks[1]!)).toHaveLength(6);
+    expect(chunks.join("")).toBe(emojis);
+  });
 
   it("normalizes locales, parses am get-config active locale, and distinguishes connectivity", () => {
     expect(normalizeDeviceLocale("zh")).toEqual({

@@ -43,10 +43,15 @@ import { AGENT_DEVICE_IME_HELPER } from "./DeviceActions.ts";
 import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
 import { NodeRuntimeUnavailableError } from "@prismux/core-shared/nodeRuntime";
 
+import * as Path from "effect/Path";
 import * as DeviceService from "./DeviceService.ts";
 import * as SshDeviceHost from "./SshDeviceHost.ts";
 import { agentDeviceSession, releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
-import { ensureDeviceHub } from "./DeviceToolchain.ts";
+import {
+  AGENT_DEVICE_VERSION,
+  agentDeviceImeHelperApkPath,
+  ensureDeviceHub,
+} from "./DeviceToolchain.ts";
 
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const decodeBootError = Schema.decodeUnknownSync(Schema.fromJsonString(DeviceBootError));
@@ -2233,6 +2238,7 @@ describe("agent session release on close", () => {
         "settings get",
         "ime enable",
         "ime set",
+        "dumpsys input_method",
         "am broadcast",
         "ime set",
       ]);
@@ -2746,6 +2752,275 @@ describe("locating a device id across hosts", () => {
             enableDeviceSupport: true,
             deviceIdleShutdownMinutes: 15,
           }),
+        ),
+        Effect.scoped,
+      ),
+  );
+
+  it.effect(
+    "Issue #105/#58: Android runAgentDeviceCommand 在 fill 期间临时切换并自动安装 imehelper，失败与正常结束后均恢复 Gboard，open 保持 --no-test-ime",
+    () =>
+      Effect.gen(function* () {
+        const gboard =
+          "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME";
+        const emuId = DeviceId.make("emulator-5554");
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const installDir = path.join(config.baseDir, "tools", "agent-device", AGENT_DEVICE_VERSION);
+        const entryPath = path.join(
+          installDir,
+          "node_modules",
+          "agent-device",
+          "bin",
+          "agent-device.mjs",
+        );
+        const bundledApk = agentDeviceImeHelperApkPath(path, entryPath);
+        yield* fs.makeDirectory(path.dirname(entryPath), { recursive: true });
+        yield* fs.writeFileString(entryPath, "// stub\n");
+        yield* fs.writeFileString(
+          path.join(installDir, ".install-complete"),
+          `${AGENT_DEVICE_VERSION}\n`,
+        );
+        yield* fs.makeDirectory(path.dirname(bundledApk), { recursive: true });
+        yield* fs.writeFileString(bundledApk, "apk-stub");
+
+        const events: Array<string> = [];
+        let imeHelperInstalled = false;
+        let activeIme = gboard;
+        let nextAgentExitCode = 0;
+        let onSetHelper: (() => Effect.Effect<void>) | undefined;
+
+        const localReady: DeviceHost.DeviceHostAgentReady = {
+          nodePath: process.execPath,
+          hub: { origin: "http://127.0.0.1:1" },
+          agentDevice: {
+            baseUrl: "http://127.0.0.1:19999",
+            token: "test-token",
+            entryPath,
+          },
+          devices: {
+            list: Effect.succeed({
+              devices: [
+                {
+                  id: emuId,
+                  name: "prismux_pixel",
+                  platform: "android" as const,
+                  booted: true,
+                  physical: false,
+                  version: "Android 15",
+                },
+              ],
+              detail: undefined,
+            }),
+            boot: () => Effect.succeed(emuId),
+            attach: () => Effect.void,
+            shutdown: () => Effect.void,
+            screenshot: () => Effect.die("unused"),
+          },
+          run: (_command, args) =>
+            Effect.gen(function* () {
+              const joined = args.join(" ");
+              if (args[2] === "install" && args[4] === bundledApk) {
+                events.push("adb:install-ime-helper");
+                imeHelperInstalled = true;
+                return { code: 0, stdout: "Success\n", stderr: "" };
+              }
+              if (joined.endsWith("default_input_method")) {
+                events.push(`adb:get-ime(${activeIme})`);
+                return { code: 0, stdout: `${activeIme}\n`, stderr: "" };
+              }
+              if (joined.endsWith(`ime enable ${AGENT_DEVICE_IME_HELPER}`)) {
+                events.push(`adb:enable-helper(${imeHelperInstalled ? "ok" : "missing"})`);
+                return imeHelperInstalled
+                  ? { code: 0, stdout: "enabled\n", stderr: "" }
+                  : { code: 1, stdout: "", stderr: "Unknown id" };
+              }
+              if (joined.endsWith("ime list -a -s")) {
+                return {
+                  code: 0,
+                  stdout: imeHelperInstalled
+                    ? `${gboard}\n${AGENT_DEVICE_IME_HELPER}\n`
+                    : `${gboard}\n`,
+                  stderr: "",
+                };
+              }
+              if (joined.endsWith(`ime set ${AGENT_DEVICE_IME_HELPER}`)) {
+                activeIme = AGENT_DEVICE_IME_HELPER;
+                events.push("adb:set-helper");
+                if (onSetHelper) yield* onSetHelper();
+                return { code: 0, stdout: "selected\n", stderr: "" };
+              }
+              if (joined.endsWith(`ime set ${gboard}`)) {
+                activeIme = gboard;
+                events.push("adb:restore-gboard");
+                return { code: 0, stdout: "selected\n", stderr: "" };
+              }
+              if (joined.endsWith("dumpsys input_method")) {
+                events.push(`adb:dumpsys(${activeIme})`);
+                return {
+                  code: 0,
+                  stdout: `mCurMethodId=${activeIme}\nmBoundToMethod=true\nmInputStarted=false\n`,
+                  stderr: "",
+                };
+              }
+              return { code: 0, stdout: " V....D libx264", stderr: "" };
+            }),
+          helpers: { serveSimAxSettings: null, serveSimCli: null },
+        };
+
+        const localHost: DeviceHost.DeviceHost["Service"] = {
+          id: LOCAL_DEVICE_HOST_ID,
+          label: "This machine",
+          summary: Effect.succeed({
+            ...thisMachine,
+            kind: "local",
+            platforms: [{ platform: "android", available: true }],
+            hubInstalled: true,
+            agentDeviceInstalled: true,
+          }),
+          platformAvailability: (platform) => Effect.succeed({ platform, available: true }),
+          ensureReady: () => Effect.succeed(localReady),
+          ensureAgentReady: () => Effect.succeed(localReady),
+          current: Effect.succeed(localReady),
+          stopAgent: Effect.void,
+          stop: Effect.void,
+        };
+
+        const agentCalls: Array<ReadonlyArray<string>> = [];
+        const service = yield* DeviceService.make.pipe(
+          Effect.provideService(DeviceHost.DeviceHost, localHost),
+          Effect.provideService(ProcessRunner.ProcessRunner, {
+            run: ({ args }) =>
+              Effect.sync(() => {
+                agentCalls.push(args);
+                events.push(`agent-device:${args[1]}(ime=${activeIme})`);
+                return {
+                  code: ChildProcessSpawner.ExitCode(nextAgentExitCode),
+                  stdout: "Filled",
+                  stderr: "",
+                  timedOut: false,
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                  stdoutInvalidUtf8: false,
+                  stderrInvalidUtf8: false,
+                };
+              }),
+          }),
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make(() => Effect.die("unused")),
+          ),
+        );
+
+        yield* service.list;
+        yield* service.open({
+          threadId,
+          hostId: LOCAL_DEVICE_HOST_ID,
+          deviceId: emuId,
+          platform: "android",
+        });
+        events.length = 0;
+
+        // 1) open 命令必须保持 --no-test-ime 且不提前切辅助输入法（保留 #58 修复）。
+        yield* service.runAgentDeviceCommand({
+          threadId,
+          hostId: LOCAL_DEVICE_HOST_ID,
+          deviceId: emuId,
+          platform: "android",
+          args: ["open", "com.android.chrome"],
+        });
+        expect(agentCalls.at(-1)).toContain("--no-test-ime");
+        expect(events).toEqual([`agent-device:open(ime=${gboard})`, `adb:get-ime(${gboard})`]);
+        expect(activeIme).toBe(gboard);
+
+        // 2) fill 命令自动安装缺失的 imehelper APK，在 fill 期间启用 helper，结束后立即恢复 Gboard。
+        events.length = 0;
+        const fillRes = yield* service.runAgentDeviceCommand({
+          threadId,
+          hostId: LOCAL_DEVICE_HOST_ID,
+          deviceId: emuId,
+          platform: "android",
+          args: ["fill", "@e5", "--", "https://lite.duckduckgo.com/lite/"],
+        });
+        expect(fillRes.code).toBe(0);
+        expect(events).toEqual([
+          `adb:get-ime(${gboard})`,
+          "adb:enable-helper(missing)",
+          "adb:install-ime-helper",
+          "adb:enable-helper(ok)",
+          "adb:set-helper",
+          `adb:dumpsys(${AGENT_DEVICE_IME_HELPER})`,
+          `agent-device:fill(ime=${AGENT_DEVICE_IME_HELPER})`,
+          "adb:restore-gboard",
+        ]);
+        expect(activeIme).toBe(gboard);
+
+        // 3) 即使 fill 命令返回失败或中途被人工接管，也必须恢复原输入法，不留污染。
+        events.length = 0;
+        nextAgentExitCode = 1;
+        const failedFill = yield* service.runAgentDeviceCommand({
+          threadId,
+          hostId: LOCAL_DEVICE_HOST_ID,
+          deviceId: emuId,
+          platform: "android",
+          args: ["fill", "@e5", "--", "https://lite.duckduckgo.com/lite/"],
+        });
+        expect(failedFill.code).toBe(1);
+        expect(events).toEqual([
+          `adb:get-ime(${gboard})`,
+          "adb:enable-helper(ok)",
+          "adb:set-helper",
+          `adb:dumpsys(${AGENT_DEVICE_IME_HELPER})`,
+          `agent-device:fill(ime=${AGENT_DEVICE_IME_HELPER})`,
+          "adb:restore-gboard",
+        ]);
+        expect(activeIme).toBe(gboard);
+
+        // 4) fill 切换输入法期间若发生人工接管，立即中止且不下发 agent-device fill，仍通过 cleanup 恢复 Gboard。
+        events.length = 0;
+        nextAgentExitCode = 0;
+        const claim = yield* service.reportAgentActivity({
+          threadId,
+          hostId: LOCAL_DEVICE_HOST_ID,
+          deviceId: emuId,
+          aiActive: true,
+        });
+        onSetHelper = () =>
+          service
+            .setControl({
+              threadId,
+              hostId: LOCAL_DEVICE_HOST_ID,
+              deviceId: emuId,
+              controlMode: "user",
+            })
+            .pipe(Effect.ignore);
+        const interrupted = yield* service
+          .runAgentDeviceCommand({
+            threadId,
+            hostId: LOCAL_DEVICE_HOST_ID,
+            deviceId: emuId,
+            platform: "android",
+            args: ["fill", "@e5", "--", "https://lite.duckduckgo.com/lite/"],
+            expectedGeneration: claim.generation,
+          })
+          .pipe(Effect.flip);
+        expect(interrupted).toMatchObject({
+          _tag: "DeviceControlInterruptedError",
+          reason: "humanControl",
+        });
+        expect(events.some((entry) => entry.startsWith("agent-device:fill"))).toBe(false);
+        expect(events.at(-1)).toBe("adb:restore-gboard");
+        expect(activeIme).toBe(gboard);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            ServerSettings.layerTest({ enableDeviceSupport: true, enableAgentDeviceAccess: true }),
+            layerSecretResolver,
+            ServerConfig.layerTest(process.cwd(), { prefix: "prismux-device-ime-" }),
+            NodeCrypto.layer,
+            NetService.layer,
+          ).pipe(Layer.provideMerge(NodeServices.layer)),
         ),
         Effect.scoped,
       ),
