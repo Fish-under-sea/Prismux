@@ -9,6 +9,8 @@ import {
 } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { observeResize } from "../../lib/observeResize";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { cn } from "../../lib/utils";
 
 /**
@@ -42,106 +44,104 @@ interface IndicatorGeometry {
   readonly y: number;
   readonly width: number;
   readonly height: number;
-  readonly ready: boolean;
 }
 
-/**
- * Measures the active trigger inside a container and smoothly glides a single shared
- * GPU capsule indicator (`translate3d` + `width`) with brief mid-flight `scaleY(0.90)` compression.
- */
+function capsuleTransform(box: IndicatorGeometry, target: IndicatorGeometry) {
+  return `translate3d(${box.x}px, ${box.y}px, 0) scale(${box.width / target.width}, ${box.height / target.height})`;
+}
+
+// 以当前可见位置为起点。仅滑块形变，文字和焦点框留在原位。
+function capsuleFrames(from: IndicatorGeometry, to: IndicatorGeometry): Keyframe[] {
+  const left = Math.min(from.x, to.x);
+  const right = Math.max(from.x + from.width, to.x + to.width);
+  const distance = Math.min(1, Math.abs(to.x - from.x) / to.width);
+  return Array.from({ length: 25 }, (_, index) => {
+    const t = index / 24;
+    const progress = 1 - (1 - t) ** 4 * (1 + 3 * t);
+    const mix = (a: number, b: number) => a + (b - a) * progress;
+    const stretch = distance * 0.16 * Math.sin(3 * Math.PI * t) * (1 - t) ** 1.5;
+    const w = mix(from.width, to.width);
+    const h = mix(from.height, to.height);
+    const width = Math.min(right - left, w * (1 + stretch));
+    const height = h * (1 - stretch * 0.75);
+    // 将回弹限制在两端的外沿之间，即使中途反向也不会顶出轨道。
+    const x = Math.max(left, Math.min(right - width, mix(from.x, to.x) + (w - width) / 2));
+    const y = mix(from.y, to.y) + (h - height) / 2;
+    return { transform: capsuleTransform({ x, y, width, height }, to) };
+  });
+}
+
 export function useContinuityIndicator<T extends string>(
   activeId: T,
   containerRef: React.RefObject<HTMLElement | null>,
   itemRefs: React.MutableRefObject<Map<string, HTMLElement>>,
-): {
-  readonly geometry: IndicatorGeometry;
-  readonly moving: boolean;
-  readonly direction: "left" | "right" | "none";
-} {
-  const [geometry, setGeometry] = useState<IndicatorGeometry>({
-    x: 0,
-    y: 0,
-    width: 0,
-    height: 0,
-    ready: false,
-  });
-  const [moving, setMoving] = useState(false);
+) {
+  const indicatorRef = useRef<HTMLSpanElement | null>(null);
+  const animationRef = useRef<Animation | null>(null);
+  const [geometry, setGeometry] = useState<IndicatorGeometry | null>(null);
   const [direction, setDirection] = useState<"left" | "right" | "none">("none");
-  const prevXRef = useRef<number | null>(null);
-  const moveTimerRef = useRef<number | null>(null);
 
-  const measure = useStableCallback((animateMove: boolean) => {
+  const measure = useStableCallback((id: T, animateMove: boolean) => {
     const container = containerRef.current;
-    const target = itemRefs.current.get(activeId);
+    const target = itemRefs.current.get(id);
     if (!container || !target) return;
-    const cRect = container.getBoundingClientRect();
-    const tRect = target.getBoundingClientRect();
-    if (tRect.width === 0 || tRect.height === 0) return;
+    const track = container.getBoundingClientRect();
+    const button = target.getBoundingClientRect();
+    if (!button.width || !button.height || !track.width || !track.height) return;
 
-    const nextX = tRect.left - cRect.left + container.scrollLeft;
-    const nextY = tRect.top - cRect.top + container.scrollTop;
-    const prevX = prevXRef.current;
-    prevXRef.current = nextX;
+    // 绝对定位从内边框开始，屏幕坐标还需消除祖先缩放和 CSS zoom。
+    const style = getComputedStyle(container);
+    const sx = parseFloat(style.width) / track.width;
+    const sy = parseFloat(style.height) / track.height;
+    const localBox = (rect: DOMRect): IndicatorGeometry => ({
+      x: (rect.left - track.left) * sx + container.scrollLeft - parseFloat(style.borderLeftWidth),
+      y: (rect.top - track.top) * sy + container.scrollTop - parseFloat(style.borderTopWidth),
+      width: rect.width * sx,
+      height: rect.height * sy,
+    });
+    const next = localBox(button);
+    if (
+      geometry &&
+      Math.abs(next.x - geometry.x) < 0.05 &&
+      Math.abs(next.y - geometry.y) < 0.05 &&
+      Math.abs(next.width - geometry.width) < 0.05 &&
+      Math.abs(next.height - geometry.height) < 0.05
+    )
+      return;
 
-    if (animateMove && prevX !== null && Math.abs(nextX - prevX) > 2) {
-      setDirection(nextX > prevX ? "right" : "left");
-      setMoving(true);
-      if (moveTimerRef.current !== null && typeof window !== "undefined") {
-        window.clearTimeout(moveTimerRef.current);
-      }
-      if (typeof window !== "undefined") {
-        moveTimerRef.current = window.setTimeout(() => {
-          setMoving(false);
-          moveTimerRef.current = null;
-        }, 150);
+    const indicator = indicatorRef.current;
+    const from = indicator && animateMove ? localBox(indicator.getBoundingClientRect()) : null;
+    animationRef.current?.cancel();
+    if (indicator && from && from.width && from.height) {
+      setDirection(next.x > from.x ? "right" : "left");
+      if (indicator.animate && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        animationRef.current = indicator.animate(capsuleFrames(from, next), { duration: 380 });
       }
     }
-
-    setGeometry((prev) => {
-      if (
-        prev.ready &&
-        Math.abs(prev.x - nextX) < 0.5 &&
-        Math.abs(prev.y - nextY) < 0.5 &&
-        Math.abs(prev.width - tRect.width) < 0.5 &&
-        Math.abs(prev.height - tRect.height) < 0.5
-      ) {
-        return prev;
-      }
-      return {
-        x: nextX,
-        y: nextY,
-        width: tRect.width,
-        height: tRect.height,
-        ready: true,
-      };
-    });
+    setGeometry(next);
   });
 
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 绘制前将滑块对齐到新选中的 DOM 元素。
   useLayoutEffect(() => {
-    measure(true);
-  }, [activeId, containerRef, itemRefs, measure]);
+    measure(activeId, true);
+  }, [activeId, measure]);
 
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 字体或容器变化时按实际 DOM 尺寸重新定位。
   useEffect(() => {
     const container = containerRef.current;
-    if (!container || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => measure(false));
-    ro.observe(container);
-    const activeEl = itemRefs.current.get(activeId);
-    if (activeEl) ro.observe(activeEl);
-    return () => {
-      ro.disconnect();
-    };
+    if (!container) return;
+    // 前面的标签在字体加载或徽标变化后也会改变选中项的位置。
+    return observeResize([container, ...itemRefs.current.values()], () => measure(activeId, false));
   }, [activeId, containerRef, itemRefs, measure]);
 
-  useEffect(() => {
-    return () => {
-      if (moveTimerRef.current !== null && typeof window !== "undefined") {
-        window.clearTimeout(moveTimerRef.current);
+  const indicatorStyle: CSSProperties | undefined = geometry
+    ? {
+        width: geometry.width,
+        height: geometry.height,
+        transform: capsuleTransform(geometry, geometry),
       }
-    };
-  }, []);
-
-  return { geometry, moving, direction };
+    : undefined;
+  return { indicatorRef, indicatorStyle, direction };
 }
 
 /**
@@ -160,7 +160,7 @@ export function ContinuityPillGroup<T extends string>({
 }: ContinuityPillGroupProps<T>) {
   const listRef = useRef<HTMLDivElement | null>(null);
   const itemRefs = useRef<Map<string, HTMLElement>>(new Map());
-  const { geometry, moving } = useContinuityIndicator(value, listRef, itemRefs);
+  const { indicatorRef, indicatorStyle } = useContinuityIndicator(value, listRef, itemRefs);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
     if (
@@ -196,14 +196,6 @@ export function ContinuityPillGroup<T extends string>({
     }
   };
 
-  const indicatorStyle: CSSProperties | undefined = geometry.ready
-    ? {
-        width: `${geometry.width}px`,
-        height: `${geometry.height}px`,
-        transform: `translate3d(${geometry.x}px, ${geometry.y}px, 0) scaleY(${moving ? 0.91 : 1})`,
-      }
-    : undefined;
-
   return (
     <div
       ref={listRef}
@@ -216,17 +208,18 @@ export function ContinuityPillGroup<T extends string>({
         className,
       )}
     >
-      {geometry.ready ? (
+      {indicatorStyle ? (
         <span
+          ref={indicatorRef}
           aria-hidden="true"
           data-slot="continuity-pill-indicator"
           style={indicatorStyle}
-          className="pmx-continuity-capsule-indicator pointer-events-none absolute top-0 left-0 z-0 rounded-full border border-border/75 bg-background/95 shadow-[0_2px_8px_-3px_rgba(15,23,42,0.18)] dark:bg-card/95 dark:shadow-[0_4px_12px_-4px_rgba(0,0,0,0.55)]"
+          className="pmx-continuity-capsule-indicator pointer-events-none absolute top-0 left-0 z-0 rounded-full border border-border/75 bg-background/95 shadow-sm dark:bg-card/95 dark:shadow-md"
         />
       ) : null}
       {options.map((option, index) => {
         const active = option.id === value;
-        return (
+        const button = (
           <button
             key={option.id}
             ref={(node) => {
@@ -237,7 +230,6 @@ export function ContinuityPillGroup<T extends string>({
             role="radio"
             aria-checked={active}
             disabled={option.disabled}
-            title={option.title}
             tabIndex={active ? 0 : -1}
             onClick={() => {
               if (!option.disabled) onChange(option.id);
@@ -246,9 +238,9 @@ export function ContinuityPillGroup<T extends string>({
             className={cn(
               "relative z-1 inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full font-medium whitespace-nowrap transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
               fullWidth && "flex-1",
-              size === "sm" ? "min-h-7 px-3 py-1 text-xs" : "min-h-8 px-3.5 py-1.5 text-[12.5px]",
+              size === "sm" ? "min-h-7 px-3 py-1 text-xs" : "min-h-8 px-3.5 py-1.5 text-xs",
               active
-                ? cn("font-semibold text-foreground", !geometry.ready && "bg-background shadow-xs")
+                ? cn("font-semibold text-foreground", !indicatorStyle && "bg-background shadow-xs")
                 : "text-muted-foreground hover:text-foreground",
             )}
           >
@@ -257,7 +249,7 @@ export function ContinuityPillGroup<T extends string>({
             {option.badge !== undefined && option.badge !== "" ? (
               <span
                 className={cn(
-                  "inline-flex min-w-4 items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] leading-none font-medium tabular-nums",
+                  "inline-flex min-w-4 items-center justify-center rounded-full px-1.5 py-0.5 text-3xs leading-none font-medium tabular-nums",
                   active ? "bg-primary/14 text-primary" : "bg-foreground/8 text-muted-foreground",
                 )}
               >
@@ -265,6 +257,14 @@ export function ContinuityPillGroup<T extends string>({
               </span>
             ) : null}
           </button>
+        );
+        return option.title ? (
+          <Tooltip key={option.id}>
+            <TooltipTrigger render={button} />
+            <TooltipPopup>{option.title}</TooltipPopup>
+          </Tooltip>
+        ) : (
+          button
         );
       })}
     </div>

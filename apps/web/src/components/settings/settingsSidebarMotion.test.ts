@@ -327,6 +327,7 @@ describe("settings sidebar indicator motion state machine", () => {
     expect(slideStyle.height).toBe("28px");
     expect(slideStyle.opacity).toBe(1);
     expect(slideStyle.transitionProperty).toBe("transform, height, opacity");
+    expect(slideStyle.transitionTimingFunction).toContain("var(--pmx-ease-spring)");
 
     // Cross-group move: Group 1 -> Group 2 => crossfade (old fades out in place, new fades in)
     const crossfaded = transitionIndicatorState(

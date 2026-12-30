@@ -1409,8 +1409,9 @@ html[data-pmx-theme="dark"] [data-slot="tabs-list"] {
 }
 
 [data-slot="toggle"][data-variant="segmented"][data-pressed],
-[data-slot="tabs-trigger"][data-active],
-[data-slot="tabs-trigger"][aria-selected="true"] {
+[data-slot="tabs-sliding-capsule"],
+[data-slot="tabs-trigger"][data-active]:where(:not([data-indicated])),
+[data-slot="tabs-trigger"][aria-selected="true"]:where(:not([data-indicated])) {
   background-color: color-mix(in srgb, var(--primary, #005fb8) 14%, #ffffff);
   border: 1px solid color-mix(in srgb, var(--primary, #005fb8) 54%, rgba(15, 23, 42, 0.15));
   color: #0f172a;
@@ -1422,10 +1423,13 @@ html[data-pmx-theme="dark"] [data-slot="tabs-list"] {
 
 html.dark [data-slot="toggle"][data-variant="segmented"][data-pressed],
 html[data-pmx-theme="dark"] [data-slot="toggle"][data-variant="segmented"][data-pressed],
-html.dark [data-slot="tabs-trigger"][data-active],
-html[data-pmx-theme="dark"] [data-slot="tabs-trigger"][data-active],
-html.dark [data-slot="tabs-trigger"][aria-selected="true"],
-html[data-pmx-theme="dark"] [data-slot="tabs-trigger"][aria-selected="true"] {
+html.dark [data-slot="tabs-sliding-capsule"],
+html.dark [data-slot="tabs-trigger"][data-active]:where(:not([data-indicated])),
+html[data-pmx-theme="dark"] [data-slot="tabs-sliding-capsule"],
+html[data-pmx-theme="dark"] [data-slot="tabs-trigger"][data-active]:where(:not([data-indicated])),
+html.dark [data-slot="tabs-trigger"][aria-selected="true"]:where(:not([data-indicated])),
+html[data-pmx-theme="dark"]
+  [data-slot="tabs-trigger"][aria-selected="true"]:where(:not([data-indicated])) {
   background-color: color-mix(in srgb, var(--primary, #5e9bff) 28%, rgba(255, 255, 255, 0.14));
   border-color: color-mix(in srgb, var(--primary, #5e9bff) 68%, rgba(255, 255, 255, 0.28));
   color: #ffffff;
@@ -1457,10 +1461,15 @@ html[data-pmx-theme="light"][data-pmx-glass="1"] [data-slot="tabs-list"] {
    prevent collapse to translucent `--background` so active state stays unmistakable in Dark & Light Glass. */
 html.dark[data-pmx-glass="1"] [data-slot="toggle"][data-pressed],
 html[data-pmx-theme="dark"][data-pmx-glass="1"] [data-slot="toggle"][data-pressed],
-html.dark[data-pmx-glass="1"] [data-slot="tabs-trigger"][data-active],
-html[data-pmx-theme="dark"][data-pmx-glass="1"] [data-slot="tabs-trigger"][data-active],
-html.dark[data-pmx-glass="1"] [data-slot="tabs-trigger"][aria-selected="true"],
-html[data-pmx-theme="dark"][data-pmx-glass="1"] [data-slot="tabs-trigger"][aria-selected="true"] {
+html.dark[data-pmx-glass="1"] [data-slot="tabs-sliding-capsule"],
+html.dark[data-pmx-glass="1"] [data-slot="tabs-trigger"][data-active]:where(:not([data-indicated])),
+html[data-pmx-theme="dark"][data-pmx-glass="1"] [data-slot="tabs-sliding-capsule"],
+html[data-pmx-theme="dark"][data-pmx-glass="1"]
+  [data-slot="tabs-trigger"][data-active]:where(:not([data-indicated])),
+html.dark[data-pmx-glass="1"]
+  [data-slot="tabs-trigger"][aria-selected="true"]:where(:not([data-indicated])),
+html[data-pmx-theme="dark"][data-pmx-glass="1"]
+  [data-slot="tabs-trigger"][aria-selected="true"]:where(:not([data-indicated])) {
   background-color: color-mix(in srgb, var(--primary, #5e9bff) 36%, rgba(20, 30, 52, 0.88));
   border-color: color-mix(in srgb, var(--primary, #5e9bff) 78%, rgba(255, 255, 255, 0.36));
   color: #ffffff;
@@ -1472,10 +1481,16 @@ html[data-pmx-theme="dark"][data-pmx-glass="1"] [data-slot="tabs-trigger"][aria-
 
 html:not(.dark)[data-pmx-glass="1"] [data-slot="toggle"][data-pressed],
 html[data-pmx-theme="light"][data-pmx-glass="1"] [data-slot="toggle"][data-pressed],
-html:not(.dark)[data-pmx-glass="1"] [data-slot="tabs-trigger"][data-active],
-html[data-pmx-theme="light"][data-pmx-glass="1"] [data-slot="tabs-trigger"][data-active],
-html:not(.dark)[data-pmx-glass="1"] [data-slot="tabs-trigger"][aria-selected="true"],
-html[data-pmx-theme="light"][data-pmx-glass="1"] [data-slot="tabs-trigger"][aria-selected="true"] {
+html:not(.dark)[data-pmx-glass="1"] [data-slot="tabs-sliding-capsule"],
+html:not(.dark)[data-pmx-glass="1"]
+  [data-slot="tabs-trigger"][data-active]:where(:not([data-indicated])),
+html[data-pmx-theme="light"][data-pmx-glass="1"] [data-slot="tabs-sliding-capsule"],
+html[data-pmx-theme="light"][data-pmx-glass="1"]
+  [data-slot="tabs-trigger"][data-active]:where(:not([data-indicated])),
+html:not(.dark)[data-pmx-glass="1"]
+  [data-slot="tabs-trigger"][aria-selected="true"]:where(:not([data-indicated])),
+html[data-pmx-theme="light"][data-pmx-glass="1"]
+  [data-slot="tabs-trigger"][aria-selected="true"]:where(:not([data-indicated])) {
   background-color: color-mix(in srgb, var(--primary, #005fb8) 18%, rgba(255, 255, 255, 0.96));
   border-color: color-mix(in srgb, var(--primary, #005fb8) 64%, rgba(15, 23, 42, 0.2));
   color: #0f172a;
