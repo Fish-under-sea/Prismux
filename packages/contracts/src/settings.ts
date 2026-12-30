@@ -1495,7 +1495,13 @@ export function databaseReclaimMinutes(status: DatabaseStorageStatus): number {
 }
 
 export const StorageCleanupReportEntry = Schema.Struct({
-  kind: Schema.Literals(["worktree", "browser-artifacts", "logs"]),
+  kind: Schema.Literals([
+    "worktree",
+    "browser-artifacts",
+    "logs",
+    "orphan-attachments",
+    "thread-artifacts",
+  ]),
   outcome: Schema.Literals(["removed", "kept", "failed"]),
   reason: Schema.String,
   path: Schema.NullOr(Schema.String),
@@ -1531,6 +1537,9 @@ export const StorageCleanupSettings = Schema.Struct({
   artifactOnDelete: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   artifactArchivedAfterDays: StorageRetentionDays.pipe(
     Schema.withDecodingDefault(Effect.succeed(30)),
+  ),
+  orphanAttachmentRetentionDays: StorageRetentionDays.pipe(
+    Schema.withDecodingDefault(Effect.succeed(14)),
   ),
   browserArtifactsAfterDays: StorageRetentionDays.pipe(
     Schema.withDecodingDefault(Effect.succeed(14)),
@@ -1689,6 +1698,8 @@ export const ServerSettings = Schema.Struct({
     ProjectId,
     keepUnknownOverrideKeys(ProjectSettingsOverrides),
   ).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  /** 旧版 Daemon 的保留期只合并一次，避免重启时覆盖用户后续调整。 */
+  storageCleanupMigrated: Schema.optionalKey(Schema.Boolean),
   /** Fold once so restarts cannot undo later UI resets. */
   projectSettingsFolded: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 
@@ -2175,6 +2186,7 @@ export const ServerSettingsPatch = Schema.Struct({
       worktreeUnchanged: Schema.optionalKey(Schema.Boolean),
       artifactOnDelete: Schema.optionalKey(Schema.Boolean),
       artifactArchivedAfterDays: Schema.optionalKey(StorageRetentionDays),
+      orphanAttachmentRetentionDays: Schema.optionalKey(StorageRetentionDays),
       browserArtifactsAfterDays: Schema.optionalKey(StorageRetentionDays),
       logsAfterDays: Schema.optionalKey(StorageRetentionDays),
     }),

@@ -4273,6 +4273,89 @@ it.effect("keeps saved usage data when removing a settled checkout", () =>
   ),
 );
 
+it.live("会话目录清理保护活跃线程、近期改动和不合法的归档时间，并汇总回收量", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, sql, addThread, fs, config, disable } = yield* checkpointCleanupFixture();
+      disable();
+      const old = Math.floor(((yield* Clock.currentTimeMillis) - 60 * DAY_MS) / 1000);
+      const archivedAt = DateTime.formatIso(DateTime.makeUnsafe(old * 1000));
+      const root = `${config.baseDir}/artifacts/demo`;
+      for (const id of ["active", "old", "deleted", "edited", "invalid"]) {
+        yield* addThread(id, {
+          archived: id !== "active" && id !== "deleted",
+          deleted: id === "deleted",
+        });
+        const dir = `${root}/${id}`;
+        yield* fs.makeDirectory(dir, { recursive: true });
+        yield* fs.writeFileString(`${dir}/plan.md`, "abc");
+        if (id !== "edited") yield* fs.utimes(`${dir}/plan.md`, old, old);
+        yield* fs.utimes(dir, old, old);
+      }
+      yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at=${archivedAt} WHERE archived_at IS NOT NULL`;
+      yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at='invalid' WHERE thread_id='invalid'`;
+      const report = yield* service.runNow;
+      expect((yield* fs.readDirectory(root)).toSorted()).toEqual(["active", "edited", "invalid"]);
+      expect(report.entries.find((entry) => entry.kind === "thread-artifacts")).toMatchObject({
+        files: 2,
+        bytes: 6,
+      });
+    }).pipe(Effect.provide(Sqlite.layerMemory)),
+  ),
+);
+
+it.live("规则关闭时保留超限媒体和旧附件，开启后按天清理并保护计划和正在上传的文件", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, config, disable, setSettings } = yield* cleanupFixture({
+        ...TEST_STORAGE_CLEANUP_DEFAULTS,
+        orphanAttachmentRetentionDays: null,
+      }).pipe(
+        Effect.provideService(StorageCleanup.StorageCleanupCaps, {
+          ...StorageCleanup.DEFAULT_STORAGE_CLEANUP_CAPS,
+          browserArtifactsMaxBytes: 1,
+        }),
+      );
+      disable();
+      const old = Math.floor(((yield* Clock.currentTimeMillis) - 31 * DAY_MS) / 1000);
+      const paths = [
+        [config.attachmentsDir, "gone-11111111-1111-4111-8111-111111111111-png.png"],
+        [`${config.baseDir}/attachments`, "gone-22222222-2222-4222-8222-222222222222-png.png"],
+        [config.browserArtifactsDir, "old.png"],
+        [`${config.baseDir}/browser-artifacts`, "legacy.mp4"],
+        [`${config.stateDir}/artifacts/demo/thread/recordings`, "movie.mp4"],
+        [`${config.baseDir}/artifacts/demo/thread/plans`, "plan.md"],
+        [config.attachmentsDir, "gone-33333333-3333-4333-8333-333333333333-png.png.part"],
+      ] as const;
+      for (const [dir, name] of paths) {
+        yield* fs.makeDirectory(dir, { recursive: true });
+        yield* fs.writeFileString(`${dir}/${name}`, "abc");
+        yield* fs.utimes(`${dir}/${name}`, old, old);
+      }
+      yield* service.runNow;
+      for (const [dir, name] of paths) expect(yield* fs.exists(`${dir}/${name}`)).toBe(true);
+      setSettings({
+        storageCleanup: {
+          ...TEST_STORAGE_CLEANUP_DEFAULTS,
+          orphanAttachmentRetentionDays: 30,
+          browserArtifactsAfterDays: 30,
+        },
+      });
+      const report = yield* service.runNow;
+      for (const [index, [dir, name]] of paths.entries())
+        expect(yield* fs.exists(`${dir}/${name}`)).toBe(index >= 5);
+      expect(report.entries.find((entry) => entry.kind === "orphan-attachments")).toMatchObject({
+        files: 2,
+        bytes: 6,
+      });
+      expect(report.entries.find((entry) => entry.kind === "browser-artifacts")).toMatchObject({
+        files: 3,
+        bytes: 9,
+      });
+    }),
+  ),
+);
+
 it.live(
   "enforces browser-artifacts LRU cap, terminal log TTL/LRU cap, heapsnapshot pruning, orphan attachments, and triage cleanup",
   () =>
@@ -4351,7 +4434,7 @@ it.live(
           yield* fs.utimes(file, nowSec - (3 - index) * 60, nowSec - (3 - index) * 60);
         }
 
-        // 4. Attachments: live thread-1 and archived-thread kept, recent orphan (<1h) kept, pending kept, old orphan (>1h) removed.
+        // 活跃、归档、上传中和未过期的附件均受保护。
         yield* fs.makeDirectory(config.attachmentsDir, { recursive: true });
         const liveAttachment = `${config.attachmentsDir}/thread-1-11111111-1111-4111-8111-111111111111-png.png`;
         const archivedAttachment = `${config.attachmentsDir}/archived-thread-55555555-5555-4555-8555-555555555555-png.png`;
@@ -4367,10 +4450,10 @@ it.live(
         ]) {
           yield* fs.writeFileString(file, "img");
         }
-        yield* fs.utimes(liveAttachment, nowSec - 3 * daySec, nowSec - 3 * daySec);
-        yield* fs.utimes(archivedAttachment, nowSec - 3 * daySec, nowSec - 3 * daySec);
-        yield* fs.utimes(staleOrphan, nowSec - 3 * 60 * 60, nowSec - 3 * 60 * 60);
-        yield* fs.utimes(pendingAttachment, nowSec - 3 * 60 * 60, nowSec - 3 * 60 * 60);
+        for (const file of [liveAttachment, archivedAttachment, staleOrphan, pendingAttachment]) {
+          yield* fs.utimes(file, nowSec - 20 * daySec, nowSec - 20 * daySec);
+        }
+        yield* fs.utimes(recentOrphan, nowSec - 3 * daySec, nowSec - 3 * daySec);
 
         // 5. Triage sessions: >14d directory removed, fresh directory kept.
         const oldTriageDir = `${config.stateDir}/triage/2026-01-01`;

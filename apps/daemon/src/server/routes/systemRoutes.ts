@@ -251,18 +251,22 @@ export const systemRoutes: RouteHandler = async (ctx, req, res, method, requestU
     if (!isRecord(rawBody)) {
       throw new BusinessRouteError(400, "INVALID_PARAMS", "Request body must be a JSON object.");
     }
+    if (
+      [
+        "orphanAttachmentRetentionDays",
+        "archivedArtifactRetentionDays",
+        "sessionMediaRetentionDays",
+      ].some((key) => Object.hasOwn(rawBody, key))
+    ) {
+      throw new BusinessRouteError(
+        400,
+        "INVALID_PARAMS",
+        "会话文件保留规则已迁移到「存储与清理」，请更新客户端后重试。",
+      );
+    }
     const patch = {
       ...(typeof rawBody["stateDbWalMaintenance"] === "boolean"
         ? { stateDbWalMaintenance: rawBody["stateDbWalMaintenance"] }
-        : {}),
-      ...(typeof rawBody["orphanAttachmentRetentionDays"] === "number"
-        ? { orphanAttachmentRetentionDays: rawBody["orphanAttachmentRetentionDays"] }
-        : {}),
-      ...(typeof rawBody["archivedArtifactRetentionDays"] === "number"
-        ? { archivedArtifactRetentionDays: rawBody["archivedArtifactRetentionDays"] }
-        : {}),
-      ...(typeof rawBody["sessionMediaRetentionDays"] === "number"
-        ? { sessionMediaRetentionDays: rawBody["sessionMediaRetentionDays"] }
         : {}),
       ...(typeof rawBody["autoCleanDisposableOverQuota"] === "boolean"
         ? { autoCleanDisposableOverQuota: rawBody["autoCleanDisposableOverQuota"] }

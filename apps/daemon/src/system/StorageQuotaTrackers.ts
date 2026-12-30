@@ -6,13 +6,19 @@ import * as NodeProcess from "node:process";
 import * as NodeUtil from "node:util";
 import { pathExistsAsync } from "@prismux/wallpaper/node";
 import { daemonCollection } from "../storage/DaemonStateDb.js";
-import { readJsonProtectedAsync as readJsonProtectedSharedAsync } from "../storage/VersionedJsonStore.js";
+import { readJsonProtectedAsync } from "../storage/VersionedJsonStore.js";
 import { writeFileAtomic } from "../utils/atomicWrite.js";
 
 const execFileAsync = NodeUtil.promisify(NodeChildProcess.execFile);
 
-function readJsonProtectedAsync(file: string): Promise<unknown> {
-  return readJsonProtectedSharedAsync(file, { ignoreBackupError: true });
+async function readAutoCleanupRecord(file: string): Promise<Record<string, unknown> | undefined> {
+  // Server 需要区分旧文件不存在和损坏，迁移前不得移走或覆盖损坏文件。
+  const raw = await readJsonProtectedAsync(file, { onCorrupt: "throw" });
+  if (raw === undefined) return undefined;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("本机清理配置损坏，请修复后重试。");
+  }
+  return raw as Record<string, unknown>;
 }
 
 export type StorageScope = "prismux" | "agent" | "project";
@@ -34,9 +40,6 @@ export interface StorageSurgeEntry {
 
 export interface StorageAutoCleanupConfig {
   stateDbWalMaintenance: boolean;
-  orphanAttachmentRetentionDays: number;
-  archivedArtifactRetentionDays: number;
-  sessionMediaRetentionDays: number;
   autoCleanDisposableOverQuota: boolean;
   lastRunAt: string | null;
   lastRunFreedBytes: number;
@@ -79,9 +82,6 @@ export interface AgentDirectorySpec {
 
 export const DEFAULT_AUTO_CLEANUP_CONFIG: StorageAutoCleanupConfig = {
   stateDbWalMaintenance: true,
-  orphanAttachmentRetentionDays: 14,
-  archivedArtifactRetentionDays: 30,
-  sessionMediaRetentionDays: 14,
   autoCleanDisposableOverQuota: true,
   lastRunAt: null,
   lastRunFreedBytes: 0,
@@ -605,36 +605,16 @@ export function computeNodeSurgeDelta(
   return { delta24hBytes, delta7dBytes, surgeLevel };
 }
 
-function clampDays(value: unknown, fallback: number): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
-  return Math.max(0, Math.min(365, Math.round(value)));
-}
-
 export async function loadAutoCleanupConfig(baseDir: string): Promise<StorageAutoCleanupConfig> {
   const filePath = getAutoCleanupConfigPath(baseDir);
   try {
-    const raw = await readJsonProtectedAsync(filePath);
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-      return { ...DEFAULT_AUTO_CLEANUP_CONFIG };
-    }
-    const parsed = raw as Record<string, unknown>;
+    const parsed = await readAutoCleanupRecord(filePath);
+    if (!parsed) return { ...DEFAULT_AUTO_CLEANUP_CONFIG };
     return {
       stateDbWalMaintenance:
         typeof parsed["stateDbWalMaintenance"] === "boolean"
           ? parsed["stateDbWalMaintenance"]
           : DEFAULT_AUTO_CLEANUP_CONFIG.stateDbWalMaintenance,
-      orphanAttachmentRetentionDays: clampDays(
-        parsed["orphanAttachmentRetentionDays"],
-        DEFAULT_AUTO_CLEANUP_CONFIG.orphanAttachmentRetentionDays,
-      ),
-      archivedArtifactRetentionDays: clampDays(
-        parsed["archivedArtifactRetentionDays"],
-        DEFAULT_AUTO_CLEANUP_CONFIG.archivedArtifactRetentionDays,
-      ),
-      sessionMediaRetentionDays: clampDays(
-        parsed["sessionMediaRetentionDays"],
-        DEFAULT_AUTO_CLEANUP_CONFIG.sessionMediaRetentionDays,
-      ),
       autoCleanDisposableOverQuota:
         typeof parsed["autoCleanDisposableOverQuota"] === "boolean"
           ? parsed["autoCleanDisposableOverQuota"]
@@ -652,7 +632,11 @@ export async function loadAutoCleanupConfig(baseDir: string): Promise<StorageAut
           : 0,
     };
   } catch {
-    return { ...DEFAULT_AUTO_CLEANUP_CONFIG };
+    return {
+      ...DEFAULT_AUTO_CLEANUP_CONFIG,
+      stateDbWalMaintenance: false,
+      autoCleanDisposableOverQuota: false,
+    };
   }
 }
 
@@ -661,14 +645,10 @@ export async function saveAutoCleanupConfig(
   config: StorageAutoCleanupConfig,
 ): Promise<StorageAutoCleanupConfig> {
   if (await pathExistsAsync(baseDir)) {
-    try {
-      await writeFileAtomic(
-        getAutoCleanupConfigPath(baseDir),
-        `${JSON.stringify(config, null, 2)}\n`,
-      );
-    } catch {
-      // non-fatal
-    }
+    // 启动顺序不固定，Server 完成一次性迁移前要保留旧版的保留期字段。
+    const file = getAutoCleanupConfigPath(baseDir);
+    const prior = await readAutoCleanupRecord(file);
+    await writeFileAtomic(file, `${JSON.stringify({ ...prior, ...config }, null, 2)}\n`);
   }
   return config;
 }

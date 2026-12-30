@@ -2030,6 +2030,9 @@ const make = Effect.gen(function* () {
       candidates.sort((a, b) => a.mtimeMs - b.mtimeMs || a.target.localeCompare(b.target));
       for (const item of candidates) {
         if (totalBytes <= maxBytes) break;
+        const current = (yield* settingsService.getSettings).storageCleanup;
+        if ((rotatedLogs ? current.logsAfterDays : current.browserArtifactsAfterDays) !== days)
+          break;
         yield* fs.remove(item.target);
         totalBytes -= item.size;
         removed.files++;
@@ -2056,32 +2059,39 @@ const make = Effect.gen(function* () {
     return removed;
   });
 
+  const artifactRoots = Effect.fn("StorageCleanup.artifactRoots")(function* (
+    serverSettings: ServerSettings,
+  ) {
+    const projects = yield* projectStore.listShells().pipe(Effect.orElseSucceed(() => []));
+    const home = yield* HostProcess.HomeDirectory;
+    const defaultArtifactsRoot = path.join(config.baseDir, "artifacts");
+    const rootCandidates = new Set<string>([
+      defaultArtifactsRoot,
+      path.join(config.stateDir, "artifacts"),
+      ...managedProjectArtifactsDirectories(
+        projects.map((project) => project.workspaceRoot),
+        path,
+      ),
+    ]);
+    for (const settingDir of [
+      serverSettings.artifactsDirectory,
+      ...serverSettings.previousArtifactsDirectories,
+    ]) {
+      if (!settingDir) continue;
+      const resolved = resolveArtifactsDirectory(settingDir, defaultArtifactsRoot, path, home);
+      if (resolved !== null) rootCandidates.add(resolved);
+    }
+
+    return rootCandidates;
+  });
+
   const cleanManagedArtifactMedia = Effect.fn("StorageCleanup.cleanManagedArtifactMedia")(
     function* (
-      serverSettings: ServerSettings,
-      days: number | null,
+      rootCandidates: ReadonlySet<string>,
+      days: number,
       now: number,
       removed: { files: number; bytes: number },
     ) {
-      const projects = yield* projectStore.listShells().pipe(Effect.orElseSucceed(() => []));
-      const home = yield* HostProcess.HomeDirectory;
-      const defaultArtifactsRoot = path.join(config.baseDir, "artifacts");
-      const rootCandidates = new Set<string>([
-        defaultArtifactsRoot,
-        ...managedProjectArtifactsDirectories(
-          projects.map((project) => project.workspaceRoot),
-          path,
-        ),
-      ]);
-      for (const settingDir of [
-        serverSettings.artifactsDirectory,
-        ...serverSettings.previousArtifactsDirectories,
-      ]) {
-        if (!settingDir) continue;
-        const resolved = resolveArtifactsDirectory(settingDir, defaultArtifactsRoot, path, home);
-        if (resolved !== null) rootCandidates.add(resolved);
-      }
-
       const mediaSubdirNames = new Set<string>(SESSION_MEDIA_ARTIFACT_SUBDIRS);
       type RetainedMediaFile = {
         readonly target: string;
@@ -2109,7 +2119,7 @@ const make = Effect.gen(function* () {
             if (days !== null && mtimeMs !== null && mtimeMs < now - days * DAY_MS) {
               const current = (yield* settingsService.getSettings).storageCleanup;
               if (current.browserArtifactsAfterDays !== days) return;
-              yield* fs.remove(target).pipe(Effect.ignore);
+              yield* fs.remove(target);
               removed.files++;
               removed.bytes += size;
             } else {
@@ -2123,7 +2133,7 @@ const make = Effect.gen(function* () {
         dir: string,
         allowedRoot: string,
         depth: number,
-      ): Effect.fn.Return<void, ServerSettingsError> {
+      ): Effect.fn.Return<void, PlatformError | ServerSettingsError> {
         if (depth > 3) return;
         const names = yield* fs.readDirectory(dir).pipe(Effect.orElseSucceed(() => []));
         for (const name of names) {
@@ -2147,12 +2157,14 @@ const make = Effect.gen(function* () {
         yield* walkForMediaSubdirs(realRoot, realRoot, 0);
       }
 
-      // Also cover legacy `<baseDir>/device/screenshots` directory if present.
-      const legacyDeviceScreenshots = yield* resolveSafeRoot(
-        path.join(config.baseDir, "device", "screenshots"),
-      ).pipe(Effect.orElseSucceed(() => null));
-      if (legacyDeviceScreenshots !== null) {
-        yield* scanMediaDir(legacyDeviceScreenshots, legacyDeviceScreenshots);
+      if (config.stateDir === path.join(config.baseDir, "userdata")) {
+        for (const legacy of [
+          path.join(config.baseDir, "browser-artifacts"),
+          path.join(config.baseDir, "device", "screenshots"),
+        ]) {
+          const root = yield* resolveSafeRoot(legacy);
+          if (root !== null) yield* scanMediaDir(root, root);
+        }
       }
 
       let totalBytes = surviving.reduce((sum, item) => sum + item.size, 0);
@@ -2160,7 +2172,11 @@ const make = Effect.gen(function* () {
         surviving.sort((a, b) => a.mtimeMs - b.mtimeMs || a.target.localeCompare(b.target));
         for (const item of surviving) {
           if (totalBytes <= caps.browserArtifactsMaxBytes) break;
-          yield* fs.remove(item.target).pipe(Effect.ignore);
+          if (
+            (yield* settingsService.getSettings).storageCleanup.browserArtifactsAfterDays !== days
+          )
+            break;
+          yield* fs.remove(item.target);
           totalBytes -= item.size;
           removed.files++;
           removed.bytes += item.size;
@@ -2172,7 +2188,12 @@ const make = Effect.gen(function* () {
 
   const cleanDeletedAndArchivedThreadArtifacts = Effect.fn(
     "StorageCleanup.cleanDeletedAndArchivedThreadArtifacts",
-  )(function* (serverSettings: ServerSettings, now: number) {
+  )(function* (
+    serverSettings: ServerSettings,
+    rootCandidates: ReadonlySet<string>,
+    now: number,
+    removed: { files: number; bytes: number },
+  ) {
     const cleanupSettings = serverSettings.storageCleanup;
     if (!cleanupSettings.artifactOnDelete && cleanupSettings.artifactArchivedAfterDays === null) {
       return;
@@ -2198,29 +2219,11 @@ const make = Effect.gen(function* () {
         deletedIds.add(row.threadId);
       } else if (row.archivedAt !== null) {
         const parsed = Date.parse(row.archivedAt);
-        archivedAtMs.set(row.threadId, Number.isFinite(parsed) ? parsed : 0);
+        if (Number.isFinite(parsed)) archivedAtMs.set(row.threadId, parsed);
+        else activeIds.add(row.threadId);
       } else {
         activeIds.add(row.threadId);
       }
-    }
-
-    const projects = yield* projectStore.listShells().pipe(Effect.orElseSucceed(() => []));
-    const home = yield* HostProcess.HomeDirectory;
-    const defaultArtifactsRoot = path.join(config.baseDir, "artifacts");
-    const rootCandidates = new Set<string>([
-      defaultArtifactsRoot,
-      ...managedProjectArtifactsDirectories(
-        projects.map((project) => project.workspaceRoot),
-        path,
-      ),
-    ]);
-    for (const settingDir of [
-      serverSettings.artifactsDirectory,
-      ...serverSettings.previousArtifactsDirectories,
-    ]) {
-      if (!settingDir) continue;
-      const resolved = resolveArtifactsDirectory(settingDir, defaultArtifactsRoot, path, home);
-      if (resolved !== null) rootCandidates.add(resolved);
     }
 
     const archivedCutoffMs =
@@ -2242,11 +2245,22 @@ const make = Effect.gen(function* () {
       if (!inside(allowedRoot, dirPath)) return;
       const stat = yield* fs.lstat(dirPath).pipe(Effect.orElseSucceed(() => null));
       if (stat === null || stat.type !== "Directory") return;
-      if (!shouldRemoveDeleted && archivedCutoffMs !== null) {
-        const modified = Option.getOrNull(stat.mtime);
-        if (modified !== null && modified.getTime() > archivedCutoffMs) return;
-      }
-      yield* fs.remove(dirPath, { recursive: true }).pipe(Effect.ignore);
+      const tree = yield* inspectTree(allowedRoot, now, dirPath);
+      if (
+        tree.hasSymlink ||
+        (!shouldRemoveDeleted && archivedCutoffMs !== null && tree.newestMtimeMs > archivedCutoffMs)
+      )
+        return;
+      const current = (yield* settingsService.getSettings).storageCleanup;
+      if (
+        shouldRemoveDeleted
+          ? !current.artifactOnDelete
+          : current.artifactArchivedAfterDays !== cleanupSettings.artifactArchivedAfterDays
+      )
+        return;
+      yield* fs.remove(dirPath, { recursive: true });
+      removed.files += tree.files;
+      removed.bytes += tree.bytes;
     });
 
     for (const candidate of rootCandidates) {
@@ -2273,29 +2287,36 @@ const make = Effect.gen(function* () {
 
   const cleanOrphanAttachments = Effect.fn("StorageCleanup.cleanOrphanAttachments")(function* (
     now: number,
+    days: number,
+    removed: { files: number; bytes: number },
   ) {
-    const realRoot = yield* resolveSafeRoot(config.attachmentsDir);
-    if (realRoot === null) return;
-    const cutoffMs = now - caps.orphanAttachmentGraceMs;
+    const cutoffMs = now - Math.max(days * DAY_MS, caps.orphanAttachmentGraceMs);
     const candidates: Array<{
       readonly target: string;
       readonly segment: string;
       readonly size: number;
     }> = [];
-    for (const name of yield* fs.readDirectory(realRoot)) {
-      if (name.endsWith(".part")) continue;
-      const target = path.join(realRoot, name);
-      if (!inside(realRoot, target)) continue;
-      const stat = yield* fs.lstat(target);
-      if (stat.type !== "File") continue;
-      if ((yield* fs.realPath(target)) !== target) continue;
-      const ext = path.extname(name);
-      const attachmentId = ext.length > 0 ? name.slice(0, -ext.length) : name;
-      const segment = parseThreadSegmentFromAttachmentId(attachmentId);
-      if (segment === null || segment === PENDING_ATTACHMENT_THREAD_SEGMENT) continue;
-      const modified = Option.getOrNull(stat.mtime);
-      if (modified === null || modified.getTime() >= cutoffMs) continue;
-      candidates.push({ target, segment, size: Number(stat.size) });
+    const roots = new Set([config.attachmentsDir]);
+    if (config.stateDir === path.join(config.baseDir, "userdata"))
+      roots.add(path.join(config.baseDir, "attachments"));
+    for (const root of roots) {
+      const realRoot = yield* resolveSafeRoot(root);
+      if (realRoot === null) continue;
+      for (const name of yield* fs.readDirectory(realRoot)) {
+        if (name.endsWith(".part")) continue;
+        const target = path.join(realRoot, name);
+        if (!inside(realRoot, target)) continue;
+        const stat = yield* fs.lstat(target);
+        if (stat.type !== "File") continue;
+        if ((yield* fs.realPath(target)) !== target) continue;
+        const ext = path.extname(name);
+        const attachmentId = ext.length > 0 ? name.slice(0, -ext.length) : name;
+        const segment = parseThreadSegmentFromAttachmentId(attachmentId);
+        if (segment === null || segment === PENDING_ATTACHMENT_THREAD_SEGMENT) continue;
+        const modified = Option.getOrNull(stat.mtime);
+        if (modified === null || modified.getTime() >= cutoffMs) continue;
+        candidates.push({ target, segment, size: Number(stat.size) });
+      }
     }
     if (candidates.length === 0) return;
 
@@ -2328,19 +2349,15 @@ const make = Effect.gen(function* () {
       }
     }
 
-    let removedFiles = 0;
-    let removedBytes = 0;
     for (const candidate of candidates) {
       if (retainedSegments.has(candidate.segment)) continue;
+      if (
+        (yield* settingsService.getSettings).storageCleanup.orphanAttachmentRetentionDays !== days
+      )
+        return;
       yield* fs.remove(candidate.target);
-      removedFiles += 1;
-      removedBytes += candidate.size;
-    }
-    if (removedFiles > 0) {
-      yield* Effect.logInfo("storage cleanup removed orphan attachments", {
-        files: removedFiles,
-        bytes: removedBytes,
-      });
+      removed.files++;
+      removed.bytes += candidate.size;
     }
   });
 
@@ -2349,35 +2366,42 @@ const make = Effect.gen(function* () {
     now: number,
     target: string,
   ): Effect.fn.Return<
-    { readonly newestMtimeMs: number; readonly bytes: number; readonly hasSymlink: boolean },
+    {
+      readonly newestMtimeMs: number;
+      readonly files: number;
+      readonly bytes: number;
+      readonly hasSymlink: boolean;
+    },
     PlatformError
   > {
     const stat = yield* fs.lstat(target);
     if (stat.type === "SymbolicLink") {
-      return { newestMtimeMs: Infinity, bytes: 0, hasSymlink: true };
+      return { newestMtimeMs: Infinity, bytes: 0, files: 0, hasSymlink: true };
     }
     if ((yield* fs.realPath(target)) !== target) {
-      return { newestMtimeMs: Infinity, bytes: 0, hasSymlink: true };
+      return { newestMtimeMs: Infinity, bytes: 0, files: 0, hasSymlink: true };
     }
     let newestMtimeMs = Option.getOrNull(stat.mtime)?.getTime() ?? now;
     if (stat.type === "File") {
-      return { newestMtimeMs, bytes: Number(stat.size), hasSymlink: false };
+      return { newestMtimeMs, bytes: Number(stat.size), files: 1, hasSymlink: false };
     }
     if (stat.type !== "Directory") {
-      return { newestMtimeMs: Infinity, bytes: 0, hasSymlink: true };
+      return { newestMtimeMs: Infinity, bytes: 0, files: 0, hasSymlink: true };
     }
     let bytes = 0;
+    let files = 0;
     for (const childName of yield* fs.readDirectory(target)) {
       const child = path.join(target, childName);
       if (!inside(realRoot, child)) {
-        return { newestMtimeMs: Infinity, bytes: 0, hasSymlink: true };
+        return { newestMtimeMs: Infinity, bytes: 0, files: 0, hasSymlink: true };
       }
       const childInfo = yield* inspectTree(realRoot, now, child);
       if (childInfo.hasSymlink) return childInfo;
       if (childInfo.newestMtimeMs > newestMtimeMs) newestMtimeMs = childInfo.newestMtimeMs;
       bytes += childInfo.bytes;
+      files += childInfo.files;
     }
-    return { newestMtimeMs, bytes, hasSymlink: false };
+    return { newestMtimeMs, files, bytes, hasSymlink: false };
   });
 
   const cleanNonGit = Effect.fn("StorageCleanup.cleanNonGit")(function* (now: number) {
@@ -2582,13 +2606,10 @@ const make = Effect.gen(function* () {
     yield* cleanCheckpointRefs().pipe(
       Effect.catch((cause) => Effect.logWarning("checkpoint ref cleanup failed", { cause })),
     );
-    yield* cleanOrphanAttachments(now).pipe(
-      Effect.catch((cause) => Effect.logWarning("orphan attachment cleanup failed", { cause })),
-    );
     yield* cleanTriageDir(now).pipe(
       Effect.catch((cause) => Effect.logWarning("triage directory cleanup failed", { cause })),
     );
-    yield* cleanDeletedAndArchivedThreadArtifacts(serverSettings, now);
+    const roots = yield* artifactRoots(serverSettings);
     const deletedWorktrees = yield* cleanWorktrees(serverSettings, now, entries, trigger).pipe(
       Effect.catch((error) =>
         Effect.gen(function* () {
@@ -2613,31 +2634,51 @@ const make = Effect.gen(function* () {
     sweptDeletions = deletionsAtStart;
     for (const category of [
       {
-        kind: "browser-artifacts" as const,
-        root: config.browserArtifactsDir,
-        days: settings.browserArtifactsAfterDays,
-        label: "browser artifacts",
+        kind: "orphan-attachments",
+        label: "孤立附件",
+        days: settings.orphanAttachmentRetentionDays,
       },
+      { kind: "thread-artifacts", label: "会话产物", days: settings.artifactArchivedAfterDays },
       {
-        kind: "logs" as const,
-        root: config.logsDir,
-        days: settings.logsAfterDays,
-        label: "rotated logs",
+        kind: "browser-artifacts",
+        label: "browser artifacts",
+        days: settings.browserArtifactsAfterDays,
       },
-    ]) {
+      { kind: "logs", label: "rotated logs", days: settings.logsAfterDays },
+    ] as const) {
       const removed = { files: 0, bytes: 0 };
-      yield* cleanFiles(category.root, category.days, now, category.kind === "logs", removed).pipe(
-        Effect.andThen(
-          category.kind === "browser-artifacts"
-            ? cleanManagedArtifactMedia(serverSettings, category.days, now, removed)
-            : Effect.succeed(removed),
-        ),
+      yield* Effect.gen(function* () {
+        if (category.kind === "thread-artifacts") {
+          yield* cleanDeletedAndArchivedThreadArtifacts(serverSettings, roots, now, removed);
+        } else if (category.days !== null) {
+          if (category.kind === "orphan-attachments") {
+            yield* cleanOrphanAttachments(now, category.days, removed);
+          } else if (category.kind === "browser-artifacts") {
+            yield* cleanFiles(config.browserArtifactsDir, category.days, now, false, removed);
+            yield* cleanManagedArtifactMedia(roots, category.days, now, removed);
+          } else {
+            yield* cleanFiles(config.logsDir, category.days, now, true, removed);
+          }
+        }
+        return removed;
+      }).pipe(
         Effect.map(({ files, bytes }) => {
-          if (category.days === null && files === 0) return;
+          if (
+            files === 0 &&
+            (category.days === null ||
+              category.kind === "thread-artifacts" ||
+              category.kind === "orphan-attachments")
+          )
+            return;
           entries.push({
             kind: category.kind,
             outcome: files > 0 ? "removed" : "kept",
-            reason: files === 0 ? "No expired files" : `Removed ${files} ${category.label}`,
+            reason:
+              category.kind === "thread-artifacts" || category.kind === "orphan-attachments"
+                ? `已清理 ${files} 个文件`
+                : files === 0
+                  ? "No expired files"
+                  : `Removed ${files} ${category.label}`,
             path: null,
             projectPath: null,
             threadId: null,

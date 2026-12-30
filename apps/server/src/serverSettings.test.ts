@@ -2351,6 +2351,79 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     },
   );
 
+  it.effect("仅迁移一次本机旧清理规则，保留关闭状态与更长保留期", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      yield* fs.writeFileString(
+        config.settingsPath,
+        JSON.stringify({
+          storageCleanup: { browserArtifactsAfterDays: 45, artifactArchivedAfterDays: 7 },
+        }),
+      );
+      yield* fs.writeFileString(
+        `${config.baseDir}/storage-auto-cleanup.json`,
+        JSON.stringify({
+          sessionMediaRetentionDays: 14,
+          archivedArtifactRetentionDays: 60,
+          orphanAttachmentRetentionDays: 0,
+        }),
+      );
+      const settings = yield* service.getSettings;
+      assert.equal(settings.storageCleanup.browserArtifactsAfterDays, 45);
+      assert.equal(settings.storageCleanup.artifactArchivedAfterDays, 60);
+      assert.isNull(settings.storageCleanup.orphanAttachmentRetentionDays);
+      yield* service.updateSettings({
+        storageCleanup: { artifactArchivedAfterDays: 15, orphanAttachmentRetentionDays: 3 },
+      });
+      const saved = yield* decodeServerSettingsJson(yield* fs.readFileString(config.settingsPath));
+      assert.isTrue(saved.storageCleanupMigrated);
+      assert.equal(saved.storageCleanup.artifactArchivedAfterDays, 15);
+      assert.equal(saved.storageCleanup.orphanAttachmentRetentionDays, 3);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("任一端禁用清理时不恢复删除，且不改写旧配置", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const legacy = JSON.stringify({
+        sessionMediaRetentionDays: 90,
+        archivedArtifactRetentionDays: 0,
+        orphanAttachmentRetentionDays: 31,
+      });
+      const legacyPath = `${config.baseDir}/storage-auto-cleanup.json`;
+      yield* fs.writeFileString(
+        config.settingsPath,
+        JSON.stringify({ storageCleanup: { browserArtifactsAfterDays: null } }),
+      );
+      yield* fs.writeFileString(legacyPath, legacy);
+      const settings = yield* service.getSettings;
+      assert.isNull(settings.storageCleanup.browserArtifactsAfterDays);
+      assert.isNull(settings.storageCleanup.artifactArchivedAfterDays);
+      assert.isFalse(settings.storageCleanup.artifactOnDelete);
+      assert.equal(settings.storageCleanup.orphanAttachmentRetentionDays, 31);
+      assert.equal(yield* fs.readFileString(legacyPath), legacy);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("旧文件残缺时暂停相关删除，不写入迁移完成标记", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      yield* fs.writeFileString(`${config.baseDir}/storage-auto-cleanup.json`, "{");
+      const settings = yield* service.getSettings;
+      assert.isNotTrue(settings.storageCleanupMigrated);
+      assert.isNull(settings.storageCleanup.browserArtifactsAfterDays);
+      assert.isNull(settings.storageCleanup.orphanAttachmentRetentionDays);
+      assert.isNull(settings.storageCleanup.artifactArchivedAfterDays);
+      assert.isFalse(settings.storageCleanup.artifactOnDelete);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("folds legacy project overrides into projectSettingsOverrides once", () =>
     Effect.gen(function* () {
       const serverConfig = yield* ServerConfig.ServerConfig;
@@ -2474,6 +2547,32 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         enableAgentDeviceAccess: { value: false, locked: true },
       },
     };
+
+    it.effect("托管策略锁定的保留期优先于旧本机配置", () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.writeFileString(
+          `${config.baseDir}/storage-auto-cleanup.json`,
+          JSON.stringify({ sessionMediaRetentionDays: 60, orphanAttachmentRetentionDays: 90 }),
+        );
+        const cleanup = (yield* service.getSettings).storageCleanup;
+        assert.equal(cleanup.browserArtifactsAfterDays, 28);
+        assert.isNull(cleanup.orphanAttachmentRetentionDays);
+      }).pipe(
+        Effect.provide(
+          layerServerSettings({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            settings: {
+              "storageCleanup.browserArtifactsAfterDays": { value: 28, locked: true },
+              "storageCleanup.orphanAttachmentRetentionDays": { value: null, locked: true },
+            },
+          }),
+        ),
+      ),
+    );
 
     it.effect("uses policy defaults until the user picks something else", () =>
       Effect.gen(function* () {

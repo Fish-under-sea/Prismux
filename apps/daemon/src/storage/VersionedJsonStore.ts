@@ -69,10 +69,9 @@ async function pathExistsAsync(filePath: string): Promise<boolean> {
   }
 }
 
-/** 异步受保护 JSON 读取：遇到损坏 JSON 时先留存唯一时间戳备份，再返回 `undefined` 防静默覆盖。 */
 export async function readJsonProtectedAsync(
   file: string,
-  options?: { readonly ignoreBackupError?: boolean },
+  options?: { readonly ignoreBackupError?: boolean; readonly onCorrupt?: "backup" | "throw" },
 ): Promise<unknown> {
   let text: string;
   try {
@@ -84,7 +83,8 @@ export async function readJsonProtectedAsync(
   try {
     return JSON.parse(text) as unknown;
   } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
+    // 迁移时移走原件会导致另一进程误判为首次启动。
+    if (!(error instanceof SyntaxError) || options?.onCorrupt === "throw") throw error;
     let time = Date.now();
     while (await pathExistsAsync(`${file}.corrupt-${time}`)) {
       time += 1;
