@@ -110,3 +110,30 @@ it("窄窗口长标签不会撑开页面，减少动态效果时键盘切换立�
     media.mockRestore();
   }
 });
+
+it("换行后同列切换仍有弹性且滑块不越过上下边缘", async () => {
+  await using screen = await render(
+    <div style={{ width: 160 }}>
+      <SettingsSegmentedTabs tabs={tabs} defaultTabId="long" />
+    </div>,
+  );
+  const track = screen.getByRole("tablist").element().getBoundingClientRect();
+  const [first, last] = screen.getByRole("tab").elements();
+  expect(last!.getBoundingClientRect().top).toBeGreaterThan(first!.getBoundingClientRect().top);
+  const capsule = screen.container.querySelector('[data-slot="tabs-sliding-capsule"]')!;
+  await act(() => (last as HTMLButtonElement).click());
+  const animation = capsule.getAnimations()[0]!;
+  animation.pause();
+  animation.currentTime = 75;
+  expect(
+    Math.abs(capsule.getBoundingClientRect().height - last!.getBoundingClientRect().height),
+  ).toBeGreaterThan(1);
+  for (const ms of [0, 60, 120, 180, 240, 300, 370]) {
+    animation.currentTime = ms;
+    const box = capsule.getBoundingClientRect();
+    expect(box.top).toBeGreaterThan(track.top);
+    expect(box.bottom).toBeLessThan(track.bottom);
+  }
+  animation.finish();
+  expectAligned(capsule, last!);
+});

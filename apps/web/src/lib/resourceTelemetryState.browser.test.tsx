@@ -14,6 +14,7 @@ import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../test/render";
+import "~/index.css";
 
 const monitor = vi.hoisted(() => ({
   telemetry:
@@ -45,7 +46,7 @@ vi.mock("../components/settings/settingsLayout", () => ({
     children: ReactNode;
   }) => (
     <section id={id} aria-label={title}>
-      {headerAction}
+      <div style={{ display: "flex", justifyContent: "flex-end" }}>{headerAction}</div>
       {children}
     </section>
   ),
@@ -194,7 +195,10 @@ describe("resource monitor retry", () => {
     expect(screen.container.querySelector("#diagnostics")).not.toBeNull();
     expect(screen.container.querySelector("#processes")).not.toBeNull();
     await expect.element(screen.getByText(startError, { exact: true })).toBeVisible();
+    const track = screen.getByRole("radiogroup", { name: "Process and resource view" });
+    const left = track.element().getBoundingClientRect().left;
     await screen.getByRole("radio", { name: "Resource timeline" }).click();
+    expect(track.element().getBoundingClientRect().left).toBeCloseTo(left, 0);
     await expect.element(screen.getByText(historyError, { exact: true })).toBeVisible();
 
     await screen.getByRole("button", { name: "Retry monitor" }).click();

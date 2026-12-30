@@ -429,7 +429,9 @@ function HistoryWindowSelector({
 
 function ResourceHistoryChart({
   buckets,
+  controls,
 }: {
+  controls: ReactNode;
   buckets: ReadonlyArray<ResourceTelemetryHistoryBucket>;
 }) {
   const gt = useGT();
@@ -448,6 +450,7 @@ function ResourceHistoryChart({
         <span className="inline-flex items-center gap-1.5">
           <span className="h-1.5 w-3 rounded-full bg-warning/80" /> <T>I/O writes</T>
         </span>
+        <div className="ml-auto flex flex-wrap items-center gap-2">{controls}</div>
       </div>
       <div className="flex h-32 items-end gap-1 overflow-hidden rounded-lg border border-border/40 bg-muted/10 px-2 pt-3 pb-2">
         {buckets.map((bucket) => {
@@ -1478,39 +1481,26 @@ function ResourceTelemetryDiagnosticsBody({
         id="processes"
         title={gt("Live processes & resource trends")}
         icon={<CpuIcon className="size-4 text-muted-foreground" />}
+        titleAction={
+          snapshot && processViewTab === "processes" ? (
+            <span className="hidden text-3xs text-muted-foreground/65 xl:inline">
+              <T>
+                Identity: <span className="font-mono">PID + start time</span>
+              </T>
+            </span>
+          ) : null
+        }
         headerAction={
-          <div className="flex flex-wrap items-center gap-2">
-            <ContinuityPillGroup<ProcessSectionTab>
-              ariaLabel={gt("Process and resource view")}
-              value={processViewTab}
-              options={[
-                { id: "processes", label: gt("Live process tree") },
-                { id: "timeline", label: gt("Resource timeline") },
-              ]}
-              onChange={setProcessViewTab}
-              className="flex-wrap rounded-3xl"
-            />
-            {processViewTab === "timeline" ? (
-              <>
-                <HistoryWindowSelector selectedWindowMs={windowMs} onSelect={setWindowMs} />
-                <Button
-                  size="icon-micro"
-                  variant="ghost"
-                  disabled={history.isPending}
-                  onClick={history.refresh}
-                  aria-label={gt("Refresh resource history")}
-                >
-                  <RefreshIcon size="xs" refreshing={history.isPending} />
-                </Button>
-              </>
-            ) : snapshot ? (
-              <span className="hidden text-3xs text-muted-foreground/65 sm:inline">
-                <T>
-                  Identity: <span className="font-mono">PID + start time</span>
-                </T>
-              </span>
-            ) : null}
-          </div>
+          <ContinuityPillGroup<ProcessSectionTab>
+            ariaLabel={gt("Process and resource view")}
+            value={processViewTab}
+            options={[
+              { id: "processes", label: gt("Live process tree") },
+              { id: "timeline", label: gt("Resource timeline") },
+            ]}
+            onChange={setProcessViewTab}
+            className="flex-wrap rounded-3xl"
+          />
         }
       >
         <div className="overflow-hidden rounded-[inherit]">
@@ -1529,7 +1519,23 @@ function ResourceTelemetryDiagnosticsBody({
                   <span>{history.error}</span>
                 </div>
               ) : null}
-              <ResourceHistoryChart buckets={history.data?.buckets ?? []} />
+              <ResourceHistoryChart
+                buckets={history.data?.buckets ?? []}
+                controls={
+                  <>
+                    <HistoryWindowSelector selectedWindowMs={windowMs} onSelect={setWindowMs} />
+                    <Button
+                      size="icon-micro"
+                      variant="ghost"
+                      disabled={history.isPending}
+                      onClick={history.refresh}
+                      aria-label={gt("Refresh resource history")}
+                    >
+                      <RefreshIcon size="xs" refreshing={history.isPending} />
+                    </Button>
+                  </>
+                }
+              />
               <HistoryProcessTable processes={history.data?.topProcesses ?? []} />
             </>
           )}

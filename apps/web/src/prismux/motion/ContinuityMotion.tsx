@@ -54,7 +54,12 @@ function capsuleTransform(box: IndicatorGeometry, target: IndicatorGeometry) {
 function capsuleFrames(from: IndicatorGeometry, to: IndicatorGeometry): Keyframe[] {
   const left = Math.min(from.x, to.x);
   const right = Math.max(from.x + from.width, to.x + to.width);
-  const distance = Math.min(1, Math.abs(to.x - from.x) / to.width);
+  const top = Math.min(from.y, to.y);
+  const bottom = Math.max(from.y + from.height, to.y + to.height);
+  const dx = Math.abs(to.x - from.x);
+  const dy = Math.abs(to.y - from.y);
+  const vertical = dy > dx;
+  const distance = Math.min(1, Math.hypot(dx / to.width, dy / to.height));
   return Array.from({ length: 25 }, (_, index) => {
     const t = index / 24;
     const progress = 1 - (1 - t) ** 4 * (1 + 3 * t);
@@ -62,11 +67,13 @@ function capsuleFrames(from: IndicatorGeometry, to: IndicatorGeometry): Keyframe
     const stretch = distance * 0.16 * Math.sin(3 * Math.PI * t) * (1 - t) ** 1.5;
     const w = mix(from.width, to.width);
     const h = mix(from.height, to.height);
-    const width = Math.min(right - left, w * (1 + stretch));
-    const height = h * (1 - stretch * 0.75);
+    const squeeze = -stretch * 0.75;
+    const width = Math.min(right - left, w * (1 + (vertical ? squeeze : stretch)));
+    const height = vertical ? Math.min(bottom - top, h * (1 + stretch)) : h * (1 + squeeze);
     // 将回弹限制在两端的外沿之间，即使中途反向也不会顶出轨道。
     const x = Math.max(left, Math.min(right - width, mix(from.x, to.x) + (w - width) / 2));
-    const y = mix(from.y, to.y) + (h - height) / 2;
+    const centerY = mix(from.y, to.y) + (h - height) / 2;
+    const y = vertical ? Math.max(top, Math.min(bottom - height, centerY)) : centerY;
     return { transform: capsuleTransform({ x, y, width, height }, to) };
   });
 }
