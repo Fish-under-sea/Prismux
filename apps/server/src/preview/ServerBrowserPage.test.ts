@@ -950,6 +950,16 @@ describe("server browser element refs", () => {
     expect(hidden.message).toBe(
       'The click may have happened; check the page before retrying. "button" still matches an element after the timeout. Playwright last saw: element is not visible.',
     );
+
+    const background = await ServerBrowserPage.click(
+      page,
+      { selector: "button", timeoutMs: 250 },
+      undefined,
+      { visible: false },
+    ).then(() => expect.unreachable(), ServerBrowserPage.toOperationError);
+    expect(background.tag).toBe("PreviewAutomationTimeoutError");
+    expect(background.message).toContain("background");
+    expect(background.message).toContain("visible: false");
   });
 
   it("gives a late target only the click's remaining time, not a fresh timeout", async () => {
@@ -1151,8 +1161,66 @@ describe("server browser element refs", () => {
         timeoutMs: 500,
       }).then(() => expect.unreachable(), ServerBrowserPage.toOperationError);
       expect(error.tag).toBe("PreviewAutomationExecutionError");
+      expect(error.message).toContain("2");
+      expect(error.message).toContain("input[type=password]");
       expect(error.message).not.toMatch(/private-target|stored-pass|typed-pass/);
       expect(error.cause).toBeUndefined();
+    });
+
+    it.each([true, false])(
+      "CSS 选择器 input 在同页存在提交/隐藏按钮时自动锁定唯一可编辑输入框（clear=%s）",
+      async (clear) => {
+        await page.setContent(`
+          <form action="/lite/" method="post">
+            <input type="hidden" name="kl" value="wt-wt">
+            <input class="query" type="text" name="q" value="old">
+            <input class="submit" type="submit" value="Search">
+          </form>
+        `);
+        if (!clear) {
+          await page.locator('input[type="text"]').evaluate((el) => {
+            (el as HTMLInputElement).setSelectionRange(3, 3);
+          });
+        }
+        await ServerBrowserPage.type(page, {
+          selector: "input",
+          text: "Prismux browser test",
+          clear,
+          timeoutMs: 1_500,
+        });
+        expect(await page.locator('input[type="text"]').inputValue()).toBe(
+          clear ? "Prismux browser test" : "oldPrismux browser test",
+        );
+      },
+    );
+
+    it("CSS 选择器命中隐藏与可见两个文本框时自动锁定唯一可见可编辑输入框", async () => {
+      await page.setContent(`
+        <input type="text" hidden value="hidden-val">
+        <input type="text" value="visible-val">
+        <input type="submit" value="Go">
+      `);
+      await ServerBrowserPage.type(page, {
+        selector: "input",
+        text: "updated",
+        clear: true,
+        timeoutMs: 1_500,
+      });
+      expect(await page.locator("input[hidden]").inputValue()).toBe("hidden-val");
+      expect(await page.locator('input[type="text"]:not([hidden])').inputValue()).toBe("updated");
+    });
+
+    it("选择器仅命中非可编辑元素时返回明确且脱敏的元素类型原因", async () => {
+      await page.setContent('<input id="secret-btn" type="submit" value="Search">');
+      const error = await ServerBrowserPage.type(page, {
+        selector: "#secret-btn",
+        text: "typed-secret",
+        clear: true,
+        timeoutMs: 500,
+      }).then(() => expect.unreachable(), ServerBrowserPage.toOperationError);
+      expect(error.tag).toBe("PreviewAutomationTargetNotEditableError");
+      expect(error.message).toContain("input[type=submit]");
+      expect(error.message).not.toMatch(/secret-btn|Search|typed-secret/);
     });
   });
 
@@ -1628,6 +1696,71 @@ describe("server browser snapshot screenshot", () => {
     expect(
       (await ServerBrowserPage.snapshotMetadata({ ...input, viewportOnly: true })).screenshot,
     ).toEqual(expected);
+  });
+
+  it("桌面截图被宿主窗口高度裁切时自动按完整 CSS 视口重捕，并返回一致的 viewport/screenshotScale/devicePixelRatio", async () => {
+    const page = await context.newPage();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.setContent("<button>Learn more</button>");
+    const session = await context.newCDPSession(page);
+    const makePng = async (width: number, height: number) =>
+      (await page.evaluate(`(() => {
+        const cv = document.createElement("canvas");
+        cv.width = ${width};
+        cv.height = ${height};
+        return cv.toDataURL("image/png").slice("data:image/png;base64,".length);
+      })()`)) as string;
+    const clippedPng = await makePng(1920, 1989);
+    const fullPng = await makePng(1920, 3222);
+    const captureCalls: Array<Record<string, unknown> | undefined> = [];
+    const cdp = {
+      send: async (method: string, params?: Record<string, unknown>) => {
+        if (method === "Page.getLayoutMetrics") {
+          return {
+            cssVisualViewport: {
+              zoom: 1,
+              pageX: 0,
+              pageY: 0,
+              clientWidth: 1280,
+              clientHeight: 2148,
+            },
+          };
+        }
+        if (
+          method === "Runtime.evaluate" &&
+          typeof params?.expression === "string" &&
+          params.expression.includes("devicePixelRatio")
+        ) {
+          return { result: { value: { ratio: 1.5, width: 1280, height: 2148 } } };
+        }
+        if (method === "Page.captureScreenshot") {
+          captureCalls.push(params);
+          return { data: params?.clip ? fullPng : clippedPng };
+        }
+        return Reflect.apply(session.send, session, [method, params]);
+      },
+    } as unknown as CDPSession;
+
+    const snap = await ServerBrowserPage.snapshot({
+      page,
+      cdp,
+      renderScale: "display",
+      viewportOnly: true,
+      fullScreenshot: true,
+      consoleEntries: [],
+      networkEntries: [],
+      actionTimeline: [],
+    });
+
+    expect(captureCalls).toEqual([
+      { format: "png" },
+      { format: "png", clip: { x: 0, y: 0, width: 1280, height: 2148, scale: 1 } },
+    ]);
+    expect(snap.viewport).toEqual({ width: 1280, height: 2148 });
+    expect(snap.screenshot).toMatchObject({ width: 1280, height: 2148, mimeType: "image/png" });
+    expect(snap.fullScreenshot).toMatchObject({ width: 1920, height: 3222 });
+    expect(snap.devicePixelRatio).toBe(1.5);
+    expect(snap.screenshotScale).toEqual({ x: 1, y: 1 });
   });
 
   it("captures a blurred backdrop-filter page as rendered, not mirrored", async () => {

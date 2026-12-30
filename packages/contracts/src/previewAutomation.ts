@@ -292,8 +292,12 @@ const PointerTargetFields = {
   ...PreviewAutomationTabTargetFields,
   selector: Schema.optional(LegacySelector),
   locator: Schema.optional(Locator),
-  x: Schema.optional(Schema.Finite),
-  y: Schema.optional(Schema.Finite),
+  x: Schema.optional(Schema.Finite).annotate({
+    description: "Page CSS pixel X coordinate (0..viewport.width).",
+  }),
+  y: Schema.optional(Schema.Finite).annotate({
+    description: "Page CSS pixel Y coordinate (0..viewport.height).",
+  }),
   timeoutMs: OptionalTimeoutMs,
 };
 
@@ -536,8 +540,14 @@ export const PreviewAutomationActionEvent = Schema.Struct({
 export type PreviewAutomationActionEvent = typeof PreviewAutomationActionEvent.Type;
 
 export const PreviewAutomationSnapshot = Schema.Struct({
-  /** 实际 CSS 坐标范围。截图可能含显示缩放和宽度上限，不能直接用其像素点击。 */
+  /** 实际 CSS 坐标范围（`preview_act` 的 `x`/`y` 均使用此 CSS 像素坐标系）。 */
   viewport: Schema.optional(PreviewRenderedViewportSize),
+  /** 实际设备像素比（`window.devicePixelRatio`）。 */
+  devicePixelRatio: Schema.optional(Schema.Finite),
+  /** `screenshot` 像素相对 `viewport` CSS 像素的轴向比例（`cssX = imageX / screenshotScale.x`）。 */
+  screenshotScale: Schema.optional(Schema.Struct({ x: Schema.Finite, y: Schema.Finite })),
+  /** `save:true` 实际落盘 PNG 的像素尺寸（当内联图受 1280px 宽上限降采样时，落盘图保留完整分辨率）。 */
+  savedScreenshot: Schema.optional(Schema.Struct({ width: Schema.Int, height: Schema.Int })),
   url: Schema.String,
   title: Schema.String,
   loading: Schema.Boolean,

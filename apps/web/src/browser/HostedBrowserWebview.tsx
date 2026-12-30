@@ -325,8 +325,15 @@ export function HostedBrowserWebview(props: {
     webviewGeneration,
   ]);
 
+  const [hostViewportSize, setHostViewportSize] = useState<{
+    readonly width: number;
+    readonly height: number;
+  }>(() => ({
+    width: typeof window !== "undefined" ? window.innerWidth : 1280,
+    height: typeof window !== "undefined" ? window.innerHeight : 900,
+  }));
   const [statusBarTop, setStatusBarTop] = useState<number | null>(null);
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- caches status bar geometry out-of-band instead of querying DOM on every render
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- caches status bar and host window geometry out-of-band instead of querying DOM on every render
   useLayoutEffect(() => {
     if (typeof document === "undefined" || typeof window === "undefined") return;
     const measure = () => {
@@ -334,6 +341,11 @@ export function HostedBrowserWebview(props: {
         document.querySelector('[data-prismux-status-bar="true"]')?.getBoundingClientRect().top ??
         null;
       setStatusBarTop((prev) => (prev === top ? prev : top));
+      const width = window.innerWidth;
+      const height = window.innerHeight;
+      setHostViewportSize((prev) =>
+        prev.width === width && prev.height === height ? prev : { width, height },
+      );
     };
     measure();
     window.addEventListener("resize", measure, { passive: true });
@@ -343,7 +355,7 @@ export function HostedBrowserWebview(props: {
   }, []);
   const lastRect = clampBrowserRectAboveStatusBar(
     presentation.rect,
-    typeof window !== "undefined" ? window.innerHeight : 900,
+    hostViewportSize.height,
     statusBarTop,
   );
   const layoutZoomFactor = useBrowserLayoutZoomFactor(zoomFactor);
@@ -506,10 +518,32 @@ export function HostedBrowserWebview(props: {
 
   const renderingActive =
     active || backgroundActivity || pictureInPicture || popoutActive || recordingActive;
+  // A hidden guest placed behind the host window for capture gets vertically clipped by Chromium
+  // whenever its unscaled height exceeds the host window; fit its display transform inside the host
+  // window while preserving its exact CSS viewport dimensions (`width / scale` x `height / scale`).
+  const hiddenCaptureFitScale =
+    !active && renderingActive && hostViewportSize.width > 0 && hostViewportSize.height > 0
+      ? Math.min(
+          1,
+          hostViewportSize.width / Math.max(1, layout.viewportWidth),
+          hostViewportSize.height / Math.max(1, layout.viewportHeight),
+        )
+      : 1;
+  const renderLayout =
+    hiddenCaptureFitScale < 1
+      ? {
+          ...layout,
+          canvasWidth: layout.canvasWidth * hiddenCaptureFitScale,
+          canvasHeight: layout.canvasHeight * hiddenCaptureFitScale,
+          viewportWidth: layout.viewportWidth * hiddenCaptureFitScale,
+          viewportHeight: layout.viewportHeight * hiddenCaptureFitScale,
+          viewportScale: layout.viewportScale * hiddenCaptureFitScale,
+        }
+      : layout;
   const webviewRenderStyle = resolveHostedWebviewRenderStyle({
-    viewportWidth: layout.viewportWidth,
-    viewportHeight: layout.viewportHeight,
-    viewportScale: layout.viewportScale,
+    viewportWidth: renderLayout.viewportWidth,
+    viewportHeight: renderLayout.viewportHeight,
+    viewportScale: renderLayout.viewportScale,
     fullDetail,
   });
   const preserveFullDetailTransform = Boolean(webviewRenderStyle.transform && fullDetail);
@@ -523,7 +557,10 @@ export function HostedBrowserWebview(props: {
     clipPath: presentation.clipPath,
     zIndex: presentation.zIndex,
     rect: lastRect,
-    hiddenSize: { width: hiddenWidth, height: hiddenHeight },
+    hiddenSize: {
+      width: hiddenWidth * hiddenCaptureFitScale,
+      height: hiddenHeight * hiddenCaptureFitScale,
+    },
   });
   const egoRadiusStyle =
     active && presentation.cornerRadius > 0
@@ -544,7 +581,7 @@ export function HostedBrowserWebview(props: {
     >
       <div
         className="relative overflow-hidden rounded-[inherit]"
-        style={{ width: layout.canvasWidth, height: layout.canvasHeight }}
+        style={{ width: renderLayout.canvasWidth, height: renderLayout.canvasHeight }}
       >
         {deviceToolbarVisible && effectiveViewport._tag !== "fill" ? (
           <div className={cn(isAgentControlled && "pointer-events-none opacity-45 select-none")}>
@@ -562,14 +599,14 @@ export function HostedBrowserWebview(props: {
           key={webviewGeneration}
           className={cn(
             "absolute z-20 transition-[left,top,width,height] duration-250 ease-(--pmx-ease-out) motion-reduce:transition-none",
-            layout.fillsPanel && "rounded-[inherit]",
+            renderLayout.fillsPanel && "rounded-[inherit]",
             !preserveFullDetailTransform && "overflow-hidden",
           )}
           style={{
-            left: layout.viewportX,
-            top: layout.viewportY,
-            width: layout.fillsPanel ? "100%" : layout.viewportWidth,
-            height: layout.fillsPanel ? "100%" : layout.viewportHeight,
+            left: renderLayout.viewportX,
+            top: renderLayout.viewportY,
+            width: renderLayout.fillsPanel ? "100%" : renderLayout.viewportWidth,
+            height: renderLayout.fillsPanel ? "100%" : renderLayout.viewportHeight,
             transformStyle: preserveFullDetailTransform ? "preserve-3d" : undefined,
           }}
         >

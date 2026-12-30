@@ -720,7 +720,11 @@ const registerPreviewInspect = Effect.fn("McpHttpServer.registerPreviewInspect")
                   readonly width: number;
                   readonly height: number;
                 };
-                readonly fullScreenshot?: { readonly data: string };
+                readonly fullScreenshot?: {
+                  readonly data: string;
+                  readonly width: number;
+                  readonly height: number;
+                };
               };
               const { screenshot, fullScreenshot, ...page } = snapshot;
               const includeImage = payload?.includeImage === true;
@@ -745,6 +749,12 @@ const registerPreviewInspect = Effect.fn("McpHttpServer.registerPreviewInspect")
                       invocation.thread?.threadId,
                     )
                   : undefined;
+              const savedScreenshot =
+                screenshotPath === undefined
+                  ? undefined
+                  : fullScreenshot
+                    ? { width: fullScreenshot.width, height: fullScreenshot.height }
+                    : { width: screenshot.width, height: screenshot.height };
               // Providers replay images on later requests, and some reject them; include images only when requested.
               if (screenshotPath !== undefined && !includeImage) {
                 const saved = {
@@ -764,6 +774,7 @@ const registerPreviewInspect = Effect.fn("McpHttpServer.registerPreviewInspect")
                   width: screenshot.width,
                   height: screenshot.height,
                 },
+                ...(savedScreenshot === undefined ? {} : { savedScreenshot }),
                 ...(screenshotPath === undefined ? {} : { screenshotPath }),
               };
               const compact =

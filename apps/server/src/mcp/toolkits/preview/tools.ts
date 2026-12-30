@@ -118,7 +118,7 @@ export const PreviewEvaluateResult = Schema.Struct({
 export const PreviewInspectTool = safeBrowserTool(
   Tool.make("preview_inspect", {
     description:
-      "检查浏览器标签。`snapshot` 默认读取当前视口，附图与文字对齐，大页面自动精简。`scope:'page'` 从整页读取，`compact:true` 适合连续操作，`compact:false` 保留更多上下文。`includeImage:true` 附图，`save:true` 保存 PNG 并返回 screenshotPath。`wait_for` 等待 locator、selector、text 或 urlIncludes。`evaluate` 在本人或无主标签执行 expression，支持 awaitPromise，返回值上限 64 KB。",
+      "检查浏览器标签。`snapshot` 默认读取当前视口，附图与文字对齐，大页面自动精简。返回 `viewport`（CSS 像素）、`screenshot`（内联 PNG 像素，宽度上限 1280px，超宽或高 DPR 时等比降采样）、`devicePixelRatio` 与 `screenshotScale`（`screenshot / viewport` 轴向比例）。`scope:'page'` 从整页读取，`compact:true` 适合连续操作，`compact:false` 保留更多上下文。`includeImage:true` 附图，`save:true` 保存完整分辨率 PNG 并返回 `screenshotPath` 与 `savedScreenshot`。`wait_for` 等待 locator、selector、text 或 urlIncludes。`evaluate` 在本人或无主标签执行 expression，支持 awaitPromise，返回值上限 64 KB。",
     parameters: Schema.Struct({
       action: Schema.Literals(["snapshot", "wait_for", "evaluate"]),
       ...PreviewAutomationTabTargetInput.fields,
@@ -188,7 +188,7 @@ const PreviewActionReceipt = Schema.Struct({
 const PreviewActTool = browserTool(
   Tool.make("preview_act", {
     description:
-      "使用快照的 locator='aria-ref=<ref>' 或 CSS 坐标 x/y。截图坐标按各轴乘 viewport 对应尺寸并除以 screenshot 对应尺寸。click(button,clickCount)、type(text,clear)、hover、select(values)、press(key,modifiers)、scroll(deltaX,deltaY) 可单步执行，也可搭配 wait_for 组成 action:'batch'。批量必传 tabId 和 2–8 个 steps，共用 timeoutMs（默认 15000），遇错即停，勿重放。drag(source,target)、upload(paths)、dialog(accept,promptText) 仅支持单步。加 snapshot:true 回读一次紧凑文本视口。",
+      "使用快照的 locator='aria-ref=<ref>'、CSS selector 或页面 CSS 像素坐标 x/y（0..viewport.width/height）。从 screenshot 取点时按 `x = imgX / screenshotScale.x`、`y = imgY / screenshotScale.y`（等价于 `imgX * viewport.width / screenshot.width`）换算；从 `save:true` 落盘的 `savedScreenshot` 取点时请按 `viewport / savedScreenshot` 换算。click(button,clickCount)、type(text,clear)、hover、select(values)、press(key,modifiers)、scroll(deltaX,deltaY) 可单步执行，也可搭配 wait_for 组成 action:'batch'。批量必传 tabId 和 2–8 个 steps，共用 timeoutMs（默认 15000），遇错即停，勿重放。drag(source,target)、upload(paths)、dialog(accept,promptText) 仅支持单步。加 snapshot:true 回读一次紧凑文本视口。",
     parameters: Schema.Struct({
       ...PreviewAutomationActInput.fields,
       action: Schema.Literals([

@@ -3108,6 +3108,7 @@ const make = Effect.gen(function* () {
             tab.page,
             timedInput<PreviewAutomationClickInput>(),
             pointerFor(tab),
+            { visible: isVisible(tab) },
           ),
         );
         return undefined;

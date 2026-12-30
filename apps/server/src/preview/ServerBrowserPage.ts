@@ -948,6 +948,8 @@ type CssMetrics = {
   readonly height: number;
   readonly ratio: number;
   readonly contextId?: number;
+  readonly pageX?: number;
+  readonly pageY?: number;
   readonly pixels?: { readonly width: number; readonly height: number };
 };
 
@@ -996,7 +998,13 @@ const readPageMetrics = async (cdp: CDPSession, measureDisplay = false) => {
     ({ cssVisualViewport } = await cdp.send("Page.getLayoutMetrics"));
     if ((cssVisualViewport.zoom ?? 1) === zoom) {
       const metrics = result.value as CssMetrics;
-      return { ...metrics, zoom, contextId: executionContextId };
+      return {
+        ...metrics,
+        zoom,
+        contextId: executionContextId,
+        pageX: cssVisualViewport.pageX ?? 0,
+        pageY: cssVisualViewport.pageY ?? 0,
+      };
     }
   }
   throw new Error(
@@ -1004,15 +1012,26 @@ const readPageMetrics = async (cdp: CDPSession, measureDisplay = false) => {
   );
 };
 
-// Never pass a clip scale: Chromium mirrors the top-left of the page into a `backdrop-filter`
-// in any capture it shrinks.
+// Never pass a clip scale < 1: Chromium mirrors the top-left of the page into a `backdrop-filter`
+// in any capture it shrinks. A scale=1 clip preserves backdrop-filter and avoids host-window cropping.
 export const captureViewport = async (
   cdp: CDPSession,
-  options: { readonly format: "png" | "jpeg"; readonly quality?: number },
+  options: {
+    readonly format: "png" | "jpeg";
+    readonly quality?: number;
+    readonly clip?: {
+      readonly x: number;
+      readonly y: number;
+      readonly width: number;
+      readonly height: number;
+      readonly scale: number;
+    };
+  },
 ) => {
   const capture = cdp.send("Page.captureScreenshot", {
     format: options.format,
     ...(options.quality === undefined ? {} : { quality: options.quality }),
+    ...(options.clip === undefined ? {} : { clip: options.clip }),
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_, reject) => {
@@ -1087,6 +1106,46 @@ const shrinkPng = async (cdp: CDPSession, png: string, scale: number) => {
   });
   if (exceptionDetails) throw new Error("The snapshot could not shrink its screenshot.");
   return result.value as string;
+};
+
+const captureFullViewportPng = async (
+  cdp: CDPSession,
+  css: CssMetrics,
+  renderScale: number | "display",
+) => {
+  const initial = await captureViewport(cdp, { format: "png" });
+  if (renderScale !== "display" || css.width <= 0 || css.height <= 0 || css.ratio <= 0) {
+    return initial;
+  }
+  const actual = pngSize(initial);
+  const expectedWidth = css.pixels?.width ?? Math.round(css.width * css.ratio);
+  const expectedHeight = css.pixels?.height ?? Math.round(css.height * css.ratio);
+  if (
+    Math.abs(actual.width - expectedWidth) <= 4 &&
+    Math.abs(actual.height - expectedHeight) <= 4
+  ) {
+    return initial;
+  }
+  const initialDelta =
+    Math.abs(actual.width - expectedWidth) + Math.abs(actual.height - expectedHeight);
+  try {
+    const clipped = await captureViewport(cdp, {
+      format: "png",
+      clip: {
+        x: css.pageX ?? 0,
+        y: css.pageY ?? 0,
+        width: css.width,
+        height: css.height,
+        scale: 1,
+      },
+    });
+    const retried = pngSize(clipped);
+    const retriedDelta =
+      Math.abs(retried.width - expectedWidth) + Math.abs(retried.height - expectedHeight);
+    return retriedDelta < initialDelta ? clipped : initial;
+  } catch {
+    return initial;
+  }
 };
 
 type SnapshotInput = {
@@ -1299,7 +1358,7 @@ const capture = async (
                 data,
                 full: undefined,
               }))
-            : captureViewport(input.cdp, { format: "png" }).then(async (full) =>
+            : captureFullViewportPng(input.cdp, css, input.renderScale).then(async (full) =>
                 scale < 1
                   ? {
                       data: await shrinkPng(input.cdp, full, scale),
@@ -1377,11 +1436,38 @@ const capture = async (
         state.refs.set(ref, nativeRef);
         return `[ref=${ref}]`;
       });
+  const screenshot = !frame
+    ? scaledSize(
+        css.pixels ?? {
+          width: Math.round(css.width * css.ratio),
+          height: Math.round(css.height * css.ratio),
+        },
+        scale,
+      )
+    : metadataOnly
+      ? scaledSize(jpegSize(frame.data), scale)
+      : { mimeType: "image/png" as const, data: frame.data, ...pngSize(frame.data) };
+  const includeViewportMetrics = current !== undefined || !metadataOnly;
+  const screenshotScale =
+    includeViewportMetrics &&
+    css.width > 0 &&
+    css.height > 0 &&
+    screenshot.width > 0 &&
+    screenshot.height > 0
+      ? {
+          x: Number((screenshot.width / css.width).toFixed(6)),
+          y: Number((screenshot.height / css.height).toFixed(6)),
+        }
+      : undefined;
   return {
     ...page,
     url: withoutDataPayload(page.url),
     title: mask(page.title),
-    ...(current ? { viewport: { width: css.width, height: css.height } } : {}),
+    ...(includeViewportMetrics ? { viewport: { width: css.width, height: css.height } } : {}),
+    ...(includeViewportMetrics && css.ratio > 0
+      ? { devicePixelRatio: Number(css.ratio.toFixed(4)) }
+      : {}),
+    ...(screenshotScale === undefined ? {} : { screenshotScale }),
     // Mask text before truncating so a value crossing the cut cannot leak its prefix.
     visibleText: current?.visibleText ?? rendered.slice(0, MAX_VISIBLE_TEXT_LENGTH),
     accessibilityTree,
@@ -1389,17 +1475,7 @@ const capture = async (
     networkEntries: [...input.networkEntries],
     actionTimeline: [...input.actionTimeline],
     // Chromium 先把 CSS 尺寸乘以实际像素比并取整，再由 PNG 路径按原面板宽度缩小。
-    screenshot: !frame
-      ? scaledSize(
-          css.pixels ?? {
-            width: Math.round(css.width * css.ratio),
-            height: Math.round(css.height * css.ratio),
-          },
-          scale,
-        )
-      : metadataOnly
-        ? scaledSize(jpegSize(frame.data), scale)
-        : { mimeType: "image/png" as const, data: frame.data, ...pngSize(frame.data) },
+    screenshot,
     ...(frame?.full !== undefined
       ? { fullScreenshot: { data: frame.full, ...pngSize(frame.full) } }
       : {}),
@@ -1441,17 +1517,37 @@ export const snapshot = (input: SnapshotInput) =>
 export const snapshotMetadata = (input: SnapshotInput) =>
   runSnapshot(input, true) as Promise<PreviewAutomationSnapshotMetadata>;
 
+export interface ClickActionContext {
+  readonly visible?: boolean | undefined;
+}
+
 /** Return when a dialog opens; waiting for the action to finish would block until dialog resolution. */
 export const click = async (
   page: Page,
   input: PreviewAutomationClickInput,
   pointer?: PointerReporter,
+  context?: ClickActionContext,
 ): Promise<{ readonly x: number; readonly y: number } | null> => {
   const locator = targetLocator(page, input);
   try {
     return await clickTarget(page, locator, input, pointer);
   } catch (cause) {
-    throw locator === null ? cause : await namedTargetTimeout(locator, input, cause);
+    if (locator !== null) throw await namedTargetTimeout(locator, input, cause, context);
+    if (cause instanceof Error && cause.name === "TimeoutError") {
+      const point = `(${input.x ?? 0}, ${input.y ?? 0})`;
+      const suffix =
+        context?.visible === false
+          ? ' The preview tab is currently in the background (visible: false); if this page requires foreground visibility, call preview_session(action="open", tabId, open=true) first.'
+          : "";
+      const message = `Coordinate click at CSS ${point} timed out.${suffix}`;
+      throw new ServerBrowserOperationError({
+        tag: "PreviewAutomationTimeoutError",
+        message,
+        detail: { reason: message },
+        cause,
+      });
+    }
+    throw cause;
   }
 };
 
@@ -1465,6 +1561,7 @@ const namedTargetTimeout = async (
   locator: Locator,
   input: { readonly locator?: string | undefined; readonly selector?: string | undefined },
   cause: unknown,
+  context?: ClickActionContext,
 ) => {
   if (!(cause instanceof Error && cause.name === "TimeoutError")) return cause;
   const selector = JSON.stringify(input.locator ?? input.selector);
@@ -1485,7 +1582,11 @@ const namedTargetTimeout = async (
       : matches === 0
         ? `The click may have happened and removed its target or navigated; check the page before retrying. No element matches ${target} after the timeout; take a fresh snapshot and use its locator.`
         : `The click may have happened; check the page before retrying. ${target} still matches an element after the timeout.`;
-  const message = withActionabilityReason(reason, cause);
+  const backgroundNote =
+    context?.visible === false
+      ? ' The preview tab is currently in the background (visible: false); if this page requires foreground visibility, call preview_session(action="open", tabId, open=true) first.'
+      : "";
+  const message = `${withActionabilityReason(reason, cause)}${backgroundNote}`;
   return new ServerBrowserOperationError({
     tag: "PreviewAutomationTimeoutError",
     message,
@@ -1658,43 +1759,223 @@ const focusedTextField = async (
   }
 };
 
+// Matches editable text controls so broad selectors like `input` skip submit/hidden/button controls.
+const EDITABLE_TEXT_CONTROL_SELECTOR =
+  'textarea, [contenteditable]:not([contenteditable="false"]), input:not([type="button" i]):not([type="checkbox" i]):not([type="color" i]):not([type="file" i]):not([type="hidden" i]):not([type="image" i]):not([type="radio" i]):not([type="range" i]):not([type="reset" i]):not([type="submit" i])';
+
+const isStrictModeViolation = (cause: unknown) =>
+  cause instanceof Error && /strict mode violation/i.test(cause.message);
+
+const boundedCount = async (locator: Locator, budgetMs: number): Promise<number | undefined> => {
+  if (budgetMs <= 0) return undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      locator.count().catch(() => undefined),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), Math.min(TARGET_COUNT_MS, budgetMs));
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+type SanitizedTypeTargetsSummary = {
+  readonly total: number;
+  readonly editableTextCount: number;
+  readonly summary: string;
+};
+
+/** Reads only tag names and input types (never selectors, IDs, classes, values, or text) for safe diagnostics. */
+const describeMatchedTypeTargets = async (
+  locator: Locator,
+  budgetMs: number,
+): Promise<SanitizedTypeTargetsSummary | undefined> => {
+  if (budgetMs <= 0) return undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const raw = await Promise.race([
+      locator
+        .evaluateAll((elements) => {
+          const nonText = new Set([
+            "button",
+            "checkbox",
+            "color",
+            "file",
+            "hidden",
+            "image",
+            "radio",
+            "range",
+            "reset",
+            "submit",
+          ]);
+          const descriptors: string[] = [];
+          let editableTextCount = 0;
+          for (const element of elements) {
+            const tag = element.tagName.toLowerCase();
+            if (tag === "input") {
+              const rawType = (element.getAttribute("type") ?? "text").trim().toLowerCase();
+              const safeType = /^[a-z-]{1,20}$/.test(rawType) ? rawType : "text";
+              if (!nonText.has(safeType)) editableTextCount += 1;
+              descriptors.push(`input[type=${safeType}]`);
+            } else if (tag === "textarea") {
+              editableTextCount += 1;
+              descriptors.push("textarea");
+            } else if ((element as HTMLElement).isContentEditable) {
+              editableTextCount += 1;
+              descriptors.push(`${tag}[contenteditable]`);
+            } else {
+              descriptors.push(/^[a-z][a-z0-9-]{0,20}$/.test(tag) ? tag : "element");
+            }
+          }
+          return { total: elements.length, editableTextCount, descriptors };
+        })
+        .catch(() => undefined),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), Math.min(TARGET_COUNT_MS, budgetMs));
+      }),
+    ]);
+    if (!raw || raw.total === 0) return undefined;
+    const counts = new Map<string, number>();
+    for (const descriptor of raw.descriptors) {
+      counts.set(descriptor, (counts.get(descriptor) ?? 0) + 1);
+    }
+    const entries = [...counts.entries()];
+    const shown = entries
+      .slice(0, 5)
+      .map(([kind, count]) => (count > 1 ? `${kind} × ${count}` : kind));
+    if (entries.length > 5) shown.push(`等 ${entries.length} 类`);
+    return {
+      total: raw.total,
+      editableTextCount: raw.editableTextCount,
+      summary: shown.join("、"),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+const typeOnTarget = async (
+  page: Page,
+  locator: Locator | null,
+  input: PreviewAutomationTypeInput,
+  deadline: number,
+  signal: AbortSignal | undefined,
+) => {
+  const remaining = () => Math.max(1, deadline - Date.now());
+  const fill = locator !== null && input.clear === true;
+  // 快照目标聚焦时可能触发同页导航或转移焦点，须在 fill 或 insertText 前复核。
+  const focused =
+    fill && !signal ? true : await focusedTextField(page, locator, remaining(), signal, fill);
+  signal?.throwIfAborted();
+  if (fill && (focused === true || focused === "nontext")) {
+    await locator.fill(input.text, {
+      timeout: remaining(),
+      ...(signal && { signal }),
+    });
+    return;
+  }
+  if (focused !== true) {
+    const info =
+      locator !== null && focused === "nontext"
+        ? await describeMatchedTypeTargets(locator, remaining())
+        : undefined;
+    throw new ServerBrowserOperationError({
+      tag: "PreviewAutomationTargetNotEditableError",
+      message:
+        focused === "disabled" || focused === "readonly"
+          ? textTargetReasons[focused]
+          : info
+            ? `目标元素（${info.summary}）不是可编辑的文本输入框。请重新获取快照并使用目标输入框的 locator="aria-ref=..."。`
+            : "请先聚焦可编辑的输入框，再输入文本。",
+      ...(locator === null ? { detail: { selectorKind: "focused-element" } } : {}),
+    });
+  }
+  if (input.clear) {
+    await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.press("Delete");
+  }
+  await page.keyboard.insertText(input.text);
+};
+
 export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
   const timeout = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const locator = targetLocator(page, input);
   // 只给已验证的快照引用绑定本代信号。撤销时同时打断轮询和 Playwright 内部的等待。
-  const state = directRef(input.locator ?? input.selector ?? "") ? pageRefs.get(page) : undefined;
+  const isDirectRef = Boolean(directRef(input.locator ?? input.selector ?? ""));
+  const state = isDirectRef ? pageRefs.get(page) : undefined;
   const signal = state && (state.typing ??= new AbortController()).signal;
+  const deadline = Date.now() + timeout;
+  const remaining = () => Math.max(0, deadline - Date.now());
   try {
-    const deadline = Date.now() + timeout;
-    const fill = locator !== null && input.clear === true;
-    // 快照目标聚焦时可能触发同页导航或转移焦点，须在 fill 或 insertText 前复核。
-    const focused =
-      fill && !signal ? true : await focusedTextField(page, locator, timeout, signal, fill);
-    signal?.throwIfAborted();
-    if (fill && (focused === true || focused === "nontext")) {
-      await locator.fill(input.text, {
-        timeout: Math.max(1, deadline - Date.now()),
-        ...(signal && { signal }),
-      });
-      return;
-    }
-    if (focused !== true) {
-      throw new ServerBrowserOperationError({
-        tag: "PreviewAutomationTargetNotEditableError",
-        message:
-          focused === "disabled" || focused === "readonly"
-            ? textTargetReasons[focused]
-            : "请先聚焦可编辑的输入框，再输入文本。",
-        ...(locator === null ? { detail: { selectorKind: "focused-element" } } : {}),
-      });
-    }
-    if (input.clear) {
-      await page.keyboard.press("ControlOrMeta+A");
-      await page.keyboard.press("Delete");
-    }
-    await page.keyboard.insertText(input.text);
+    await typeOnTarget(page, locator, input, deadline, signal);
   } catch (cause) {
     if (signal?.aborted) throw staleRefError();
+    if (!isDirectRef && locator !== null && isStrictModeViolation(cause)) {
+      const textCandidates = locator.and(page.locator(EDITABLE_TEXT_CONTROL_SELECTOR));
+      const textCount = await boundedCount(textCandidates, remaining());
+      let resolved: Locator | null = textCount === 1 ? textCandidates : null;
+      if (resolved === null && textCount !== undefined && textCount > 1) {
+        const visibleTextCandidates = textCandidates.filter({ visible: true });
+        if ((await boundedCount(visibleTextCandidates, remaining())) === 1) {
+          resolved = visibleTextCandidates;
+        }
+      }
+      if (resolved !== null) {
+        try {
+          await typeOnTarget(page, resolved, input, deadline, signal);
+          return;
+        } catch (retryCause) {
+          if (signal?.aborted) throw staleRefError();
+          throw typeFailure(retryCause, timeout);
+        }
+      }
+      const info = await describeMatchedTypeTargets(locator, remaining());
+      if (info && info.editableTextCount === 0) {
+        throw new ServerBrowserOperationError({
+          tag: "PreviewAutomationTargetNotEditableError",
+          message: `目标共匹配到 ${info.total} 个元素（${info.summary}），均不是可编辑的文本输入框。请重新获取快照并使用目标输入框的 locator="aria-ref=..."。`,
+        });
+      }
+      if (info) {
+        throw new ServerBrowserOperationError({
+          tag: "PreviewAutomationExecutionError",
+          message: `目标共匹配到 ${info.total} 个元素，其中包含 ${info.editableTextCount} 个可编辑输入框（${info.summary}），无法确定唯一目标。请使用更具体的选择器或最新快照中的 locator="aria-ref=..."。`,
+        });
+      }
+      throw new ServerBrowserOperationError({
+        tag: "PreviewAutomationExecutionError",
+        message:
+          '目标匹配到多个元素，无法确定唯一可编辑的输入框。请使用更具体的选择器或最新快照中的 locator="aria-ref=..."。',
+      });
+    }
+    if (
+      locator !== null &&
+      cause instanceof Error &&
+      !isTimeout(cause) &&
+      /not an <input>|Input of type "[a-z-]+" cannot be filled|not an editable/i.test(cause.message)
+    ) {
+      const info = await describeMatchedTypeTargets(locator, remaining());
+      throw new ServerBrowserOperationError({
+        tag: "PreviewAutomationTargetNotEditableError",
+        message: info
+          ? `目标元素（${info.summary}）不是可编辑的文本输入框。请重新获取快照并使用目标输入框的 locator="aria-ref=..."。`
+          : '目标元素不是可编辑的文本输入框。请重新获取快照并使用目标输入框的 locator="aria-ref=..."。',
+      });
+    }
+    if (
+      cause instanceof Error &&
+      /Cannot type text into input\[type=|Malformed value/i.test(cause.message)
+    ) {
+      const inputType = /input\[type=([a-z-]{1,20})\]/i.exec(cause.message)?.[1];
+      throw new ServerBrowserOperationError({
+        tag: "PreviewAutomationExecutionError",
+        message: inputType
+          ? `输入框（input[type=${inputType}]）不接受当前文本格式，请检查输入格式后重试。`
+          : "目标输入框不接受当前文本格式，请检查输入格式后重试。",
+      });
+    }
     throw typeFailure(cause, timeout);
   }
 };

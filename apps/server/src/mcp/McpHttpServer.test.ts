@@ -540,6 +540,9 @@ it.effect("saves the uncapped screenshot while the agent sees the capped one", (
           ok: true,
           result: {
             ...snapshotResult,
+            viewport: { width: 1280, height: 2148 },
+            devicePixelRatio: 1.5,
+            screenshotScale: { x: 1, y: 1 },
             screenshot: { mimeType: "image/png", data: capped, width: 1, height: 1 },
             fullScreenshot: { data: full, width: 2, height: 2 },
           },
@@ -561,6 +564,12 @@ it.effect("saves the uncapped screenshot while the agent sees the capped one", (
 
       expect(Buffer.from(saved).toString("base64")).toBe(full);
       expect(snapshot.structuredContent).not.toHaveProperty("fullScreenshot");
+      expect(snapshot.structuredContent).toMatchObject({
+        viewport: { width: 1280, height: 2148 },
+        devicePixelRatio: 1.5,
+        screenshotScale: { x: 1, y: 1 },
+        savedScreenshot: { width: 2, height: 2 },
+      });
       expect(snapshot.content.at(-1)).toEqual({
         type: "image",
         mimeType: "image/png",

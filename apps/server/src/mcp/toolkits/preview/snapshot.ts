@@ -135,12 +135,21 @@ function renderSnapshot(metadata: SnapshotMetadata, compact: boolean) {
     title: clip(title, identifierChars, identifierBytes),
     loading: metadata.loading,
     ...(metadata.viewport ? { viewport: metadata.viewport } : {}),
+    ...(metadata.devicePixelRatio === undefined
+      ? {}
+      : { devicePixelRatio: metadata.devicePixelRatio }),
+    ...(metadata.screenshotScale === undefined
+      ? {}
+      : { screenshotScale: metadata.screenshotScale }),
     ...(loadError ? { loadError: clipEntry(loadError, logChars, logBytes) } : {}),
     screenshot: {
       mimeType: "image/png" as const,
       width: metadata.screenshot.width,
       height: metadata.screenshot.height,
     },
+    ...(metadata.savedScreenshot === undefined
+      ? {}
+      : { savedScreenshot: metadata.savedScreenshot }),
     ...(screenshotPath === undefined ? {} : { screenshotPath }),
   };
   if (identity.url !== url || identity.title !== title) {
