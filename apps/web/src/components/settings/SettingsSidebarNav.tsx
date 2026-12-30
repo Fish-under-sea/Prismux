@@ -12,6 +12,7 @@ import {
   FolderTreeIcon,
   GitBranchIcon,
   GlobeIcon,
+  HardDriveIcon,
   ImageIcon,
   InfoIcon,
   MessageSquareTextIcon,
@@ -29,7 +30,6 @@ import {
   Settings2Icon,
   ShieldCheckIcon,
   SmartphoneIcon,
-  WrenchIcon,
   XIcon,
 } from "lucide-react";
 import { resolveEventKeys } from "@prismux/core-shared/keybindings";
@@ -113,7 +113,8 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/connections": ServerIcon,
   "/settings/access": ShieldCheckIcon,
   "/settings/secrets": KeyRoundIcon,
-  "/settings/maintenance": WrenchIcon,
+  "/settings/maintenance": ActivityIcon,
+  "/settings/storage": HardDriveIcon,
   "/settings/labs": FlaskConicalIcon,
   "/settings/about": InfoIcon,
   "/settings/archived": ArchiveIcon,

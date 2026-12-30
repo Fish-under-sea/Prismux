@@ -34,15 +34,17 @@ const monitor = vi.hoisted(() => ({
 
 vi.mock("../components/settings/settingsLayout", () => ({
   SettingsSection: ({
+    id,
     title,
     headerAction,
     children,
   }: {
+    id?: string;
     title: string;
     headerAction?: ReactNode;
     children: ReactNode;
   }) => (
-    <section aria-label={title}>
+    <section id={id} aria-label={title}>
       {headerAction}
       {children}
     </section>
@@ -188,14 +190,18 @@ describe("resource monitor retry", () => {
         <ResourceTelemetryDiagnostics environmentId={environmentId} />
       </RegistryContext.Provider>,
     );
+    expect(screen.container.querySelector("#storage-treemap")).toBeNull();
+    expect(screen.container.querySelector("#diagnostics")).not.toBeNull();
+    expect(screen.container.querySelector("#processes")).not.toBeNull();
     await expect.element(screen.getByText(startError, { exact: true })).toBeVisible();
+    await screen.getByRole("radio", { name: "Resource timeline" }).click();
     await expect.element(screen.getByText(historyError, { exact: true })).toBeVisible();
 
     await screen.getByRole("button", { name: "Retry monitor" }).click();
 
     await expect.element(screen.getByText(startError, { exact: true })).not.toBeInTheDocument();
     await expect.element(screen.getByText(historyError, { exact: true })).not.toBeInTheDocument();
-    await expect.element(screen.getByText("Native healthy", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("Running natively", { exact: true })).toBeVisible();
     await expect
       .element(screen.getByRole("button", { name: "Retry monitor" }))
       .not.toBeInTheDocument();
@@ -211,11 +217,15 @@ describe("resource monitor retry", () => {
         </RegistryContext.Provider>
       );
       await using screen = await render(view(environmentId));
+      await screen.getByRole("radio", { name: "Resource timeline" }).click();
       await expect.element(screen.getByText(historyError, { exact: true })).toBeVisible();
       await screen.getByRole("button", { name: "Retry monitor" }).click();
       await expect.element(screen.getByRole("button", { name: "Retry monitor" })).toBeDisabled();
       const selectedEnvironment = switchEnvironment ? EnvironmentId.make("other") : environmentId;
-      if (switchEnvironment) await screen.rerender(view(selectedEnvironment));
+      if (switchEnvironment) {
+        await screen.rerender(view(selectedEnvironment));
+        await screen.getByRole("radio", { name: "Resource timeline" }).click();
+      }
       await screen.getByRole("button", { name: "5m", exact: true }).click();
       await expect.element(screen.getByText(historyError, { exact: true })).toBeVisible();
       const selectedKey = `${selectedEnvironment}:300000`;
@@ -256,6 +266,7 @@ describe("resource monitor retry", () => {
       </RegistryContext.Provider>,
     );
     await expect.element(screen.getByText(startError, { exact: true })).toBeVisible();
+    await screen.getByRole("radio", { name: "Resource timeline" }).click();
     await expect.element(screen.getByText(historyError, { exact: true })).toBeVisible();
 
     await screen.getByRole("button", { name: "Retry monitor" }).click();
@@ -263,6 +274,7 @@ describe("resource monitor retry", () => {
     await expect.element(screen.getByRole("button", { name: "Retry monitor" })).toBeEnabled();
     expect(monitor.retry).toHaveBeenCalledExactlyOnceWith({ environmentId, input: {} });
     await expect.element(screen.getByText(startError, { exact: true })).toBeVisible();
+    await screen.getByRole("radio", { name: "Resource timeline" }).click();
     await expect.element(screen.getByText(historyError, { exact: true })).toBeVisible();
   });
 });

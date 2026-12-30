@@ -68,7 +68,7 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
     expect(m(SETTINGS_SECTION_LABELS["/settings/memory"])).toBe("秘书与记忆");
     expect(m(SETTINGS_SECTION_LABELS["/settings/sync"])).toBe("远程同步");
     expect(m(SETTINGS_SECTION_LABELS["/settings/connections"])).toBe("环境与连接");
-    expect(m(SETTINGS_SECTION_LABELS["/settings/maintenance"])).toBe("维护与诊断");
+    expect(m(SETTINGS_SECTION_LABELS["/settings/maintenance"])).toBe("运行与性能");
     expect(m(SETTINGS_SECTION_LABELS["/settings/overnight-factory"])).toBe("夜间工场与邮箱");
     expect(m(SETTINGS_SECTION_LABELS["/settings/memory-sync"])).toBe("记忆与同步");
     expect(m(SETTINGS_SECTION_LABELS["/settings/updates"])).toBe("软件更新");
@@ -82,7 +82,7 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
     expect(m(SETTINGS_NAV_LABELS["/settings/memory"])).toBe("秘书与记忆");
     expect(m(SETTINGS_NAV_LABELS["/settings/sync"])).toBe("远程同步");
     expect(m(SETTINGS_NAV_LABELS["/settings/connections"])).toBe("环境与连接");
-    expect(m(SETTINGS_NAV_LABELS["/settings/maintenance"])).toBe("维护与诊断");
+    expect(m(SETTINGS_NAV_LABELS["/settings/maintenance"])).toBe("运行与性能");
     expect(m(SETTINGS_NAV_LABELS["/settings/overnight-factory"])).toBe("夜间工场与邮箱");
     expect(m(SETTINGS_NAV_LABELS["/settings/memory-sync"])).toBe("记忆与同步");
     expect(m(SETTINGS_NAV_LABELS["/settings/updates"])).toBe("软件更新");
@@ -107,7 +107,7 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
       },
       {
         heading: "系统与关于",
-        labels: ["维护与诊断", "关于与更新"],
+        labels: ["运行与性能", "存储与清理", "关于与更新"],
       },
     ]);
 
@@ -450,7 +450,7 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
     expect(m(msg("Composer & sending"))).toBe("输入与发送");
     expect(m(msg("Reading & display"))).toBe("阅读与展示");
     expect(m(msg("Threads & defaults"))).toBe("线程与默认配置");
-    expect(m(msg("Background & cleanup"))).toBe("后台运行与清理");
+    expect(m(SETTINGS_SECTION_LABELS["/settings/storage"])).toBe("存储与清理");
     expect(m(msg("Service diagnostics"))).toBe("服务健康诊断");
     expect(m(msg("Telemetry & tracing"))).toBe("性能遥测与追踪");
     expect(m(msg("Tools & help"))).toBe("工具与帮助");
