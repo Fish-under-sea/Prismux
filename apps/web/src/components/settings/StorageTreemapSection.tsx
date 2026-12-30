@@ -5,7 +5,6 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   DatabaseIcon,
-  FilmIcon,
   FlameIcon,
   FolderGit2Icon,
   FolderOpenIcon,
@@ -13,21 +12,22 @@ import {
   HardDriveIcon,
   LayersIcon,
   LockIcon,
-  PlayIcon,
   ShieldCheckIcon,
   SlidersHorizontalIcon,
   Trash2Icon,
   XIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { formatBytes } from "../../lib/formatBytes";
 import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import {
   prismuxDaemonClient,
+  PrismuxDaemonError,
   type DaemonStorageAutoCleanupConfigDto,
   type DaemonStorageCleanResponse,
   type DaemonStorageInventoryResponse,
@@ -37,7 +37,7 @@ import {
 } from "../../prismux/daemonClient";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { ContinuityPillGroup } from "../../prismux/motion/ContinuityMotion";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -98,11 +98,23 @@ const TIER_META: Record<
   },
 };
 
-const ORPHAN_RETENTION_DAY_OPTIONS = [0, 7, 14, 30, 60] as const;
-const ARTIFACT_RETENTION_DAY_OPTIONS = [0, 7, 14, 30, 60, 90] as const;
-const SESSION_MEDIA_RETENTION_DAY_OPTIONS = [0, 7, 14, 30, 60] as const;
+function scanError(cause: unknown, disconnected: string, fallback: string) {
+  if (cause instanceof PrismuxDaemonError && cause.code === "DAEMON_UNAVAILABLE")
+    return disconnected;
+  return cause instanceof Error ? cause.message : fallback;
+}
+
+export interface LocalStorageMaintenance extends Partial<
+  Pick<DaemonStorageAutoCleanupConfigDto, "lastRunAt" | "lastRunFreedBytes">
+> {
+  readonly enabled: boolean;
+  readonly busy: boolean;
+  readonly run: () => Promise<void>;
+}
 
 export interface StorageTreemapSectionProps {
+  readonly canMaintain?: boolean;
+  readonly renderCleanupRules?: (local: LocalStorageMaintenance) => ReactNode;
   readonly id?: string | undefined;
   readonly inventory?: DaemonStorageInventoryResponse | null | undefined;
   readonly loading?: boolean | undefined;
@@ -113,6 +125,8 @@ export interface StorageTreemapSectionProps {
 
 export function StorageTreemapSection({
   id = "storage-treemap",
+  canMaintain = false,
+  renderCleanupRules,
   inventory: controlledInventory,
   loading: controlledLoading,
   error: controlledError,
@@ -160,36 +174,42 @@ export function StorageTreemapSection({
   const treemapHostRef = useRef<HTMLDivElement | null>(null);
   const [treemapBounds, setTreemapBounds] = useState<TreemapBounds>({ width: 1000, height: 320 });
 
+  const scanFailed = gt("Unable to scan local storage.");
+  const disconnected = gt("Daemon not connected");
+  const unavailable = !inventory && !!error;
   const canRevealInFolder =
     typeof window !== "undefined" &&
     typeof window.desktopBridge?.shell?.showItemInFolder === "function";
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- loads initial local storage inventory from daemon when component runs standalone
+  const scanRef = useRef<AbortController | null>(null);
+  const scan = useStableCallback(async (refresh: boolean) => {
+    scanRef.current?.abort();
+    const controller = new AbortController();
+    scanRef.current = controller;
+    const { signal } = controller;
+    try {
+      const data = await prismuxDaemonClient.getStorageInventory(refresh, signal);
+      if (signal.aborted) return;
+      setInternalInventory(data);
+      setInternalError(null);
+      setAutoCleanupOverride(null);
+    } catch (cause: unknown) {
+      if (signal.aborted) return;
+      setInternalError(scanError(cause, disconnected, scanFailed));
+    }
+    setInternalLoading(false);
+  });
+
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 独立显示时加载本机占用，切换菜单后中止未完成的请求。
   useEffect(() => {
     if (isControlled) return;
-    let cancelled = false;
-    void prismuxDaemonClient
-      .getStorageInventory(false)
-      .then((data) => {
-        if (cancelled) return;
-        setInternalInventory(data);
-        setInternalError(null);
-        setInternalLoading(false);
-      })
-      .catch((cause: unknown) => {
-        if (cancelled) return;
-        setInternalError(
-          cause instanceof Error ? cause.message : gt("Unable to scan local storage."),
-        );
-        setInternalLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [gt, isControlled]);
+    void scan(false);
+    return () => scanRef.current?.abort();
+  }, [isControlled, scan]);
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- observes treemap container dimensions via observeResize so Squarified Treemap aspect ratios match actual viewport width
   useEffect(() => {
+    if (unavailable) return;
     const element = treemapHostRef.current;
     if (!element) return;
     return observeResize(element, (entries) => {
@@ -203,7 +223,7 @@ export function StorageTreemapSection({
           : { width: nextWidth, height: nextHeight },
       );
     });
-  }, []);
+  }, [unavailable]);
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- handles Escape key dismissal for 2-step destructive confirmation panels
   useEffect(() => {
@@ -225,17 +245,7 @@ export function StorageTreemapSection({
       return;
     }
     setInternalLoading(true);
-    try {
-      const data = await prismuxDaemonClient.getStorageInventory(true);
-      setInternalInventory(data);
-      setInternalError(null);
-      setAutoCleanupOverride(null);
-    } catch (cause: unknown) {
-      setInternalError(
-        cause instanceof Error ? cause.message : gt("Unable to scan local storage."),
-      );
-    }
-    setInternalLoading(false);
+    await scan(true);
   };
 
   const applyInventoryUpdate = (next: DaemonStorageInventoryResponse) => {
@@ -248,11 +258,13 @@ export function StorageTreemapSection({
     }
   };
 
+  const maintenanceBusy = cleaningMode !== null || savingAutoRules;
+  const cannotClean = !canMaintain || maintenanceBusy || loading;
   const runCleanAction = async (
     mode: "disposable" | "managed" | "compact" | "single",
     execute: () => Promise<DaemonStorageCleanResponse>,
   ) => {
-    if (cleaningMode !== null) return;
+    if (cannotClean) return;
     setCleaningMode(mode);
     setLastCleanSummary(null);
     try {
@@ -298,7 +310,7 @@ export function StorageTreemapSection({
   };
 
   const handleUpdateAutoCleanup = async (patch: Partial<DaemonStorageAutoCleanupConfigDto>) => {
-    if (savingAutoRules) return;
+    if (cannotClean) return;
     setSavingAutoRules(true);
     try {
       const res = await prismuxDaemonClient.updateStorageAutoCleanupConfig(patch);
@@ -318,7 +330,7 @@ export function StorageTreemapSection({
   };
 
   const handleRunAutoCleanupNow = async () => {
-    if (cleaningMode !== null) return;
+    if (cannotClean) return;
     setCleaningMode("auto");
     setLastCleanSummary(null);
     try {
@@ -334,7 +346,7 @@ export function StorageTreemapSection({
       });
       toastManager.add({
         type: result.errors.length > 0 ? "warning" : "success",
-        title: gt("Auto-cleanup guardrails finished"),
+        title: gt("Local maintenance complete"),
         description: gt("Freed {bytes} across {count} items.", {
           bytes: formatBytes(result.freedBytes),
           count: result.removedCount,
@@ -418,17 +430,6 @@ export function StorageTreemapSection({
     "disposable",
   ).reduce((sum, item) => sum + item.bytes, 0);
   const cleanableManagedItems = collectCleanableNodesByTier(scopeCategories, "managed");
-  const allManagedItems = collectCleanableNodesByTier(
-    resolveScopeCategories(inventory, "all"),
-    "managed",
-  );
-  const cleanableSessionMediaItems = allManagedItems.filter(
-    (item) => item.cleanAction === "clean-session-media",
-  );
-  const cleanableSessionMediaBytes = cleanableSessionMediaItems.reduce(
-    (sum, item) => sum + item.bytes,
-    0,
-  );
   const managedRequest = buildScopeManagedCleanRequest(scopeCategories, selectedManagedIds);
 
   const surgingHighlights = inventory?.surgingHighlights ?? [];
@@ -436,36 +437,37 @@ export function StorageTreemapSection({
     .filter((item) => item.tier === "disposable" && item.cleanable)
     .map((item) => item.id);
 
-  const autoCleanupConfig: DaemonStorageAutoCleanupConfigDto = autoCleanupOverride ??
-    inventory?.autoCleanup ?? {
-      stateDbWalMaintenance: true,
-      orphanAttachmentRetentionDays: 14,
-      archivedArtifactRetentionDays: 30,
-      sessionMediaRetentionDays: 14,
-      autoCleanDisposableOverQuota: true,
-      lastRunAt: null,
-      lastRunFreedBytes: 0,
-      lastRunRemovedCount: 0,
-    };
+  // 老版 Daemon 的「立即执行」还会删除会话文件，不能与新规则一起触发。
+  const config = autoCleanupOverride ?? inventory?.autoCleanup;
+  const autoCleanupConfig =
+    config &&
+    !(
+      "sessionMediaRetentionDays" in config ||
+      "orphanAttachmentRetentionDays" in config ||
+      "archivedArtifactRetentionDays" in config
+    )
+      ? config
+      : null;
+  const localMaintenance = {
+    enabled:
+      canMaintain &&
+      !!(
+        autoCleanupConfig?.stateDbWalMaintenance || autoCleanupConfig?.autoCleanDisposableOverQuota
+      ),
+    busy: canMaintain && (maintenanceBusy || loading),
+    run: handleRunAutoCleanupNow,
+    ...(autoCleanupConfig
+      ? {
+          lastRunAt: autoCleanupConfig.lastRunAt,
+          lastRunFreedBytes: autoCleanupConfig.lastRunFreedBytes,
+        }
+      : {}),
+  };
 
   const openManagedConfirm = () => {
     if (cleanableManagedItems.length === 0) return;
     setPendingSingleCleanNode(null);
-    setSelectedManagedIds(new Set(cleanableManagedItems.map((entry) => entry.id)));
-    setManagedConfirmOpen(true);
-  };
-
-  const openSessionMediaConfirm = () => {
-    if (cleanableSessionMediaItems.length === 0) return;
-    setPendingSingleCleanNode(null);
-    const inCurrentScope = cleanableManagedItems.filter(
-      (item) => item.cleanAction === "clean-session-media",
-    );
-    if (inCurrentScope.length < cleanableSessionMediaItems.length) {
-      setActiveScope("all");
-      setDrillPathIds([]);
-    }
-    setSelectedManagedIds(new Set(cleanableSessionMediaItems.map((entry) => entry.id)));
+    setSelectedManagedIds(new Set());
     setManagedConfirmOpen(true);
   };
 
@@ -480,9 +482,6 @@ export function StorageTreemapSection({
       return next;
     });
   };
-
-  const formatRetentionOptionLabel = (days: number) =>
-    days === 0 ? gt("Disabled") : gt("{days} days", { days });
 
   const scopeTabs: readonly {
     readonly id: StorageViewScope;
@@ -505,7 +504,38 @@ export function StorageTreemapSection({
           ? gt("All tracked storage")
           : gt("All local storage");
 
-  return (
+  const rescan = (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            size="icon-micro"
+            variant="ghost"
+            disabled={loading || maintenanceBusy}
+            onClick={() => void handleRefresh()}
+            aria-label={gt("Rescan local storage")}
+          >
+            <RefreshIcon size="xs" refreshing={loading} />
+          </Button>
+        }
+      />
+      <TooltipPopup side="top">
+        <T>Rescan local storage</T>
+      </TooltipPopup>
+    </Tooltip>
+  );
+  const treemap = unavailable ? (
+    <SettingsSection
+      id={id}
+      title={gt("Local storage & directory footprint")}
+      variant="plain"
+      headerAction={rescan}
+    >
+      <p role="status" className="px-1 text-xs text-muted-foreground">
+        {error}
+      </p>
+    </SettingsSection>
+  ) : (
     <SettingsSection
       id={id}
       title={gt("Local storage & directory footprint")}
@@ -531,64 +561,26 @@ export function StorageTreemapSection({
               })}
             </span>
           ) : null}
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  size="icon-micro"
-                  variant="ghost"
-                  disabled={loading || cleaningMode !== null}
-                  onClick={() => void handleRefresh()}
-                  aria-label={gt("Rescan local storage")}
-                >
-                  <RefreshIcon size="xs" refreshing={loading} />
-                </Button>
-              }
-            />
-            <TooltipPopup side="top">
-              <T>Rescan local storage</T>
-            </TooltipPopup>
-          </Tooltip>
+          {rescan}
         </div>
       }
     >
       <div className="overflow-hidden rounded-[inherit]">
         {/* 4-Scope Segmented View Switcher (Light / Dark / Liquid Glass tri-mode) */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-muted/10 px-4 py-2.5 sm:px-5">
-          <div
-            role="tablist"
-            aria-label={gt("Storage view scope")}
-            className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-border/60 bg-muted/25 p-1"
-          >
-            {scopeTabs.map((tab) => {
-              const Icon = tab.icon;
-              const isActive = activeScope === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={isActive}
-                  data-testid={`storage-scope-tab-${tab.id}`}
-                  onClick={() => switchScope(tab.id)}
-                  className={cn(
-                    "inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none",
-                    isActive
-                      ? "border-border/70 bg-card/90 text-foreground shadow-xs"
-                      : "border-transparent text-muted-foreground hover:bg-muted/45 hover:text-foreground",
-                  )}
-                >
-                  <Icon className="size-3.5 shrink-0" aria-hidden />
-                  <span>{tab.label}</span>
-                  {inventory ? (
-                    <span className="font-mono text-3xs tabular-nums text-muted-foreground">
-                      {formatBytes(tab.bytes)}
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })}
-          </div>
+          <ContinuityPillGroup<StorageViewScope>
+            value={activeScope}
+            ariaLabel={gt("Storage view scope")}
+            className="flex-wrap rounded-3xl [&>button]:max-w-full [&>button]:whitespace-normal [&>button]:wrap-anywhere"
+            size="sm"
+            onChange={switchScope}
+            options={scopeTabs.map(({ id, label, bytes, icon: Icon }) => ({
+              id,
+              label,
+              icon: <Icon className="size-3.5 shrink-0" aria-hidden />,
+              ...(inventory ? { badge: formatBytes(bytes) } : {}),
+            }))}
+          />
           {activeScope === "agents" ? (
             <span className="text-3xs text-muted-foreground">
               <T>Credentials, settings, skills, and databases are strictly read-only protected.</T>
@@ -633,7 +625,7 @@ export function StorageTreemapSection({
                 type="button"
                 size="xs"
                 variant="outline"
-                disabled={cleaningMode !== null}
+                disabled={cannotClean}
                 onClick={() =>
                   void runCleanAction("disposable", () =>
                     prismuxDaemonClient.cleanStorage({ targetIds: surgingDisposableIds }),
@@ -950,7 +942,7 @@ export function StorageTreemapSection({
                     type="button"
                     size="xs"
                     variant="ghost"
-                    disabled={cleaningMode !== null}
+                    disabled={cannotClean}
                     onClick={() => handleRequestNodeClean(inspectedNode)}
                   >
                     <Trash2Icon className="size-3" />
@@ -1015,7 +1007,7 @@ export function StorageTreemapSection({
                         type="button"
                         size="sm"
                         variant="outline"
-                        disabled={!disposableRequest || cleaningMode !== null}
+                        disabled={!disposableRequest || cannotClean}
                         onClick={() => {
                           if (!disposableRequest) return;
                           void runCleanAction("disposable", () =>
@@ -1053,38 +1045,7 @@ export function StorageTreemapSection({
                         type="button"
                         size="sm"
                         variant="outline"
-                        disabled={cleanableSessionMediaItems.length === 0 || cleaningMode !== null}
-                        onClick={openSessionMediaConfirm}
-                      >
-                        <FilmIcon className="size-3.5" />
-                        <T>Clean recordings & screenshots…</T>
-                        {cleanableSessionMediaBytes > 0 ? (
-                          <span className="font-mono text-2xs tabular-nums text-muted-foreground">
-                            ({formatBytes(cleanableSessionMediaBytes)})
-                          </span>
-                        ) : null}
-                      </Button>
-                    </span>
-                  }
-                />
-                <TooltipPopup side="top">
-                  {cleanableSessionMediaItems.length === 0
-                    ? gt("No session recordings, screenshots, or pulled device files detected.")
-                    : gt(
-                        "Clean browser/device recordings, screenshots, and pulled device files while keeping Plans and Walkthroughs intact.",
-                      )}
-                </TooltipPopup>
-              </Tooltip>
-
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <span className="inline-flex">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={cleanableManagedItems.length === 0 || cleaningMode !== null}
+                        disabled={cleanableManagedItems.length === 0 || cannotClean}
                         onClick={() => {
                           if (managedConfirmOpen) {
                             setManagedConfirmOpen(false);
@@ -1094,7 +1055,7 @@ export function StorageTreemapSection({
                         }}
                       >
                         <FolderOpenIcon className="size-3.5" />
-                        <T>Clean managed assets…</T>
+                        <T>Custom cleanup…</T>
                       </Button>
                     </span>
                   }
@@ -1114,7 +1075,7 @@ export function StorageTreemapSection({
                         type="button"
                         size="sm"
                         variant="outline"
-                        disabled={cleaningMode !== null}
+                        disabled={cannotClean}
                         onClick={() =>
                           void runCleanAction("compact", () =>
                             prismuxDaemonClient.cleanStorage(buildCompactDatabaseCleanRequest()),
@@ -1137,10 +1098,11 @@ export function StorageTreemapSection({
                 size="sm"
                 variant={autoRulesOpen ? "secondary" : "ghost"}
                 onClick={() => setAutoRulesOpen((prev) => !prev)}
-                aria-expanded={autoRulesOpen}
+                disabled={!autoCleanupConfig}
+                aria-expanded={autoRulesOpen && !!autoCleanupConfig}
               >
                 <SlidersHorizontalIcon className="size-3.5" />
-                <T>Auto-cleanup rules</T>
+                <T>Local maintenance</T>
               </Button>
             </div>
 
@@ -1173,49 +1135,25 @@ export function StorageTreemapSection({
           </div>
 
           {/* Configurable Auto-Cleanup Guardrail Drawer */}
-          {autoRulesOpen ? (
+          {autoRulesOpen && autoCleanupConfig ? (
             <div
               role="region"
-              aria-label={gt("Auto-cleanup guardrail settings")}
+              aria-label={gt("Local maintenance")}
               className="mt-3 rounded-xl border border-border/65 bg-card/70 p-3.5 backdrop-blur-sm"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 pb-2.5">
-                <div className="space-y-0.5">
-                  <div className="text-xs font-semibold text-foreground">
-                    <T>Automatic storage cleanup guardrails</T>
-                  </div>
-                  <div className="text-3xs text-muted-foreground">
-                    <T>
-                      Runs periodically in the background. Protected databases, credentials, active
-                      threads, and dirty Git worktrees are never touched.
-                    </T>
-                  </div>
-                </div>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  disabled={cleaningMode !== null || savingAutoRules}
-                  onClick={() => void handleRunAutoCleanupNow()}
-                >
-                  <PlayIcon className="size-3" />
-                  {cleaningMode === "auto" ? gt("Running…") : gt("Run guardrails now")}
-                </Button>
-              </div>
-
-              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <div className="grid gap-3 sm:grid-cols-2">
                 <label className="flex items-center justify-between gap-3 rounded-lg border border-border/55 bg-muted/15 px-3 py-2 text-xs">
                   <span className="space-y-0.5">
                     <span className="block font-medium text-foreground">
-                      <T>State database WAL auto-maintenance</T>
+                      <T>Database maintenance</T>
                     </span>
                     <span className="block text-3xs text-muted-foreground">
-                      <T>Periodically checkpoints statev2.sqlite WAL to prevent disk bloat.</T>
+                      <T>Periodically checkpoint state data and compact the memory database.</T>
                     </span>
                   </span>
                   <Switch
                     checked={autoCleanupConfig.stateDbWalMaintenance}
-                    disabled={savingAutoRules}
+                    disabled={cannotClean}
                     onCheckedChange={(checked) =>
                       void handleUpdateAutoCleanup({ stateDbWalMaintenance: checked })
                     }
@@ -1229,138 +1167,25 @@ export function StorageTreemapSection({
                     </span>
                     <span className="block text-3xs text-muted-foreground">
                       <T>
-                        Only sweeps disposable caches and old logs when C-drive usage exceeds 5 GiB.
+                        Remove regenerable caches and old installers when Prismux exceeds its
+                        storage limit.
                       </T>
                     </span>
                   </span>
                   <Switch
                     checked={autoCleanupConfig.autoCleanDisposableOverQuota}
-                    disabled={savingAutoRules}
+                    disabled={cannotClean}
                     onCheckedChange={(checked) =>
                       void handleUpdateAutoCleanup({ autoCleanDisposableOverQuota: checked })
                     }
                   />
                 </label>
-
-                <div className="flex items-center justify-between gap-3 rounded-lg border border-border/55 bg-muted/15 px-3 py-2 text-xs">
-                  <div className="space-y-0.5">
-                    <div className="font-medium text-foreground">
-                      <T>Orphan attachment retention</T>
-                    </div>
-                    <div className="text-3xs text-muted-foreground">
-                      <T>Removes unreferenced thread attachments older than the selected window.</T>
-                    </div>
-                  </div>
-                  <Select
-                    value={String(autoCleanupConfig.orphanAttachmentRetentionDays)}
-                    disabled={savingAutoRules}
-                    onValueChange={(value) => {
-                      const days = Number(value);
-                      if (Number.isFinite(days)) {
-                        void handleUpdateAutoCleanup({ orphanAttachmentRetentionDays: days });
-                      }
-                    }}
-                  >
-                    <SelectTrigger size="sm" className="w-28 shrink-0">
-                      <SelectValue>
-                        {formatRetentionOptionLabel(
-                          autoCleanupConfig.orphanAttachmentRetentionDays,
-                        )}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup align="end">
-                      {ORPHAN_RETENTION_DAY_OPTIONS.map((days) => (
-                        <SelectItem key={days} value={String(days)}>
-                          {formatRetentionOptionLabel(days)}
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                </div>
-
-                <div className="flex items-center justify-between gap-3 rounded-lg border border-border/55 bg-muted/15 px-3 py-2 text-xs">
-                  <div className="space-y-0.5">
-                    <div className="font-medium text-foreground">
-                      <T>Session media retention</T>
-                    </div>
-                    <div className="text-3xs text-muted-foreground">
-                      <T>
-                        Prunes recordings, screenshots, and pulled device files older than the
-                        selected window while keeping Plans intact.
-                      </T>
-                    </div>
-                  </div>
-                  <Select
-                    value={String(autoCleanupConfig.sessionMediaRetentionDays ?? 14)}
-                    disabled={savingAutoRules}
-                    onValueChange={(value) => {
-                      const days = Number(value);
-                      if (Number.isFinite(days)) {
-                        void handleUpdateAutoCleanup({ sessionMediaRetentionDays: days });
-                      }
-                    }}
-                  >
-                    <SelectTrigger size="sm" className="w-28 shrink-0">
-                      <SelectValue>
-                        {formatRetentionOptionLabel(
-                          autoCleanupConfig.sessionMediaRetentionDays ?? 14,
-                        )}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup align="end">
-                      {SESSION_MEDIA_RETENTION_DAY_OPTIONS.map((days) => (
-                        <SelectItem key={days} value={String(days)}>
-                          {formatRetentionOptionLabel(days)}
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                </div>
-
-                <div className="flex items-center justify-between gap-3 rounded-lg border border-border/55 bg-muted/15 px-3 py-2 text-xs">
-                  <div className="space-y-0.5">
-                    <div className="font-medium text-foreground">
-                      <T>Archived session artifact retention</T>
-                    </div>
-                    <div className="text-3xs text-muted-foreground">
-                      <T>
-                        Prunes Plans, Walkthroughs, recordings, and screenshots for archived or
-                        deleted threads.
-                      </T>
-                    </div>
-                  </div>
-                  <Select
-                    value={String(autoCleanupConfig.archivedArtifactRetentionDays)}
-                    disabled={savingAutoRules}
-                    onValueChange={(value) => {
-                      const days = Number(value);
-                      if (Number.isFinite(days)) {
-                        void handleUpdateAutoCleanup({ archivedArtifactRetentionDays: days });
-                      }
-                    }}
-                  >
-                    <SelectTrigger size="sm" className="w-28 shrink-0">
-                      <SelectValue>
-                        {formatRetentionOptionLabel(
-                          autoCleanupConfig.archivedArtifactRetentionDays,
-                        )}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup align="end">
-                      {ARTIFACT_RETENTION_DAY_OPTIONS.map((days) => (
-                        <SelectItem key={days} value={String(days)}>
-                          {formatRetentionOptionLabel(days)}
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                </div>
               </div>
 
-              {autoCleanupConfig.lastRunAt ? (
+              {!localMaintenance.enabled && autoCleanupConfig.lastRunAt ? (
                 <div className="mt-2.5 flex flex-wrap items-center gap-2 text-3xs text-muted-foreground">
                   <span>
-                    {gt("Last guardrail run: {time} · Freed {bytes} ({count} items)", {
+                    {gt("Last local maintenance: {time} · Freed {bytes} ({count} items)", {
                       time: new Date(autoCleanupConfig.lastRunAt).toLocaleString(),
                       bytes: formatBytes(autoCleanupConfig.lastRunFreedBytes ?? 0),
                       count: autoCleanupConfig.lastRunRemovedCount ?? 0,
@@ -1407,7 +1232,7 @@ export function StorageTreemapSection({
                   type="button"
                   size="xs"
                   variant="destructive"
-                  disabled={cleaningMode !== null}
+                  disabled={cannotClean}
                   onClick={() =>
                     void runCleanAction("single", () =>
                       prismuxDaemonClient.cleanStorage({
@@ -1447,7 +1272,7 @@ export function StorageTreemapSection({
                     type="button"
                     size="xs"
                     variant="destructive"
-                    disabled={!managedRequest || cleaningMode !== null}
+                    disabled={!managedRequest || cannotClean}
                     onClick={() => {
                       if (!managedRequest) return;
                       void runCleanAction("managed", () =>
@@ -1582,7 +1407,7 @@ export function StorageTreemapSection({
                                 type="button"
                                 size="icon-micro"
                                 variant="ghost-muted"
-                                disabled={cleaningMode !== null}
+                                disabled={cannotClean}
                                 aria-label={gt("Clean {name}", { name: node.name })}
                                 onClick={() => handleRequestNodeClean(node)}
                               >
@@ -1625,5 +1450,11 @@ export function StorageTreemapSection({
         </div>
       </div>
     </SettingsSection>
+  );
+  return (
+    <>
+      {renderCleanupRules?.(localMaintenance)}
+      {treemap}
+    </>
   );
 }

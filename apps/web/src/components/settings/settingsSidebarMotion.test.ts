@@ -65,7 +65,7 @@ describe("settings sidebar navigation grouping, deduplication & conflict cleanup
         "/settings/source-control",
       ],
       ["/settings/plugins", "/settings/sync", "/settings/connections"],
-      ["/settings/maintenance", "/settings/about"],
+      ["/settings/maintenance", "/settings/storage", "/settings/about"],
     ]);
 
     const flatWindows = groupsWindows.flatMap((group) => group.paths);
@@ -144,9 +144,9 @@ describe("settings sidebar navigation grouping, deduplication & conflict cleanup
       "Source control & worktrees",
     );
     expect(decodeMsg(SETTINGS_NAV_LABELS["/settings/connections"])).toBe("Environments & SSH");
-    expect(decodeMsg(SETTINGS_NAV_LABELS["/settings/maintenance"])).toBe(
-      "Maintenance & diagnostics",
-    );
+    expect(decodeMsg(SETTINGS_NAV_LABELS["/settings/maintenance"])).toBe("Runtime & performance");
+    expect(decodeMsg(SETTINGS_NAV_LABELS["/settings/storage"])).toBe("Storage & cleanup");
+    expect(decodeMsg(settingsBreadcrumbLabel("/settings/storage") ?? "")).toBe("Storage & cleanup");
     expect(decodeMsg(SETTINGS_NAV_LABELS["/settings/about"])).toBe("About & Updates");
     expect(decodeMsg(settingsBreadcrumbLabel("/settings/providers") ?? "")).toBe(
       "Agent configurator",
@@ -165,7 +165,7 @@ describe("settings sidebar navigation grouping, deduplication & conflict cleanup
     expect(decodeMsg(settingsBreadcrumbLabel("/settings/chat") ?? "")).toBe("Chat");
     expect(decodeMsg(settingsBreadcrumbLabel("/settings/about") ?? "")).toBe("About & Updates");
     expect(decodeMsg(settingsBreadcrumbLabel("/settings/maintenance") ?? "")).toBe(
-      "Maintenance & diagnostics",
+      "Runtime & performance",
     );
   });
 
@@ -327,6 +327,7 @@ describe("settings sidebar indicator motion state machine", () => {
     expect(slideStyle.height).toBe("28px");
     expect(slideStyle.opacity).toBe(1);
     expect(slideStyle.transitionProperty).toBe("transform, height, opacity");
+    expect(slideStyle.transitionTimingFunction).toContain("var(--pmx-ease-spring)");
 
     // Cross-group move: Group 1 -> Group 2 => crossfade (old fades out in place, new fades in)
     const crossfaded = transitionIndicatorState(

@@ -38,6 +38,7 @@ export type SettingsPath =
   | "/settings/access"
   | "/settings/secrets"
   | "/settings/maintenance"
+  | "/settings/storage"
   | "/settings/labs"
   | "/settings/about"
   | "/settings/archived"
@@ -120,7 +121,8 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/connections": msg("Environments & SSH"),
   "/settings/access": msg("Sharing & access"),
   "/settings/secrets": msg("Secrets"),
-  "/settings/maintenance": msg("Maintenance & diagnostics"),
+  "/settings/maintenance": msg("Runtime & performance"),
+  "/settings/storage": msg("Storage & cleanup"),
   "/settings/labs": msg("Labs"),
   "/settings/about": msg("About"),
   "/settings/voice": msg("Voice"),
@@ -198,7 +200,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   {
     id: "system-about",
     heading: msg("System & about"),
-    paths: ["/settings/maintenance", "/settings/about"],
+    paths: ["/settings/maintenance", "/settings/storage", "/settings/about"],
   },
 ];
 
@@ -309,11 +311,27 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
-    id: "storage-delete-now",
-    title: msg("Delete now"),
-    to: "/settings/maintenance",
+    id: "storage-treemap",
+    title: msg("Local storage & directory footprint"),
+    to: "/settings/storage",
     scope: "environment-defaults",
-    searchTerms: [msg("storage cleanup run now results report removed kept failed")],
+    primaryEnvironmentOnly: true,
+    searchTerms: [
+      msg("Local maintenance"),
+      msg("Custom cleanup…"),
+      msg("Compact database"),
+      msg("Clean regenerable cache"),
+    ],
+  },
+  {
+    id: "storage-delete-now",
+    title: msg("Clean up by rule"),
+    to: "/settings/storage",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg("Run cleanup"),
+      msg("storage cleanup run now results report removed kept failed"),
+    ],
   },
   {
     id: "storage-worktrees",
@@ -347,9 +365,12 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "storage-artifacts",
     title: msg("Artifacts and logs"),
-    to: "/settings/maintenance",
+    to: "/settings/storage",
     scope: "environment-defaults",
     searchTerms: [
+      msg("Orphan attachment retention"),
+      msg("Clean archived thread artifacts"),
+      msg("Delete session artifacts with deleted threads"),
       msg(
         "disk storage delete old browser artifacts screenshots captures rotated logs cleanup retention",
       ),
@@ -1599,6 +1620,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/secrets": null,
   "/settings/scheduled-tasks": null,
   "/settings/maintenance": null,
+  "/settings/storage": "environment-defaults",
   "/settings/labs": null,
   "/settings/about": null,
   "/settings/archived": "project-defaults",
@@ -1613,13 +1635,14 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
 
 const RENAMED_SETTINGS_PATHS: Readonly<Record<string, SettingsPath>> = {
   "/settings/integrations": "/settings/browser",
-  "/settings/storage": "/settings/maintenance",
   "/settings/beta": "/settings/general",
   "/settings/labs": "/settings/general",
   "/settings/updates": "/settings/about",
   "/settings/memory-sync": "/settings/memory",
 };
 const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
+  "/settings/maintenance",
+  "/settings/storage",
   "/settings/general",
   "/settings/appearance",
   "/settings/chat",
@@ -1648,7 +1671,13 @@ const MOVED_SECTION_ANCHORS: Readonly<Record<string, SettingsPath>> = {
   worktrees: "/settings/source-control",
   diffs: "/settings/source-control",
   devices: "/settings/browser",
+  runtime: "/settings/maintenance",
+  background: "/settings/maintenance",
+  telemetry: "/settings/maintenance",
+  processes: "/settings/maintenance",
   diagnostics: "/settings/maintenance",
+  "storage-cleanup": "/settings/storage",
+  "storage-cleanup-last-run": "/settings/storage",
   about: "/settings/about",
   sync: "/settings/sync",
   "prismux-sync": "/settings/sync",

@@ -1,13 +1,8 @@
-import {
-  type CSSProperties,
-  type KeyboardEvent,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { msg } from "gt-react";
+import { m } from "../../i18n/messages";
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn } from "../../lib/utils";
 import { useContinuityIndicator } from "../../prismux/motion/ContinuityMotion";
 import {
@@ -130,7 +125,7 @@ export function SettingsSegmentedTabs({
   activeTabId,
   onTabChange,
   trailingAction,
-  ariaLabel = "Settings sections",
+  ariaLabel,
   className,
   panelClassName,
   syncHash = true,
@@ -173,23 +168,20 @@ export function SettingsSegmentedTabs({
   })();
 
   const {
-    geometry: capsuleGeometry,
-    moving: capsuleMoving,
+    indicatorRef,
+    indicatorStyle,
     direction: slideDirection,
   } = useContinuityIndicator(resolvedTabId, tabListRef, tabButtonRefs);
 
-  const selectTab = useCallback(
-    (nextTabId: string) => {
-      if (!tabs.some((tab) => tab.id === nextTabId)) return;
-      if (!isControlled) {
-        setUncontrolledTabId(nextTabId);
-      }
-      if (nextTabId !== resolvedTabId) {
-        onTabChange?.(nextTabId);
-      }
-    },
-    [isControlled, onTabChange, resolvedTabId, tabs],
-  );
+  const selectTab = useStableCallback((nextTabId: string) => {
+    if (!tabs.some((tab) => tab.id === nextTabId)) return;
+    if (!isControlled) {
+      setUncontrolledTabId(nextTabId);
+    }
+    if (nextTabId !== resolvedTabId) {
+      onTabChange?.(nextTabId);
+    }
+  });
 
   // Sync controlled parent state when a new searchTargetId arrives (never snaps back on manual clicks).
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- propagates router hash deep-link selection to controlled tab owners
@@ -217,8 +209,7 @@ export function SettingsSegmentedTabs({
     return undefined;
   }, [resolvedTabId, searchTargetId, selectTab, syncHash, tabs]);
 
-  // Listen to browser hashchange and explicit settings-reveal events so deep links
-  // inside inactive tabs automatically switch tabs and scroll smoothly into view.
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 同步浏览器锚点与设置搜索的外部定位事件。
   useEffect(() => {
     if (!syncHash || typeof window === "undefined") return;
 
@@ -254,7 +245,7 @@ export function SettingsSegmentedTabs({
     };
   }, [resolvedTabId, selectTab, syncHash, tabs]);
 
-  // After switching into the target tab, scroll the newly mounted anchor into view.
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 等目标标签挂载后将对应 DOM 锚点滚入视口。
   useEffect(() => {
     const pending = pendingScrollRef.current;
     if (!pending || typeof window === "undefined") return;
@@ -280,14 +271,6 @@ export function SettingsSegmentedTabs({
     tabButtonRefs.current.get(nextId)?.focus();
   };
 
-  const capsuleIndicatorStyle: CSSProperties | undefined = capsuleGeometry.ready
-    ? {
-        width: `${capsuleGeometry.width}px`,
-        height: `${capsuleGeometry.height}px`,
-        transform: `translate3d(${capsuleGeometry.x}px, ${capsuleGeometry.y}px, 0) scaleY(${capsuleMoving ? 0.91 : 1})`,
-      }
-    : undefined;
-
   const panelEnterClass =
     slideDirection === "right"
       ? "pmx-continuity-panel-enter-right"
@@ -301,16 +284,17 @@ export function SettingsSegmentedTabs({
         <div
           ref={tabListRef}
           role="tablist"
-          aria-label={ariaLabel}
+          aria-label={ariaLabel ?? m(msg("Settings sections"))}
           data-slot="tabs-list"
-          className="relative inline-flex max-w-full flex-wrap items-center gap-1 rounded-full border border-border/65 bg-muted/45 p-1"
+          className="relative inline-flex min-w-0 max-w-full flex-wrap items-center gap-1 rounded-3xl border border-border/65 bg-muted/45 p-1"
         >
-          {capsuleGeometry.ready ? (
+          {indicatorStyle ? (
             <span
+              ref={indicatorRef}
               aria-hidden="true"
               data-slot="tabs-sliding-capsule"
-              style={capsuleIndicatorStyle}
-              className="pmx-continuity-capsule-indicator pointer-events-none absolute top-0 left-0 z-0 rounded-full border border-border/75 bg-background/95 shadow-[0_2px_8px_-3px_rgba(15,23,42,0.18)] dark:bg-card/95 dark:shadow-[0_4px_12px_-4px_rgba(0,0,0,0.55)]"
+              style={indicatorStyle}
+              className="pmx-continuity-capsule-indicator pointer-events-none absolute top-0 left-0 z-0 rounded-full border border-border/75 bg-background/95 shadow-sm dark:bg-card/95 dark:shadow-md"
             />
           ) : null}
           {tabs.map((tab) => {
@@ -332,26 +316,27 @@ export function SettingsSegmentedTabs({
                 aria-selected={isActive}
                 tabIndex={isActive ? 0 : -1}
                 data-slot="tabs-trigger"
+                data-indicated={indicatorStyle ? "" : undefined}
                 data-tab-id={tab.id}
                 data-active={isActive ? "" : undefined}
                 onClick={() => selectTab(tab.id)}
                 onKeyDown={(event) => handleTabKeyDown(event, tab.id)}
                 className={cn(
-                  "relative z-1 inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-full border border-transparent px-3.5 py-1 text-xs font-medium whitespace-nowrap transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none",
+                  "relative z-1 inline-flex min-h-7 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-transparent px-3.5 py-1 text-xs font-medium whitespace-nowrap transition-[color] duration-150 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none",
                   isActive
                     ? cn(
                         "font-semibold text-foreground",
-                        !capsuleGeometry.ready && "bg-background shadow-xs",
+                        !indicatorStyle && "bg-background shadow-xs",
                       )
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                <span>{tab.label}</span>
+                <span className="truncate">{tab.label}</span>
                 {tab.badge !== undefined && tab.badge !== "" ? (
                   <span
                     data-slot="settings-tab-badge"
                     className={cn(
-                      "inline-flex min-w-4 items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] leading-none font-medium tabular-nums transition-colors duration-150",
+                      "inline-flex min-w-4 items-center justify-center rounded-full px-1.5 py-0.5 text-3xs leading-none font-medium tabular-nums transition-colors duration-150",
                       isActive
                         ? "bg-primary/14 text-primary"
                         : "bg-foreground/8 text-muted-foreground",

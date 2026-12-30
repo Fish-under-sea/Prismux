@@ -544,6 +544,7 @@ export class StorageQuotaService {
     cachedAtMs: number;
   } | null = null;
   private inflightScan: Promise<StorageInventoryResponse> | null = null;
+  private inflightMaintenance: Promise<StorageAutoCleanupRunResult> | null = null;
   private lastCategorySpecs = new Map<string, CategoryCleanSpec>();
   private lastChildTargets = new Map<string, ChildTargetDescriptor>();
   private autoCleanupTimer: ReturnType<typeof setInterval> | null = null;
@@ -598,21 +599,6 @@ export class StorageQuotaService {
         typeof patch.stateDbWalMaintenance === "boolean"
           ? patch.stateDbWalMaintenance
           : current.stateDbWalMaintenance,
-      orphanAttachmentRetentionDays:
-        typeof patch.orphanAttachmentRetentionDays === "number" &&
-        Number.isFinite(patch.orphanAttachmentRetentionDays)
-          ? Math.max(0, Math.min(365, Math.round(patch.orphanAttachmentRetentionDays)))
-          : current.orphanAttachmentRetentionDays,
-      archivedArtifactRetentionDays:
-        typeof patch.archivedArtifactRetentionDays === "number" &&
-        Number.isFinite(patch.archivedArtifactRetentionDays)
-          ? Math.max(0, Math.min(365, Math.round(patch.archivedArtifactRetentionDays)))
-          : current.archivedArtifactRetentionDays,
-      sessionMediaRetentionDays:
-        typeof patch.sessionMediaRetentionDays === "number" &&
-        Number.isFinite(patch.sessionMediaRetentionDays)
-          ? Math.max(0, Math.min(365, Math.round(patch.sessionMediaRetentionDays)))
-          : current.sessionMediaRetentionDays,
       autoCleanDisposableOverQuota:
         typeof patch.autoCleanDisposableOverQuota === "boolean"
           ? patch.autoCleanDisposableOverQuota
@@ -644,15 +630,22 @@ export class StorageQuotaService {
     }
   }
 
-  async runAutoCleanupNow(): Promise<StorageAutoCleanupRunResult> {
+  runAutoCleanupNow(): Promise<StorageAutoCleanupRunResult> {
+    // 定时器和手动按钮可能在同一时刻触发，共用正在执行的维护任务。
+    this.inflightMaintenance ??= this.runMaintenance().finally(() => {
+      this.inflightMaintenance = null;
+    });
+    return this.inflightMaintenance;
+  }
+
+  private async runMaintenance(): Promise<StorageAutoCleanupRunResult> {
     const config = await loadAutoCleanupConfig(this.baseDir);
-    const nowMs = this.now();
     let freedBytes = 0;
     let removedCount = 0;
     const actionsExecuted: string[] = [];
     const errors: string[] = [];
 
-    // 1. State & Memory SQLite WAL maintenance
+    // 主状态库和记忆库维护
     if (config.stateDbWalMaintenance) {
       let ranDbMaint = false;
       if (this.memoryStore) {
@@ -676,220 +669,7 @@ export class StorageQuotaService {
       }
     }
 
-    const retention = await this.client.retention();
-
-    // 2. Orphan attachment cleanup (strictly requires statev2.sqlite thread list to avoid touching active threads)
-    if (config.orphanAttachmentRetentionDays > 0 && retention.available) {
-      const cutoffMs = nowMs - config.orphanAttachmentRetentionDays * 24 * 60 * 60 * 1000;
-      const attachRoots = [
-        join(this.baseDir, "attachments"),
-        join(this.baseDir, "userdata", "attachments"),
-      ];
-      let removedAny = false;
-      for (const attachRoot of attachRoots) {
-        const children = await readdir(attachRoot).catch(() => [] as string[]);
-        for (const name of children) {
-          const fullPath = join(attachRoot, name);
-          // Skip if basename matches an active thread ID (or prefix of thread attachment)
-          let matchesActive = false;
-          for (const activeId of retention.activeThreadIds) {
-            if (
-              name === activeId ||
-              name.startsWith(`${activeId}-`) ||
-              name.startsWith(`${activeId}_`)
-            ) {
-              matchesActive = true;
-              break;
-            }
-          }
-          if (matchesActive) continue;
-          let st;
-          try {
-            st = await lstat(fullPath);
-          } catch {
-            continue;
-          }
-          if (st.isSymbolicLink() || st.mtimeMs > cutoffMs) continue;
-          const inside = await isStrictlyInsideDirAsync(fullPath, attachRoot);
-          if (!inside) continue;
-          const stats = st.isDirectory()
-            ? await measureTreeAsync(fullPath, new Set())
-            : { bytes: st.size, fileCount: 1 };
-          try {
-            await rm(fullPath, { recursive: true, force: true });
-            freedBytes += stats.bytes;
-            removedCount += Math.max(1, stats.fileCount);
-            removedAny = true;
-          } catch (err) {
-            errors.push(`${name}: ${err instanceof Error ? err.message : String(err)}`);
-          }
-        }
-      }
-      if (removedAny) {
-        actionsExecuted.push("orphan-attachments-cleanup");
-      }
-    }
-
-    const projects = await this.resolveRegisteredProjects();
-    const locationSettings = await readStorageLocationSettings(this.baseDir);
-
-    const collectArtifactRepoRoots = (): Set<string> => {
-      const rootsSet = new Set<string>();
-      rootsSet.add(join(this.baseDir, "artifacts"));
-      rootsSet.add(join(this.baseDir, "userdata", "artifacts"));
-      for (const proj of projects) {
-        const repoSlug = basename(proj.workspaceRoot);
-        const parentDir = dirname(proj.workspaceRoot);
-        rootsSet.add(join(parentDir, ".prismux", "artifacts", repoSlug));
-        rootsSet.add(join(proj.workspaceRoot, ".prismux", "artifacts"));
-        for (const customRoot of [
-          ...(locationSettings.artifactsDirectory ? [locationSettings.artifactsDirectory] : []),
-          ...locationSettings.previousArtifactsDirectories,
-        ]) {
-          rootsSet.add(join(resolve(customRoot), repoSlug));
-        }
-      }
-      return rootsSet;
-    };
-
-    // Helper: finds `<threadId>` dirs under an artifact root (handles both `<root>/<threadId>` and `<root>/<repo>/<threadId>`).
-    const discoverArtifactThreadDirs = async (
-      artRoot: string,
-    ): Promise<Array<{ threadId: string; fullPath: string; allowedRoot: string }>> => {
-      const results: Array<{ threadId: string; fullPath: string; allowedRoot: string }> = [];
-      const topEntries = await readdir(artRoot).catch(() => [] as string[]);
-      for (const entryName of topEntries) {
-        const entryPath = join(artRoot, entryName);
-        let st;
-        try {
-          st = await lstat(entryPath);
-        } catch {
-          continue;
-        }
-        if (st.isSymbolicLink() || !st.isDirectory()) continue;
-        const innerNames = await readdir(entryPath).catch(() => [] as string[]);
-        const looksLikeThreadDir = innerNames.some(
-          (child) =>
-            child === "plans" ||
-            child === "walkthroughs" ||
-            child === "manifest.json" ||
-            SESSION_MEDIA_SUBDIR_NAMES.has(child) ||
-            child.endsWith(".md"),
-        );
-        if (looksLikeThreadDir || innerNames.length === 0) {
-          results.push({ threadId: entryName, fullPath: entryPath, allowedRoot: artRoot });
-        } else {
-          for (const subName of innerNames) {
-            const subPath = join(entryPath, subName);
-            let subStat;
-            try {
-              subStat = await lstat(subPath);
-            } catch {
-              continue;
-            }
-            if (subStat.isSymbolicLink() || !subStat.isDirectory()) continue;
-            results.push({ threadId: subName, fullPath: subPath, allowedRoot: artRoot });
-          }
-        }
-      }
-      return results;
-    };
-
-    const artifactRepoRoots = collectArtifactRepoRoots();
-
-    // 3. Archived/deleted thread Plan, Walkthrough & media artifacts cleanup
-    if (config.archivedArtifactRetentionDays > 0 && retention.available) {
-      const cutoffMs = nowMs - config.archivedArtifactRetentionDays * 24 * 60 * 60 * 1000;
-      let removedAny = false;
-      for (const artRoot of artifactRepoRoots) {
-        const threadDirs = await discoverArtifactThreadDirs(artRoot);
-        for (const { threadId: threadDirName, fullPath, allowedRoot } of threadDirs) {
-          if (retention.activeThreadIds.has(threadDirName)) continue;
-          const isDeleted = retention.deletedThreadIds.has(threadDirName);
-          const archivedAt = retention.archivedThreadAtMs.get(threadDirName);
-          if (!isDeleted && (archivedAt === undefined || archivedAt > cutoffMs)) {
-            continue;
-          }
-          let st;
-          try {
-            st = await lstat(fullPath);
-          } catch {
-            continue;
-          }
-          if (st.isSymbolicLink() || !st.isDirectory()) continue;
-          if (!isDeleted && st.mtimeMs > cutoffMs) continue;
-          const inside = await isStrictlyInsideDirAsync(fullPath, allowedRoot);
-          if (!inside) continue;
-          const stats = await measureTreeAsync(fullPath, new Set());
-          try {
-            await rm(fullPath, { recursive: true, force: true });
-            freedBytes += stats.bytes;
-            removedCount += Math.max(1, stats.fileCount);
-            removedAny = true;
-          } catch (err) {
-            errors.push(`${threadDirName}: ${err instanceof Error ? err.message : String(err)}`);
-          }
-        }
-      }
-      if (removedAny) {
-        actionsExecuted.push("archived-artifacts-cleanup");
-      }
-    }
-
-    // 3b. Session media (recordings, screenshots, device-files) TTL cleanup — preserves plans & walkthroughs
-    if (config.sessionMediaRetentionDays > 0) {
-      const cutoffMs = nowMs - config.sessionMediaRetentionDays * 24 * 60 * 60 * 1000;
-      const mediaDirsToSweep: Array<{ mediaDir: string; allowedRoot: string }> = [];
-      for (const artRoot of artifactRepoRoots) {
-        const threadDirs = await discoverArtifactThreadDirs(artRoot);
-        for (const { fullPath, allowedRoot } of threadDirs) {
-          for (const subName of SESSION_MEDIA_SUBDIR_NAMES) {
-            mediaDirsToSweep.push({ mediaDir: join(fullPath, subName), allowedRoot });
-          }
-        }
-      }
-      // Legacy media directories inside baseDir
-      for (const legacyDir of [
-        join(this.baseDir, "userdata", "browser-artifacts"),
-        join(this.baseDir, "browser-artifacts"),
-        join(this.baseDir, "device", "screenshots"),
-      ]) {
-        mediaDirsToSweep.push({ mediaDir: legacyDir, allowedRoot: this.baseDir });
-      }
-      let removedAnyMedia = false;
-      const seenMediaKeys = new Set<string>();
-      for (const { mediaDir, allowedRoot } of mediaDirsToSweep) {
-        const key = normalizePathKey(mediaDir);
-        if (seenMediaKeys.has(key)) continue;
-        seenMediaKeys.add(key);
-        const fileNames = await readdir(mediaDir).catch(() => [] as string[]);
-        for (const fileName of fileNames) {
-          const filePath = join(mediaDir, fileName);
-          let st;
-          try {
-            st = await lstat(filePath);
-          } catch {
-            continue;
-          }
-          if (st.isSymbolicLink() || !st.isFile() || st.mtimeMs > cutoffMs) continue;
-          const inside = await isStrictlyInsideDirAsync(filePath, allowedRoot);
-          if (!inside) continue;
-          try {
-            await rm(filePath, { force: true });
-            freedBytes += st.size;
-            removedCount += 1;
-            removedAnyMedia = true;
-          } catch (err) {
-            errors.push(`${fileName}: ${err instanceof Error ? err.message : String(err)}`);
-          }
-        }
-      }
-      if (removedAnyMedia) {
-        actionsExecuted.push("session-media-cleanup");
-      }
-    }
-
-    // 4. Auto-clean Prismux disposable caches if over warning threshold
+    // 会话产物、附件与轮转日志统一由 Server 检查引用和保留期。
     if (config.autoCleanDisposableOverQuota) {
       const currentInv = await this.getInventory({ refresh: true });
       if (
@@ -897,7 +677,7 @@ export class StorageQuotaService {
         currentInv.reclaimableDisposableBytes > 0
       ) {
         const cleanRes = await this.clean({
-          actions: ["clean-cache", "clean-logs", "clean-updates"],
+          actions: ["clean-cache", "clean-updates"],
         });
         freedBytes += cleanRes.freedBytes;
         removedCount += cleanRes.removedCount;
@@ -908,7 +688,7 @@ export class StorageQuotaService {
 
     const ranAt = new Date(this.now()).toISOString();
     const updatedConfig: StorageAutoCleanupConfig = {
-      ...config,
+      ...(await loadAutoCleanupConfig(this.baseDir)),
       lastRunAt: ranAt,
       lastRunFreedBytes: freedBytes,
       lastRunRemovedCount: removedCount,
@@ -1480,13 +1260,15 @@ export class StorageQuotaService {
           (st.isFile() && (lower.endsWith(".log") || lower.endsWith(".heapsnapshot")))
         ) {
           const b = getOrCreateBucket({
-            id: "logs",
-            name: "运行日志与终端日志",
-            path: st.isDirectory() ? fullPath : join(this.baseDir, "logs"),
-            tier: "disposable",
+            id: isInsideUserdata ? "server-logs" : "logs",
+            name: isInsideUserdata ? "服务日志与诊断记录" : "本机运行日志",
+            path: st.isDirectory() ? fullPath : dirname(fullPath),
+            tier: isInsideUserdata ? "protected" : "disposable",
             categoryId: "logs",
-            cleanable: true,
-            cleanAction: "clean-logs",
+            cleanable: !isInsideUserdata,
+            ...(isInsideUserdata
+              ? { safetyNote: "由服务端按保留规则清理，保留正在写入的日志" }
+              : { cleanAction: "clean-logs" as const }),
           });
           if (st.isDirectory()) {
             const stats = await expandDirChildrenIntoBucket(b, fullPath, this.baseDir, true);
@@ -1796,14 +1578,18 @@ export class StorageQuotaService {
         // 8c. Thread attachments (`attachments/`)
         if (st.isDirectory() && lower === "attachments") {
           const b = getOrCreateBucket({
-            id: "attachments",
-            name: "会话图片与附件缓存",
+            id: isInsideUserdata ? "server-attachments" : "attachments",
+            name: "会话图片与附件",
             path: fullPath,
-            tier: "managed",
+            tier: isInsideUserdata ? "protected" : "managed",
             categoryId: "attachments",
-            cleanable: true,
-            cleanAction: "clean-attachments",
-            safetyNote: "对话中上传或粘贴的图片附件，支持下钻按条目清理",
+            cleanable: !isInsideUserdata,
+            ...(isInsideUserdata
+              ? { safetyNote: "由服务端核对会话引用后清理孤立附件" }
+              : {
+                  cleanAction: "clean-attachments" as const,
+                  safetyNote: "旧版附件目录，支持按条目清理",
+                }),
           });
           const stats = await expandDirChildrenIntoBucket(b, fullPath, this.baseDir, true);
           return stats.bytes;
@@ -2871,39 +2657,6 @@ export class StorageQuotaService {
         label: "夜间工场临时工作树残留清扫",
         limitLabel: "崩溃残留 >24 小时自动清理",
         active: true,
-      },
-      {
-        id: "logs-artifacts-quota",
-        label: "运行日志与浏览器录屏滚动配额",
-        limitLabel: "14 天保留 · 录屏上限 512 MiB",
-        active: true,
-      },
-      {
-        id: "orphan-attachments-ttl",
-        label: "孤立会话附件过期自动回收",
-        limitLabel:
-          autoCleanup.orphanAttachmentRetentionDays > 0
-            ? `${autoCleanup.orphanAttachmentRetentionDays} 天未关联自动清理`
-            : "已关闭",
-        active: autoCleanup.orphanAttachmentRetentionDays > 0,
-      },
-      {
-        id: "session-media-ttl",
-        label: "会话录屏、截图与拉取文件自动过期",
-        limitLabel:
-          autoCleanup.sessionMediaRetentionDays > 0
-            ? `${autoCleanup.sessionMediaRetentionDays} 天自动回收（保留 Plan）`
-            : "已关闭",
-        active: autoCleanup.sessionMediaRetentionDays > 0,
-      },
-      {
-        id: "archived-artifacts-ttl",
-        label: "已归档会话产物过期清理",
-        limitLabel:
-          autoCleanup.archivedArtifactRetentionDays > 0
-            ? `归档 >${autoCleanup.archivedArtifactRetentionDays} 天清理`
-            : "已关闭",
-        active: autoCleanup.archivedArtifactRetentionDays > 0,
       },
       {
         id: "over-quota-disposable-guard",

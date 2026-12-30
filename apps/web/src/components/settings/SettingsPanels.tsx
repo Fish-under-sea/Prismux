@@ -102,7 +102,6 @@ import { nativeLanguageName, SYSTEM_LANGUAGE } from "@prismux/client-runtime/loc
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import { BackgroundActivitySettingsRow } from "./BackgroundActivitySettings";
 import { AdvancedSettings } from "./AdvancedSettings";
-import { StorageCleanupSections } from "./StorageSettings";
 import { DiagnosticsSettingsSections } from "./DiagnosticsSettings";
 import { ReasoningTranslationSettingsCard } from "./ReasoningTranslationSettingsCard";
 import { PrismuxUpdatesSettingsPage } from "../../prismux/settings/PrismuxUpdatesSettingsPage";
@@ -177,24 +176,6 @@ export const CHAT_TAB_HASH_ANCHORS = {
     "usage-limits",
     "auto-resume-limited-threads",
   ] as const,
-} as const;
-
-export const MAINTENANCE_TAB_IDS = {
-  runtime: "runtime",
-  telemetry: "telemetry",
-} as const;
-
-export const MAINTENANCE_TAB_HASH_ANCHORS = {
-  runtime: [
-    "background",
-    "background-activity",
-    "keep-awake-while-agents-work",
-    "continue-threads-after-server-update",
-    "git-fetch-interval",
-    "storage-artifacts",
-    "storage-delete-now",
-  ] as const,
-  telemetry: ["diagnostics", "telemetry-export", "processes", "storage-treemap"] as const,
 } as const;
 
 const RESPONSE_STREAMING_MODE_LABELS: Record<ResponseStreamingMode, string> = {
@@ -2359,117 +2340,95 @@ export function MaintenanceSettingsPanel() {
   const { connectedEnvironments } = useSettingsScope();
   const hasServerTargets = connectedEnvironments.length > 0;
 
-  const tabs: ReadonlyArray<SettingsSegmentedTabItem> = [
-    {
-      id: MAINTENANCE_TAB_IDS.runtime,
-      label: gt("Background & cleanup"),
-      hashAnchors: MAINTENANCE_TAB_HASH_ANCHORS.runtime,
-      content: (
-        <>
-          <SettingsSection id="background" title={gt("Background & recovery")}>
-            <BackgroundActivitySettingsRow />
-            <SettingsRow
-              serverScoped
-              settingKeys={["keepAwakeWhileAgentsWork"]}
-              {...setting("keep-awake-while-agents-work")}
-              description={gt(
-                "Stop the computer from going to sleep while agents are working, and let it sleep once they finish. Closing a laptop lid still puts it to sleep.",
-              )}
-              resetAction={
-                settings.keepAwakeWhileAgentsWork !==
-                DEFAULT_UNIFIED_SETTINGS.keepAwakeWhileAgentsWork ? (
-                  <SettingResetButton
-                    ariaLabel={gt("Reset keep awake while agents work to default")}
-                    onClick={() =>
-                      updateSettings({
-                        keepAwakeWhileAgentsWork: DEFAULT_UNIFIED_SETTINGS.keepAwakeWhileAgentsWork,
-                      })
-                    }
-                  />
-                ) : null
-              }
-              control={
-                <ScopedSwitch
-                  settingKeys={["keepAwakeWhileAgentsWork"]}
-                  checked={settings.keepAwakeWhileAgentsWork}
-                  onCheckedChange={(checked) => {
-                    const nextEnabled = Boolean(checked);
-                    updateSettings({ keepAwakeWhileAgentsWork: nextEnabled });
-                    const currentDesktopMode = loadKeepAwakeMode();
-                    if (nextEnabled && currentDesktopMode === "off") {
-                      saveKeepAwakeMode("agent");
-                    } else if (!nextEnabled && currentDesktopMode !== "off") {
-                      saveKeepAwakeMode("off");
-                    }
-                  }}
-                  aria-label={gt("Keep awake while agents work")}
-                />
-              }
-            />
-            <SettingsRow
-              {...setting("continue-threads-after-server-update")}
-              serverScoped
-              settingKeys={["continueThreadsAfterServerUpdate"]}
-              description={gt(
-                "Automatically resume interrupted threads after an update, crash, or machine restart on the selected environments.",
-              )}
-              status={
-                !hasServerTargets
-                  ? gt("All selected connected environments must support restart continuation.")
-                  : undefined
-              }
-              resetAction={
-                hasServerTargets &&
-                settings.continueThreadsAfterServerUpdate !==
-                  DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate ? (
-                  <SettingResetButton
-                    ariaLabel={gt("Reset continue threads after restarts to default")}
-                    onClick={() =>
-                      updateSettings({
-                        continueThreadsAfterServerUpdate:
-                          DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate,
-                      })
-                    }
-                  />
-                ) : null
-              }
-              control={
-                <ScopedSwitch
-                  settingKeys={["continueThreadsAfterServerUpdate"]}
-                  checked={settings.continueThreadsAfterServerUpdate}
-                  disabled={!hasServerTargets}
-                  onCheckedChange={(checked) =>
-                    updateSettings({ continueThreadsAfterServerUpdate: Boolean(checked) })
-                  }
-                  aria-label={gt("Continue threads after restarts")}
-                />
-              }
-            />
-          </SettingsSection>
-
-          <StorageCleanupSections />
-        </>
-      ),
-    },
-    {
-      id: MAINTENANCE_TAB_IDS.telemetry,
-      label: gt("Performance & storage"),
-      hashAnchors: MAINTENANCE_TAB_HASH_ANCHORS.telemetry,
-      content: (
-        <div id="processes">
-          <DiagnosticsSettingsSections />
-        </div>
-      ),
-    },
-  ];
-
   return (
-    <SettingsPageContainer>
-      <SettingsSegmentedTabs
-        tabs={tabs}
-        defaultTabId={MAINTENANCE_TAB_IDS.runtime}
-        ariaLabel={gt("Maintenance and diagnostics sections")}
-      />
+    <SettingsPageContainer
+      searchTargetFallbacks={{
+        runtime: "background",
+        telemetry: "diagnostics",
+        "telemetry-export": "diagnostics",
+      }}
+    >
+      <SettingsSection id="background" title={gt("Background & recovery")}>
+        <BackgroundActivitySettingsRow />
+        <SettingsRow
+          serverScoped
+          settingKeys={["keepAwakeWhileAgentsWork"]}
+          {...setting("keep-awake-while-agents-work")}
+          description={gt(
+            "Stop the computer from going to sleep while agents are working, and let it sleep once they finish. Closing a laptop lid still puts it to sleep.",
+          )}
+          resetAction={
+            settings.keepAwakeWhileAgentsWork !==
+            DEFAULT_UNIFIED_SETTINGS.keepAwakeWhileAgentsWork ? (
+              <SettingResetButton
+                ariaLabel={gt("Reset keep awake while agents work to default")}
+                onClick={() =>
+                  updateSettings({
+                    keepAwakeWhileAgentsWork: DEFAULT_UNIFIED_SETTINGS.keepAwakeWhileAgentsWork,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <ScopedSwitch
+              settingKeys={["keepAwakeWhileAgentsWork"]}
+              checked={settings.keepAwakeWhileAgentsWork}
+              onCheckedChange={(checked) => {
+                const nextEnabled = Boolean(checked);
+                updateSettings({ keepAwakeWhileAgentsWork: nextEnabled });
+                const currentDesktopMode = loadKeepAwakeMode();
+                if (nextEnabled && currentDesktopMode === "off") {
+                  saveKeepAwakeMode("agent");
+                } else if (!nextEnabled && currentDesktopMode !== "off") {
+                  saveKeepAwakeMode("off");
+                }
+              }}
+              aria-label={gt("Keep awake while agents work")}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("continue-threads-after-server-update")}
+          serverScoped
+          settingKeys={["continueThreadsAfterServerUpdate"]}
+          description={gt(
+            "Automatically resume interrupted threads after an update, crash, or machine restart on the selected environments.",
+          )}
+          status={
+            !hasServerTargets
+              ? gt("All selected connected environments must support restart continuation.")
+              : undefined
+          }
+          resetAction={
+            hasServerTargets &&
+            settings.continueThreadsAfterServerUpdate !==
+              DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate ? (
+              <SettingResetButton
+                ariaLabel={gt("Reset continue threads after restarts to default")}
+                onClick={() =>
+                  updateSettings({
+                    continueThreadsAfterServerUpdate:
+                      DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <ScopedSwitch
+              settingKeys={["continueThreadsAfterServerUpdate"]}
+              checked={settings.continueThreadsAfterServerUpdate}
+              disabled={!hasServerTargets}
+              onCheckedChange={(checked) =>
+                updateSettings({ continueThreadsAfterServerUpdate: Boolean(checked) })
+              }
+              aria-label={gt("Continue threads after restarts")}
+            />
+          }
+        />
+      </SettingsSection>
+      <DiagnosticsSettingsSections />
     </SettingsPageContainer>
   );
 }

@@ -4695,11 +4695,7 @@ html.electron [data-draft-overview="true"] {
 }
 
 .pmx-continuity-capsule-indicator {
-  transition:
-    transform 340ms var(--pmx-ease-spring),
-    width 340ms var(--pmx-ease-spring),
-    height var(--pmx-dur-fast) var(--pmx-ease-continuity);
-  will-change: transform, width;
+  transform-origin: top left;
 }
 
 .pmx-continuity-disclosure {
@@ -4816,9 +4812,6 @@ select optgroup {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pmx-continuity-capsule-indicator {
-    transition: opacity var(--pmx-dur-reduced) ease !important;
-  }
   .pmx-continuity-disclosure {
     transition: none !important;
   }

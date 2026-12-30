@@ -2,6 +2,7 @@ import {
   resolveEffectiveArtifactLocationMode,
   resolveEffectiveWorktreeLocationMode,
   type ArtifactLocationMode,
+  type EnvironmentId,
   type StorageCleanupReport,
   type StorageCleanupSettings,
   type WorktreeCleanupRules,
@@ -39,6 +40,7 @@ import {
   NumberFieldInput,
 } from "../ui/number-field";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
+import type { LocalStorageMaintenance } from "./StorageTreemapSection";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
@@ -509,7 +511,11 @@ function CleanupResults({
                 : entry.path?.split(/[\\/]/).findLast(Boolean)) ?? gt("Worktrees"))
             : entry.kind === "logs"
               ? gt("Rotated logs")
-              : gt("Browser artifacts");
+              : entry.kind === "orphan-attachments"
+                ? gt("Orphan attachment retention")
+                : entry.kind === "thread-artifacts"
+                  ? gt("Session artifacts")
+                  : gt("Browser artifacts");
         return (
           <SettingsRow
             key={`${entry.path ?? entry.kind}:${entry.threadId ?? index}`}
@@ -604,7 +610,13 @@ const storageCleanupPermissionsAtom = environmentAtomList(
   serverEnvironment.runStorageCleanup.permissionAtom,
 );
 
-function CleanupSection() {
+interface StorageCleanupProps {
+  readonly localMaintenance?:
+    | (LocalStorageMaintenance & { readonly environmentId: EnvironmentId })
+    | undefined;
+}
+
+function CleanupSection({ localMaintenance }: StorageCleanupProps) {
   const messages = useMessages();
   const setting = useSearchableSetting();
   const gt = useGT();
@@ -629,7 +641,7 @@ function CleanupSection() {
       failed: query._tag === "Failure",
     };
   });
-  const hasRules = supported.some((environment) => {
+  const configured = supported.filter((environment) => {
     const settings = environment.serverConfig?.settings;
     if (!settings) return false;
     const enabled = (rules: WorktreeCleanupRules) =>
@@ -639,6 +651,10 @@ function CleanupSection() {
       rules.worktreeOnDelete ||
       rules.worktreeUnchanged;
     return (
+      settings.storageCleanup.artifactOnDelete ||
+      settings.storageCleanup.artifactArchivedAfterDays !== null ||
+      (environment.serverConfig?.environment.capabilities.orphanAttachmentRetention === true &&
+        settings.storageCleanup.orphanAttachmentRetentionDays !== null) ||
       settings.storageCleanup.browserArtifactsAfterDays !== null ||
       settings.storageCleanup.logsAfterDays !== null ||
       enabled(resolveWorktreeCleanup(settings, null)) ||
@@ -648,6 +664,14 @@ function CleanupSection() {
       )
     );
   });
+  const canRun = (id: EnvironmentId) =>
+    state.some((entry) => entry.environmentId === id && entry.allowed);
+  const runnable = configured.filter(({ environmentId }) => canRun(environmentId));
+  const local =
+    localMaintenance?.enabled && canRun(localMaintenance.environmentId) ? localMaintenance : null;
+  const hasRules = configured.length > 0 || localMaintenance?.enabled === true;
+  const disabled =
+    pending || localMaintenance?.busy === true || (runnable.length === 0 && local === null);
   if (supported.length === 0) return null;
   const summaries = supported.map((environment) => {
     const query = state.find((entry) => entry.environmentId === environment.environmentId);
@@ -682,59 +706,82 @@ function CleanupSection() {
             : gt("Cleanup hasn't run yet."),
     };
   });
-  const deleteNow = async () => {
-    if (pending) return;
+  const localSummary = local?.lastRunAt
+    ? gt("Last run {when}. {bytes} recovered.", {
+        when: formatRelativeTimeLabel(local.lastRunAt, nowMs, messages),
+        bytes: formatBytes(local.lastRunFreedBytes ?? 0),
+      })
+    : gt("Cleanup hasn't run yet.");
+  const runCleanup = async () => {
+    if (disabled) return;
     setPending(true);
     await Promise.all(
-      supported
-        .filter((environment) =>
-          state.some((entry) => entry.environmentId === environment.environmentId && entry.allowed),
-        )
-        .map(async (environment) => {
-          const result = await run({ environmentId: environment.environmentId, input: {} });
-          if (result._tag === "Success") {
-            const failures = result.value.entries.filter((entry) => entry.outcome === "failed");
-            if (failures.length > 0)
-              toastManager.add({
-                type: "error",
-                title: gt("Cleanup failed on {label}", { label: environment.label }),
-                description: failures[0]!.reason,
-              });
-          } else if (!isAtomCommandInterrupted(result)) {
+      runnable.map(async (environment) => {
+        const result = await run({ environmentId: environment.environmentId, input: {} });
+        if (result._tag === "Success") {
+          const failures = result.value.entries.filter((entry) => entry.outcome === "failed");
+          if (failures.length > 0)
             toastManager.add({
               type: "error",
-              title: gt("Could not run cleanup on {label}", { label: environment.label }),
-              description: String(squashAtomCommandFailure(result)),
+              title: gt("Cleanup failed on {label}", { label: environment.label }),
+              description: failures[0]!.reason,
             });
-          }
-        }),
-    ).finally(() => setPending(false));
+        } else if (!isAtomCommandInterrupted(result)) {
+          toastManager.add({
+            type: "error",
+            title: gt("Could not run cleanup on {label}", { label: environment.label }),
+            description: String(squashAtomCommandFailure(result)),
+          });
+        }
+      }),
+    )
+      // 最后刷新本机清单，让结果包含本轮服务端释放的空间。
+      .then(() => local?.run())
+      .catch((error: unknown) => {
+        toastManager.add({
+          type: "error",
+          title: gt("Storage cleanup failed"),
+          description: error instanceof Error ? error.message : String(error),
+        });
+      })
+      .finally(() => setPending(false));
   };
   return (
-    <SettingsSection id="storage-cleanup" title={gt("Cleanup")} variant="plain">
+    <SettingsSection id="storage-cleanup" title={gt("Runs & history")} variant="plain">
       <SettingsGroup>
         <SettingsRow
           {...setting("storage-delete-now")}
           description={
             <span>
-              {!hasRules
-                ? gt("Turn on a cleanup rule to use this.")
-                : summaries.map(({ environment, label, description }) => (
-                    <span key={environment.environmentId} className="block">
-                      {supported.length > 1 ? `${label}: ` : ""}
-                      {description}
+              {!hasRules ? (
+                gt("Turn on a cleanup rule to use this.")
+              ) : (
+                <>
+                  {summaries
+                    .filter(({ environment }) => configured.includes(environment))
+                    .map(({ environment, label, description }) => (
+                      <span key={environment.environmentId} className="block">
+                        {supported.length > 1 || local ? `${label}: ` : ""}
+                        {description}
+                      </span>
+                    ))}
+                  {local && (
+                    <span className="block">
+                      {gt("Local maintenance")} · {localSummary}
                     </span>
-                  ))}
+                  )}
+                </>
+              )}
             </span>
           }
           control={
             <Button
               variant="outline"
               size="sm"
-              disabled={pending || !hasRules || !state.some((entry) => entry.allowed)}
-              onClick={() => void deleteNow()}
+              disabled={disabled}
+              onClick={() => void runCleanup()}
             >
-              {pending ? gt("Deleting…") : gt("Delete now")}
+              {pending ? gt("Cleaning…") : gt("Run cleanup")}
             </Button>
           }
         />
@@ -846,7 +893,7 @@ export function WorktreeCleanupSection() {
     )
   ) {
     return (
-      <SettingsSection id="storage-worktrees" title={gt("Cleanup")} variant="plain">
+      <SettingsSection id="storage-worktrees" title={gt("Worktree cleanup")} variant="plain">
         <SettingsScopeNotice inline target="all">
           {gt("Update the selected machines to configure project worktree cleanup.")}
         </SettingsScopeNotice>
@@ -855,14 +902,14 @@ export function WorktreeCleanupSection() {
   }
   if (!supportsStorageCleanup(connectedEnvironments)) {
     return (
-      <SettingsSection id="storage-worktrees" title={gt("Cleanup")} variant="plain">
+      <SettingsSection id="storage-worktrees" title={gt("Worktree cleanup")} variant="plain">
         <StorageCleanupScopeNotice />
       </SettingsSection>
     );
   }
 
   return (
-    <SettingsSection id="storage-worktrees" title={gt("Cleanup")}>
+    <SettingsSection id="storage-worktrees" title={gt("Worktree cleanup")}>
       <>
         {isProjectScope && (
           <SettingsRow
@@ -965,42 +1012,6 @@ export function WorktreeCleanupSection() {
                 />
               }
             />
-            {!isProjectScope ? (
-              <>
-                <SettingsRow
-                  title={gt("Delete session artifacts with deleted threads")}
-                  status={ruleStatus("artifactOnDelete")}
-                  description={gt(
-                    "Automatically remove saved plans, walkthroughs, recordings, screenshots, and pulled device files under .prismux/artifacts when their thread is deleted.",
-                  )}
-                  serverScoped
-                  control={
-                    <Switch
-                      aria-label={gt("Delete session artifacts with deleted threads")}
-                      checked={settings.artifactOnDelete}
-                      onCheckedChange={(artifactOnDelete) => update({ artifactOnDelete })}
-                    />
-                  }
-                />
-                <SettingsRow
-                  title={gt("Clean archived thread artifacts")}
-                  status={ruleStatus("artifactArchivedAfterDays")}
-                  description={gt(
-                    "Remove saved plans, walkthroughs, recordings, and screenshots for archived threads after this many days. Active threads are never touched.",
-                  )}
-                  serverScoped
-                  control={
-                    <RetentionControl
-                      label={gt("Clean archived thread artifacts")}
-                      value={settings.artifactArchivedAfterDays}
-                      onChange={(artifactArchivedAfterDays, onFailed) =>
-                        update({ artifactArchivedAfterDays }, { onFailed })
-                      }
-                    />
-                  }
-                />
-              </>
-            ) : null}
             <AdvancedSettings
               // The keep-when search result lands on this section, not its row.
               targetIds={["storage-worktrees", setting("storage-worktree-keep-when").id]}
@@ -1113,37 +1124,32 @@ export function WorktreeCleanupSection() {
 }
 
 /** Retention for logs and captures, and the manual cleanup run, which covers worktrees too. */
-export function StorageCleanupSections() {
+function useMixedRetentionStatus(targetIdsKey: string, mixed: boolean) {
+  const gt = useGT();
+  const settled = useDebouncedValue(`${targetIdsKey}:${mixed}`, 300);
+  return settled === `${targetIdsKey}:true` ? gt("Mixed across selected machines") : undefined;
+}
+
+export function StorageCleanupSections({ localMaintenance }: StorageCleanupProps) {
   const gt = useGT();
   const { scope, connectedEnvironments, targets } = useSettingsScope();
   const scopedSettings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const settings = scopedSettings.storageCleanup;
   const targetIdsKey = environmentIdsKey(targets.map((target) => target.environmentId).sort());
-  const artifactsMixed =
+  const mixed = (key: keyof StorageCleanupSettings) =>
     targets.length > 1 &&
-    targets.some(
-      (target) =>
-        target.settings.storageCleanup.browserArtifactsAfterDays !==
-        settings.browserArtifactsAfterDays,
-    );
-  const logsMixed =
-    targets.length > 1 &&
-    targets.some(
-      (target) => target.settings.storageCleanup.logsAfterDays !== settings.logsAfterDays,
-    );
-  const settledArtifactsStatus = useDebouncedValue(`${targetIdsKey}:${artifactsMixed}`, 300);
-  const settledLogsStatus = useDebouncedValue(`${targetIdsKey}:${logsMixed}`, 300);
-  const artifactsStatus =
-    targets.length > 1 && settledArtifactsStatus === `${targetIdsKey}:true`
-      ? gt("Mixed across selected machines")
-      : undefined;
-  const logsStatus =
-    targets.length > 1 && settledLogsStatus === `${targetIdsKey}:true`
-      ? gt("Mixed across selected machines")
-      : undefined;
+    targets.some((target) => target.settings.storageCleanup[key] !== settings[key]);
+  const artifactsStatus = useMixedRetentionStatus(targetIdsKey, mixed("browserArtifactsAfterDays"));
+  const logsStatus = useMixedRetentionStatus(targetIdsKey, mixed("logsAfterDays"));
+  const orphanStatus = useMixedRetentionStatus(
+    targetIdsKey,
+    mixed("orphanAttachmentRetentionDays"),
+  );
+  const archiveStatus = useMixedRetentionStatus(targetIdsKey, mixed("artifactArchivedAfterDays"));
+  const deletedStatus = useMixedRetentionStatus(targetIdsKey, mixed("artifactOnDelete"));
   if (scope.kind === "project" || scope.kind === "checkout") return null;
-  const update = (patch: Partial<StorageCleanupSettings>, options: SaveOptions) =>
+  const update = (patch: Partial<StorageCleanupSettings>, options?: SaveOptions) =>
     updateSettings({ storageCleanup: patch }, options);
   const databaseStorageNotice = (
     <DatabaseStorageNotice
@@ -1188,6 +1194,65 @@ export function StorageCleanupSections() {
             }
           />
         </AnimatedHeight>
+        {connectedEnvironments.every(
+          (environment) =>
+            environment.serverConfig?.environment.capabilities.orphanAttachmentRetention === true,
+        ) && (
+          <AnimatedHeight>
+            <SettingsRow
+              title={gt("Orphan attachment retention")}
+              status={orphanStatus}
+              managedPaths={["storageCleanup.orphanAttachmentRetentionDays"]}
+              description={gt(
+                "Removes unreferenced thread attachments older than the selected window.",
+              )}
+              serverScoped
+              control={
+                <RetentionControl
+                  label={gt("Orphan attachment retention")}
+                  value={settings.orphanAttachmentRetentionDays}
+                  onChange={(orphanAttachmentRetentionDays, onFailed) =>
+                    update({ orphanAttachmentRetentionDays }, { onFailed })
+                  }
+                />
+              }
+            />
+          </AnimatedHeight>
+        )}
+        <SettingsRow
+          title={gt("Delete session artifacts with deleted threads")}
+          status={deletedStatus}
+          managedPaths={["storageCleanup.artifactOnDelete"]}
+          description={gt(
+            "Automatically remove saved plans, walkthroughs, recordings, screenshots, and pulled device files under .prismux/artifacts when their thread is deleted.",
+          )}
+          serverScoped
+          control={
+            <Switch
+              aria-label={gt("Delete session artifacts with deleted threads")}
+              checked={settings.artifactOnDelete}
+              onCheckedChange={(artifactOnDelete) => update({ artifactOnDelete })}
+            />
+          }
+        />
+        <SettingsRow
+          title={gt("Clean archived thread artifacts")}
+          status={archiveStatus}
+          managedPaths={["storageCleanup.artifactArchivedAfterDays"]}
+          description={gt(
+            "Remove saved plans, walkthroughs, recordings, and screenshots for archived threads after this many days. Active threads are never touched.",
+          )}
+          serverScoped
+          control={
+            <RetentionControl
+              label={gt("Clean archived thread artifacts")}
+              value={settings.artifactArchivedAfterDays}
+              onChange={(artifactArchivedAfterDays, onFailed) =>
+                update({ artifactArchivedAfterDays }, { onFailed })
+              }
+            />
+          }
+        />
         <AnimatedHeight>
           <SettingsRow
             title={gt("Delete old rotated logs")}
@@ -1207,7 +1272,7 @@ export function StorageCleanupSections() {
           />
         </AnimatedHeight>
       </SettingsSection>
-      <CleanupSection />
+      <CleanupSection localMaintenance={localMaintenance} />
     </>
   );
 }

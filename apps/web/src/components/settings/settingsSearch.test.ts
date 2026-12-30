@@ -603,6 +603,26 @@ describe("source control host search items", () => {
 });
 
 describe("movedSettingsPath", () => {
+  it("运行与性能和存储与清理独立显示，旧锚点保留原有目标", () => {
+    expect(settingsNavGroups(false, false).at(-1)?.paths).toEqual([
+      "/settings/maintenance",
+      "/settings/storage",
+      "/settings/about",
+    ]);
+    for (const id of ["storage-artifacts", "storage-delete-now", "storage-treemap"]) {
+      expect(SETTINGS_SEARCH_ITEMS.find((item) => item.id === id)?.to).toBe("/settings/storage");
+      expect(movedSettingsPath("/settings/maintenance", id)).toBe("/settings/storage");
+      expect(movedSettingsPath("/settings/storage", id)).toBeNull();
+    }
+    for (const id of ["storage-cleanup", "storage-cleanup-last-run"]) {
+      expect(movedSettingsPath("/settings/maintenance", id)).toBe("/settings/storage");
+    }
+    for (const id of ["runtime", "telemetry", "background", "diagnostics", "processes"]) {
+      expect(movedSettingsPath("/settings/storage", id)).toBe("/settings/maintenance");
+      expect(movedSettingsPath("/settings/maintenance", id)).toBeNull();
+    }
+  });
+
   it("sends old links to the page their row moved to", () => {
     expect(movedSettingsPath("/settings/general", "text-generation-model")).toBe(
       "/settings/providers",
@@ -634,7 +654,7 @@ describe("movedSettingsPath", () => {
     expect(movedSettingsPath("/settings/storage", "storage-worktrees")).toBe(
       "/settings/source-control",
     );
-    expect(movedSettingsPath("/settings/storage", "")).toBe("/settings/maintenance");
+    expect(movedSettingsPath("/settings/storage", "")).toBeNull();
     expect(movedSettingsPath("/settings/integrations", "devices")).toBe("/settings/browser");
     expect(movedSettingsPath("/settings/beta", "")).toBe("/settings/general");
     expect(movedSettingsPath("/settings/labs", "")).toBe("/settings/general");

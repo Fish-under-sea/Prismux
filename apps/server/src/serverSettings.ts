@@ -1057,8 +1057,27 @@ function foldLegacyProjectSettings(
   };
 }
 
+// 只在首次加载时读取旧的 Daemon 保留期。任一端关闭时优先保护文件。
+const legacyRetentionDays = Schema.optionalKey(
+  Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 365 })),
+);
+const decodeLegacyRetention = Schema.decodeUnknownExit(
+  Schema.fromJsonString(
+    Schema.Struct({
+      sessionMediaRetentionDays: legacyRetentionDays,
+      archivedArtifactRetentionDays: legacyRetentionDays,
+      orphanAttachmentRetentionDays: legacyRetentionDays,
+    }),
+  ),
+);
+
+function mergeRetentionDays(current: number | null, legacy: number | undefined) {
+  if (current === null || legacy === 0) return null;
+  return legacy === undefined ? current : Math.max(current, legacy);
+}
+
 const make = Effect.gen(function* () {
-  const { settingsPath } = yield* ServerConfig.ServerConfig;
+  const { settingsPath, baseDir, stateDir } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
@@ -1172,6 +1191,48 @@ const make = Effect.gen(function* () {
       );
     },
   );
+
+  const migrateStorageCleanup = Effect.fnUntraced(function* (settings: ServerSettings) {
+    if (settings.storageCleanupMigrated || stateDir !== pathService.join(baseDir, "userdata"))
+      return settings;
+    const file = pathService.join(baseDir, "storage-auto-cleanup.json");
+    const raw = yield* fs
+      .readFileString(file)
+      .pipe(
+        Effect.catch((error) =>
+          Effect.succeed(error.reason._tag === "NotFound" ? undefined : null),
+        ),
+      );
+    if (raw === undefined) return settings;
+    const decoded = decodeLegacyRetention(raw);
+    if (Exit.isFailure(decoded)) {
+      yield* Effect.logWarning("旧清理配置读取失败，暂停会话文件清理", { path: file });
+      return null;
+    }
+    const legacy = decoded.value;
+    if (Object.keys(legacy).length === 0) return settings;
+    const current = settings.storageCleanup;
+    return {
+      ...settings,
+      storageCleanupMigrated: true,
+      storageCleanup: {
+        ...current,
+        artifactOnDelete: current.artifactOnDelete && legacy.archivedArtifactRetentionDays !== 0,
+        artifactArchivedAfterDays: mergeRetentionDays(
+          current.artifactArchivedAfterDays,
+          legacy.archivedArtifactRetentionDays,
+        ),
+        browserArtifactsAfterDays: mergeRetentionDays(
+          current.browserArtifactsAfterDays,
+          legacy.sessionMediaRetentionDays,
+        ),
+        orphanAttachmentRetentionDays: mergeRetentionDays(
+          current.orphanAttachmentRetentionDays,
+          legacy.orphanAttachmentRetentionDays,
+        ),
+      },
+    };
+  });
 
   const loadSettingsFromDisk = Effect.gen(function* () {
     let settings = managed.defaults;
@@ -1307,8 +1368,11 @@ const make = Effect.gen(function* () {
     const sourceControlMigration = hasLegacySourceControl
       ? migrateLegacySourceControlSettings(folded, legacySourceControl)
       : { settings: folded, secretMoves: [] };
+    const storageMigration = settingsFileTrusted
+      ? yield* migrateStorageCleanup(sourceControlMigration.settings)
+      : null;
     const migrated = settingsFileTrusted
-      ? yield* moveInlineSettingsSecrets(sourceControlMigration.settings)
+      ? yield* moveInlineSettingsSecrets(storageMigration ?? sourceControlMigration.settings)
       : folded;
     if (
       migrated !== loaded ||
@@ -1319,6 +1383,22 @@ const make = Effect.gen(function* () {
       for (const move of sourceControlMigration.secretMoves) {
         yield* secretStore.remove(move.from).pipe(Effect.ignore);
       }
+    }
+    // 配置损坏时只在内存中暂停清理，以便修复文件后重试迁移。
+    if (storageMigration === null) {
+      return {
+        settings: {
+          ...migrated,
+          storageCleanup: {
+            ...migrated.storageCleanup,
+            artifactOnDelete: false,
+            artifactArchivedAfterDays: null,
+            browserArtifactsAfterDays: null,
+            orphanAttachmentRetentionDays: null,
+          },
+        },
+        parseFailure,
+      };
     }
     return { settings: migrated, parseFailure };
   });

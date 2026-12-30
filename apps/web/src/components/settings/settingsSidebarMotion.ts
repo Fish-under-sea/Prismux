@@ -76,7 +76,7 @@ const INDICATOR_TIMINGS: Readonly<
     { readonly slideMs: number; readonly fadeInMs: number; readonly fadeOutMs: number }
   >
 > = {
-  active: { slideMs: 230, fadeInMs: 165, fadeOutMs: 140 },
+  active: { slideMs: 340, fadeInMs: 165, fadeOutMs: 140 },
   hover: { slideMs: 185, fadeInMs: 135, fadeOutMs: 120 },
 };
 
@@ -241,11 +241,12 @@ export function buildIndicatorPillStyle(params: {
   }
 
   if (mode === "slide" && visible) {
+    const easing = kind === "active" ? "var(--pmx-ease-spring)" : SETTINGS_NAV_SLIDE_EASING;
     return {
       ...base,
       transitionProperty: "transform, height, opacity",
       transitionDuration: `${timings.slideMs}ms, ${timings.slideMs}ms, ${timings.fadeInMs}ms`,
-      transitionTimingFunction: `${SETTINGS_NAV_SLIDE_EASING}, ${SETTINGS_NAV_SLIDE_EASING}, ${SETTINGS_NAV_FADE_EASING}`,
+      transitionTimingFunction: `${easing}, ${easing}, ${SETTINGS_NAV_FADE_EASING}`,
     };
   }
 

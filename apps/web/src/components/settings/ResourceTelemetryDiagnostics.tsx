@@ -9,6 +9,7 @@ import {
   BatteryIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  ClockIcon,
   CpuIcon,
   DatabaseIcon,
   FolderOpenIcon,
@@ -34,7 +35,7 @@ import type {
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { RegistryContext } from "@effect/atom-react";
-import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useRef, useState, type ReactNode } from "react";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -49,10 +50,7 @@ import {
 import { cn } from "../../lib/utils";
 import { formatBytes } from "../../lib/formatBytes";
 import { ensureLocalApi } from "../../localApi";
-import {
-  prismuxDaemonClient,
-  type DaemonStorageInventoryResponse,
-} from "../../prismux/daemonClient";
+import { ContinuityPillGroup } from "../../prismux/motion/ContinuityMotion";
 import { useOptionalPrismuxTelemetry } from "../../prismux/PrismuxTelemetryContext";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
@@ -81,11 +79,6 @@ import {
   shouldShowResourceMonitorRetry,
   visibleResourceTelemetryProcesses,
 } from "./ResourceTelemetryDiagnostics.logic";
-import { StorageTreemapSection } from "./StorageTreemapSection";
-import {
-  DEFAULT_STORAGE_WARNING_THRESHOLD_BYTES,
-  resolveStorageFootprintTone,
-} from "./StorageTreemapSection.logic";
 import { SettingsSection } from "./settingsLayout";
 
 const HISTORY_WINDOWS = [
@@ -259,14 +252,12 @@ function IconStat({
   value,
   detail,
   tone = "default",
-  onClick,
 }: {
   icon: ReactNode;
   label: string;
   value: string;
   detail?: string | undefined;
   tone?: "default" | "warning" | "danger";
-  onClick?: (() => void) | undefined;
 }) {
   const body = (
     <>
@@ -290,18 +281,6 @@ function IconStat({
       ) : null}
     </>
   );
-
-  if (onClick) {
-    return (
-      <button
-        type="button"
-        onClick={onClick}
-        className="group min-w-0 cursor-pointer px-4 py-4 text-left transition-colors hover:bg-muted/20 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none sm:px-5"
-      >
-        {body}
-      </button>
-    );
-  }
 
   return <div className="group min-w-0 px-4 py-4 sm:px-5">{body}</div>;
 }
@@ -450,7 +429,9 @@ function HistoryWindowSelector({
 
 function ResourceHistoryChart({
   buckets,
+  controls,
 }: {
+  controls: ReactNode;
   buckets: ReadonlyArray<ResourceTelemetryHistoryBucket>;
 }) {
   const gt = useGT();
@@ -469,6 +450,7 @@ function ResourceHistoryChart({
         <span className="inline-flex items-center gap-1.5">
           <span className="h-1.5 w-3 rounded-full bg-warning/80" /> <T>I/O writes</T>
         </span>
+        <div className="ml-auto flex flex-wrap items-center gap-2">{controls}</div>
       </div>
       <div className="flex h-32 items-end gap-1 overflow-hidden rounded-lg border border-border/40 bg-muted/10 px-2 pt-3 pb-2">
         {buckets.map((bucket) => {
@@ -925,53 +907,6 @@ function ResourceTelemetryDiagnosticsBody({
   const signalingKeysRef = useRef<ReadonlySet<string>>(new Set());
   const [isRetrying, setIsRetrying] = useState(false);
 
-  const [storageInventory, setStorageInventory] = useState<DaemonStorageInventoryResponse | null>(
-    null,
-  );
-  const [storageLoading, setStorageLoading] = useState(true);
-  const [storageError, setStorageError] = useState<string | null>(null);
-
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- loads cached daemon storage inventory once on mount for overview stat and treemap
-  useEffect(() => {
-    let cancelled = false;
-    void prismuxDaemonClient
-      .getStorageInventory(false)
-      .then((data) => {
-        if (cancelled) return;
-        setStorageInventory(data);
-        setStorageError(null);
-      })
-      .catch((cause: unknown) => {
-        if (cancelled) return;
-        setStorageError(
-          cause instanceof Error ? cause.message : gt("Unable to scan local storage."),
-        );
-      })
-      .finally(() => {
-        if (!cancelled) setStorageLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [gt]);
-
-  const refreshStorage = async (forceRefresh = true) => {
-    setStorageLoading(true);
-    try {
-      const data = await prismuxDaemonClient.getStorageInventory(forceRefresh);
-      setStorageInventory(data);
-      setStorageError(null);
-    } catch (cause: unknown) {
-      setStorageError(cause instanceof Error ? cause.message : gt("Unable to scan local storage."));
-    }
-    setStorageLoading(false);
-  };
-
-  const handleRefreshAll = () => {
-    telemetry.refresh();
-    void refreshStorage(true);
-  };
-
   const snapshot = telemetry.data;
   const allPrismux = snapshot?.groups.allPrismux;
 
@@ -1134,13 +1069,7 @@ function ResourceTelemetryDiagnosticsBody({
   ]
     .filter(Boolean)
     .join(" · ");
-  const cpuHardwareDetail = [
-    hostHardware.cpuBrand,
-    coreTopology,
-    uptimeLabel ? gt("Up {time}", { time: uptimeLabel }) : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const cpuHardwareDetail = [hostHardware.cpuBrand, coreTopology].filter(Boolean).join(" · ");
 
   const ramTotal = hostHardware.totalMemoryBytes;
   const ramUsed = hostHardware.usedMemoryBytes;
@@ -1155,27 +1084,11 @@ function ResourceTelemetryDiagnosticsBody({
     messages,
   );
 
-  const storageReclaimableBytes = storageInventory
-    ? storageInventory.reclaimableDisposableBytes + storageInventory.reclaimableManagedBytes
-    : 0;
-  const storageWarningThreshold =
-    storageInventory?.warningThresholdBytes ?? DEFAULT_STORAGE_WARNING_THRESHOLD_BYTES;
-  const storageStatTone = storageInventory
-    ? resolveStorageFootprintTone(storageInventory.totalBytes, storageWarningThreshold)
-    : "default";
-
-  const scrollToStorageTreemap = () => {
-    if (typeof document === "undefined") return;
-    const element = document.getElementById("storage-treemap");
-    if (!element) return;
-    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-    element.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
-  };
-
   return (
     <>
       {/* Section 1: Live footprint overview */}
       <SettingsSection
+        id="diagnostics"
         title={gt("Live footprint overview")}
         icon={<ActivityIcon className="size-4 text-muted-foreground" />}
         headerAction={
@@ -1216,11 +1129,11 @@ function ResourceTelemetryDiagnosticsBody({
                   <Button
                     size="icon-micro"
                     variant="ghost"
-                    disabled={telemetry.isPending || storageLoading}
-                    onClick={handleRefreshAll}
+                    disabled={telemetry.isPending}
+                    onClick={telemetry.refresh}
                     aria-label={gt("Refresh resource telemetry")}
                   >
-                    <RefreshIcon size="xs" refreshing={telemetry.isPending || storageLoading} />
+                    <RefreshIcon size="xs" refreshing={telemetry.isPending} />
                   </Button>
                 }
               />
@@ -1239,8 +1152,8 @@ function ResourceTelemetryDiagnosticsBody({
               </div>
               <p className="mt-1 max-w-2xl text-xs leading-relaxed text-muted-foreground">
                 <T>
-                  Live native counters for the server, providers, terminals, desktop shell, monitor
-                  overhead, and local disk usage.
+                  Live native counters for the server, providers, terminals, desktop processes, and
+                  the monitor itself.
                 </T>
               </p>
             </div>
@@ -1325,26 +1238,10 @@ function ResourceTelemetryDiagnosticsBody({
               }
             />
             <IconStat
-              icon={<FolderOpenIcon className="size-3.5" />}
-              label={gt("Local storage footprint")}
-              value={
-                storageInventory
-                  ? formatBytes(storageInventory.totalBytes)
-                  : storageLoading
-                    ? "..."
-                    : "-"
-              }
-              detail={
-                storageInventory
-                  ? storageReclaimableBytes > 0
-                    ? gt("{bytes} reclaimable", { bytes: formatBytes(storageReclaimableBytes) })
-                    : gt("Within storage quota")
-                  : storageError
-                    ? gt("Scan unavailable")
-                    : undefined
-              }
-              tone={storageStatTone}
-              onClick={scrollToStorageTreemap}
+              icon={<ClockIcon className="size-3.5" />}
+              label={gt("Host uptime")}
+              value={uptimeLabel ?? "..."}
+              detail={osSummary || undefined}
             />
           </div>
 
@@ -1580,64 +1477,30 @@ function ResourceTelemetryDiagnosticsBody({
         </div>
       </SettingsSection>
 
-      {/* Section 3: Local storage & WizTree Squarified Treemap */}
-      <StorageTreemapSection
-        id="storage-treemap"
-        inventory={storageInventory}
-        loading={storageLoading}
-        error={storageError}
-        onRefresh={() => refreshStorage(true)}
-        onInventoryChange={(next) => {
-          setStorageInventory(next);
-          setStorageError(null);
-        }}
-      />
-
-      {/* Section 4: Live processes & resource trends (segmented toggle) */}
       <SettingsSection
+        id="processes"
         title={gt("Live processes & resource trends")}
         icon={<CpuIcon className="size-4 text-muted-foreground" />}
+        titleAction={
+          snapshot && processViewTab === "processes" ? (
+            <span className="hidden text-3xs text-muted-foreground/65 xl:inline">
+              <T>
+                Identity: <span className="font-mono">PID + start time</span>
+              </T>
+            </span>
+          ) : null
+        }
         headerAction={
-          <div className="flex flex-wrap items-center gap-2">
-            <ToggleGroup
-              aria-label={gt("Process and resource view")}
-              variant="segmented"
-              value={[processViewTab]}
-              onValueChange={(next) => {
-                const value = next[0];
-                if (value === "processes" || value === "timeline") {
-                  setProcessViewTab(value);
-                }
-              }}
-            >
-              <Toggle value="processes">
-                <T>Live process tree</T>
-              </Toggle>
-              <Toggle value="timeline">
-                <T>Resource timeline</T>
-              </Toggle>
-            </ToggleGroup>
-            {processViewTab === "timeline" ? (
-              <>
-                <HistoryWindowSelector selectedWindowMs={windowMs} onSelect={setWindowMs} />
-                <Button
-                  size="icon-micro"
-                  variant="ghost"
-                  disabled={history.isPending}
-                  onClick={history.refresh}
-                  aria-label={gt("Refresh resource history")}
-                >
-                  <RefreshIcon size="xs" refreshing={history.isPending} />
-                </Button>
-              </>
-            ) : snapshot ? (
-              <span className="hidden text-3xs text-muted-foreground/65 sm:inline">
-                <T>
-                  Identity: <span className="font-mono">PID + start time</span>
-                </T>
-              </span>
-            ) : null}
-          </div>
+          <ContinuityPillGroup<ProcessSectionTab>
+            ariaLabel={gt("Process and resource view")}
+            value={processViewTab}
+            options={[
+              { id: "processes", label: gt("Live process tree") },
+              { id: "timeline", label: gt("Resource timeline") },
+            ]}
+            onChange={setProcessViewTab}
+            className="flex-wrap rounded-3xl"
+          />
         }
       >
         <div className="overflow-hidden rounded-[inherit]">
@@ -1656,7 +1519,23 @@ function ResourceTelemetryDiagnosticsBody({
                   <span>{history.error}</span>
                 </div>
               ) : null}
-              <ResourceHistoryChart buckets={history.data?.buckets ?? []} />
+              <ResourceHistoryChart
+                buckets={history.data?.buckets ?? []}
+                controls={
+                  <>
+                    <HistoryWindowSelector selectedWindowMs={windowMs} onSelect={setWindowMs} />
+                    <Button
+                      size="icon-micro"
+                      variant="ghost"
+                      disabled={history.isPending}
+                      onClick={history.refresh}
+                      aria-label={gt("Refresh resource history")}
+                    >
+                      <RefreshIcon size="xs" refreshing={history.isPending} />
+                    </Button>
+                  </>
+                }
+              />
               <HistoryProcessTable processes={history.data?.topProcesses ?? []} />
             </>
           )}

@@ -68,7 +68,7 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
     expect(m(SETTINGS_SECTION_LABELS["/settings/memory"])).toBe("秘书与记忆");
     expect(m(SETTINGS_SECTION_LABELS["/settings/sync"])).toBe("远程同步");
     expect(m(SETTINGS_SECTION_LABELS["/settings/connections"])).toBe("环境与连接");
-    expect(m(SETTINGS_SECTION_LABELS["/settings/maintenance"])).toBe("维护与诊断");
+    expect(m(SETTINGS_SECTION_LABELS["/settings/maintenance"])).toBe("运行与性能");
     expect(m(SETTINGS_SECTION_LABELS["/settings/overnight-factory"])).toBe("夜间工场与邮箱");
     expect(m(SETTINGS_SECTION_LABELS["/settings/memory-sync"])).toBe("记忆与同步");
     expect(m(SETTINGS_SECTION_LABELS["/settings/updates"])).toBe("软件更新");
@@ -82,7 +82,7 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
     expect(m(SETTINGS_NAV_LABELS["/settings/memory"])).toBe("秘书与记忆");
     expect(m(SETTINGS_NAV_LABELS["/settings/sync"])).toBe("远程同步");
     expect(m(SETTINGS_NAV_LABELS["/settings/connections"])).toBe("环境与连接");
-    expect(m(SETTINGS_NAV_LABELS["/settings/maintenance"])).toBe("维护与诊断");
+    expect(m(SETTINGS_NAV_LABELS["/settings/maintenance"])).toBe("运行与性能");
     expect(m(SETTINGS_NAV_LABELS["/settings/overnight-factory"])).toBe("夜间工场与邮箱");
     expect(m(SETTINGS_NAV_LABELS["/settings/memory-sync"])).toBe("记忆与同步");
     expect(m(SETTINGS_NAV_LABELS["/settings/updates"])).toBe("软件更新");
@@ -107,7 +107,7 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
       },
       {
         heading: "系统与关于",
-        labels: ["维护与诊断", "关于与更新"],
+        labels: ["运行与性能", "存储与清理", "关于与更新"],
       },
     ]);
 
@@ -450,7 +450,7 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
     expect(m(msg("Composer & sending"))).toBe("输入与发送");
     expect(m(msg("Reading & display"))).toBe("阅读与展示");
     expect(m(msg("Threads & defaults"))).toBe("线程与默认配置");
-    expect(m(msg("Background & cleanup"))).toBe("后台运行与清理");
+    expect(m(SETTINGS_SECTION_LABELS["/settings/storage"])).toBe("存储与清理");
     expect(m(msg("Service diagnostics"))).toBe("服务健康诊断");
     expect(m(msg("Telemetry & tracing"))).toBe("性能遥测与追踪");
     expect(m(msg("Tools & help"))).toBe("工具与帮助");
@@ -1043,8 +1043,11 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
     expect(m(msg("Project assets"))).toBe("已添加项目资产");
     expect(m(msg("All overview"))).toBe("全部总览");
     expect(zhCatalog["7f7a453713573e62"]).toBe("近期体积激增项（7 天）");
-    expect(zhCatalog["fcf658dae1a1308e"]).toBe("自动清理规则");
-    expect(m(msg("Run guardrails now"))).toBe("立即执行护栏巡检");
+    expect(m(msg("Clean up by rule"))).toBe("按规则清理");
+    expect(m(msg("Run cleanup"))).toBe("执行清理");
+    expect(m(msg("Custom cleanup…"))).toBe("自定义清理…");
+    expect(m(msg("Local maintenance"))).toBe("本机维护");
+    expect(m(msg("Orphan attachment retention"))).toBe("清理孤立附件");
   });
 
   it("translates mobile emulator picker, running topbar, cold-boot stream, and idle auto-shutdown labels", () => {

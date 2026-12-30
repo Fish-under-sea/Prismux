@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   utimesSync,
@@ -779,7 +780,7 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
     // Owner GET / PUT / POST auto-cleanup routes
     const autoCfgGet = await fetch(`${ready.httpUrl}/v1/system/storage/auto-cleanup`, { headers });
     assert.equal(autoCfgGet.status, 200);
-    const autoCfgPut = await fetch(`${ready.httpUrl}/v1/system/storage/auto-cleanup`, {
+    const retiredPut = await fetch(`${ready.httpUrl}/v1/system/storage/auto-cleanup`, {
       method: "PUT",
       headers,
       body: JSON.stringify({
@@ -787,13 +788,17 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
         archivedArtifactRetentionDays: 45,
       }),
     });
+    assert.equal(retiredPut.status, 400);
+    const autoCfgPut = await fetch(`${ready.httpUrl}/v1/system/storage/auto-cleanup`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ stateDbWalMaintenance: false, autoCleanDisposableOverQuota: true }),
+    });
     assert.equal(autoCfgPut.status, 200);
-    const autoCfgPutJson = (await autoCfgPut.json()) as {
-      ok: boolean;
-      config: { orphanAttachmentRetentionDays: number; archivedArtifactRetentionDays: number };
-    };
-    assert.equal(autoCfgPutJson.config.orphanAttachmentRetentionDays, 21);
-    assert.equal(autoCfgPutJson.config.archivedArtifactRetentionDays, 45);
+    const { config } = (await autoCfgPut.json()) as { config: Record<string, unknown> };
+    assert.equal(config.stateDbWalMaintenance, false);
+    assert.equal(config.autoCleanDisposableOverQuota, true);
+    assert.equal("orphanAttachmentRetentionDays" in config, false);
 
     const autoRunRes = await fetch(`${ready.httpUrl}/v1/system/storage/auto-cleanup/run`, {
       method: "POST",
@@ -892,11 +897,13 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
       fortyDaysAgo,
     );
 
+    let checkpointRequests = 0;
     const server = createStorageServer((req, res) => {
       if (req.headers.authorization !== "Bearer test") {
         res.writeHead(403).end();
         return;
       }
+      if (req.url === "/api/internal/storage/wal-checkpoint") checkpointRequests++;
       const payload =
         req.url === "/api/internal/storage/registered-projects"
           ? { projects: [{ projectId: "proj-1", title: "demo-app", workspaceRoot: repoRoot }] }
@@ -1013,16 +1020,55 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
     assert.ok(projCat.children?.some((c) => c.name.includes(".prismux/artifacts")));
     assert.ok(projCat.children?.some((c) => c.name.includes(".work")));
 
-    // Verify Auto-Cleanup prunes archived (>30d) Plan artifact folder safely!
-    const autoResult = await svc.runAutoCleanupNow();
+    // 自动维护只处理本机数据库和超额缓存，不得绕过 Server 的保留规则。
+    const legacyFile = join(baseDir, "storage-auto-cleanup.json");
+    // Daemon 可能先于 Server 启动，损坏的旧配置不能被移走或覆盖。
+    for (const damaged of ['{"sessionMediaRetentionDays":', "[]"]) {
+      writeFileSync(legacyFile, damaged);
+      const paused = await svc.getAutoCleanupConfig();
+      assert.equal(readFileSync(legacyFile, "utf8"), damaged);
+      assert.equal(paused.autoCleanDisposableOverQuota, false);
+      assert.equal(paused.stateDbWalMaintenance, false);
+      await assert.rejects(svc.runAutoCleanupNow());
+      assert.equal(readFileSync(legacyFile, "utf8"), damaged);
+      assert.equal(checkpointRequests, 0);
+    }
+    writeFileSync(
+      legacyFile,
+      JSON.stringify({
+        orphanAttachmentRetentionDays: 21,
+        archivedArtifactRetentionDays: 30,
+        sessionMediaRetentionDays: 14,
+      }),
+    );
+    const oldAttachment = join(baseDir, "attachments", "img-1.png");
+    utimesSync(oldAttachment, fortyDaysAgo, fortyDaysAgo);
+    const activeLog = join(baseDir, "userdata", "logs", "server.log");
+    mkdirSync(join(baseDir, "userdata", "logs"), { recursive: true });
+    writeFileSync(activeLog, "active");
+    await svc.updateAutoCleanupConfig({ autoCleanDisposableOverQuota: false });
+    const [autoResult] = await Promise.all([svc.runAutoCleanupNow(), svc.runAutoCleanupNow()]);
+    assert.equal(checkpointRequests, 1);
     assert.equal(autoResult.ok, true);
-    assert.ok(autoResult.actionsExecuted.includes("archived-artifacts-cleanup"));
-    assert.equal(
+    assert.ok(!autoResult.actionsExecuted.includes("archived-artifacts-cleanup"));
+    assert.ok(
       existsSync(join(projectsParent, ".prismux", "artifacts", "demo-app", "thread-archived")),
-      false,
+    );
+    assert.ok(existsSync(oldAttachment));
+    assert.equal(JSON.parse(readFileSync(legacyFile, "utf8")).orphanAttachmentRetentionDays, 21);
+    await svc.clean({ actions: ["clean-logs"] });
+    assert.ok(existsSync(activeLog));
+    assert.ok(
+      !autoResult.inventory.policies.some(({ id }) =>
+        [
+          "session-media-ttl",
+          "orphan-attachments-ttl",
+          "archived-artifacts-ttl",
+          "logs-artifacts-quota",
+        ].includes(id),
+      ),
     );
 
-    // Verify session media (recordings/screenshots/device-files) managed cleanup & TTL while preserving Plans!
     const activeThreadDir = join(
       projectsParent,
       ".prismux",
@@ -1056,17 +1102,18 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
     assert.ok(mediaGroup !== undefined, "project must expose dedicated clean-session-media node");
     assert.ok(mediaGroup.bytes >= 4096 + 3072 + 2048);
 
-    // Auto-cleanup with default 14d sessionMediaRetentionDays removes old media only, preserves fresh media & Plan!
     const mediaAutoRes = await svc.runAutoCleanupNow();
-    assert.ok(mediaAutoRes.actionsExecuted.includes("session-media-cleanup"));
-    assert.equal(existsSync(oldRecFile), false);
-    assert.equal(existsSync(oldShotFile), false);
+    assert.ok(!mediaAutoRes.actionsExecuted.includes("session-media-cleanup"));
+    assert.equal(existsSync(oldRecFile), true);
+    assert.equal(existsSync(oldShotFile), true);
     assert.equal(existsSync(freshRecFile), true);
     assert.equal(existsSync(activePlanFile), true);
 
     // Explicit manual clean-session-media clears remaining recordings & pulled files while keeping Plan intact!
     const manualMediaClean = await svc.clean({ actions: ["clean-session-media"] });
     assert.equal(manualMediaClean.errors.length, 0);
+    assert.equal(existsSync(oldRecFile), false);
+    assert.equal(existsSync(oldShotFile), false);
     assert.equal(existsSync(freshRecFile), false);
     assert.equal(existsSync(pulledFile), false);
     assert.equal(
