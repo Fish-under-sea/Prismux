@@ -3964,6 +3964,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   });
   // A hidden or locked window draws no frames, so a guest it hid stays unpainted until unthrottled.
   const serverCaptureLeases = new Map<string, { readonly tabId: string; readonly lease: symbol }>();
+  const serverAutomationLeases = new Map<
+    string,
+    { readonly tabId: string; readonly lease: symbol }
+  >();
   const updateServerTabCapturing = Effect.fn("PreviewManager.updateServerTabCapturing")(
     function* (painting: {
       readonly key: { readonly threadId: string; readonly tabId: string };
@@ -3998,6 +4002,38 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       }
     },
   );
+  // Keep hidden guests' requestAnimationFrame responsive for automation commands without toggling capture layout.
+  const updateServerTabUnthrottled = Effect.fn("PreviewManager.updateServerTabUnthrottled")(
+    function* (signal: {
+      readonly key: { readonly threadId: string; readonly tabId: string };
+      readonly active: boolean;
+    }) {
+      const tab = [...(yield* SynchronizedRef.get(tabsRef)).values()].find(
+        (candidate) =>
+          candidate.serverTab?.threadId === signal.key.threadId &&
+          candidate.serverTab.tabId === signal.key.tabId,
+      );
+      const key = `${signal.key.threadId}\u0000${signal.key.tabId}`;
+      const held = serverAutomationLeases.get(key);
+      if (!signal.active && held) {
+        serverAutomationLeases.delete(key);
+        yield* stopFrameCapture(held.tabId, held.lease);
+      } else if (signal.active && !held && tab) {
+        const lease = Symbol("server-automation");
+        yield* startFrameCapture(tab.tabId, lease).pipe(
+          Effect.andThen(
+            Effect.sync(() => serverAutomationLeases.set(key, { tabId: tab.tabId, lease })),
+          ),
+          Effect.catch((error) =>
+            Effect.logWarning("Failed to unthrottle a server tab for automation.", {
+              tabId: tab.tabId,
+              error,
+            }),
+          ),
+        );
+      }
+    },
+  );
   let browserHostStarted = false;
   // Subscribes before the attach that follows, so no event falls between the two.
   const listenToBrowserHost = Effect.suspend(() => {
@@ -4008,6 +4044,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       [
         browserHost.pointers.pipe(Stream.runForEach(emitAgentPointer), listen),
         browserHost.painting.pipe(Stream.runForEach(updateServerTabCapturing), listen),
+        ...(browserHost.unthrottled
+          ? [browserHost.unthrottled.pipe(Stream.runForEach(updateServerTabUnthrottled), listen)]
+          : []),
       ],
       { discard: true },
     );
