@@ -6583,7 +6583,7 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
       );
     }
 
-    // 3. Default minimal signature boot splash & optional AI-girl cinematic toggle copy alignment
+    // 3. 开屏自动播放与星河覆盖各自独立，紧凑侧栏不渲染开屏控件。
     const cinematicCfg = normalizeAppearanceConfig({
       ...importedCfg,
       enableCinematicBootSplash: true,
@@ -6602,13 +6602,20 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
         html.includes("启用 AI 娘星河开屏动画"),
         `${label} must show AI-girl cinematic boot splash switch title`,
       );
-      assert.ok(
-        html.includes("AI 娘三棱镜星河演播"),
-        `${label} must explain enabling the AI-girl prism galaxy splash`,
-      );
+      assert.ok(html.includes('data-pmx-boot-splash-toggle="1"'), `${label} 缺少开屏自动播放开关`);
     }
-    assert.ok(bootDefaultHtml.includes("极简签名开屏（默认）"));
+    assert.ok(bootDefaultHtml.includes("预览动画"));
     assert.ok(bootCinematicHtml.includes("AI 娘星河演播"));
+    assert.equal(
+      renderToStaticMarkup(
+        createElement(BootSplashCard, {
+          config: cinematicCfg,
+          onChange: noop,
+          compact: true,
+        }),
+      ),
+      "",
+    );
 
     // 4. CSS contract checks: compact segmented capsule, red-cross styles, and layered non-flat .pmx-switch
     const cardsCss = fs.readFileSync(

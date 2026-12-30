@@ -7,19 +7,17 @@ import {
 } from "../../i18n/systemLocale";
 import { getBrowserLocalStorage } from "../../lib/storageFacade";
 import { scheduleCinematicStage } from "./scheduleCinematicStage";
-import {
-  getPrismuxSignatureGeometry,
-  prepareSignaturePaths,
-  PRISMUX_SIGNATURE_WRITE_DURATION_SEC,
-} from "./signatureGeometry";
+import { mountMinimalBootSplash } from "../prismuxSignatureIntro";
 import {
   PRISMUX_BOOT_SPLASH_ID,
   PRISMUX_BOOT_SPLASH_COMPLETE_EVENT,
   PRISMUX_BOOT_SPLASH_MANUAL_SKIP_FADE_MS,
   bootSkipHint,
-  coldSkipListeners,
+  bindBootSkip,
+  clearBootSkip,
   prefersReducedMotion,
   nowMs,
+  readBootSplashSettings,
   readCinematicBootSplashPreference,
   setBootSplashActiveFlag,
 } from "./splashModel";
@@ -74,51 +72,15 @@ function bootLocale() {
   return resolveLocale("system", system, SUPPORTED_LOCALES, DEFAULT_LOCALE);
 }
 
-function startInk(splash: HTMLElement, reduced: boolean) {
-  const svg = splash.querySelector<SVGSVGElement>('[data-pmx-sig-svg="true"]');
-  if (!svg) return () => {};
-  const { frames, end } = getPrismuxSignatureGeometry();
-  const paths = prepareSignaturePaths(svg, reduced);
-  const begin = () => {
-    svg.dataset.pmxSigInkState = "playing";
-    window.__pmxBootSplashStartedAt = window.__pmxSigBootStartedAt = nowMs();
-  };
-  if (reduced) {
-    begin();
-    return () => {};
-  }
-  svg.dataset.pmxSigInkState = "paused";
-  const scale = PRISMUX_SIGNATURE_WRITE_DURATION_SEC / end;
-  for (const [i, path] of paths.entries()) {
-    const delay = Number((frames[i]!.at * scale).toFixed(4));
-    path.style.animation = `pmx-sig-ink 85ms linear ${delay}s both`;
-    path.dataset.pmxSigCssInk = "1";
-  }
-  // 只有两个可见的绘制机会后才起笔，隐藏窗口不消耗签名的播放时间。
-  let frame = 0;
-  const schedule = () => {
-    cancelAnimationFrame(frame);
-    if (document.visibilityState === "hidden") return;
-    frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => {
-        if (document.visibilityState === "hidden") return;
-        document.removeEventListener?.("visibilitychange", schedule);
-        begin();
-      });
-    });
-  };
-  document.addEventListener?.("visibilitychange", schedule);
-  schedule();
-  return () => {
-    cancelAnimationFrame(frame);
-    document.removeEventListener?.("visibilitychange", schedule);
-  };
-}
-
 export function startBootSplash(): void {
   if (typeof document === "undefined" || !document.documentElement) return;
   const host = document.getElementById(PRISMUX_BOOT_SPLASH_ID);
   if (!host) return;
+  const { bootSplashEnabled, bootSplashStyle } = readBootSplashSettings();
+  if (!bootSplashEnabled) {
+    host.remove();
+    return;
+  }
   const locale = bootLocale();
   const cinematic = readCinematicBootSplashPreference();
   const mode = cinematic ? "cinematic" : "minimal";
@@ -139,21 +101,17 @@ export function startBootSplash(): void {
   window.__pmxCinematicBootSplash = cinematic;
   setBootSplashActiveFlag(true);
   if (cinematic) window.__pmxBootSplashStartedAt = nowMs();
-  else root.dataset.pmxBootBrandPending = "1";
   const reduced = prefersReducedMotion();
-  const release = cinematic ? scheduleCinematicStage(splash) : startInk(splash, reduced);
+  const release = cinematic
+    ? scheduleCinematicStage(splash)
+    : mountMinimalBootSplash(splash, bootSplashStyle).stop;
   let stopped = false;
   let skipTimer: ReturnType<typeof setTimeout> | undefined;
-  const unbindSkip = () => {
-    coldSkipListeners.delete(splash);
-    splash.removeEventListener("click", skip);
-    window.removeEventListener("keydown", onKey);
-  };
   const detach = () => {
     if (stopped) return;
     stopped = true;
     if (skipTimer !== undefined) clearTimeout(skipTimer);
-    unbindSkip();
+    clearBootSkip(splash);
     release();
   };
   const dispose = () => {
@@ -161,11 +119,11 @@ export function startBootSplash(): void {
     setBootSplashActiveFlag(false);
     delete root.dataset.pmxBootBrandPending;
     window.__pmxBootSplashDispose = undefined;
-    window.__pmxSigBootStopColdWriter = undefined;
   };
   const skip = () => {
     if (stopped || skipTimer !== undefined) return;
     splash.classList.add("pmx-boot-splash-skipping", "pmx-boot-splash-leaving");
+    release();
     setBootSplashActiveFlag(false);
     delete root.dataset.pmxBootBrandPending;
     skipTimer = setTimeout(
@@ -177,12 +135,6 @@ export function startBootSplash(): void {
       reduced ? 40 : PRISMUX_BOOT_SPLASH_MANUAL_SKIP_FADE_MS,
     );
   };
-  const onKey = (event: KeyboardEvent) => {
-    if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229) skip();
-  };
-  coldSkipListeners.set(splash, unbindSkip);
-  splash.addEventListener("click", skip);
-  window.addEventListener("keydown", onKey);
-  if (!cinematic) window.__pmxSigBootStopColdWriter = detach;
+  bindBootSkip(splash, skip);
   window.__pmxBootSplashDispose = dispose;
 }

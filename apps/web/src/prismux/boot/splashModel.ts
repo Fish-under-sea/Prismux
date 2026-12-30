@@ -5,6 +5,7 @@
  * MIT License, Copyright (c) AqFox (Aquilix)
  */
 
+import { normalizeBootSplashSettings, type BootSplashStyle } from "@prismux/protocol";
 import { getBrowserLocalStorage } from "../../lib/storageFacade";
 import { APPEARANCE_STORAGE_KEY } from "../../themeStorage";
 
@@ -255,9 +256,11 @@ declare global {
     __pmxBootSplashMode?: PrismuxBootSplashMode;
     __pmxCinematicBootSplash?: boolean;
     __pmxSkipBootSplash?: boolean;
-    __pmxSigBootStartedAt?: number;
-    __pmxSigBootStopColdWriter?: (() => void) | undefined;
-    __prismuxShowBootSplash?: (durationMs?: number, mode?: PrismuxBootSplashMode) => () => void;
+    __prismuxShowBootSplash?: (
+      durationMs?: number,
+      mode?: PrismuxBootSplashMode,
+      style?: BootSplashStyle,
+    ) => () => void;
   }
 }
 
@@ -299,8 +302,31 @@ export function setBootSplashActiveFlag(active: boolean): void {
   }
 }
 
-// React 接管电影开屏时只移交输入监听，保留正在绘制的舞台。
-export const coldSkipListeners = new WeakMap<HTMLElement, () => void>();
+// React 接管开屏时只移交输入监听，保留正在绘制的舞台。
+const skipListeners = new WeakMap<HTMLElement, () => void>();
+
+export function clearBootSkip(splash: HTMLElement) {
+  skipListeners.get(splash)?.();
+  skipListeners.delete(splash);
+}
+
+export function bindBootSkip(splash: HTMLElement, skip: () => void) {
+  clearBootSkip(splash);
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
+    // 预览只消耗一次 Esc，避免同时关闭下面的设置弹窗。
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    skip();
+  };
+  splash.addEventListener("click", skip);
+  window.addEventListener("keydown", onKey, true);
+  skipListeners.set(splash, () => {
+    splash.removeEventListener("click", skip);
+    window.removeEventListener("keydown", onKey, true);
+  });
+}
+
 export const stageDisposers = new WeakMap<HTMLElement, () => void>();
 export function prefersReducedMotion(): boolean {
   return (
@@ -314,6 +340,16 @@ export function nowMs(): number {
   return typeof performance !== "undefined" && typeof performance.now === "function"
     ? performance.now()
     : Date.now();
+}
+
+/** 主界面和守护进程尚未加载，沿用外观缓存。关闭自动播放不影响手动预览。 */
+export function readBootSplashSettings() {
+  try {
+    const raw = getBrowserLocalStorage()?.getItem(APPEARANCE_STORAGE_KEY);
+    return normalizeBootSplashSettings(raw ? JSON.parse(raw) : undefined);
+  } catch {
+    return normalizeBootSplashSettings(undefined);
+  }
 }
 
 export function readCinematicBootSplashPreference(): boolean {

@@ -40,13 +40,31 @@ import {
   resolvePrismuxLogoSrc,
   showPrismuxBootSplashPreview,
 } from "./PrismuxBootSplash";
-import {
-  getPrismuxSignatureGeometry,
-  measureTopLeftBrandTarget,
-  mountMinimalSignatureSplash,
-  PRISMUX_SIGNATURE_LETTERS,
-  resolveSignatureIntroPalette,
-} from "./prismuxSignatureIntro";
+import { getPrismuxSignatureGeometry } from "./boot/signatureGeometry";
+
+function stubDrawingPaths() {
+  vi.stubGlobal(
+    "Path2D",
+    class {
+      addPath() {}
+      moveTo() {}
+      lineTo() {}
+      quadraticCurveTo() {}
+      closePath() {}
+    },
+  );
+  vi.stubGlobal(
+    "DOMMatrix",
+    class {
+      translate() {
+        return this;
+      }
+      scale() {
+        return this;
+      }
+    },
+  );
+}
 
 const __dirname = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const WEB_ROOT = NodePath.resolve(__dirname, "../..");
@@ -63,8 +81,8 @@ function createMockDomEnvironment(options?: {
 
   class MockClassList {
     private readonly classes = new Set<string>();
-    add(name: string) {
-      this.classes.add(name);
+    add(...names: string[]) {
+      for (const name of names) this.classes.add(name);
     }
     remove(name: string) {
       this.classes.delete(name);
@@ -110,6 +128,14 @@ function createMockDomEnvironment(options?: {
     arc: vi.fn(),
     fill: vi.fn(),
     stroke: vi.fn(),
+    scale: () => {},
+    clip: () => {},
+    rect: () => {},
+    roundRect: () => {},
+    createImageData: () => ({ data: new Uint8ClampedArray(4) }),
+    putImageData: () => {},
+    createPattern: () => null,
+    createRadialGradient: () => ({ addColorStop: () => {} }),
     createLinearGradient: () => ({ addColorStop: vi.fn() }),
     globalCompositeOperation: "source-over",
     globalAlpha: 1,
@@ -140,6 +166,15 @@ function createMockDomEnvironment(options?: {
       if (name === "src") {
         this.attributes.set("src", value);
       }
+    }
+    removeAttribute(name: string) {
+      this.attributes.delete(name);
+    }
+    cloneNode() {
+      return new MockElement();
+    }
+    contains(node: MockElement) {
+      return node === this || this.children.includes(node);
     }
     getAttribute(name: string) {
       return this.attributes.get(name) ?? null;
@@ -185,15 +220,9 @@ function createMockDomEnvironment(options?: {
       if (selector === ".pmx-agents-stage") return [agentsStageEl];
       if (selector === ".pmx-boot-skip-dock") return [skipDockEl];
       if (selector === '[data-pmx-prism-loader="true"]') return [prismLoaderEl];
-      if (selector === '[data-pmx-sig-backdrop="true"]') return [sigBackdropEl];
-      if (selector === '[data-pmx-sig-grain="true"]') return [sigGrainEl];
-      if (selector === '[data-pmx-sig-stage="true"]') return [sigStageEl];
-      if (selector === '[data-pmx-sig-svg="true"]') return [sigSvgEl];
-      if (selector === '[data-pmx-sig-smoke="true"]') return [sigSmokeEl];
-      if (selector === '[data-pmx-sig-converge="true"]') return [sigConvergeEl];
-      if (selector === '[data-pmx-sig-skip-hint="true"]') return [sigSkipHintEl];
+      if (selector === '[data-pmx-boot-backdrop="true"]') return [backdropEl];
+      if (selector === '[data-pmx-boot-art="true"]') return [artEl];
       if (selector === '[data-pmx-boot-cube-corner="true"]') return [cubeCornerEl];
-      if (selector === "path") return this === sigSvgEl ? sigSvgEl.children : [];
       if (selector === '[data-pmx-boot-subtitle="true"]') return [subtitleEl];
       if (selector === '[data-pmx-boot-skip-hint="true"]') return [skipHintEl];
       if (selector === '[data-pmx-logo-cube="true"]') return [cubeEl];
@@ -236,7 +265,15 @@ function createMockDomEnvironment(options?: {
             name === "WEBGL_lose_context" ? { loseContext: webglSpy.loseContext } : null,
         };
       }
-      if (kind === "2d") return canvas2dSpy;
+      if (kind === "2d")
+        return {
+          ...canvas2dSpy,
+          canvas: {
+            width: this.width,
+            height: this.height,
+            ownerDocument: { createElement: () => new MockElement() },
+          },
+        };
       return null;
     }
   }
@@ -251,13 +288,8 @@ function createMockDomEnvironment(options?: {
   const agentsStageEl = new MockElement();
   const skipDockEl = new MockElement();
   const prismLoaderEl = new MockElement();
-  const sigBackdropEl = new MockElement();
-  const sigGrainEl = new MockElement();
-  const sigStageEl = new MockElement();
-  const sigSvgEl = new MockElement();
-  const sigSmokeEl = new MockElement();
-  const sigConvergeEl = new MockElement();
-  const sigSkipHintEl = new MockElement();
+  const backdropEl = new MockElement();
+  const artEl = new MockElement();
   const cubeCornerEl = new MockElement();
   const subtitleEl = new MockElement();
   subtitleEl.textContent = PRISMUX_BOOT_SPLASH_SUBTITLE;
@@ -290,7 +322,15 @@ function createMockDomEnvironment(options?: {
   nodesById.set("pmx-fg-canvas", fgCanvas);
   nodesById.set("pmx-brand-lockup", brandLockup);
 
+  const docListeners = new Map<string, Set<unknown>>();
   const doc = {
+    visibilityState: "visible",
+    addEventListener: (type: string, fn: unknown) => {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type)!.add(fn);
+    },
+    removeEventListener: (type: string, fn: unknown) => docListeners.get(type)?.delete(fn),
+    elementsFromPoint: (): MockElement[] => [],
     body,
     documentElement: docElement,
     createElement: () => new MockElement(),
@@ -302,7 +342,7 @@ function createMockDomEnvironment(options?: {
       }
       return null;
     },
-    querySelectorAll: () => [],
+    querySelectorAll: (_selector: string): MockElement[] => [],
   };
 
   const storageMap = new Map<string, string>();
@@ -327,8 +367,6 @@ function createMockDomEnvironment(options?: {
     desktopBridge?: { getSystemLocale: () => string };
     __pmxCinematicBootSplash?: boolean;
     __pmxSkipBootSplash?: boolean;
-    __pmxSigBootStartedAt?: number;
-    __pmxSigBootStopColdWriter?: () => void;
     __pmxBootSplashStartedAt?: number;
     __pmxBootSplashDispose?: () => void;
     __prismuxShowBootSplash?: (durationMs?: number, mode?: "cinematic" | "minimal") => () => void;
@@ -399,12 +437,9 @@ function createMockDomEnvironment(options?: {
     agentsStageEl,
     skipDockEl,
     prismLoaderEl,
-    sigBackdropEl,
-    sigStageEl,
-    sigSvgEl,
-    sigSmokeEl,
-    sigConvergeEl,
-    sigSkipHintEl,
+    backdropEl,
+    artEl,
+    docListeners,
     cubeCornerEl,
     subtitleEl,
     skipHintEl,
@@ -446,6 +481,53 @@ afterEach(() => {
 });
 
 describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle", () => {
+  it.each(["weave", "ink", "pixel"])(
+    "冷启动与预览使用同一极简样式 %s，关闭后不挂载也可单次预览",
+    async (style) => {
+      vi.useFakeTimers();
+      const env = createMockDomEnvironment();
+      const mount = (bootSplashEnabled: boolean) => {
+        const host = new env.MockElement();
+        host.id = PRISMUX_BOOT_SPLASH_ID;
+        env.body.appendChild(host);
+        env.storageMap.set(
+          "prismux.appearance.v1",
+          JSON.stringify({ bootSplashStyle: style, bootSplashEnabled }),
+        );
+        mountColdSplash({
+          window: env.win,
+          document: env.doc,
+          navigator: { languages: ["zh-CN"], language: "zh-CN" },
+          Intl,
+          performance: { now: () => 50 },
+          requestAnimationFrame: env.win.requestAnimationFrame,
+          cancelAnimationFrame: env.win.cancelAnimationFrame,
+        });
+        return host;
+      };
+      const splash = mount(true);
+      expect(splash.dataset.bootSplashStyle).toBe(style);
+      expect(splash.innerHTML).toContain('data-pmx-boot-art="true"');
+      expect(splash.innerHTML).not.toContain("boot-agents/");
+      expect(splash.innerHTML).not.toContain("pmx-boot-cube");
+      await dismissPrismuxBootSplash({ immediate: true });
+      const disabled = mount(false);
+      expect(disabled.removed).toBe(true);
+      expect(env.doc.documentElement.dataset.pmxBootSplashActive).toBeUndefined();
+      expect(env.doc.documentElement.dataset.pmxBootBrandPending).toBeUndefined();
+      expect(env.windowListeners.get("keydown")?.size ?? 0).toBe(0);
+      expect(env.activeRafIds.size).toBe(0);
+      const stop = showPrismuxBootSplashPreview();
+      expect(env.doc.getElementById(PRISMUX_BOOT_SPLASH_ID)?.dataset.bootSplashStyle).toBe(style);
+      stop();
+      expect(env.doc.getElementById(PRISMUX_BOOT_SPLASH_ID)).toBeNull();
+      expect(JSON.parse(env.storageMap.get("prismux.appearance.v1")!)).toEqual({
+        bootSplashStyle: style,
+        bootSplashEnabled: false,
+      });
+    },
+  );
+
   it("preserves both dexter-st and AqFox MIT copyright headers across index.html, css, and tsx", () => {
     const files = [
       NodePath.join(WEB_ROOT, "index.html"),
@@ -654,17 +736,17 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     expect(resolveBootSplashSkipHint("zh")).toBe("点击或按 Esc 跳过");
     expect(resolveBootSplashSkipHint("en")).toBe("Click or press Esc to skip");
 
-    // Default PrismuxBootSplashView renders new minimal handwritten signature-smoke splash + 3D cube
+    // 极简模式按需绘制，不引入电影模式的角色和立方体。
     const defaultMinimalHtml = renderToStaticMarkup(
       <GTProvider locale="zh" translations={zhSnap}>
         <PrismuxBootSplashView />
       </GTProvider>,
     );
     expect(defaultMinimalHtml).toContain('data-splash-mode="minimal"');
-    expect(defaultMinimalHtml).toContain('data-pmx-sig-svg="true"');
-    expect(defaultMinimalHtml).toContain('data-pmx-sig-smoke="true"');
-    expect(defaultMinimalHtml).toContain('data-pmx-sig-converge="true"');
-    expect(defaultMinimalHtml).toContain('data-pmx-logo-cube="true"');
+    expect(defaultMinimalHtml).toContain('data-boot-splash-style="weave"');
+    expect(defaultMinimalHtml).toContain('data-pmx-boot-art="true"');
+    expect(defaultMinimalHtml).toContain('data-pmx-boot-backdrop="true"');
+    expect(defaultMinimalHtml).not.toContain('data-pmx-logo-cube="true"');
     expect(defaultMinimalHtml).not.toContain('id="pmx-gl-canvas"');
     expect(defaultMinimalHtml).not.toContain("/boot-agents/");
   });
@@ -777,10 +859,10 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     expect(env4.nodesById.get(PRISMUX_BOOT_SPLASH_ID)?.getAttribute("aria-label")).toBe(
       "Prismux を読み込み中",
     );
-    expect(env4.nodesById.get(PRISMUX_BOOT_SPLASH_ID)?.innerHTML).toContain(
+    expect(env4.nodesById.get(PRISMUX_BOOT_SPLASH_ID)?.innerHTML).not.toContain(
       'src="./prismux-logo.png"',
     );
-    // 默认走新极简签名模式，不会改写/下载 AI 娘 WebP，开启 enableCinematicBootSplash 时才改写
+    // 仅星河模式加载角色和立方体图片。
     env4.win.__pmxBootSplashDispose?.();
 
     const env4Cinematic = createMockDomEnvironment({
@@ -809,6 +891,7 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
       Uint8Array,
       Math,
     });
+    expect(cinSplash.innerHTML).toContain('src="./prismux-logo.png"');
     expect(cinSplash.innerHTML).toContain('id="pmx-gl-canvas"');
     expect(cinSplash.innerHTML).toContain('id="pmx-fg-canvas"');
     expect(cinSplash.innerHTML).toContain('<h1 class="pmx-brand-wordmark">Prismux</h1>');
@@ -973,124 +1056,23 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     void dispose;
   });
 
-  it("defaults to new handwritten signature-smoke-converge minimal splash (0 AI-girl WebGL2/WebP), keeps AI-girl opt-in via enableCinematicBootSplash, supports light/dark & top-left convergence, and preserves click/Esc skip", async () => {
-    // 默认模式连电影舞台的 DOM 和图片地址都不生成。
-
-    // 2. Signature geometry & light/dark palette verification
-    const sigGeom = getPrismuxSignatureGeometry();
-    expect(sigGeom.w).toBe(1520);
-    expect(sigGeom.h).toBe(560);
-    expect(sigGeom.frames.length).toBeGreaterThanOrEqual(90);
-    expect(PRISMUX_SIGNATURE_LETTERS).toEqual(["P", "r", "i", "s", "m", "u", "x"]);
-
-    const paletteEnv = createMockDomEnvironment();
-    const darkPalette = resolveSignatureIntroPalette(paletteEnv.doc as unknown as Document);
-    expect(darkPalette.isDark).toBe(true);
-    expect(darkPalette.inkHex).toBe("#f2f5fc");
-    paletteEnv.doc.documentElement.classList.remove("dark");
-    const lightPalette = resolveSignatureIntroPalette(paletteEnv.doc as unknown as Document);
-    expect(lightPalette.isDark).toBe(false);
-    expect(lightPalette.inkHex).toBe("#171614");
-
-    const fallbackTarget = measureTopLeftBrandTarget(paletteEnv.doc as unknown as Document);
-    expect(fallbackTarget.found).toBe(false);
-    expect(fallbackTarget.glyphRects).toHaveLength(7);
-
-    // 3. Inline index.html boot script defaults to minimal signature splash with 0 WebGL2 prism / 0 agent WebP decode
-    const minEnv = createMockDomEnvironment({ webgl2Supported: true });
-    const splashEl = new minEnv.MockElement();
-    splashEl.id = PRISMUX_BOOT_SPLASH_ID;
-    minEnv.body.appendChild(splashEl);
-    // 即使旧配置留有 skipBootSplash: false，只要未显式开启 enableCinematicBootSplash，仍默认走新极简签名开屏
-    minEnv.storageMap.set("prismux.appearance.v1", JSON.stringify({ skipBootSplash: false }));
-    const rafSpy = vi.fn(() => 1);
-    mountColdSplash({
-      window: minEnv.win,
-      document: minEnv.doc,
-      navigator: { languages: ["zh-CN"], language: "zh-CN" },
-      Intl: { DateTimeFormat: () => ({ resolvedOptions: () => ({ timeZone: "Asia/Shanghai" }) }) },
-      performance: { now: () => 0 },
-      requestAnimationFrame: rafSpy,
-      cancelAnimationFrame: vi.fn(),
-      HTMLImageElement: minEnv.MockElement,
-      Element: minEnv.MockElement,
-      MutationObserver: undefined,
-      Float32Array,
-      Uint8Array,
-      Math,
-    });
-    expect(splashEl.removed).toBe(false);
-    expect(minEnv.nodesById.has(PRISMUX_BOOT_SPLASH_ID)).toBe(true);
-    expect(splashEl.dataset.splashMode).toBe("minimal");
-    expect(minEnv.doc.documentElement.dataset.pmxSplashMode).toBe("minimal");
-    expect(minEnv.doc.documentElement.dataset.pmxBootBrandPending).toBe("1");
-    expect(splashEl.getAttribute("aria-label")).toBe("Prismux 正在加载");
-    expect(splashEl.innerHTML).toContain('data-pmx-sig-svg="true"');
-    expect(splashEl.innerHTML).toContain('data-pmx-sig-smoke="true"');
-    expect(splashEl.innerHTML).toContain('data-pmx-sig-converge="true"');
-    for (const marker of [
-      "boot-agents/",
-      "pmx-gl-canvas",
-      "pmx-fg-canvas",
-      "pmx-agents-stage",
-      "pmx-brand-lockup",
-      "pmx-boot-skip-dock",
-    ]) {
-      expect(splashEl.innerHTML).not.toContain(marker);
-    }
-    expect(minEnv.sigSvgEl.children.length).toBeGreaterThanOrEqual(90);
-    expect((splashEl.innerHTML.match(/data-pmx-cube-face="/g) ?? []).length).toBe(6);
-    expect(minEnv.webglSpy.getContextCalls).not.toHaveBeenCalled();
-    expect(typeof minEnv.win.__pmxSigBootStopColdWriter).toBe("function");
-    minEnv.win.__pmxBootSplashDispose?.();
-
-    // 4. Runtime preferences & full signature-smoke-converge handoff lifecycle
+  it("兼容旧星河开关，点击或 Esc 跳过预览不改变已存偏好", async () => {
     vi.useFakeTimers();
     const rtEnv = createMockDomEnvironment({ webgl2Supported: false });
-    const coldSplash = new rtEnv.MockElement();
-    coldSplash.id = PRISMUX_BOOT_SPLASH_ID;
-    coldSplash.dataset.splashMode = "minimal";
-    rtEnv.body.appendChild(coldSplash);
-    rtEnv.win.__pmxBootSplashStartedAt = 0;
-    rtEnv.win.__pmxSigBootStartedAt = 0;
-    let fakeNow = 0;
     vi.stubGlobal("document", rtEnv.doc);
     vi.stubGlobal("window", rtEnv.win);
-    vi.stubGlobal("performance", { now: () => fakeNow });
+    vi.stubGlobal("performance", { now: () => 0 });
     vi.stubGlobal("HTMLImageElement", rtEnv.MockElement);
     vi.stubGlobal("Element", rtEnv.MockElement);
-    vi.stubGlobal("requestAnimationFrame", rtEnv.win.requestAnimationFrame);
-    vi.stubGlobal("cancelAnimationFrame", rtEnv.win.cancelAnimationFrame);
-
+    rtEnv.storageMap.set(
+      "prismux.appearance.v1",
+      JSON.stringify({ skipBootSplash: false, bootSplashStyle: "missing" }),
+    );
     expect(readCinematicBootSplashPreference()).toBe(false);
     expect(readSkipBootSplashPreference()).toBe(true);
-
-    const minimalDismissPromise = dismissPrismuxBootSplash();
-    // 汇聚前左上角真实品牌区保持待聚隐藏
-    expect(rtEnv.doc.documentElement.dataset.pmxBootBrandPending).toBe("1");
-    // 推进完整签名+烟雾+汇聚+交接时间轴
-    for (let step = 0; step < 260; step++) {
-      fakeNow += 16;
-      vi.advanceTimersByTime(16);
-    }
-    vi.advanceTimersByTime(250);
-    await minimalDismissPromise;
-    expect(coldSplash.removed).toBe(true);
-    expect(rtEnv.doc.getElementById(PRISMUX_BOOT_SPLASH_ID)).toBeNull();
-    // 交接完成后必须清除待聚隐藏锁
-    expect(rtEnv.doc.documentElement.dataset.pmxBootBrandPending).toBeUndefined();
-
-    // 5. Dual-mode preview: default previews minimal signature splash; explicit "cinematic" previews 5s AI-girl stage
-    const stopMinPreview = showPrismuxBootSplashPreview(undefined, "minimal");
-    const minPreviewEl = rtEnv.doc.getElementById(PRISMUX_BOOT_SPLASH_ID);
-    expect(minPreviewEl).not.toBeNull();
-    expect(minPreviewEl?.dataset.splashMode).toBe("minimal");
-    expect(minPreviewEl?.innerHTML).toContain('data-pmx-sig-svg="true"');
-    expect(minPreviewEl?.innerHTML).toContain('data-pmx-logo-cube="true"');
-    stopMinPreview();
-    await dismissPrismuxBootSplash({ immediate: true });
-    expect(rtEnv.doc.documentElement.dataset.pmxBootBrandPending).toBeUndefined();
-
+    const stop = showPrismuxBootSplashPreview();
+    expect(rtEnv.doc.getElementById(PRISMUX_BOOT_SPLASH_ID)?.dataset.bootSplashStyle).toBe("weave");
+    stop();
     const stopCinPreview = showPrismuxBootSplashPreview(5000, "cinematic");
     const cinPreviewEl = rtEnv.doc.getElementById(PRISMUX_BOOT_SPLASH_ID);
     expect(cinPreviewEl).not.toBeNull();
@@ -1143,27 +1125,6 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     expect(rtEnv.storageMap.get("prismux.appearance.v1")).toBe(persistedBefore);
     expect(rtEnv.windowListeners.get("keydown")?.size ?? 0).toBe(0);
     void previewEsc;
-
-    // 7. prefers-reduced-motion: reduce fast-tracks dismissal cleanly in default minimal mode
-    const rmEnv = createMockDomEnvironment({ webgl2Supported: false, reducedMotion: true });
-    const rmSplash = new rmEnv.MockElement();
-    rmSplash.id = PRISMUX_BOOT_SPLASH_ID;
-    rmSplash.dataset.splashMode = "minimal";
-    rmEnv.body.appendChild(rmSplash);
-    rmEnv.win.__pmxBootSplashStartedAt = 0;
-    vi.stubGlobal("document", rmEnv.doc);
-    vi.stubGlobal("window", rmEnv.win);
-    vi.stubGlobal("performance", { now: () => 0 });
-    vi.stubGlobal("requestAnimationFrame", rmEnv.win.requestAnimationFrame);
-    vi.stubGlobal("cancelAnimationFrame", rmEnv.win.cancelAnimationFrame);
-
-    const rmDone = dismissPrismuxBootSplash();
-    vi.advanceTimersByTime(200);
-    expect(rmSplash.classList.contains("pmx-boot-splash-leaving")).toBe(true);
-    vi.advanceTimersByTime(160);
-    await rmDone;
-    expect(rmSplash.removed).toBe(true);
-    expect(rmEnv.doc.documentElement.dataset.pmxBootBrandPending).toBeUndefined();
   });
 
   it("pre-decodes sprites, warms up 1 WebGL2 frame, starts .pmx-splash-playing via double rAF (with 350ms ceiling), caps DPR <= 1.5, clamps dt <= 32ms, and enforces compositor-only CSS", async () => {
@@ -1377,272 +1338,173 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     expect(splash.getAttribute("aria-label")).toBe("Prismux 正在加载");
   });
 
-  it("keeps minimal signature-smoke splash GPU-light: zero WebGL cold shader compile, capped 2D mist pyramid, frozen shell backdrop, zero per-frame glyph CSS blur, and zero feTurbulence overlay", () => {
-    const introSrc = NodeFS.readFileSync(
-      NodePath.join(WEB_ROOT, "src/prismux/prismuxSignatureIntro.ts"),
-      "utf8",
-    );
-    const cssSrc = NodeFS.readFileSync(
-      NodePath.join(WEB_ROOT, "src/prismux/prismux-boot-splash.css"),
-      "utf8",
-    );
-    const htmlSrc = NodeFS.readFileSync(NodePath.join(WEB_ROOT, "index.html"), "utf8");
+  it.each(["weave", "ink", "pixel"])(
+    "极简样式 %s 使用轻量画布，等待工作区期间停帧，接管不重新播放",
+    async (style) => {
+      vi.useFakeTimers();
+      const env = createMockDomEnvironment();
+      const splash = new env.MockElement();
+      splash.id = PRISMUX_BOOT_SPLASH_ID;
+      env.body.appendChild(splash);
+      const events: string[] = [];
+      env.storageMap.set("prismux.appearance.v1", JSON.stringify({ bootSplashStyle: style }));
+      env.doc.visibilityState = "hidden";
+      mountColdSplash({
+        window: Object.assign(env.win, {
+          dispatchEvent: (event: Event) => events.push(event.type),
+        }),
+        document: env.doc,
+        navigator: { languages: ["zh-CN"], language: "zh-CN" },
+        Intl,
+        performance: { now: () => 436 },
+      });
+      stubDrawingPaths();
+      vi.advanceTimersByTime(2600);
+      expect(env.win.__pmxBootSplashStartedAt).toBeUndefined();
+      env.doc.visibilityState = "visible";
+      for (const fn of env.docListeners.get("visibilitychange") ?? []) (fn as () => void)();
+      vi.advanceTimersByTime(16);
+      expect(env.win.__pmxBootSplashStartedAt).toBeUndefined();
+      vi.advanceTimersByTime(16);
+      expect(env.win.__pmxBootSplashStartedAt).toBe(436);
+      vi.advanceTimersByTime(2800);
+      expect(splash.dataset.pmxBootStatic).toBeUndefined();
+      expect(splash.dataset.pmxBootPainted).toBe("1");
+      expect(env.activeRafIds.size).toBe(0);
+      expect(env.webglSpy.getContextCalls).not.toHaveBeenCalled();
+      expect(env.canvas2dSpy.clearRect.mock.calls.length).toBeGreaterThan(50);
+      expect(env.doc.documentElement.dataset.pmxBootSplashActive).toBe("1");
+      expect(env.doc.documentElement.dataset.pmxBootBrandPending).toBeUndefined();
+      expect(splash.removed).toBe(false);
+      const done = dismissPrismuxBootSplash();
+      expect(dismissPrismuxBootSplash()).toBe(done);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(events).toEqual(["prismux:boot-splash-revealed"]);
+      expect(env.doc.documentElement.dataset.pmxBootSplashActive).toBeUndefined();
+      expect(env.doc.documentElement.dataset.pmxBootBrandPending).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(720);
+      await done;
+      expect(splash.removed).toBe(true);
+      expect(events).toEqual(["prismux:boot-splash-revealed", "prismux:boot-splash-complete"]);
+      expect(env.activeRafIds.size).toBe(0);
+      expect(env.docListeners.get("visibilitychange")?.size).toBe(0);
+      expect(env.windowListeners.get("resize")?.size).toBe(0);
+      expect(env.windowListeners.get("keydown")?.size).toBe(0);
+    },
+  );
 
-    expect(introSrc).toContain("SMOKE_MAX_RENDER_WIDTH = 640");
-    expect(introSrc).toContain("SMOKE_TEX_WIDTH = 512");
-    expect(introSrc).toContain("buildPyramidFromBase");
-    expect(introSrc).toContain("blur(");
-    expect(introSrc).not.toContain("[24, 12]");
-    expect(introSrc).toContain("prewarmSmokeTexture");
-    expect(getPrismuxSignatureGeometry()).toBe(getPrismuxSignatureGeometry());
-    expect(introSrc).not.toContain('getContext("webgl"');
-    expect(introSrc).not.toContain("g.el.style.filter");
-    expect(cssSrc).toContain('[data-pmx-shell-backdrop="1"]');
-    expect(cssSrc).not.toContain("feTurbulence");
-    expect(htmlSrc).not.toContain("pmx-boot-splash-style");
-    expect(htmlSrc).not.toContain("will-change: transform, opacity, filter");
-    expect(htmlSrc).not.toContain("feTurbulence");
+  it("只交接到可见字标，窗口缩放后用新坐标，提前跳过恢复字标并保留设置", async () => {
+    vi.useFakeTimers();
+    const env = createMockDomEnvironment();
+    vi.stubGlobal("window", env.win);
+    vi.stubGlobal("document", env.doc);
+    vi.stubGlobal("getComputedStyle", () => ({
+      fontFamily: "Inter",
+      fontSize: "14px",
+      fontWeight: "600",
+    }));
+    stubDrawingPaths();
+    const word = new env.MockElement();
+    let left = 42;
+    word.getBoundingClientRect = () => ({
+      left,
+      top: 10,
+      width: 54,
+      height: 16,
+      right: left + 54,
+      bottom: 26,
+    });
+    env.doc.querySelectorAll = (selector) =>
+      selector.includes("data-pmx-brand-wordmark") ? [word] : [];
+    env.doc.elementsFromPoint = () => [word];
+    const stopFirst = showPrismuxBootSplashPreview(undefined, "minimal", "pixel");
+    const first = env.doc.getElementById(PRISMUX_BOOT_SPLASH_ID)!;
+    vi.advanceTimersByTime(1620);
+    expect(env.doc.documentElement.dataset.pmxBootBrandPending).toBe("1");
+    const copy = first.children.find((child) => child.dataset.pmxBootWord === "true")!;
+    expect(copy.style.fontFamily).toBe("Inter");
+    left = 71;
+    env.win.innerWidth = 960;
+    env.win.devicePixelRatio = 3;
+    env.doc.documentElement.classList.remove("dark");
+    vi.advanceTimersByTime(204);
+    expect(env.backdropEl.width).toBe(1440);
+    const transform = String(copy.style.transform).match(
+      /translate3d\(([^,]+)px,([^,]+)px,0\) scale\(([^)]+)\)/,
+    );
+    expect(Number(transform?.[1])).toBeCloseTo(71, 3);
+    expect(Number(transform?.[2])).toBeCloseTo(10, 3);
+    expect(Number(transform?.[3])).toBeCloseTo(1, 3);
+    expect(word.removed).toBe(false);
+    const done = dismissPrismuxBootSplash();
+    const escape = { key: "Escape", preventDefault: vi.fn(), stopPropagation: vi.fn() };
+    for (const fn of env.windowListeners.get("keydown") ?? []) (fn as (e: unknown) => void)(escape);
+    expect(escape.stopPropagation).toHaveBeenCalledOnce();
+    expect(copy.removed).toBe(true);
+    expect(env.doc.documentElement.dataset.pmxBootBrandPending).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(200);
+    await done;
+    expect(first.removed).toBe(true);
+    expect(env.storageMap.size).toBe(0);
+    const stopNext = showPrismuxBootSplashPreview(undefined, "minimal", "ink");
+    stopFirst();
+    expect(env.doc.getElementById(PRISMUX_BOOT_SPLASH_ID)?.dataset.bootSplashStyle).toBe("ink");
+    stopNext();
+    expect(env.activeRafIds.size).toBe(0);
   });
 
-  it("moves Part 1 handwriting off main thread via CSS @keyframes pmx-sig-ink, gates Part 2 behind a clean-rAF settle barrier, re-measures unfound brand targets, uses WAAPI for glyph flight, and defers runtime hydration to prismux:boot-splash-complete", async () => {
-    const htmlSrc = NodeFS.readFileSync(NodePath.join(WEB_ROOT, "index.html"), "utf8");
-    const runtimeSrc = NodeFS.readFileSync(
-      NodePath.join(WEB_ROOT, "src/prismux/PrismuxRuntimeProvider.tsx"),
-      "utf8",
-    );
-    const bootScript = NodeFS.readFileSync(
-      NodePath.join(__dirname, "boot/startBootSplash.ts"),
-      "utf8",
-    );
-
-    // 1. Part 1 pure CSS compositor keyframes (zero tickCold rAF loop)
-    expect(htmlSrc).not.toContain("@keyframes pmx-sig-ink");
-    expect(
-      NodeFS.readFileSync(NodePath.join(__dirname, "prismux-boot-splash.css"), "utf8"),
-    ).toContain("@keyframes pmx-sig-ink");
-    expect(bootScript).not.toContain("tickCold");
-
-    const minEnv = createMockDomEnvironment({ webgl2Supported: false, reducedMotion: false });
-    const splashEl = new minEnv.MockElement();
-    splashEl.id = PRISMUX_BOOT_SPLASH_ID;
-    minEnv.body.appendChild(splashEl);
-    const coldRafQueue: Array<() => void> = [];
-    let coldNow = 123;
-    const coldRafSpy = vi.fn((cb: () => void) => {
-      coldRafQueue.push(cb);
-      return coldRafQueue.length;
-    });
-    mountColdSplash({
-      window: minEnv.win,
-      document: minEnv.doc,
-      navigator: { languages: ["zh-CN"], language: "zh-CN" },
-      Intl: { DateTimeFormat: () => ({ resolvedOptions: () => ({ timeZone: "Asia/Shanghai" }) }) },
-      performance: { now: () => coldNow },
-      requestAnimationFrame: coldRafSpy,
-      cancelAnimationFrame: vi.fn(),
-      HTMLImageElement: minEnv.MockElement,
-      Element: minEnv.MockElement,
-      MutationObserver: undefined,
-      Float32Array,
-      Uint8Array,
-      Math,
-    });
-    // Cold start keeps CSS ink paused until 2 visible painted frames so the first half of "Prismux" never burns off while hidden
-    expect(coldRafSpy).toHaveBeenCalledTimes(1);
-    expect(minEnv.sigSvgEl.dataset.pmxSigInkState).toBe("paused");
-    expect(minEnv.win.__pmxSigBootStartedAt).toBeUndefined();
-    expect(minEnv.sigSvgEl.children.length).toBe(getPrismuxSignatureGeometry().frames.length);
-    const firstPath = minEnv.sigSvgEl.children[0]!;
-    expect(String(firstPath.style.animation ?? "")).toMatch(
-      /^pmx-sig-ink 85ms linear [\d.]+s both$/,
-    );
-    // Double-rAF reveals and starts CSS ink cleanly from stroke 0 at the painted timestamp
-    coldNow = 420;
-    coldRafQueue.shift()?.();
-    expect(minEnv.sigSvgEl.dataset.pmxSigInkState).toBe("paused");
-    coldNow = 436;
-    coldRafQueue.shift()?.();
-    expect(minEnv.sigSvgEl.dataset.pmxSigInkState).toBe("playing");
-    expect(minEnv.win.__pmxSigBootStartedAt).toBe(436);
-    minEnv.win.__pmxBootSplashDispose?.();
-
-    // Reduced motion keeps opacity = 1 with no CSS animation
-    const rmInitEnv = createMockDomEnvironment({ webgl2Supported: false, reducedMotion: true });
-    const rmInitSplash = new rmInitEnv.MockElement();
-    rmInitSplash.id = PRISMUX_BOOT_SPLASH_ID;
-    rmInitEnv.body.appendChild(rmInitSplash);
-    mountColdSplash({
-      window: rmInitEnv.win,
-      document: rmInitEnv.doc,
-      navigator: { languages: ["en-US"], language: "en-US" },
-      Intl: { DateTimeFormat: () => ({ resolvedOptions: () => ({ timeZone: "UTC" }) }) },
-      performance: { now: () => 50 },
-      requestAnimationFrame: vi.fn(() => 1),
-      cancelAnimationFrame: vi.fn(),
-      HTMLImageElement: rmInitEnv.MockElement,
-      Element: rmInitEnv.MockElement,
-      MutationObserver: undefined,
-      Float32Array,
-      Uint8Array,
-      Math,
-    });
-    expect(rmInitEnv.sigSvgEl.children[0]?.style.opacity).toBe("1");
-    expect(rmInitEnv.sigSvgEl.children[0]?.style.animation).toBeUndefined();
-    rmInitEnv.win.__pmxBootSplashDispose?.();
-
-    // 2. Settle gate + cachedBrandTarget re-measure + WAAPI glyph animation
-    const env = createMockDomEnvironment({ webgl2Supported: false });
-    const animateMock = vi.fn((_keyframes?: unknown, _options?: unknown) => ({
-      cancel: vi.fn(),
-      finish: vi.fn(),
-    }));
-    const brandWordmark = new env.MockElement();
-    brandWordmark.textContent = "Prismux";
-    (brandWordmark as unknown as { childNodes: unknown[] }).childNodes = [
-      { nodeType: 3, textContent: "Prismux" },
-    ];
-    brandWordmark.getBoundingClientRect = () => ({
-      left: 44,
-      top: 14,
-      right: 112,
-      bottom: 34,
-      width: 68,
-      height: 20,
-    });
-    let brandVisible = false;
-    (env.doc as unknown as { querySelectorAll: (sel: string) => unknown[] }).querySelectorAll = (
-      sel: string,
-    ) => {
-      if (sel.includes("data-pmx-brand-wordmark") && brandVisible) {
-        return [brandWordmark];
-      }
-      return [];
-    };
-    const origCreateElement = env.doc.createElement.bind(env.doc);
-    env.doc.createElement = () => {
-      const el = origCreateElement();
-      (el as unknown as { animate: typeof animateMock }).animate = animateMock;
-      return el;
-    };
-
-    const rafQueue: Array<{ id: number; cb: (ts: number) => void }> = [];
-    let rafSeq = 0;
-    const stepRaf = (ts: number) => {
-      now = ts;
-      const item = rafQueue.shift();
-      if (item) item.cb(ts);
-    };
-    let now = 2500; // Cold launch already past liftAt (1.84s) -> initialElapsedSec clamps to 1.72s
-    vi.stubGlobal("document", env.doc);
-    vi.stubGlobal("window", {
-      ...env.win,
-      getComputedStyle: () => ({
-        display: "block",
-        visibility: "visible",
-        fontFamily: "Inter",
-        fontSize: "14px",
-        fontWeight: "600",
-        letterSpacing: "0px",
-        lineHeight: "20px",
-        color: "rgb(255, 255, 255)",
-        textShadow: "none",
-      }),
-    });
-    vi.stubGlobal("performance", { now: () => now });
-    vi.stubGlobal("requestAnimationFrame", (cb: (ts: number) => void) => {
-      const id = ++rafSeq;
-      rafQueue.push({ id, cb });
-      return id;
-    });
-    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
-      const idx = rafQueue.findIndex((item) => item.id === id);
-      if (idx >= 0) rafQueue.splice(idx, 1);
-    });
-
-    const overlay = new env.MockElement();
-    overlay.id = PRISMUX_BOOT_SPLASH_ID;
-    overlay.dataset.splashMode = "minimal";
-    const events: string[] = [];
-    const controller = mountMinimalSignatureSplash(overlay as unknown as HTMLElement, {
-      resumeStartedAtMs: 0,
-      onBeforeRevealWorkbench: () => events.push("reveal"),
-      onComplete: () => events.push("complete"),
-    });
-
-    // Advance past liftAt via janky 40ms frames; settle gate MUST keep phase in "writing" during jank!
-    let ts = 2500;
-    for (let i = 0; i < 4; i += 1) {
-      ts += 40;
-      stepRaf(ts);
-    }
-    expect(overlay.dataset.pmxSigPhase).toBe("writing");
-
-    // 2 consecutive clean frames (< 32ms) clear the settle gate and enter smoke phase!
-    ts += 16;
-    stepRaf(ts);
-    expect(overlay.dataset.pmxSigPhase).toBe("writing");
-    ts += 16;
-    stepRaf(ts);
-    expect(overlay.dataset.pmxSigPhase).toBe("smoke");
-
-    // Brand wordmark was NOT found during initSmokePhase(); now mount it BEFORE initConvergePhase()!
-    brandVisible = true;
-    for (let i = 0; i < 20 && overlay.dataset.pmxSigPhase !== "converging"; i += 1) {
-      ts += 16;
-      stepRaf(ts);
-    }
-    expect(overlay.dataset.pmxSigPhase).toBe("converging");
-    // All 7 letters driven via Web Animations API with compositor transform + opacity
-    expect(animateMock).toHaveBeenCalledTimes(7);
-    const firstKeyframes = animateMock.mock.calls[0]?.[0] as Array<Record<string, unknown>>;
-    expect(Array.isArray(firstKeyframes)).toBe(true);
-    expect(firstKeyframes[0]).toHaveProperty("transform");
-    expect(firstKeyframes[0]).toHaveProperty("opacity");
-    // Re-measured real brand target (found === true) keeps final glyph opacity at 1 (not faded out to 0!)
-    expect(Number(firstKeyframes.at(-1)?.opacity)).toBeCloseTo(1, 2);
-    controller.stop();
-
-    // 3. PrismuxBootSplash dispatches prismux:boot-splash-complete on complete (NOT onBeforeRevealWorkbench),
-    // and PrismuxRuntimeProvider defers hydrate() to prismux:boot-splash-complete
-    expect(runtimeSrc).toContain("prismux:boot-splash-complete");
-    expect(runtimeSrc).not.toContain("prismux:boot-splash-revealed");
-
+  it("窗口可见但每秒只刷新一次时，按真实时间撤下开屏", async () => {
     vi.useFakeTimers();
-    const evEnv = createMockDomEnvironment({ webgl2Supported: false });
-    const dispatchedEvents: string[] = [];
-    (evEnv.win as unknown as { dispatchEvent: (ev: Event) => boolean }).dispatchEvent = (
-      ev: Event,
-    ) => {
-      dispatchedEvents.push(ev.type);
-      return true;
-    };
-    const evSplash = new evEnv.MockElement();
-    evSplash.id = PRISMUX_BOOT_SPLASH_ID;
-    evSplash.dataset.splashMode = "minimal";
-    evEnv.body.appendChild(evSplash);
-    evEnv.win.__pmxSigBootStartedAt = 0;
-    let evNow = 0;
-    vi.stubGlobal("document", evEnv.doc);
-    vi.stubGlobal("window", evEnv.win);
-    vi.stubGlobal("performance", { now: () => evNow });
-    vi.stubGlobal("requestAnimationFrame", evEnv.win.requestAnimationFrame);
-    vi.stubGlobal("cancelAnimationFrame", evEnv.win.cancelAnimationFrame);
+    const env = createMockDomEnvironment();
+    vi.stubGlobal("document", env.doc);
+    vi.stubGlobal("window", env.win);
+    stubDrawingPaths();
+    const request = env.win.requestAnimationFrame;
+    env.win.requestAnimationFrame = (frame) => request((time) => frame((time * 1000) / 16));
+    showPrismuxBootSplashPreview(undefined, "minimal", "weave");
+    await vi.advanceTimersByTimeAsync(5 * 16);
+    expect(env.doc.getElementById(PRISMUX_BOOT_SPLASH_ID)).toBeNull();
+    expect(env.activeRafIds.size).toBe(0);
+  });
 
-    const dismissP = dismissPrismuxBootSplash();
-    // Advance until reveal fires (around 1.42s), complete must NOT have fired yet!
-    for (let i = 0; i < 94; i += 1) {
-      evNow += 16;
-      vi.advanceTimersByTime(16);
+  it("减少动态效果只绘制完整一帧，绘图失败时也会解除遮罩", async () => {
+    vi.useFakeTimers();
+    for (const reducedMotion of [true, false]) {
+      const env = createMockDomEnvironment({ reducedMotion });
+      vi.stubGlobal("document", env.doc);
+      vi.stubGlobal("window", env.win);
+      stubDrawingPaths();
+      if (!reducedMotion)
+        env.canvas2dSpy.clearRect.mockImplementationOnce(() => {
+          throw new Error("画布不可用");
+        });
+      showPrismuxBootSplashPreview(undefined, "minimal", "pixel");
+      const overlay = env.doc.getElementById(PRISMUX_BOOT_SPLASH_ID)!;
+      vi.advanceTimersByTime(100);
+      expect(overlay.dataset.pmxBootStatic).toBe(reducedMotion ? undefined : "1");
+      expect(env.doc.documentElement.dataset.pmxBootBrandPending).toBeUndefined();
+      expect(env.canvas2dSpy.clearRect).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(650);
+      expect(overlay.removed).toBe(true);
+      expect(env.activeRafIds.size).toBe(0);
+      expect(env.doc.documentElement.dataset.pmxBootSplashActive).toBeUndefined();
     }
-    expect(dispatchedEvents).toContain("prismux:boot-splash-revealed");
-    expect(dispatchedEvents).not.toContain("prismux:boot-splash-complete");
+  });
 
-    // Advance through converge -> instant 0ms handoff completion (no extra post-converge stall)
-    for (let i = 0; i < 45; i += 1) {
-      evNow += 16;
-      vi.advanceTimersByTime(16);
-    }
-    await dismissP;
-    expect(dispatchedEvents).toContain("prismux:boot-splash-complete");
+  it("不编译极简模式的 WebGL 着色器，保留壁纸延迟挂载和真实 Logo", () => {
+    const intro = NodeFS.readFileSync(NodePath.join(__dirname, "prismuxSignatureIntro.ts"), "utf8");
+    const css = NodeFS.readFileSync(NodePath.join(__dirname, "prismux-boot-splash.css"), "utf8");
+    const runtime = NodeFS.readFileSync(
+      NodePath.join(__dirname, "PrismuxRuntimeProvider.tsx"),
+      "utf8",
+    );
+    expect(getPrismuxSignatureGeometry()).toBe(getPrismuxSignatureGeometry());
+    expect(getPrismuxSignatureGeometry()).toHaveLength(4);
+    expect(intro).not.toContain('getContext("webgl');
+    expect(css).toContain('[data-pmx-shell-backdrop="1"]');
+    expect(css).not.toContain("feTurbulence");
+    expect(css).not.toContain("data-pmx-brand-logo-icon");
+    expect(runtime).toContain("prismux:boot-splash-complete");
+    expect(runtime).not.toContain("prismux:boot-splash-revealed");
   });
 });

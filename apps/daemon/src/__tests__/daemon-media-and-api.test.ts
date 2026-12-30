@@ -3863,6 +3863,8 @@ test("Appearance skipBootSplash persistence and /v1/appearance/thinking-gif PUT/
     const initialJson = (await initialRes.json()) as Record<string, unknown>;
     assert.equal(initialJson["skipBootSplash"], true);
     assert.equal(initialJson["enableCinematicBootSplash"], false);
+    assert.equal(initialJson["bootSplashEnabled"], true);
+    assert.equal(initialJson["bootSplashStyle"], "weave");
     const initSlider = initialJson["reasoningSlider"] as Record<string, unknown>;
     assert.equal(initSlider["preference"], "auto");
     assert.equal(initSlider["runnerSizePercent"], 100);
@@ -3970,6 +3972,8 @@ test("Appearance skipBootSplash persistence and /v1/appearance/thinking-gif PUT/
       },
       body: JSON.stringify({
         enableCinematicBootSplash: true,
+        bootSplashEnabled: false,
+        bootSplashStyle: "pixel",
         reasoningSlider: {
           preference: "cat",
           runnerSizePercent: 115,
@@ -3981,6 +3985,14 @@ test("Appearance skipBootSplash persistence and /v1/appearance/thinking-gif PUT/
     const putSkipJson = (await putSkipRes.json()) as Record<string, unknown>;
     assert.equal(putSkipJson["enableCinematicBootSplash"], true);
     assert.equal(putSkipJson["skipBootSplash"], false);
+    assert.equal(putSkipJson["bootSplashEnabled"], false);
+    assert.equal(putSkipJson["bootSplashStyle"], "pixel");
+    const invalidPatch = await fetch(`${ready1.httpUrl}/v1/appearance`, {
+      method: "PUT",
+      headers: { "content-type": "application/json", Authorization: `Bearer ${authToken}` },
+      body: JSON.stringify({ bootSplashEnabled: "yes", bootSplashStyle: "invalid" }),
+    });
+    assert.equal(invalidPatch.status, 200);
     assert.deepEqual(putSkipJson["reasoningSlider"], {
       preference: "cat",
       runnerSizePercent: 115,
@@ -4010,6 +4022,8 @@ test("Appearance skipBootSplash persistence and /v1/appearance/thinking-gif PUT/
   const persistedJson = (await persistedRes.json()) as Record<string, unknown>;
   assert.equal(persistedJson["enableCinematicBootSplash"], true);
   assert.equal(persistedJson["skipBootSplash"], false);
+  assert.equal(persistedJson["bootSplashEnabled"], false);
+  assert.equal(persistedJson["bootSplashStyle"], "pixel");
   assert.deepEqual(persistedJson["reasoningSlider"], {
     preference: "cat",
     runnerSizePercent: 115,

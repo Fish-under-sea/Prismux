@@ -1698,7 +1698,7 @@ export function ThemeSnapshotActions({
 
     try {
       const text = await file.text();
-      const result = importWbThemeSnapshot(text);
+      const result = importWbThemeSnapshot(text, config);
       if (!result.ok) {
         onFeedback?.({ tone: "error", message: result.error });
         return;
@@ -1735,7 +1735,7 @@ export function ThemeSnapshotActions({
         <button
           type="button"
           className="pbtn sm"
-          title="恢复主题、液态玻璃、配色、动效与文字颜色默认值（不影响自定义字体族与字号）"
+          aria-description="恢复主题、液态玻璃、配色、动效与文字颜色默认值（不影响自定义字体族与字号）"
           onClick={handleReset}
         >
           恢复外观默认
@@ -1813,7 +1813,7 @@ export function ThemeSnapshotCard({
     setErrorMessage("");
     try {
       const text = await file.text();
-      const result = importWbThemeSnapshot(text);
+      const result = importWbThemeSnapshot(text, config);
       if (!result.ok) {
         setErrorMessage(result.error);
         return;
@@ -1926,7 +1926,7 @@ export function AppearanceHeroAndCards({
   showUiColorsCard = true,
   showSnapshotCard = true,
   showThinkingIndicatorCard = true,
-  showBootSplashCard = true,
+  showBootSplashCard = false,
   thinkingGifUrls = null,
   defaultThinkingIconSrc,
   defaultThinkingStaticSrc,

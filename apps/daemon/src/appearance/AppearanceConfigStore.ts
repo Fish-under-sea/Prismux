@@ -1,5 +1,9 @@
+import {
+  DEFAULT_BOOT_SPLASH_SETTINGS,
+  normalizeBootSplashSettings,
+  type BootSplashSettings,
+} from "@prismux/protocol";
 import { readJsonProtected } from "../storage/VersionedJsonStore.js";
-import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { writeJsonAtomic } from "../utils/atomicWrite.js";
@@ -197,7 +201,7 @@ export interface PersistedReasoningSliderConfig {
   deepseekDefaultRunner?: PersistedDeepSeekDefaultRunner;
 }
 
-export interface PersistedAppearanceConfig {
+export interface PersistedAppearanceConfig extends BootSplashSettings {
   schemaVersion: 1;
   updatedAt: number;
   themeMode: AppearanceThemeMode;
@@ -753,6 +757,7 @@ export function createDefaultAppearanceConfig(): PersistedAppearanceConfig {
       fontFamily: "",
       codeFontFamily: "",
     },
+    ...DEFAULT_BOOT_SPLASH_SETTINGS,
     enableCinematicBootSplash: false,
     skipBootSplash: true,
     thinkingIndicator: createDefaultThinkingIndicatorConfig(),
@@ -1151,6 +1156,7 @@ export function mergeAppearanceConfig(
       codeFontFamily: readString(typoRaw["codeFontFamily"], base.typography.codeFontFamily),
       ...(nextFontWeight !== undefined ? { fontWeight: nextFontWeight } : {}),
     },
+    ...normalizeBootSplashSettings(rawPatch, base),
     ...resolveBootSplashFields(rawPatch, base),
     thinkingIndicator:
       "thinkingIndicator" in rawPatch

@@ -1,4 +1,3 @@
-export const PRISMUX_SIGNATURE_WRITE_DURATION_SEC = 1.35;
 type Vec2 = readonly [number, number];
 type CubicSeg = readonly [Vec2, Vec2, Vec2, Vec2];
 
@@ -13,22 +12,17 @@ interface SampledPoint {
 
 interface StrokeSpec {
   readonly segs: ReadonlyArray<CubicSeg>;
-  readonly start: number;
-  readonly dur: number;
-  readonly slices: number;
-}
-
-export interface SignatureFrame {
-  readonly at: number;
-  readonly d: string;
-}
-
-export interface SignatureGeometry {
-  readonly w: number;
-  readonly h: number;
+  readonly begin: number;
   readonly end: number;
-  readonly frames: ReadonlyArray<SignatureFrame>;
 }
+
+export interface SignatureStroke {
+  readonly begin: number;
+  readonly end: number;
+  readonly length: number;
+  readonly points: ReadonlyArray<SampledPoint>;
+}
+
 const SIGNATURE_SPECS: ReadonlyArray<StrokeSpec> = [
   {
     segs: [
@@ -45,9 +39,8 @@ const SIGNATURE_SPECS: ReadonlyArray<StrokeSpec> = [
         [72, 422],
       ],
     ],
-    start: 0.0,
-    dur: 0.34,
-    slices: 12,
+    begin: 0.012,
+    end: 0.11,
   },
   {
     segs: [
@@ -70,9 +63,8 @@ const SIGNATURE_SPECS: ReadonlyArray<StrokeSpec> = [
         [164, 272],
       ],
     ],
-    start: 0.38,
-    dur: 0.44,
-    slices: 16,
+    begin: 0.094,
+    end: 0.21,
   },
   {
     segs: [
@@ -233,9 +225,8 @@ const SIGNATURE_SPECS: ReadonlyArray<StrokeSpec> = [
         [1468, 298],
       ],
     ],
-    start: 0.88,
-    dur: 1.42,
-    slices: 54,
+    begin: 0.188,
+    end: 0.517,
   },
   {
     segs: [
@@ -246,27 +237,11 @@ const SIGNATURE_SPECS: ReadonlyArray<StrokeSpec> = [
         [1222, 412],
       ],
     ],
-    start: 2.38,
-    dur: 0.18,
-    slices: 8,
-  },
-  {
-    segs: [
-      [
-        [566, 178],
-        [574, 186],
-        [580, 198],
-        [574, 210],
-      ],
-    ],
-    start: 2.62,
-    dur: 0.13,
-    slices: 4,
+    begin: 0.505,
+    end: 0.555,
   },
 ];
 
-// 依次对应 P, r, i, s, m, u, x 在 viewBox (1520×560) 内的归一化起飞锚点
-let cachedSignatureGeometry: SignatureGeometry | null = null;
 function evalCubic(p0: Vec2, c1: Vec2, c2: Vec2, p1: Vec2, t: number): SampledPoint {
   const u = 1 - t;
   const x = u * u * u * p0[0] + 3 * u * u * t * c1[0] + 3 * u * t * t * c2[0] + t * t * t * p1[0];
@@ -279,7 +254,7 @@ function evalCubic(p0: Vec2, c1: Vec2, c2: Vec2, p1: Vec2, t: number): SampledPo
   return { x, y, tx: dx / len, ty: dy / len, s: 0, hw: 2 };
 }
 
-function sampleStroke(segments: ReadonlyArray<CubicSeg>, stepPx = 4): SampledPoint[] {
+function sampleStroke(segments: ReadonlyArray<CubicSeg>, stepPx = 2.7): SampledPoint[] {
   const raw: SampledPoint[] = [];
   for (const [p0, c1, c2, p1] of segments) {
     const approxLen =
@@ -310,90 +285,18 @@ function sampleStroke(segments: ReadonlyArray<CubicSeg>, stepPx = 4): SampledPoi
     const nibCross = Math.abs(pt.tx * ay - pt.ty * ax);
     const taper = Math.pow(Math.min(1, pt.s / 16, (total - pt.s) / 22), 0.65);
     const base = 2.6 + 5.2 * (0.65 * down + 0.35 * nibCross);
-    pt.hw = Math.max(1.2, base * (0.28 + 0.72 * taper));
+    const pressure = 0.72 + 0.68 * Math.max(0, Math.min(1, (pt.ty + 0.16) * 0.92));
+    pt.hw = Math.max(1.2, base * (0.28 + 0.72 * taper)) * pressure;
   }
   return raw;
 }
 
-function buildRibbonPath(
-  pts: ReadonlyArray<SampledPoint>,
-  startIdx: number,
-  endIdx: number,
-): string {
-  const left: Vec2[] = [];
-  const right: Vec2[] = [];
-  for (let i = startIdx; i <= endIdx; i++) {
-    const p = pts[i]!;
-    left.push([p.x + -p.ty * p.hw, p.y + p.tx * p.hw]);
-    right.push([p.x - -p.ty * p.hw, p.y - p.tx * p.hw]);
-  }
-  if (left.length < 2) return "";
-  const fmt = (p: Vec2) => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`;
-  let d = `M${fmt(left[0]!)}`;
-  for (let i = 1; i < left.length; i++) {
-    d += `L${fmt(left[i]!)}`;
-  }
-  const lastP = pts[endIdx]!;
-  const firstP = pts[startIdx]!;
-  d += `Q${(lastP.x + lastP.tx * lastP.hw * 0.7).toFixed(1)} ${(lastP.y + lastP.ty * lastP.hw * 0.7).toFixed(1)} ${fmt(right[right.length - 1]!)}`;
-  for (let i = right.length - 2; i >= 0; i--) {
-    d += `L${fmt(right[i]!)}`;
-  }
-  d += `Q${(firstP.x - firstP.tx * firstP.hw * 0.7).toFixed(1)} ${(firstP.y - firstP.ty * firstP.hw * 0.7).toFixed(1)} ${fmt(left[0]!)}Z`;
-  return d;
-}
+let cachedSignature: readonly SignatureStroke[] | undefined;
 
-/**
- * 构建并缓存 `Prismux` 94 帧可变笔锋丝带签名几何数据。
- */
-export function getPrismuxSignatureGeometry(): SignatureGeometry {
-  if (cachedSignatureGeometry) {
-    return cachedSignatureGeometry;
-  }
-  const frames: SignatureFrame[] = [];
-  for (const spec of SIGNATURE_SPECS) {
-    const pts = sampleStroke(spec.segs, 4);
-    for (let k = 0; k < spec.slices; k++) {
-      const i0 = Math.max(0, Math.floor((k / spec.slices) * (pts.length - 1)) - 1);
-      const i1 = Math.min(pts.length - 1, Math.ceil(((k + 1) / spec.slices) * (pts.length - 1)));
-      if (i1 > i0) {
-        frames.push({
-          at: Number((spec.start + (k / spec.slices) * spec.dur).toFixed(3)),
-          d: buildRibbonPath(pts, i0, i1),
-        });
-      }
-    }
-  }
-  cachedSignatureGeometry = { w: 1520, h: 560, end: 2.75, frames };
-  return cachedSignatureGeometry;
-}
-
-/** 冷启动、预览和烟雾交接共用同一组轨迹与 SVG 笔画。 */
-export function prepareSignaturePaths(svgEl: SVGSVGElement, reducedMotion: boolean) {
-  const doc = svgEl.ownerDocument ?? document;
-  const sigGeometry = getPrismuxSignatureGeometry();
-  svgEl.setAttribute("viewBox", `0 0 ${sigGeometry.w} ${sigGeometry.h}`);
-
-  let pathEls = Array.from(svgEl.querySelectorAll<SVGPathElement>("path"));
-  if (pathEls.length !== sigGeometry.frames.length) {
-    svgEl.innerHTML = "";
-    const frag =
-      typeof doc.createDocumentFragment === "function" ? doc.createDocumentFragment() : null;
-    pathEls = sigGeometry.frames.map((frame) => {
-      const p = doc.createElementNS("http://www.w3.org/2000/svg", "path");
-      p.setAttribute("d", frame.d);
-      p.style.opacity = reducedMotion ? "1" : "0";
-      if (frag) {
-        frag.appendChild(p);
-      } else {
-        svgEl.appendChild(p);
-      }
-      return p;
-    });
-    if (frag) {
-      svgEl.appendChild(frag);
-    }
-  }
-
-  return pathEls;
+/** 沿原签名的弧长连续落笔，单独绘制 i 的折光星芒。 */
+export function getPrismuxSignatureGeometry(): readonly SignatureStroke[] {
+  return (cachedSignature ??= SIGNATURE_SPECS.map(({ segs, begin, end }) => {
+    const points = sampleStroke(segs);
+    return { points, length: points.at(-1)!.s, begin, end };
+  }));
 }

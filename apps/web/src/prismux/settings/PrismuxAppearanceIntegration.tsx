@@ -3,7 +3,6 @@ import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { ChevronRightIcon, ImageIcon } from "lucide-react";
 import {
-  BootSplashCard,
   FloatingColorPopover,
   LiquidGlassCard,
   ReasoningSliderCard,
@@ -31,7 +30,7 @@ import {
   type SettingsSegmentedTabItem,
 } from "../../components/settings/SettingsSegmentedTabs";
 import { TypographySection } from "../../components/settings/TypographySettings";
-import { showPrismuxBootSplashPreview } from "../boot/splashLifecycle";
+import { BootSplashSettingsCard } from "./BootSplashSettingsCard";
 import { usePrismuxAppearanceRuntime } from "../PrismuxRuntimeProvider";
 import { useSeasonalAtmosphereLiveBridge } from "../seasonal/useSeasonalAtmosphereLiveBridge";
 import { ComposerMascotSettingsCard } from "./ComposerMascotSettingsCard";
@@ -58,13 +57,7 @@ export const APPEARANCE_TAB_IDS = {
 } as const;
 
 export const APPEARANCE_TAB_HASH_ANCHORS = {
-  theme: [
-    "prismux-appearance",
-    "color-scheme",
-    "theme",
-    "boot-splash",
-    "panel-animations",
-  ] as const,
+  theme: ["prismux-appearance", "color-scheme", "theme", "panel-animations"] as const,
   glass: ["liquid-glass", "glass-zones", "sidebar-corners"] as const,
   typography: [
     "typography",
@@ -81,6 +74,7 @@ export const APPEARANCE_TAB_HASH_ANCHORS = {
     "appearance-extensions",
     "seasonal-atmosphere",
     "composer-mascot",
+    "boot-splash",
     "thinking-indicator",
     "reasoning-slider",
   ] as const,
@@ -92,7 +86,6 @@ const MemoizedThinkingIndicatorCard = memo(ThinkingIndicatorCard);
 const MemoizedReasoningSliderCard = memo(ReasoningSliderCard);
 const MemoizedSeasonalAtmosphereCard = memo(SeasonalAtmosphereCard);
 const MemoizedComposerMascotSettingsCard = memo(ComposerMascotSettingsCard);
-const MemoizedBootSplashCard = memo(BootSplashCard);
 
 const WallpaperStatusStrip = memo(function WallpaperStatusStrip({
   wallpaperStore,
@@ -245,10 +238,6 @@ export function PrismuxAppearanceIntegration({
     });
   };
 
-  const handlePreviewBootSplash = (mode?: "minimal" | "cinematic") => {
-    showPrismuxBootSplashPreview(mode === "cinematic" ? 5000 : undefined, mode);
-  };
-
   const handleSnapshotFeedback = (feedback: {
     readonly tone: "ok" | "error";
     readonly message: string;
@@ -276,14 +265,6 @@ export function PrismuxAppearanceIntegration({
             activeSlot={pickerReq?.slot ?? null}
             onOpenColorPicker={handleOpenColorPicker}
           />
-
-          <div id="boot-splash">
-            <MemoizedBootSplashCard
-              config={appearance}
-              onChange={setAppearance}
-              onPreviewBootSplash={handlePreviewBootSplash}
-            />
-          </div>
 
           {themeAdvancedSlot}
         </div>
@@ -354,6 +335,10 @@ export function PrismuxAppearanceIntegration({
             id="composer-mascot"
             onOpenPluginCenter={handleOpenPluginCenter}
           />
+
+          <div id="boot-splash">
+            <BootSplashSettingsCard config={appearance} onChange={setAppearance} />
+          </div>
 
           <div id="thinking-indicator">
             <MemoizedThinkingIndicatorCard

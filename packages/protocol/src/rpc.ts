@@ -8,6 +8,34 @@ export const APPEARANCE_THEME_MODES = ["light", "dark", "liquid-glass"] as const
 
 export type AppearanceThemeMode = (typeof APPEARANCE_THEME_MODES)[number];
 
+/** 按设置菜单排序，使用稳定的样式名保存，不依赖位置或设计稿编号。 */
+export const BOOT_SPLASH_STYLES = ["weave", "ink", "pixel"] as const;
+export type BootSplashStyle = (typeof BOOT_SPLASH_STYLES)[number];
+
+export interface BootSplashSettings {
+  bootSplashEnabled: boolean;
+  bootSplashStyle: BootSplashStyle;
+}
+
+export const DEFAULT_BOOT_SPLASH_SETTINGS: BootSplashSettings = {
+  bootSplashEnabled: true,
+  bootSplashStyle: "weave",
+};
+
+/** 冷启动缓存、主题导入和守护进程增量写入采用相同的校验与回退规则。 */
+export function normalizeBootSplashSettings(
+  input: unknown,
+  base: BootSplashSettings = DEFAULT_BOOT_SPLASH_SETTINGS,
+): BootSplashSettings {
+  const raw = input && typeof input === "object" ? input : {};
+  const enabled = "bootSplashEnabled" in raw ? raw.bootSplashEnabled : undefined;
+  const style = "bootSplashStyle" in raw ? raw.bootSplashStyle : undefined;
+  return {
+    bootSplashEnabled: typeof enabled === "boolean" ? enabled : base.bootSplashEnabled,
+    bootSplashStyle: BOOT_SPLASH_STYLES.find((value) => value === style) ?? base.bootSplashStyle,
+  };
+}
+
 export const LAYOUT_PRESET_IDS = ["secretary-standby", "multi-agent-coding"] as const;
 
 export type LayoutPresetId = (typeof LAYOUT_PRESET_IDS)[number];
