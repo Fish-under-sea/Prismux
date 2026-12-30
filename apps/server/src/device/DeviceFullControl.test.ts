@@ -14,6 +14,7 @@ import {
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "@effect/vitest";
 
+import { AGENT_DEVICE_IME_HELPER } from "./DeviceActions.ts";
 import { appendDeviceAuditLog, deviceAuditLogPath } from "./DeviceAuditLog.ts";
 import {
   assertPrivilegedControlAllowed,
@@ -252,6 +253,46 @@ describe("DeviceFullControl", () => {
       expect(got.ok).toBe(true);
       expect(got.value).toBe("10.0.2.2:7890");
     }),
+  );
+
+  it.effect(
+    "Issue #105: device_system input_text 在 Gboard 中文输入法下注入 ASCII URL 不经 adb input text 且恢复原输入法",
+    () =>
+      Effect.gen(function* () {
+        const gboard =
+          "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME";
+        const url = "https://lite.duckduckgo.com/lite/";
+        const calls: Array<ReadonlyArray<string>> = [];
+        const ready = makeReady((_command, args) => {
+          calls.push(args);
+          const joined = args.join(" ");
+          if (joined.endsWith("default_input_method"))
+            return { code: 0, stdout: `${gboard}\n`, stderr: "" };
+          if (joined.endsWith("dumpsys input_method")) {
+            return {
+              code: 0,
+              stdout: `mCurMethodId=${AGENT_DEVICE_IME_HELPER}\nmBoundToMethod=true\nmInputStarted=true\n`,
+              stderr: "",
+            };
+          }
+          return { code: 0, stdout: "", stderr: "" };
+        });
+
+        const result = yield* executeDeviceSystem({
+          ready,
+          device: localAndroid,
+          params: { action: "input_text", text: url },
+          allowRemotePrivileged: false,
+        });
+        expect(result.ok).toBe(true);
+        expect(result.summary).toBe("Injected text without hijacking IME");
+        expect(calls.some((args) => args.slice(3, 5).join(" ") === "input text")).toBe(false);
+        const broadcast = calls.find((args) =>
+          args.some((arg) => arg.includes("ACTION_INPUT_TEXT_B64")),
+        );
+        expect(broadcast?.at(-1)).toBe(Buffer.from(url, "utf8").toString("base64"));
+        expect(calls.at(-1)?.slice(3)).toEqual(["ime", "set", gboard]);
+      }),
   );
 
   it.effect("appends structured audit entries to <stateDir>/device/audit.jsonl", () =>

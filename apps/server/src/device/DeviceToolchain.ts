@@ -1,6 +1,6 @@
 import type { DeviceToolVersions } from "@prismux/core-contracts";
 // npm exposes entry files before extraction completes; their presence does not prove a usable tree.
-import * as NodeOs from "node:os";
+import * as NodeOS from "node:os";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -76,7 +76,7 @@ export const readPrismuxRegistryConfig = Effect.fn("DeviceToolchain.readPrismuxR
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const env = options?.env ?? process.env;
-    const homeDir = env.HOME?.trim() || env.USERPROFILE?.trim() || NodeOs.homedir();
+    const homeDir = env.HOME?.trim() || env.USERPROFILE?.trim() || NodeOS.homedir();
     const prismuxDir =
       options?.prismuxHomeDir?.trim() || env.PRISMUX_HOME?.trim() || path.join(homeDir, ".prismux");
 
@@ -186,6 +186,17 @@ const deviceToolchainPaths = (path: Path.Path, baseDir: string): DeviceToolchain
 
 export const agentDeviceStateDir = (path: Path.Path, stateDir: string): string =>
   path.join(stateDir, "device", "agent-device");
+
+/** 返回已安装的 `agent-device` 包内附带的 Android IME 辅助 APK 路径。 */
+export const agentDeviceImeHelperApkPath = (path: Path.Path, agentEntryPath: string): string =>
+  path.join(
+    path.dirname(agentEntryPath),
+    "..",
+    "android",
+    "ime-helper",
+    "dist",
+    `agent-device-android-ime-helper-${AGENT_DEVICE_VERSION}.apk`,
+  );
 
 const isInstalled = Effect.fn("DeviceToolchain.isInstalled")(function* (
   fs: FileSystem.FileSystem,

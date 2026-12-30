@@ -29,19 +29,16 @@ import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import * as Option from "effect/Option";
 
 import {
-  findAndroidEmulatorGrpcEndpoint,
   getAndroidEmulatorClipboardViaGrpc,
   isAndroidShellClipboardUnsupported,
-  parseAndroidEmulatorConsolePort,
   parseAndroidShellClipboardText,
-  pickFreeLoopbackPort,
   setAndroidEmulatorClipboardViaGrpc,
-  type EmulatorGrpcEndpoint,
 } from "./AndroidClipboard.ts";
 import {
   checkedDeviceRunner,
   normalizeDeviceLocale,
   readDeviceDetail,
+  resolveLocalEmulatorGrpcEndpoint,
   restoreAndroidUserIme,
   runDeviceAction,
 } from "./DeviceActions.ts";
@@ -81,54 +78,10 @@ function stopBackgroundJob(job: BackgroundJob): void {
 const androidShellWord = (value: string) =>
   /^[\w@%+=:,./-]+$/u.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 
-const resolveLocalEmulatorGrpcEndpoint = Effect.fn(
-  "DeviceFullControl.resolveLocalEmulatorGrpcEndpoint",
-)(function* (
-  ready: DeviceHostReady,
-  device: DeviceSummary,
-): Effect.fn.Return<EmulatorGrpcEndpoint | null> {
-  if (device.hostId !== LOCAL_DEVICE_HOST_ID || device.platform !== "android") {
-    return null;
-  }
-  if (parseAndroidEmulatorConsolePort(device.id) === null) {
-    return null;
-  }
-  const existing = yield* Effect.promise(() => findAndroidEmulatorGrpcEndpoint(device.id));
-  if (existing !== null) {
-    return existing;
-  }
-  const port = yield* Effect.tryPromise({
-    try: () => pickFreeLoopbackPort(),
-    catch: () => null,
-  }).pipe(Effect.orElseSucceed(() => null));
-  if (port === null) {
-    return null;
-  }
-  const res = yield* ready
-    .run("adb", ["-s", device.id, "emu", "grpc", String(port)], { timeoutMs: 5_000 })
-    .pipe(Effect.catchCause(() => Effect.succeed(null)));
-  if (res === null || res.code !== 0 || `${res.stdout}\n${res.stderr}`.includes("KO:")) {
-    return null;
-  }
-  for (let probe = 0; probe < 12; probe += 1) {
-    const activated = yield* Effect.promise(() => findAndroidEmulatorGrpcEndpoint(device.id));
-    if (activated !== null) {
-      return activated;
-    }
-    yield* Effect.sleep("50 millis");
-  }
-  const reportedPort = Number(
-    /["']?port["']?\s*:\s*["']?(\d+)/iu.exec(`${res.stdout}\n${res.stderr}`)?.[1] ??
-      /\bport\s+(\d+)/iu.exec(`${res.stdout}\n${res.stderr}`)?.[1],
-  );
-  return {
-    port:
-      Number.isInteger(reportedPort) && reportedPort > 0 && reportedPort <= 65_535
-        ? reportedPort
-        : port,
-    token: null,
-  };
-});
+const resolveDeviceGrpcEndpoint = (ready: DeviceHostReady, device: DeviceSummary) =>
+  device.hostId === LOCAL_DEVICE_HOST_ID && device.platform === "android"
+    ? resolveLocalEmulatorGrpcEndpoint(ready.run, device.id)
+    : Effect.succeed(null);
 
 function capString(
   value: string,
@@ -1123,7 +1076,7 @@ export const executeDeviceSystem = Effect.fn("DeviceFullControl.executeDeviceSys
             value: res.stdout,
           };
         }
-        const grpcEndpoint = yield* resolveLocalEmulatorGrpcEndpoint(ready, device);
+        const grpcEndpoint = yield* resolveDeviceGrpcEndpoint(ready, device);
         if (grpcEndpoint) {
           const grpcText = yield* Effect.tryPromise({
             try: () => getAndroidEmulatorClipboardViaGrpc(grpcEndpoint),
@@ -1185,7 +1138,7 @@ export const executeDeviceSystem = Effect.fn("DeviceFullControl.executeDeviceSys
             summary: res.code === 0 ? "Updated device clipboard" : `pbcopy failed: ${res.stderr}`,
           };
         }
-        const grpcEndpoint = yield* resolveLocalEmulatorGrpcEndpoint(ready, device);
+        const grpcEndpoint = yield* resolveDeviceGrpcEndpoint(ready, device);
         if (grpcEndpoint) {
           if (input.checkControl) yield* input.checkControl;
           const grpcOk = yield* Effect.tryPromise({

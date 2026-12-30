@@ -55,6 +55,7 @@ import { releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
 import {
+  agentDeviceImeHelperApkPath,
   agentDeviceStateDir,
   type DeviceToolPaths,
   ensureAgentDevice,
@@ -1003,9 +1004,16 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
         Effect.ignore,
       );
       const candidate = helperPaths(hubTool);
-      const [axExists, cliExists] = yield* Effect.all([
+      const installedAgentEntry = yield* installedAgentDeviceEntry(config.baseDir, [
+        AGENT_DEVICE_VERSION,
+      ]).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+      );
+      const [axExists, cliExists, agentDeviceImeHelperApk] = yield* Effect.all([
         fs.exists(candidate.serveSimAxSettings).pipe(Effect.orElseSucceed(() => false)),
         fs.exists(candidate.serveSimCli).pipe(Effect.orElseSucceed(() => false)),
+        resolveImeHelperApk(installedAgentEntry),
       ]);
       const next: RunningHost = {
         hub,
@@ -1013,6 +1021,8 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
         helpers: {
           serveSimAxSettings: axExists ? candidate.serveSimAxSettings : null,
           serveSimCli: cliExists ? candidate.serveSimCli : null,
+          agentDeviceImeHelperApk,
+          localEmulatorGrpc: true,
         },
       };
       yield* Ref.set(runningRef, next);
@@ -1044,8 +1054,20 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
             running.agentDevice,
             running.hub.nodePath,
           );
-          yield* Ref.set(runningRef, { ...running, agentDevice });
-          return { ...toReady(running), agentDevice };
+          const agentDeviceImeHelperApk =
+            running.helpers.agentDeviceImeHelperApk ??
+            (yield* resolveImeHelperApk(agentDevice.entryPath));
+          const updated: RunningHost = {
+            ...running,
+            agentDevice,
+            helpers: {
+              ...running.helpers,
+              agentDeviceImeHelperApk,
+              localEmulatorGrpc: true,
+            },
+          };
+          yield* Ref.set(runningRef, updated);
+          return { ...toReady(updated), agentDevice };
         }
         const installed = yield* isAgentDeviceInstalled(config.baseDir).pipe(
           Effect.provideService(FileSystem.FileSystem, fs),
@@ -1078,11 +1100,30 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
           Effect.provideService(ProcessRunner.ProcessRunner, runner),
           Effect.ignore,
         );
-        const next = { ...running, agentDevice };
+        const agentDeviceImeHelperApk = yield* resolveImeHelperApk(agentTool.entryPath);
+        const next: RunningHost = {
+          ...running,
+          agentDevice,
+          helpers: {
+            ...running.helpers,
+            agentDeviceImeHelperApk:
+              agentDeviceImeHelperApk ?? running.helpers.agentDeviceImeHelperApk ?? null,
+            localEmulatorGrpc: true,
+          },
+        };
         yield* Ref.set(runningRef, next);
         return { ...toReady(next), agentDevice };
       }),
     );
+
+  const resolveImeHelperApk = (agentEntryPath: string | null) => {
+    if (!agentEntryPath) return Effect.succeed<string | null>(null);
+    const apkPath = agentDeviceImeHelperApkPath(path, agentEntryPath);
+    return fs.exists(apkPath).pipe(
+      Effect.map((exists) => (exists ? apkPath : null)),
+      Effect.orElseSucceed(() => null),
+    );
+  };
 
   const helperPaths = (hubTool: DeviceToolPaths) => {
     const serveSimDist = path.join(

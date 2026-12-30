@@ -173,6 +173,10 @@ export interface DeviceHostReady {
   readonly helpers: {
     readonly serveSimAxSettings: string | null;
     readonly serveSimCli: string | null;
+    /** 宿主机本地已安装的 `agent-device` Android IME 辅助包路径。 */
+    readonly agentDeviceImeHelperApk?: string | null;
+    /** 宿主机可直连本机 Android 模拟器 gRPC 回环端口时为 true。 */
+    readonly localEmulatorGrpc?: boolean;
   };
   /** Routes proxied hub requests itself; otherwise they go to `hub.origin`. */
   readonly upstream?: (

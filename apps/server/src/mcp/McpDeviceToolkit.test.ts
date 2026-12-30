@@ -848,6 +848,57 @@ describe("device targeting across hosts", () => {
     );
   });
 
+  it.effect(
+    "Issue #105: 中文拼音 Gboard 激活时，device_system input_text 与 device_act type 均原样输入 URL 且不走 adb input text",
+    () => {
+      const { service, control, commands, hostCalls, nowIso, reply } = actionFixture();
+      const gboard = "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME";
+      const url = "https://lite.duckduckgo.com/lite/";
+      control.recordSnapshot(pixel.hostId, pixel.deviceId, threadId, nowIso);
+      return run(
+        [pixel],
+        ({ call }) =>
+          Effect.gen(function* () {
+            const sysResult = yield* call("device_system", { action: "input_text", text: url });
+            expect(sysResult.isError).toBe(false);
+            expect(hostCalls.some((args) => args.slice(3, 5).join(" ") === "input text")).toBe(
+              false,
+            );
+            const broadcast = hostCalls.find((args) =>
+              args.some((arg) => arg.includes("ACTION_INPUT_TEXT_B64")),
+            );
+            expect(broadcast?.at(-1)).toBe(Buffer.from(url, "utf8").toString("base64"));
+            expect(hostCalls.at(-1)?.slice(3)).toEqual(["ime", "set", gboard]);
+
+            const actRef = yield* call("device_act", {
+              action: "type",
+              ref: "@e3~s23",
+              text: url,
+            });
+            expect(actRef.isError).toBe(false);
+            expect(commands.at(-1)?.args).toEqual(["fill", "@e3~s23", "--", url]);
+
+            const actNoRef = yield* call("device_act", { action: "type", text: url });
+            expect(actNoRef.isError).toBe(false);
+            expect(hostCalls.at(-1)).toEqual(["inputText"]);
+          }),
+        {
+          ...service,
+          readiness: () =>
+            Effect.succeed({
+              ...readiness,
+              run: (_command: string, args: ReadonlyArray<string>) =>
+                Effect.sync(() => {
+                  hostCalls.push(args);
+                  if (args.includes("default_input_method")) return { ...reply, stdout: gboard };
+                  return reply;
+                }),
+            }),
+        },
+      );
+    },
+  );
+
   it.effect("菜单键准备期间接管并归还后，旧代次不得下发按键", () => {
     const { service, control, nowIso, commands, hostCalls } = actionFixture();
     return run(
