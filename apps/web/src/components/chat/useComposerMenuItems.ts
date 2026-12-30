@@ -47,6 +47,7 @@ import {
 } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 import { useComposerPathSearch, useDebouncedValue, useThreadSearch } from "~/state/queries";
+import { useProjectLookups } from "../CommandPaletteLookups";
 import {
   matchesPullRequestQuery,
   rankPullRequestMatches,
@@ -90,6 +91,7 @@ const EMPTY_PULL_REQUEST_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<Pull
   [];
 
 function collectLinkedEnvironmentItems(input: {
+  readonly description: string;
   readonly environments: ReadonlyArray<ComposerEnvironmentCandidate>;
   readonly linkedEnvironments: ReadonlyMap<EnvironmentId, string>;
   readonly environmentId: EnvironmentId;
@@ -111,7 +113,7 @@ function collectLinkedEnvironmentItems(input: {
       environmentId: environment.environmentId,
       machine: environment.machine,
       label: environment.label,
-      description: "已连接主机",
+      description: input.description,
     }));
 }
 
@@ -551,6 +553,7 @@ export function useComposerMenuItems({
     pullRequestTextQuery === debouncedPullRequestTextQuery ? pullRequestTextQuery : null;
   const isPathTrigger = composerTriggerKind === "path";
   const environmentThreadShells = useVisibleThreadShells(isPathTrigger);
+  const { projectByKey } = useProjectLookups(isPathTrigger);
   // Mounts older settled threads matching the mention, here and on linked machines, which shells
   // may leave out.
   useThreadSearch(
@@ -642,6 +645,7 @@ export function useComposerMenuItems({
         questionAttachmentTarget === null && offersMachines
           ? trimmedPathQuery.length === 0 || MACHINE_MENTION_KEYWORDS.has(normalizedPathQuery)
             ? collectLinkedEnvironmentItems({
+                description: gt("Machine", { $context: "noun, search result type" }),
                 environments: mentionableEnvironments,
                 linkedEnvironments,
                 environmentId,
@@ -661,6 +665,7 @@ export function useComposerMenuItems({
         ...matchComposerThreadItems(
           {
             shells: environmentThreadShells,
+            projectByKey,
             environmentId,
             linkedEnvironments,
             excludeThreadId: activeThreadId,

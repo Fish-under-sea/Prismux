@@ -228,7 +228,7 @@ describe("ComposerCommandMenu rendering & grouping", () => {
         type: "thread",
         thread: { environmentId: envId, threadId: ThreadId.make("t1") },
         label: "重构斜杠命令菜单",
-        description: "当前工作区对话",
+        description: "Magpie",
       },
       {
         id: "model:codex:gpt-5.4-codex",
@@ -275,6 +275,7 @@ describe("ComposerCommandMenu rendering & grouping", () => {
     expect(html).toContain('data-composer-section-label="已连接主机"');
     expect(html).toContain('data-composer-section-label="工作区文件"');
     expect(html).toContain("重构斜杠命令菜单");
+    expect(html).toContain("Magpie");
     expect(html).toContain("工作 Agent · GPT-5.4 Codex");
     expect(html).toContain("Hetzner VPS");
     expect(html).toContain("主机");
