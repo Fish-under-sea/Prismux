@@ -206,25 +206,16 @@ describe("Prismux native timezone solar terms, Chinese lunar & Western festivals
       }),
     );
     assert.ok(cardHtml.includes('data-pmx-seasonal-section="1"'));
-    assert.ok(cardHtml.includes("pmx-seasonal-header"));
-    assert.ok(cardHtml.includes("pmx-seasonal-toolbar"));
-    assert.ok(cardHtml.includes("pmx-seasonal-seg"));
-    assert.ok(cardHtml.includes('data-pmx-seasonal-grid="seasons"'));
-    assert.ok(cardHtml.includes('data-pmx-seasonal-grid="chinese"'));
-    assert.ok(cardHtml.includes('data-pmx-seasonal-grid="western"'));
-    assert.ok(cardHtml.includes('data-pmx-seasonal-grid="global"'));
-    assert.ok(cardHtml.includes('data-pmx-seasonal-newyear="1"'));
-    assert.ok(cardHtml.includes("新年快乐"));
-    assert.ok(cardHtml.includes("Happy New Year"));
-    assert.ok(!cardHtml.includes("元旦"));
+    assert.ok(cardHtml.includes('data-pmx-seasonal-toggle="1"'));
+    assert.ok(cardHtml.includes('aria-label="节气与节日彩蛋"'));
+    assert.ok(cardHtml.includes('data-pmx-seasonal-preview="auto"'));
+    assert.ok(cardHtml.includes('data-pmx-seasonal-expand="presets"'));
+    assert.ok(cardHtml.includes('aria-expanded="false"'));
+    assert.ok(!cardHtml.includes("data-pmx-seasonal-newyear"));
+    assert.ok(!cardHtml.includes("data-pmx-seasonal-live-tools"));
+    assert.ok(cardHtml.includes('data-pmx-seasonal-intensity="props-only"'));
     assert.ok(!cardHtml.includes("Ctrl+Alt+S"));
-    assert.ok(cardHtml.includes("圣诞节"));
-    assert.ok(cardHtml.includes("星光圣诞树"));
-    assert.ok(cardHtml.includes("春节"));
-    assert.ok(cardHtml.includes("鎏金灯笼"));
-    assert.ok(cardHtml.includes('data-pmx-seasonal-live-tools="1"'));
 
-    // Compact sidebar view keeps full parity (toolbar, standalone New Year, scope, live tools)
     const compactCardHtml = renderToStaticMarkup(
       createElement(SeasonalAtmosphereCard, {
         config: cfg,
@@ -237,9 +228,29 @@ describe("Prismux native timezone solar terms, Chinese lunar & Western festivals
       }),
     );
     assert.ok(compactCardHtml.includes('data-pmx-seasonal-surface="sidebar"'));
-    assert.ok(compactCardHtml.includes('data-pmx-seasonal-newyear="1"'));
-    assert.ok(compactCardHtml.includes('data-pmx-seasonal-live-tools="1"'));
+    assert.ok(compactCardHtml.includes('data-pmx-seasonal-expand="presets"'));
+    assert.ok(compactCardHtml.includes('data-pmx-seasonal-expand="tools"'));
+    assert.ok(!compactCardHtml.includes("默认启用"));
     assert.ok(compactCardHtml.includes('data-pmx-seasonal-scope="solar-only"'));
+    for (const compact of [true, false]) {
+      const hidden = renderToStaticMarkup(
+        createElement(SeasonalAtmosphereCard, {
+          config: normalizeAppearanceConfig({
+            seasonalAtmosphere: { enabled: false, previewOverride: "festival:new-year" },
+          }),
+          onChange: () => {},
+          compact,
+          liveBridge: { contextPercent: 20 },
+        }),
+      );
+      assert.ok(hidden.includes('aria-checked="false"'));
+      assert.ok(hidden.includes('data-pmx-seasonal-toggle="1"'));
+      assert.ok(
+        !/新年快乐|Happy New Year|data-pmx-seasonal-(?:preview|expand|scope|intensity|live-tools)/.test(
+          hidden,
+        ),
+      );
+    }
   });
 
   it("fixes PR #569 leap-month lunar calendar, southern hemisphere IANA zones, fractional UTC offsets, and 4-tier New Year scope", () => {
@@ -415,10 +426,31 @@ describe("Prismux native timezone solar terms, Chinese lunar & Western festivals
       }),
     );
     assert.ok(activeMascotHtml.includes('data-pmx-mascot-settings-card="1"'));
-    assert.ok(activeMascotHtml.includes("自动 · 跟随模型"));
-    assert.ok(activeMascotHtml.includes("探头优先"));
-    assert.ok(activeMascotHtml.includes("常驻站立"));
-    assert.ok(activeMascotHtml.includes("派去玩「像素小雪人」"));
+    assert.ok(activeMascotHtml.includes("输入框伴宠"));
+    assert.ok(activeMascotHtml.includes("跟随模型"));
+    assert.ok(activeMascotHtml.includes("固定角色"));
+    assert.ok(activeMascotHtml.includes("Gemini"));
+    assert.ok(!activeMascotHtml.includes("data-pmx-mascot-grid"));
+    assert.ok(activeMascotHtml.includes("默认探头"));
+    assert.ok(activeMascotHtml.includes("始终站立"));
+    assert.ok(activeMascotHtml.includes("像素小雪人"));
+    for (const compact of [true, false]) {
+      const manual = renderToStaticMarkup(
+        createElement(ComposerMascotCard, {
+          installState: "active",
+          config: { ...defaultMascotCfg, overrideHarnessId: "gemini" },
+          compact,
+          catalog: sampleCatalog,
+          seasonalActive: false,
+          seasonalBadgeLabel: "今天的节日",
+          onPatchConfig: () => {},
+        }),
+      );
+      assert.ok(manual.includes('data-pmx-mascot-grid="1"'));
+      assert.ok(manual.includes('aria-label="Claude"'));
+      assert.ok(!manual.includes("今天的节日"));
+      assert.ok(!manual.includes("data-pmx-mascot-seasonal-toggle"));
+    }
     assert.ok(activeMascotHtml.includes("重置位置"));
     assert.ok(activeMascotHtml.includes("去休息"));
   });

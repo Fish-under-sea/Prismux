@@ -6956,7 +6956,7 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
     assert.equal(html.includes("<button"), false, "scale ticks must be non-interactive");
   });
 
-  it("hides 恢复时区自动 when already in timezone auto mode and removes redundant inline studio headers", () => {
+  it("仅手动预览显示恢复自动，内嵌面板省略重复标题", () => {
     const autoHtml = renderToStaticMarkup(
       createElement(SeasonalAtmosphereCard, {
         config: {
@@ -6973,9 +6973,9 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
     assert.equal(
       autoHtml.includes('data-pmx-seasonal-preview="auto"'),
       false,
-      "恢复时区自动 button must be hidden when already in timezone auto mode",
+      "按日历显示时隐藏恢复自动按钮",
     );
-    assert.equal(autoHtml.includes("恢复时区自动"), false);
+    assert.equal(autoHtml.includes("恢复自动"), false);
 
     const previewHtml = renderToStaticMarkup(
       createElement(SeasonalAtmosphereCard, {
@@ -6991,7 +6991,7 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
       }),
     );
     assert.ok(previewHtml.includes('data-pmx-seasonal-preview="auto"'));
-    assert.ok(previewHtml.includes("恢复时区自动"));
+    assert.ok(previewHtml.includes("恢复自动"));
 
     const appearanceHtml = renderToStaticMarkup(
       createElement(InlineAppearanceStudio, {

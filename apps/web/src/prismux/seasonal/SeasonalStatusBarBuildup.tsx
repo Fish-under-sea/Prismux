@@ -9,6 +9,7 @@
 import { useSyncExternalStore } from "react";
 import {
   getSeasonalBridgeState,
+  requestOpenExtensionsSidebar,
   subscribeSeasonalBridge,
   triggerSeasonalPropInteraction,
 } from "./seasonalSceneBridge";
@@ -35,13 +36,13 @@ export function SeasonalStatusBarBadge() {
     getSeasonalBridgeState,
   );
   const { snapshot, contextBuildup } = bridge;
-  if (!snapshot.active) return null;
+  if (!snapshot.enabled) return null;
 
   const ctxHint =
-    contextBuildup.contextPercent !== null
+    bridge.config.intensity === "full" && contextBuildup.contextPercent !== null
       ? ` · ${snapshot.season.accumulationLabelZh} ${Math.round(contextBuildup.contextPercent)}%`
       : "";
-  const titleText = `${snapshot.badgeZh}（${snapshot.solarTerm.nameZh}${snapshot.lunarDate ? ` · ${snapshot.lunarDate.labelZh}` : ""}）\n${snapshot.greetingZh}${ctxHint}\n点击触发屋檐互动彩蛋`;
+  const titleText = `${snapshot.badgeZh}（${snapshot.solarTerm.nameZh}${snapshot.lunarDate ? ` · ${snapshot.lunarDate.labelZh}` : ""}）\n${snapshot.greetingZh}${ctxHint}${snapshot.active ? "\n点击触发屋檐互动彩蛋" : ""}`;
 
   return (
     <button
@@ -50,7 +51,11 @@ export function SeasonalStatusBarBadge() {
       data-pmx-seasonal-badge="1"
       // oxlint-disable-next-line prismux/no-native-title-tooltip -- compact status-bar micro-badge retains lightweight multiline hover hint without popover overhead
       title={titleText}
-      onClick={() => triggerSeasonalPropInteraction({ actor: "user", action: "status-bar-tap" })}
+      onClick={
+        snapshot.active
+          ? () => triggerSeasonalPropInteraction({ actor: "user", action: "status-bar-tap" })
+          : requestOpenExtensionsSidebar
+      }
       className="inline-flex h-4 cursor-pointer items-center gap-1 rounded-sm px-1.5 text-2xs font-medium text-foreground/85 transition-colors hover:bg-accent/70 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none"
     >
       <span

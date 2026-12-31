@@ -70,13 +70,8 @@ export interface SeasonalSceneSnapshot {
   readonly petMessagesZh: readonly string[];
 }
 
-/**
- * Standard compressed Chinese Lunar table for years 1900..2100 (201 entries).
- * Bit layout per entry:
- * - bits 0..3: leap month number (0 if none, 1..12)
- * - bits 4..15: month sizes for lunar months 12..1 (1 = 30 days, 0 = 29 days)
- * - bit 16: leap month size (1 = 30 days, 0 = 29 days)
- */
+// 农历年表每年一项。低 4 位记录闰月月份（0 为无闰月），第 4 至 15 位依次对应十二月至正月，
+// 第 16 位表示闰月大小，大小月均以 1 表示 30 天、0 表示 29 天。
 const LUNAR_INFO_1900_2100: readonly number[] = [
   0x04bd8, 0x04ae0, 0x0a570, 0x054d5, 0x0d260, 0x0d950, 0x16554, 0x056a0, 0x09ad0, 0x055d2, 0x04ae0,
   0x0a5b6, 0x0a4d0, 0x0d250, 0x1d255, 0x0b540, 0x0d6a0, 0x0ada2, 0x095b0, 0x14977, 0x04970, 0x0a4b0,
@@ -829,7 +824,8 @@ export function resolveSeasonalSnapshot(
   }
 
   const season = SEASONS_CATALOG[seasonId];
-  const active = cfg.enabled;
+  // 总开关控制状态栏徽标。仅显示徽标时，欢迎页和伴宠也不加载节日场景。
+  const active = cfg.enabled && cfg.intensity !== "badge-only";
 
   if (festival) {
     return {

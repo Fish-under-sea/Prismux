@@ -274,7 +274,12 @@ describe("AgyWelcomeHero real OS username priority (Section 17)", () => {
       expect(html).toContain(`/welcome-toppers/${festivalId}/claude-code.webp`);
       expect(html).toContain(`data-pmx-welcome-festival-eyebrow="${festivalId}"`);
       expect(html).toContain(`data-pmx-welcome-festival-ornament="${festivalId}"`);
-      expect(html).toContain(`${descriptor.nameZh} · ${descriptor.badgeZh}`);
+      if (festivalId === "new-year") {
+        expect(html).toContain(">新年快乐 · Happy New Year</span>");
+        expect(html).not.toContain("新年快乐 · 新年快乐");
+      } else {
+        expect(html).toContain(`${descriptor.nameZh} · ${descriptor.badgeZh}`);
+      }
 
       // 保留主品牌图标与 5 连点彩蛋触发器契约
       expect(html).toContain('data-pmx-welcome-watermark="1"');

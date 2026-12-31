@@ -962,8 +962,10 @@ function MountedMascotStage({
       fps: renderFps,
     });
 
-  // Register active mascot ownership & current pet ID so every seasonal interaction adapts immediately.
-  const seasonalSceneKey = `${seasonalBridge.snapshot.festival?.id ?? "none"}:${seasonalBridge.snapshot.solarTerm.id}`;
+  const seasonalSceneKey =
+    seasonalBridge.snapshot.active && config.seasonalInteractionEnabled
+      ? `${seasonalBridge.snapshot.festival?.id ?? "none"}:${seasonalBridge.snapshot.solarTerm.id}`
+      : null;
   const canOwnSeasonalBubble =
     stageEnabled &&
     loadedAtlasImage !== null &&
@@ -986,13 +988,18 @@ function MountedMascotStage({
     manifest.config?.overrideHarnessId,
     seasonalBridge.lastInteraction?.seq,
   ]);
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- syncs active mascot mount status and pet ID to external seasonal bridge registry
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 同步显示角色与节气气泡归属，允许两者独立切换。
   useEffect(() => {
-    registerActiveComposerMascot(canOwnSeasonalBubble, mascotInstanceKey, activeHarnessId);
+    registerActiveComposerMascot(
+      stageEnabled,
+      mascotInstanceKey,
+      activeHarnessId,
+      canOwnSeasonalBubble,
+    );
     return () => {
       registerActiveComposerMascot(false, mascotInstanceKey);
     };
-  }, [activeHarnessId, canOwnSeasonalBubble, mascotInstanceKey]);
+  }, [activeHarnessId, canOwnSeasonalBubble, mascotInstanceKey, stageEnabled]);
 
   const clearPetBubble = useStableCallback(() => {
     if (petBubbleTimerRef.current !== null) {
@@ -1002,7 +1009,7 @@ function MountedMascotStage({
     setPetBubble(null);
   });
 
-  const sceneOwner = activeHarnessId + ":" + seasonalSceneKey;
+  const sceneOwner = activeHarnessId + ":" + (seasonalSceneKey ?? "off");
   const previousSceneOwner = useRef(sceneOwner);
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- cancels previous pet's seasonal walk timers and speech bubble on pet/scene change
   useEffect(() => {
@@ -1145,7 +1152,7 @@ function MountedMascotStage({
   const latestInteraction = seasonalBridge.lastInteraction;
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- reacts to external prop click / pet interaction bridge events to summon pet and display pet-owned speech bubble
   useEffect(() => {
-    if (!canOwnSeasonalBubble || !latestInteraction) return;
+    if (!canOwnSeasonalBubble || !latestInteraction || !seasonalSceneKey) return;
     if (latestInteraction.seq <= lastHandledInteractionSeqRef.current) return;
     lastHandledInteractionSeqRef.current = latestInteraction.seq;
 
@@ -1470,7 +1477,8 @@ function MountedMascotStage({
     }
   };
 
-  const isSolemnQingming = seasonalBridge.snapshot.festival?.tone === "solemn";
+  const isSolemnQingming =
+    seasonalBridge.snapshot.active && seasonalBridge.snapshot.festival?.tone === "solemn";
   const showActivePetSpeechBubble =
     petBubble !== null &&
     petBubble.harnessId === activeHarnessId &&
