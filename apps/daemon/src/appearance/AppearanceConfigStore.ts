@@ -230,8 +230,6 @@ export interface PersistedAppearanceConfig extends BootSplashSettings {
   uiColorCustom: UiCustomColors;
   caretColor: string;
   typography: AppearanceTypography;
-  enableCinematicBootSplash: boolean;
-  skipBootSplash: boolean;
   thinkingIndicator: PersistedThinkingIndicatorConfig;
   reasoningSlider: PersistedReasoningSliderConfig;
   seasonalAtmosphere: PersistedSeasonalAtmosphereConfig;
@@ -526,30 +524,6 @@ function normalizeReasoningSlider(
   };
 }
 
-function resolveBootSplashFields(
-  rawPatch: Record<string, unknown>,
-  base: PersistedAppearanceConfig,
-): { enableCinematicBootSplash: boolean; skipBootSplash: boolean } {
-  if (typeof rawPatch["enableCinematicBootSplash"] === "boolean") {
-    const enableCinematicBootSplash = rawPatch["enableCinematicBootSplash"];
-    return {
-      enableCinematicBootSplash,
-      skipBootSplash: !enableCinematicBootSplash,
-    };
-  }
-  if (typeof rawPatch["skipBootSplash"] === "boolean") {
-    const skipBootSplash = rawPatch["skipBootSplash"];
-    return {
-      enableCinematicBootSplash: base.enableCinematicBootSplash,
-      skipBootSplash,
-    };
-  }
-  return {
-    enableCinematicBootSplash: base.enableCinematicBootSplash,
-    skipBootSplash: base.skipBootSplash,
-  };
-}
-
 function normalizeFpsCap(value: unknown, fallback: 0 | 30 | 60): 0 | 30 | 60 {
   return value === 0 || value === 30 || value === 60 ? value : fallback;
 }
@@ -758,8 +732,6 @@ export function createDefaultAppearanceConfig(): PersistedAppearanceConfig {
       codeFontFamily: "",
     },
     ...DEFAULT_BOOT_SPLASH_SETTINGS,
-    enableCinematicBootSplash: false,
-    skipBootSplash: true,
     thinkingIndicator: createDefaultThinkingIndicatorConfig(),
     reasoningSlider: createDefaultReasoningSliderConfig(),
     seasonalAtmosphere: createDefaultSeasonalAtmosphereConfig(),
@@ -1157,7 +1129,6 @@ export function mergeAppearanceConfig(
       ...(nextFontWeight !== undefined ? { fontWeight: nextFontWeight } : {}),
     },
     ...normalizeBootSplashSettings(rawPatch, base),
-    ...resolveBootSplashFields(rawPatch, base),
     thinkingIndicator:
       "thinkingIndicator" in rawPatch
         ? normalizeThinkingIndicator(rawPatch["thinkingIndicator"], base.thinkingIndicator)

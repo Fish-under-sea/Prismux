@@ -56,8 +56,6 @@ const ALLOWED_APPEARANCE_KEYS = new Set<keyof AppearanceConfig>([
   "typography",
   "bootSplashEnabled",
   "bootSplashStyle",
-  "enableCinematicBootSplash",
-  "skipBootSplash",
   "thinkingIndicator",
   "reasoningSlider",
   "seasonalAtmosphere",
@@ -288,7 +286,6 @@ export function importWbThemeSnapshot(
       // 旧主题没有自动播放和极简样式字段，只有明确指定的值才覆盖本机偏好。
       bootSplashEnabled: current.bootSplashEnabled,
       bootSplashStyle: current.bootSplashStyle,
-      enableCinematicBootSplash: current.enableCinematicBootSplash,
     },
   );
   // Strip any inline binary payloads or local revision pointers on import so themes remain portable.

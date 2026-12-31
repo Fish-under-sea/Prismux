@@ -74,8 +74,8 @@ export const APPEARANCE_TAB_HASH_ANCHORS = {
     "appearance-extensions",
     "seasonal-atmosphere",
     "composer-mascot",
-    "boot-splash",
     "thinking-indicator",
+    "boot-splash",
     "reasoning-slider",
   ] as const,
 } as const;
@@ -336,10 +336,6 @@ export function PrismuxAppearanceIntegration({
             onOpenPluginCenter={handleOpenPluginCenter}
           />
 
-          <div id="boot-splash">
-            <BootSplashSettingsCard config={appearance} onChange={setAppearance} />
-          </div>
-
           <div id="thinking-indicator">
             <MemoizedThinkingIndicatorCard
               config={appearance}
@@ -350,6 +346,10 @@ export function PrismuxAppearanceIntegration({
               onUploadThinkingGif={uploadThinkingGif}
               onResetThinkingGif={resetThinkingGif}
             />
+          </div>
+
+          <div id="boot-splash">
+            <BootSplashSettingsCard config={appearance} onChange={setAppearance} />
           </div>
 
           <div id="reasoning-slider">

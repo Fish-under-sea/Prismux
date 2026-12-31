@@ -36,14 +36,19 @@ async function bootWithFailingMainChunk(storage: Storage) {
   vi.resetModules();
   mocks.showBootError.mockClear();
   const reload = vi.fn().mockName("location.reload");
+  const dispose = vi.fn();
   vi.stubGlobal(
     "window",
-    Object.assign(new EventTarget(), { sessionStorage: storage, location: { reload } }),
+    Object.assign(new EventTarget(), {
+      sessionStorage: storage,
+      location: { reload },
+      __pmxBootSplashDispose: dispose,
+    }),
   );
   try {
     const { boot } = await import("./bootstrap");
     await boot;
-    return { reload, showBootError: mocks.showBootError };
+    return { reload, showBootError: mocks.showBootError, dispose };
   } finally {
     vi.unstubAllGlobals();
   }
@@ -58,11 +63,12 @@ describe("bootstrap", () => {
   });
 
   it("shows the boot error when the main chunk fails again after the reload", async () => {
-    const { reload, showBootError } = await bootWithFailingMainChunk(
+    const { reload, showBootError, dispose } = await bootWithFailingMainChunk(
       createStorageStub({ "prismux:chunk-load-reloaded": import.meta.env.APP_VERSION }),
     );
 
     expect(reload).not.toHaveBeenCalled();
+    expect(dispose).toHaveBeenCalledBefore(showBootError);
     expect(showBootError).toHaveBeenCalledTimes(1);
   });
 });

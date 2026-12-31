@@ -687,14 +687,6 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
       reducedTransparency,
       syncDarkClass: false,
     });
-    if (typeof window !== "undefined") {
-      const hostWin = window as unknown as {
-        __pmxCinematicBootSplash?: boolean;
-        __pmxSkipBootSplash?: boolean;
-      };
-      hostWin.__pmxCinematicBootSplash = appearance.enableCinematicBootSplash;
-      hostWin.__pmxSkipBootSplash = appearance.skipBootSplash;
-    }
     syncBrowserChromeTheme();
     // Defense-in-depth for Issue #4: in non-glass Light/Dark modes, Prismux's
     // syncBrowserChromeTheme() stamps an inline background-color on html/body

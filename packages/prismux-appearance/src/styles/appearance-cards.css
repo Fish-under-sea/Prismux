@@ -3812,28 +3812,83 @@ html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark) .pmx-appearance .pmx
   color: var(--dock-muted, var(--pmx-muted-color, var(--g4)));
 }
 
-.pmx-appearance .pmx-boot-style-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px 14px;
-  margin-block: 3px;
+.pmx-boot-splash-card {
+  container-type: inline-size;
 }
 
-.pmx-appearance .pmx-boot-actions-row {
+.pmx-boot-splash-card [data-pmx-boot-style-picker] {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  --boot-accent: var(--dock-accent, var(--pmx-accent, var(--primary)));
+}
+
+.pmx-boot-splash-card [data-pmx-boot-choice] {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  cursor: pointer;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  background: color-mix(in srgb, currentColor 3%, transparent);
+}
+
+.pmx-boot-splash-card [data-pmx-boot-choice]:hover {
+  border-color: color-mix(in srgb, var(--boot-accent) 70%, transparent);
+  background: color-mix(in srgb, var(--boot-accent) 7%, transparent);
+}
+
+.pmx-boot-splash-card [data-pmx-boot-choice][data-selected="true"] {
+  border-color: var(--boot-accent);
+  background: color-mix(in srgb, var(--boot-accent) 12%, transparent);
+  box-shadow: 0 0 0 1px var(--boot-accent);
+}
+
+.pmx-boot-splash-card [data-pmx-boot-choice]:has(:focus-visible) {
+  outline: 2px solid var(--boot-accent);
+  outline-offset: 3px;
+}
+
+.pmx-boot-splash-card [data-pmx-boot-thumbnail] {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 12 / 5;
+}
+
+.pmx-boot-splash-card [data-pmx-boot-choice] > span {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  padding-top: 8px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  gap: 6px;
+  padding: 10px 12px;
+  flex: 1;
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  color: var(--dock-heading, var(--dock-fg, var(--fg)));
 }
 
-:root[data-pmx-theme="light"] .pmx-appearance .pmx-boot-actions-row,
-.pmx-light .pmx-appearance .pmx-boot-actions-row,
-.tb-light .pmx-appearance .pmx-boot-actions-row {
-  border-top-color: rgba(15, 23, 42, 0.08);
+@container (width < 440px) {
+  .pmx-boot-splash-card [data-pmx-boot-style-picker] {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .pmx-boot-splash-card [data-pmx-boot-choice] {
+    flex-direction: row;
+  }
+
+  .pmx-boot-splash-card [data-pmx-boot-thumbnail] {
+    width: 40%;
+    object-fit: cover;
+  }
+
+  .pmx-boot-splash-card .pmx-boot-toggle-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
 }
 
 /* Thinking Indicator Live Preview Bar (ZERO backdrop-filter, >= 4.5:1 WCAG contrast) */

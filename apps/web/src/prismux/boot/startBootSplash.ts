@@ -6,7 +6,6 @@ import {
   resolveEffectiveSystemLocales,
 } from "../../i18n/systemLocale";
 import { getBrowserLocalStorage } from "../../lib/storageFacade";
-import { scheduleCinematicStage } from "./scheduleCinematicStage";
 import { mountMinimalBootSplash } from "../prismuxSignatureIntro";
 import {
   PRISMUX_BOOT_SPLASH_ID,
@@ -16,9 +15,7 @@ import {
   bindBootSkip,
   clearBootSkip,
   prefersReducedMotion,
-  nowMs,
   readBootSplashSettings,
-  readCinematicBootSplashPreference,
   setBootSplashActiveFlag,
 } from "./splashModel";
 import { createSplashOverlay } from "./splashOverlay";
@@ -37,19 +34,6 @@ const LOADING_LABELS: Readonly<Record<string, string>> = {
   ru: "Загрузка Prismux",
   sv: "Läser in Prismux",
 };
-const CUBE_LABELS: Readonly<Record<string, string>> = {
-  en: "Prismux loading cube",
-  zh: "Prismux 加载立方体",
-  ja: "Prismux ローディングキューブ",
-  ko: "Prismux 로딩 큐브",
-  de: "Prismux-Ladewürfel",
-  es: "Cubo de carga de Prismux",
-  fr: "Cube de chargement Prismux",
-  "pt-BR": "Cubo de carregamento do Prismux",
-  ru: "Куб загрузки Prismux",
-  sv: "Prismux-laddningskub",
-};
-
 function bootLocale() {
   const storage = getBrowserLocalStorage();
   try {
@@ -82,29 +66,14 @@ export function startBootSplash(): void {
     return;
   }
   const locale = bootLocale();
-  const cinematic = readCinematicBootSplashPreference();
-  const mode = cinematic ? "cinematic" : "minimal";
   const splash = createSplashOverlay(
-    mode,
-    {
-      loading: LOADING_LABELS[locale] ?? LOADING_LABELS.en!,
-      cube: CUBE_LABELS[locale] ?? CUBE_LABELS.en!,
-      skip: bootSkipHint(locale),
-    },
+    { loading: LOADING_LABELS[locale] ?? LOADING_LABELS.en!, skip: bootSkipHint(locale) },
     false,
-    undefined,
     host,
   );
-  const root = document.documentElement;
-  root.dataset.pmxSplashMode = window.__pmxBootSplashMode = mode;
-  window.__pmxSkipBootSplash = !cinematic;
-  window.__pmxCinematicBootSplash = cinematic;
   setBootSplashActiveFlag(true);
-  if (cinematic) window.__pmxBootSplashStartedAt = nowMs();
   const reduced = prefersReducedMotion();
-  const release = cinematic
-    ? scheduleCinematicStage(splash)
-    : mountMinimalBootSplash(splash, bootSplashStyle).stop;
+  const release = mountMinimalBootSplash(splash, bootSplashStyle).stop;
   let stopped = false;
   let skipTimer: ReturnType<typeof setTimeout> | undefined;
   const detach = () => {
@@ -117,7 +86,6 @@ export function startBootSplash(): void {
   const dispose = () => {
     detach();
     setBootSplashActiveFlag(false);
-    delete root.dataset.pmxBootBrandPending;
     window.__pmxBootSplashDispose = undefined;
   };
   const skip = () => {
@@ -125,7 +93,6 @@ export function startBootSplash(): void {
     splash.classList.add("pmx-boot-splash-skipping", "pmx-boot-splash-leaving");
     release();
     setBootSplashActiveFlag(false);
-    delete root.dataset.pmxBootBrandPending;
     skipTimer = setTimeout(
       () => {
         dispose();

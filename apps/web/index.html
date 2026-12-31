@@ -134,17 +134,7 @@
           const half = record(halves) ? resolve(halves[wanted]) : null;
           const selected = half?.[wanted] ? half : base;
           const appearance = selected?.[wanted] ? wanted : selected?.appearance;
-          const cinematic = config?.enableCinematicBootSplash === true;
-          window.__pmxCinematicBootSplash = cinematic;
-          window.__pmxSkipBootSplash = !cinematic;
-          root.dataset.pmxSplashMode = window.__pmxBootSplashMode = cinematic
-            ? "cinematic"
-            : "minimal";
-          if (cinematic) {
-            root.dataset.pmxCinematicBootSplash = "1";
-          } else {
-            root.dataset.pmxSkipBootSplash = "1";
-          }
+          if (config?.bootSplashEnabled === false) root.dataset.pmxSkipBootSplash = "1";
           const dark = (appearance ?? wanted) === "dark";
           // 新档案在 React 读取首选项前确定默认色，避免浅色系统抢先覆盖深色桌面。
           if (dark && fresh) {

@@ -2639,7 +2639,6 @@
     " tokens"
   ],
   "2f42917064c97f09": "24-hour",
-  "2f44528df848c207": "Use the AI character galaxy intro",
   "2f4a47129f89fe22": "Not connected. Add a personal api key to list its issues.",
   "2f547b15ac52a85e": "Offer when adding or publishing a project",
   "2f61e981db24f217": "None",
@@ -4759,7 +4758,6 @@
   "57105f046c34d818": "Device controls",
   "5717fb8ba7e64068": "Today",
   "57224c2c18d94efa": "Invalid TIFF metadata pointer.",
-  "5725f149a4ee79d5": "Play the 5-second galaxy intro instead. Turn it off to restore your selected style.",
   "572af69aabb3da72": "Test connection",
   "572b504c2a4fb41c": [
     "Run ",
@@ -5526,7 +5524,6 @@
   "656e5640ed1b3e70": "Add to another machine",
   "65714e6054512281": "Write/s",
   "65775afbed8d69e2": "{count, plural, one {Reordered {count} queued run} other {Reordered {count} queued runs}}",
-  "6581469a1e30c538": "Preview galaxy",
   "65835a837c643c09": "Reset to the device setting",
   "6592fb0f2e315bdf": "Use Prismux desktop for automatic return",
   "6594b013f63d2a3a": "Viewed",

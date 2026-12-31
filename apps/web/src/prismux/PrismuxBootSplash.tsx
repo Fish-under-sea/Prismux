@@ -17,50 +17,24 @@ import {
   PRISMUX_BOOT_LETTER_DELAYS_SEC,
   PRISMUX_BOOT_SPLASH_TEXT,
   PRISMUX_BOOT_CUBE_FACE_INDICES,
-  PRISMUX_BOOT_AGENTS,
   resolvePrismuxLogoSrc,
-  resolveBootAgentSrc,
-  computeAgentEnterOffset,
-  type PrismuxBootSplashMode,
 } from "./boot/splashModel";
-import { scheduleCinematicStage } from "./boot/scheduleCinematicStage";
 
 export {
   PRISMUX_BOOT_SPLASH_ID,
   PRISMUX_BOOT_SPLASH_COMPLETE_EVENT,
   PRISMUX_BOOT_SPLASH_TEXT,
-  PRISMUX_BOOT_SPLASH_SUBTITLE,
   PRISMUX_BOOT_SPLASH_LETTERS,
   PRISMUX_BOOT_LETTER_DELAYS_SEC,
   PRISMUX_BOOT_CUBE_FACE_INDICES,
-  PRISMUX_BOOT_SPLASH_MIN_DURATION_MS,
-  PRISMUX_BOOT_SPLASH_FADE_MS,
-  PRISMUX_BOOT_SPLASH_MINIMAL_FADE_MS,
   PRISMUX_BOOT_SPLASH_MANUAL_SKIP_FADE_MS,
-  PRISMUX_BOOT_SPLASH_DEFAULT_PREVIEW_MS,
-  PRISMUX_BOOT_SPLASH_WARMUP_MAX_MS,
   PRISMUX_BOOT_SPLASH_MAX_DPR,
-  PRISMUX_BOOT_SPLASH_MAX_GL_DPR,
-  PRISMUX_BOOT_SPLASH_MAX_DT_MS,
-  PRISMUX_BOOT_PRISM_X,
-  PRISMUX_BOOT_PRISM_Y,
   PRISMUX_BOOT_SKIP_HINTS,
-  PRISMUX_BOOT_AGENTS,
-  resolveBootAgentSrc,
   resolvePrismuxLogoSrc,
-  type PrismuxBootSplashMode,
-  type BootAgentDescriptor,
 } from "./boot/splashModel";
-export {
-  PRISMUX_BOOT_VS_SRC,
-  PRISMUX_BOOT_FS_SRC,
-  mountPrismuxBootStage,
-} from "./boot/cinematicStage";
 import { resolveBootSplashSkipHint } from "./boot/splashLifecycle";
 export {
   resolveBootSplashSkipHint,
-  readCinematicBootSplashPreference,
-  readSkipBootSplashPreference,
   dismissPrismuxBootSplash,
   showPrismuxBootSplashPreview,
   installPrismuxBootSplashLifecycle,
@@ -206,22 +180,15 @@ export function PrismuxLogoCubeSpinner({
 }
 
 export interface PrismuxBootSplashViewProps {
-  readonly mode?: PrismuxBootSplashMode;
   readonly bootSplashStyle?: BootSplashStyle;
-  readonly subtitle?: string;
-  readonly cubeSize?: number;
-  readonly logoSrc?: string;
   readonly leaving?: boolean;
   readonly className?: string;
   readonly ariaLabel?: string;
 }
 
-/** 极简开屏与星河演播沿用冷启动的绘制逻辑。 */
+/** 预览与冷启动共用同一套绘制和交接逻辑。 */
 export function PrismuxBootSplashView({
-  mode = "minimal",
   bootSplashStyle = DEFAULT_BOOT_SPLASH_SETTINGS.bootSplashStyle,
-  cubeSize = 44,
-  logoSrc,
   leaving = false,
   className,
   ariaLabel,
@@ -229,44 +196,17 @@ export function PrismuxBootSplashView({
   const gt = useGT();
   const locale = useLocale();
   const overlayRef = useRef<HTMLDivElement | null>(null);
-  const resolvedLogoSrc = logoSrc ?? resolvePrismuxLogoSrc();
   const resolvedAriaLabel = ariaLabel ?? gt("Prismux loading");
-  const resolvedCubeAriaLabel = gt("Prismux loading cube");
   const resolvedSkipHint = resolveBootSplashSkipHint(locale);
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 管理开屏动画 WebGL/rAF 舞台生命周期，卸载时自动释放
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 管理开屏画布和动画时钟，卸载时自动释放
   useEffect(() => {
     const el = overlayRef.current;
     if (!el) return;
-    if (mode === "minimal") {
-      const ctrl = mountMinimalBootSplash(el, bootSplashStyle);
-      void ctrl.reveal();
-      return ctrl.stop;
-    }
-    return scheduleCinematicStage(el);
-  }, [mode, bootSplashStyle]);
-
-  if (mode === "minimal") {
-    return (
-      <div
-        ref={overlayRef}
-        className={cn("pmx-boot-splash-overlay", leaving && "pmx-boot-splash-leaving", className)}
-        data-pmx-boot-splash="true"
-        data-pmx-boot-splash-state={leaving ? "leaving" : "visible"}
-        data-splash-mode="minimal"
-        data-boot-splash-style={bootSplashStyle}
-        role="status"
-        aria-label={resolvedAriaLabel}
-        aria-description={resolvedSkipHint}
-      >
-        <canvas data-pmx-boot-backdrop="true" aria-hidden="true" />
-        <canvas data-pmx-boot-art="true" aria-hidden="true" />
-        <span data-pmx-boot-fallback="true" aria-hidden="true">
-          {PRISMUX_BOOT_SPLASH_TEXT}
-        </span>
-      </div>
-    );
-  }
+    const ctrl = mountMinimalBootSplash(el, bootSplashStyle);
+    void ctrl.reveal();
+    return ctrl.stop;
+  }, [bootSplashStyle]);
 
   return (
     <div
@@ -274,97 +214,17 @@ export function PrismuxBootSplashView({
       className={cn("pmx-boot-splash-overlay", leaving && "pmx-boot-splash-leaving", className)}
       data-pmx-boot-splash="true"
       data-pmx-boot-splash-state={leaving ? "leaving" : "visible"}
-      data-splash-mode="cinematic"
+      data-splash-mode="minimal"
+      data-boot-splash-style={bootSplashStyle}
       role="status"
       aria-label={resolvedAriaLabel}
+      aria-description={resolvedSkipHint}
     >
-      <canvas id="pmx-gl-canvas" className="pmx-stage-canvas" aria-hidden="true" />
-
-      <div className="pmx-agents-stage">
-        {PRISMUX_BOOT_AGENTS.map((agent) => {
-          const { enterX, enterY } = computeAgentEnterOffset(agent);
-          const agentStyle = {
-            "--ax": `${agent.x}%`,
-            "--ay": `${agent.y}%`,
-            "--ascale": agent.scale,
-            "--az": agent.z,
-            "--ac": agent.color,
-            "--ac-light": agent.lightColor,
-            "--ac-rgb": agent.glowRgba,
-            "--delay": `${agent.revealDelay}s`,
-            "--enter-x": enterX,
-            "--enter-y": enterY,
-            "--float-dur": `${agent.floatDur}s`,
-            "--float-delay": `-${agent.floatPhase}s`,
-            zIndex: agent.z,
-          } as CSSProperties;
-          return (
-            <div
-              key={agent.id}
-              className="pmx-agent"
-              data-agent-id={agent.id}
-              data-depth={agent.depth}
-              style={agentStyle}
-            >
-              <div className="pmx-agent-float">
-                <div className="pmx-agent-sprite-wrap">
-                  <img
-                    className="pmx-agent-img"
-                    src={resolveBootAgentSrc(agent.id)}
-                    width={agent.width}
-                    height={agent.height}
-                    alt={agent.name}
-                    decoding="async"
-                    draggable={false}
-                  />
-                  <div className="pmx-agent-rim" aria-hidden="true" />
-                </div>
-                <div className="pmx-agent-pill" aria-hidden="true">
-                  <span className="pmx-agent-pill-dot" />
-                  <span className="pmx-agent-pill-name">{agent.name}</span>
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      <canvas id="pmx-fg-canvas" className="pmx-stage-canvas" aria-hidden="true" />
-
-      <header id="pmx-brand-lockup" className="pmx-brand-lockup" data-pmx-brand-lockup="true">
-        <div className="pmx-brand-badge">
-          <img
-            className="pmx-brand-logo-img"
-            src={resolvedLogoSrc}
-            alt="Prismux"
-            decoding="async"
-            draggable={false}
-          />
-        </div>
-        <div className="pmx-brand-text">
-          <div className="pmx-brand-title-row">
-            <h1 className="pmx-brand-wordmark">Prismux</h1>
-          </div>
-          <div className="pmx-brand-hairline" aria-hidden="true" />
-        </div>
-      </header>
-
-      <div className="pmx-boot-skip-dock" data-pmx-boot-skip-dock="true">
-        <div className="pmx-boot-progress-track" aria-hidden="true">
-          <div className="pmx-boot-progress-fill" data-pmx-boot-progress-fill="true" />
-        </div>
-        <div className="pmx-boot-skip-hint" data-pmx-boot-skip-hint="true">
-          {resolvedSkipHint}
-        </div>
-      </div>
-
-      <div className="pmx-boot-cube-corner" data-pmx-boot-cube-corner="true">
-        <PrismuxLogoCubeSpinner
-          size={cubeSize}
-          logoSrc={resolvedLogoSrc}
-          ariaLabel={resolvedCubeAriaLabel}
-        />
-      </div>
+      <canvas data-pmx-boot-backdrop="true" aria-hidden="true" />
+      <canvas data-pmx-boot-art="true" aria-hidden="true" />
+      <span data-pmx-boot-fallback="true" aria-hidden="true">
+        {PRISMUX_BOOT_SPLASH_TEXT}
+      </span>
     </div>
   );
 }
