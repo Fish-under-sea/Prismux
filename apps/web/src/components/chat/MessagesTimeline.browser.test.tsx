@@ -237,6 +237,34 @@ const TASK_ID = ScheduledTaskId.make("task-1");
 const AUTOMATION_PROMPT = "Triage the inbox\n\nLabel every new issue and close duplicates.";
 
 describe("MessagesTimeline work rows", () => {
+  it("从短对话切入多轮长回复时保留首尾导航，避免在首屏挂载整批屏外表格", async () => {
+    const props = baseProps();
+    const rows = Array.from({ length: 60 }, (_, index) => `| ${index} | 第 ${index} 行 |`).join(
+      "\n",
+    );
+    const entries = Array.from({ length: 36 }, (_, index) => [
+      message(`第 ${index} 个问题`, {}, `q${index}`),
+      message(
+        `第 ${index} 个回答\n\n| 序号 | 内容 |\n| --- | --- |\n${rows}`,
+        { role: "assistant" },
+        `a${index}`,
+      ),
+    ]).flat();
+    await using screen = await renderTimeline([message("之前的对话")], props);
+    await screen.rerender(
+      <MessagesTimeline {...props} routeThreadKey="env:long-tables" timelineEntries={entries} />,
+    );
+    const viewport = () => props.listRef.current!.getScrollableNode()!;
+    await vi.waitFor(() => {
+      const node = viewport();
+      expect(node.textContent).toContain("第 0 个问题");
+      expect(node.textContent).toContain("第 35 个回答");
+      expect(node.scrollHeight).toBeGreaterThan(node.clientHeight);
+      expect(node.scrollHeight - node.scrollTop - node.clientHeight).toBeLessThanOrEqual(1);
+    });
+    expect(viewport().querySelectorAll(".chat-markdown table").length).toBeLessThanOrEqual(3);
+  });
+
   it("keeps a tall HTML preview in place when its last accordion opens at the bottom", async () => {
     const props = baseProps();
     const html = injectHtmlRenderBootstrap(`<div style="height:1400px">Earlier preview content</div>

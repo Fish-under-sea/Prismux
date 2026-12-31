@@ -1060,7 +1060,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     collapsedAssistantReplyMode,
     locale,
   });
-  const rows = useStableRows(rawRows, listIdentityKey);
+  const { rows, estimatedItemSize } = useStableRows(rawRows, listIdentityKey);
   // Run status/timestamps change per stream event; keep them out of shared row context.
   const runs = useStableHandoffRuns(runsProp);
   const citationThreadId = citationThreadRef?.threadId ?? null;
@@ -1293,9 +1293,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
     readonly threadKey: string;
     readonly position: Parameters<typeof rememberTimelinePosition>[1];
   } | null>(null);
-  const rememberPosition = (followingEnd: boolean) => {
+  const handleScroll = () => {
+    if (restoringThreadPosition) return;
     const state = listRef.current?.getState?.();
-    if (restoringThreadPosition || state?.data !== rows) return;
+    if (state?.data !== rows) return;
     const isAtEnd = resolveTimelineIsAtEnd(state);
     const position = state.data.length ? resolveWorkGroupScrollAnchor(state) : undefined;
     if (position && isAtEnd !== undefined) {
@@ -1316,10 +1317,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
           },
         };
         lastRememberedRef.current = { data: rows, threadKey: listIdentityKey, position: measured };
-        rememberTimelinePosition(listIdentityKey, measured, followingEnd);
+        rememberTimelinePosition(listIdentityKey, measured, liveFollowEnabled && !anchoredEndSpace);
       }
     }
-    return isAtEnd;
+    if (isAtEnd !== undefined && !citationPositioning) onIsAtEndChange(isAtEnd);
+    scheduleMinimapRefresh();
   };
   // A follow release without a scroll after it would leave the position
   // remembered as following.
@@ -1328,15 +1330,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     if (last && listRef.current?.getState().data === last.data) {
       rememberTimelinePosition(last.threadKey, last.position, false);
     }
-  };
-
-  const handleScroll = () => {
-    if (restoringThreadPosition || listRef.current?.getState?.().data !== rows) return;
-    const isAtEnd = rememberPosition(liveFollowEnabled && !anchoredEndSpace);
-    if (isAtEnd !== undefined && !citationPositioning) {
-      onIsAtEndChange(isAtEnd);
-    }
-    scheduleMinimapRefresh();
   };
 
   const measureTimelineGutter = (viewportElement: HTMLElement) => {
@@ -1562,7 +1555,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
 
   const canvas = useChatCanvas();
   const registerTimeline = canvas?.registerTimeline;
-  // Stable so the list attaches once per mount, not on every render.
+  // getState 会同步读取滚动位置，尺寸通知发生在布局中，此处只记录已提交的消息批次。
+  const committedRows = useStableCallback(() => rows);
   const setTimelineList = useStableCallback((list: LegendListRef | null) => {
     listRef.current = list;
     const scrollNode: HTMLElement | null = list?.getScrollableNode() ?? null;
@@ -1587,15 +1581,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
     let scheduledData: unknown = null;
     const scheduleContentSizeChanged = () => {
       if (!list) return;
-      const laidOutData = list.getState().data;
-      if (contentSizeFrame !== null) {
-        if (scheduledData === laidOutData) return;
-        cancelAnimationFrame(contentSizeFrame);
-      }
-      scheduledData = laidOutData;
+      scheduledData = committedRows();
+      if (contentSizeFrame !== null) return;
       contentSizeFrame = requestAnimationFrame(() => {
         contentSizeFrame = null;
-        handleContentSizeChanged(laidOutData);
+        handleContentSizeChanged(scheduledData);
         revealExpandedDisclosure();
       });
     };
@@ -1767,7 +1757,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
               keyExtractor={keyExtractor}
               getItemType={getItemType}
               renderItem={renderItem}
-              estimatedItemSize={90}
+              estimatedItemSize={estimatedItemSize}
               initialScrollAtEnd={
                 !findActive && citationRequest === null && rememberedPosition?.atEnd !== false
               }
@@ -1936,7 +1926,7 @@ const TIMELINE_TRAILING_GAP_CLASS: Readonly<Record<string, string>> = {
   none: "pb-0",
   compact: "pb-1",
   attached: "pb-[var(--gap-attached)]",
-  thinking: "pb-[var(--gap-thinking)]",
+  thinking: "pb-(--gap-thinking)",
   artifact: "pb-[var(--gap-artifact)]",
   "intra-turn": "pb-[var(--gap-intra-turn)]",
   turn: "pb-[var(--gap-turn)]",
@@ -1972,7 +1962,7 @@ const TimelineRowContent = memo(function TimelineRowContent({
   return (
     <div
       className={cn(
-        TIMELINE_TRAILING_GAP_CLASS[trailingGap] ?? "pb-[var(--gap-thinking)]",
+        TIMELINE_TRAILING_GAP_CLASS[trailingGap] ?? TIMELINE_TRAILING_GAP_CLASS.thinking,
         (isWorkLogRow || isSubagentGroup) && isInTurnFoldWorkRow
           ? "ml-2 border-l border-border/45 pl-3 [[data-pmx-glass='1']_&]:border-foreground/15"
           : undefined,
@@ -2214,7 +2204,7 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
           {row.labelPrefix !== undefined && row.durationNumber ? (
             <>
               <span className="font-medium text-foreground/85">{row.labelPrefix}</span>
-              <span className="rounded bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[11px] leading-none tabular-nums text-muted-foreground">
+              <span className="rounded bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-2xs leading-none tabular-nums text-muted-foreground">
                 {row.durationNumber}
               </span>
             </>
