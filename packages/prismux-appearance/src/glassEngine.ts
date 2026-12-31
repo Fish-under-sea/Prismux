@@ -1,3 +1,4 @@
+import { normalizeBootSplashSettings } from "@prismux/protocol";
 import {
   DEFAULT_SEASONAL_ATMOSPHERE_CONFIG,
   normalizeSeasonalAtmosphereConfig,
@@ -869,6 +870,7 @@ export function normalizeAppearanceConfig(
     uiColorCustom,
     caretColor,
     typography,
+    ...normalizeBootSplashSettings(src, base),
     enableCinematicBootSplash,
     skipBootSplash,
     thinkingIndicator,

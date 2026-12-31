@@ -4,6 +4,7 @@ import {
 } from "@prismux/client-runtime/composerThreadItems";
 import {
   EnvironmentId,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
@@ -101,6 +102,7 @@ function makeThreadShell(
   const threadId = ThreadId.make(id);
   return {
     environmentId: EnvironmentId.make("env-local"),
+    projectId: ProjectId.make("app"),
     id: threadId,
     title,
     branch: null,
@@ -655,9 +657,13 @@ describe("@ mention enhancements — @对话 and @工作Agent", () => {
       }),
     ).toEqual([]);
 
-    // Opt-in empty query returns up to 4 recent threads with Chinese labels
+    const projectByKey = new Map([
+      [`${localEnv}:app`, { title: "Prismux" }],
+      [`${vpsEnv}:app`, { title: "Magpie" }],
+    ]);
     const recent = matchComposerThreadItems({
       shells,
+      projectByKey,
       environmentId: localEnv,
       linkedEnvironments: new Map([[vpsEnv, "Prod VPS"]]),
       excludeThreadId: ThreadId.make("active"),
@@ -666,12 +672,13 @@ describe("@ mention enhancements — @对话 and @工作Agent", () => {
       includeRecentOnEmptyQuery: true,
     });
     expect(recent.map((item) => item.thread.threadId)).toEqual(["t2", "t3", "t4", "t5"]);
-    expect(recent[0]?.description).toBe("当前工作区对话");
-    expect(recent[1]?.description).toBe("Prod VPS 上的对话");
+    expect(recent[0]?.description).toBe("Prismux");
+    expect(recent[1]?.description).toBe("Magpie · Prod VPS");
 
     // Chinese keyword `@对话` surfaces conversations immediately
     const byKeyword = matchComposerThreadItems({
       shells,
+      projectByKey,
       environmentId: localEnv,
       linkedEnvironments: new Map([[vpsEnv, "Prod VPS"]]),
       excludeThreadId: ThreadId.make("active"),
@@ -681,6 +688,7 @@ describe("@ mention enhancements — @对话 and @工作Agent", () => {
     });
     expect(byKeyword.length).toBe(5);
     expect(byKeyword[0]?.thread.threadId).toBe("t2");
+    expect(byKeyword[0]?.description).toBe("Prismux");
   });
 
   it("surfaces ready working Agents on bare `@` and `@agent` / `@代理` while preserving backward compatibility", () => {

@@ -1,4 +1,9 @@
-import { DEFAULT_APPEARANCE_CONFIG, normalizeAppearanceConfig } from "@prismux/appearance";
+import {
+  DEFAULT_APPEARANCE_CONFIG,
+  exportWbThemeSnapshot,
+  importWbThemeSnapshot,
+  normalizeAppearanceConfig,
+} from "@prismux/appearance";
 import { createDefaultSettings, type WallpaperSettingsState } from "@prismux/wallpaper";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -9,6 +14,58 @@ import {
 } from "./appearanceHydrateMerge";
 
 describe("appearanceHydrateMerge", () => {
+  it("开屏默认使用交织成形，旧版标记不关闭自动播放，取消星河覆盖后仍沿用上次选择", () => {
+    const initial = normalizeAppearanceConfig({ skipBootSplash: true });
+    expect(initial).toMatchObject({ bootSplashEnabled: true, bootSplashStyle: "weave" });
+    const chosen = normalizeAppearanceConfig(
+      { bootSplashEnabled: false, bootSplashStyle: "pixel" },
+      initial,
+    );
+    const overridden = normalizeAppearanceConfig({ enableCinematicBootSplash: true }, chosen);
+    const restored = normalizeAppearanceConfig(
+      { enableCinematicBootSplash: false, bootSplashEnabled: true },
+      overridden,
+    );
+    expect(restored).toMatchObject({
+      bootSplashEnabled: true,
+      bootSplashStyle: "pixel",
+      skipBootSplash: true,
+    });
+    const dirty = new Set(collectDirtyFieldPaths(initial, chosen));
+    const remote = normalizeAppearanceConfig({ bootSplashStyle: "ink", themeMode: "light" });
+    expect(mergeHydratedAppearanceConfig(remote, chosen, dirty)).toMatchObject({
+      bootSplashEnabled: false,
+      bootSplashStyle: "pixel",
+      themeMode: "light",
+    });
+    expect(mergeHydratedAppearanceConfig(remote, chosen, new Set()).bootSplashStyle).toBe("ink");
+  });
+
+  it("主题可以携带开屏偏好，旧主题和无效字段不重置已有选择", () => {
+    const current = normalizeAppearanceConfig({ bootSplashEnabled: false, bootSplashStyle: "ink" });
+    const portable = exportWbThemeSnapshot(current);
+    for (const raw of [
+      portable,
+      { themeMode: "light" },
+      { bootSplashStyle: "missing", bootSplashEnabled: 1 },
+    ]) {
+      const result = importWbThemeSnapshot(raw, current);
+      expect(result.ok && result.snapshot.appearance).toMatchObject({
+        bootSplashEnabled: false,
+        bootSplashStyle: "ink",
+      });
+    }
+    const explicit = importWbThemeSnapshot(
+      { bootSplashEnabled: true, bootSplashStyle: "pixel" },
+      current,
+    );
+    expect(explicit.ok && explicit.snapshot.appearance).toMatchObject({
+      bootSplashEnabled: true,
+      bootSplashStyle: "pixel",
+    });
+    expect(portable.appearance.bootSplashStyle).toBe("ink");
+  });
+
   it("preserves startup user edits to theme, glass, and font while hydrating untouched remote fields", () => {
     const initial = normalizeAppearanceConfig({
       ...DEFAULT_APPEARANCE_CONFIG,

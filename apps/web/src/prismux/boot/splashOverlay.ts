@@ -70,21 +70,7 @@ function cinematicMarkup(escapedLogoSrc: string, skipHintText: string) {
   );
 }
 
-function signatureMarkup(skipHintText: string) {
-  return (
-    `<div class="pmx-sig-backdrop" data-pmx-sig-backdrop="true" aria-hidden="true">` +
-    `<div class="pmx-sig-grain" data-pmx-sig-grain="true" aria-hidden="true"></div>` +
-    `</div>` +
-    `<div class="pmx-sig-stage" data-pmx-sig-stage="true">` +
-    `<svg class="pmx-sig-svg" data-pmx-sig-svg="true" viewBox="0 0 1520 560" aria-hidden="true"></svg>` +
-    `</div>` +
-    `<canvas class="pmx-sig-smoke" data-pmx-sig-smoke="true" aria-hidden="true"></canvas>` +
-    `<div class="pmx-sig-converge-layer" data-pmx-sig-converge="true" aria-hidden="true"></div>` +
-    `<div class="pmx-sig-skip-hint" data-pmx-sig-skip-hint="true">${skipHintText}</div>`
-  );
-}
-
-/** 预览和冷启动只构建所选舞台，共享相同的资源地址、立方体和无图片回退。 */
+/** 极简模式只绘制画布，星河模式沿用原有的角色、立方体和无图片回退。 */
 export function createSplashOverlay(
   mode: PrismuxBootSplashMode,
   labels: OverlayLabels,
@@ -100,7 +86,15 @@ export function createSplashOverlay(
   overlay.dataset.splashMode = mode;
   overlay.setAttribute("role", "status");
   overlay.setAttribute("aria-label", labels.loading);
-  if (mode === "cinematic" && Number.isFinite(durationMs) && durationMs > 0) {
+  if (mode === "minimal") {
+    overlay.setAttribute("aria-description", labels.skip);
+    overlay.innerHTML =
+      '<canvas data-pmx-boot-backdrop="true" aria-hidden="true"></canvas>' +
+      '<canvas data-pmx-boot-art="true" aria-hidden="true"></canvas>' +
+      '<span data-pmx-boot-fallback="true" aria-hidden="true">Prismux</span>';
+    return overlay;
+  }
+  if (Number.isFinite(durationMs) && durationMs > 0) {
     overlay.style?.setProperty?.("--pmx-boot-duration-ms", Math.round(durationMs) + "ms");
   }
   const cubeAria = escapeHtmlAttr(labels.cube);
@@ -115,9 +109,7 @@ export function createSplashOverlay(
   ).join("");
 
   overlay.innerHTML =
-    (mode === "cinematic"
-      ? cinematicMarkup(escapedLogoSrc, skipHintText)
-      : signatureMarkup(skipHintText)) +
+    cinematicMarkup(escapedLogoSrc, skipHintText) +
     `<div class="pmx-boot-cube-corner" data-pmx-boot-cube-corner="true">` +
     `<div class="pmx-boot-cube" data-pmx-logo-cube="true" role="img" aria-label="${cubeAria}">` +
     facesHtml +

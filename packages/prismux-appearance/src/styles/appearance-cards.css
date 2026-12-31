@@ -3652,10 +3652,15 @@ html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark)
   transition: opacity 160ms ease;
 }
 
-:root[data-pmx-theme="light"] .pmx-appearance .pmx-switch,
-html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark) .pmx-appearance .pmx-switch,
-.pmx-light .pmx-appearance .pmx-switch,
-.tb-light .pmx-appearance .pmx-switch {
+/* 浅色轨道只提供底色，选中和禁用态仍由下面的状态规则决定。 */
+:where(
+    :root[data-pmx-theme="light"],
+    html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark),
+    .pmx-light,
+    .tb-light
+  )
+  .pmx-appearance
+  .pmx-switch {
   border-color: rgba(15, 23, 42, 0.18);
   background: rgba(15, 23, 42, 0.14);
   box-shadow:
@@ -3807,6 +3812,14 @@ html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark) .pmx-appearance .pmx
   color: var(--dock-muted, var(--pmx-muted-color, var(--g4)));
 }
 
+.pmx-appearance .pmx-boot-style-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin-block: 3px;
+}
+
 .pmx-appearance .pmx-boot-actions-row {
   display: flex;
   align-items: center;
@@ -3821,11 +3834,6 @@ html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark) .pmx-appearance .pmx
 .pmx-light .pmx-appearance .pmx-boot-actions-row,
 .tb-light .pmx-appearance .pmx-boot-actions-row {
   border-top-color: rgba(15, 23, 42, 0.08);
-}
-
-.pmx-appearance .pmx-boot-preview-btn {
-  width: 100%;
-  justify-content: center;
 }
 
 /* Thinking Indicator Live Preview Bar (ZERO backdrop-filter, >= 4.5:1 WCAG contrast) */

@@ -54,6 +54,8 @@ const ALLOWED_APPEARANCE_KEYS = new Set<keyof AppearanceConfig>([
   "uiColorCustom",
   "caretColor",
   "typography",
+  "bootSplashEnabled",
+  "bootSplashStyle",
   "enableCinematicBootSplash",
   "skipBootSplash",
   "thinkingIndicator",
@@ -209,7 +211,10 @@ export function serializeWbThemeSnapshot(
  * Validates and sanitizes an imported `.wb-theme` JSON string or parsed object.
  * Strips all unknown keys, local filesystem paths, and credential-like fields before merging onto defaults.
  */
-export function importWbThemeSnapshot(rawInput: string | unknown): WbThemeParseOutcome {
+export function importWbThemeSnapshot(
+  rawInput: unknown,
+  current: AppearanceConfig = DEFAULT_APPEARANCE_CONFIG,
+): WbThemeParseOutcome {
   let parsed: unknown = rawInput;
   if (typeof rawInput === "string") {
     const trimmed = rawInput.trim();
@@ -278,7 +283,13 @@ export function importWbThemeSnapshot(rawInput: string | unknown): WbThemeParseO
 
   const normalizedAppearance = normalizeAppearanceConfig(
     sanitizedAppearanceObj as DeepPartialAppearanceConfig,
-    DEFAULT_APPEARANCE_CONFIG,
+    {
+      ...DEFAULT_APPEARANCE_CONFIG,
+      // 旧主题没有自动播放和极简样式字段，只有明确指定的值才覆盖本机偏好。
+      bootSplashEnabled: current.bootSplashEnabled,
+      bootSplashStyle: current.bootSplashStyle,
+      enableCinematicBootSplash: current.enableCinematicBootSplash,
+    },
   );
   // Strip any inline binary payloads or local revision pointers on import so themes remain portable.
   const rawThinking = isRecord(sanitizedAppearanceObj.thinkingIndicator)

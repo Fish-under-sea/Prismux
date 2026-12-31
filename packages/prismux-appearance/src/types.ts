@@ -1,3 +1,4 @@
+import { DEFAULT_BOOT_SPLASH_SETTINGS, type BootSplashSettings } from "@prismux/protocol";
 import type {
   DeepSeekDefaultRunner,
   ReasoningRunnerPreference,
@@ -213,7 +214,7 @@ export interface AppearanceTypography {
   fontWeight?: number;
 }
 
-export interface AppearanceConfig {
+export interface AppearanceConfig extends BootSplashSettings {
   themeMode: ThemeMode;
   /** Polarity used underneath liquid glass surfaces (defaults to 'dark'). */
   glassBasePolarity: BaseThemePolarity;
@@ -258,12 +259,7 @@ export interface AppearanceConfig {
   caretColor: string;
   /** Independent light/dark text palettes and global/code font families. */
   typography: AppearanceTypography;
-  /** Skip the 5s Prismux boot splash immediately on cold start (0ms fast-path, 0 LLM token overhead). */
-  /**
-   * When true, enables the 5s cinematic AI-girl prism galaxy boot splash instead of the
-   * default minimal handwritten-signature smoke-to-logo boot splash.
-   * Pure host visual preference (0 LLM token overhead).
-   */
+  /** 星河模式只覆盖本次使用的样式，保留极简样式和独立的自动播放开关。 */
   enableCinematicBootSplash: boolean;
   /**
    * Legacy mirror of `!enableCinematicBootSplash` kept in sync for backward compatibility.
@@ -685,6 +681,7 @@ export const DEFAULT_APPEARANCE_CONFIG: AppearanceConfig = {
     fontFamily: "",
     codeFontFamily: "",
   },
+  ...DEFAULT_BOOT_SPLASH_SETTINGS,
   enableCinematicBootSplash: false,
   skipBootSplash: true,
   thinkingIndicator: { ...DEFAULT_THINKING_INDICATOR_CONFIG },

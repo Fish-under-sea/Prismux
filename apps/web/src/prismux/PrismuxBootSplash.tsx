@@ -6,11 +6,12 @@
  */
 /* oxlint-disable shadcn/no-unknown-classes -- scoped boot splash styles live in ./prismux-boot-splash.css */
 
+import { DEFAULT_BOOT_SPLASH_SETTINGS, type BootSplashStyle } from "@prismux/protocol";
 import { msg, useGT, useLocale } from "gt-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
-import { mountMinimalSignatureSplash } from "./prismuxSignatureIntro";
+import { mountMinimalBootSplash } from "./prismuxSignatureIntro";
 import "./prismux-boot-splash.css";
 import {
   PRISMUX_BOOT_LETTER_DELAYS_SEC,
@@ -20,7 +21,6 @@ import {
   resolvePrismuxLogoSrc,
   resolveBootAgentSrc,
   computeAgentEnterOffset,
-  prefersReducedMotion,
   type PrismuxBootSplashMode,
 } from "./boot/splashModel";
 import { scheduleCinematicStage } from "./boot/scheduleCinematicStage";
@@ -207,6 +207,7 @@ export function PrismuxLogoCubeSpinner({
 
 export interface PrismuxBootSplashViewProps {
   readonly mode?: PrismuxBootSplashMode;
+  readonly bootSplashStyle?: BootSplashStyle;
   readonly subtitle?: string;
   readonly cubeSize?: number;
   readonly logoSrc?: string;
@@ -215,13 +216,10 @@ export interface PrismuxBootSplashViewProps {
   readonly ariaLabel?: string;
 }
 
-/**
- * 全屏 Prismux 开屏视图，支持两种模式：
- * - `"minimal"`（默认）：手写 `Prismux` 签名落墨 → WebGL Mipmap 烟雾模糊 → 左上角 Logo 汇聚 + 右下角 3D 立方体
- * - `"cinematic"`（开启开关时）：V4.2 WebGL2 棱镜星河 + 8 AI 娘演播 + 右下角 3D 立方体
- */
+/** 极简开屏与星河演播沿用冷启动的绘制逻辑。 */
 export function PrismuxBootSplashView({
   mode = "minimal",
+  bootSplashStyle = DEFAULT_BOOT_SPLASH_SETTINGS.bootSplashStyle,
   cubeSize = 44,
   logoSrc,
   leaving = false,
@@ -241,15 +239,12 @@ export function PrismuxBootSplashView({
     const el = overlayRef.current;
     if (!el) return;
     if (mode === "minimal") {
-      const ctrl = mountMinimalSignatureSplash(el, {
-        reducedMotion: prefersReducedMotion(),
-      });
-      return () => {
-        ctrl.stop({ restoreBrand: true });
-      };
+      const ctrl = mountMinimalBootSplash(el, bootSplashStyle);
+      void ctrl.reveal();
+      return ctrl.stop;
     }
     return scheduleCinematicStage(el);
-  }, [mode]);
+  }, [mode, bootSplashStyle]);
 
   if (mode === "minimal") {
     return (
@@ -259,32 +254,16 @@ export function PrismuxBootSplashView({
         data-pmx-boot-splash="true"
         data-pmx-boot-splash-state={leaving ? "leaving" : "visible"}
         data-splash-mode="minimal"
+        data-boot-splash-style={bootSplashStyle}
         role="status"
         aria-label={resolvedAriaLabel}
+        aria-description={resolvedSkipHint}
       >
-        <div className="pmx-sig-backdrop" data-pmx-sig-backdrop="true" aria-hidden="true">
-          <div className="pmx-sig-grain" data-pmx-sig-grain="true" aria-hidden="true" />
-        </div>
-        <div className="pmx-sig-stage" data-pmx-sig-stage="true">
-          <svg
-            className="pmx-sig-svg"
-            data-pmx-sig-svg="true"
-            viewBox="0 0 1520 560"
-            aria-hidden="true"
-          />
-        </div>
-        <canvas className="pmx-sig-smoke" data-pmx-sig-smoke="true" aria-hidden="true" />
-        <div className="pmx-sig-converge-layer" data-pmx-sig-converge="true" aria-hidden="true" />
-        <div className="pmx-sig-skip-hint" data-pmx-sig-skip-hint="true">
-          {resolvedSkipHint}
-        </div>
-        <div className="pmx-boot-cube-corner" data-pmx-boot-cube-corner="true">
-          <PrismuxLogoCubeSpinner
-            size={cubeSize}
-            logoSrc={resolvedLogoSrc}
-            ariaLabel={resolvedCubeAriaLabel}
-          />
-        </div>
+        <canvas data-pmx-boot-backdrop="true" aria-hidden="true" />
+        <canvas data-pmx-boot-art="true" aria-hidden="true" />
+        <span data-pmx-boot-fallback="true" aria-hidden="true">
+          {PRISMUX_BOOT_SPLASH_TEXT}
+        </span>
       </div>
     );
   }

@@ -4,6 +4,7 @@ import {
   resolveEnvironmentMachineKind,
 } from "@prismux/core-contracts";
 import { useGT } from "gt-react";
+import { scopedProjectKey } from "@prismux/client-runtime/environment";
 
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { useClientSettings } from "../hooks/useSettings";
@@ -44,10 +45,13 @@ export function useEnvironmentLookups() {
   return { environmentLabelById, projectEnvironmentLocationById };
 }
 
-export function useProjectLookups() {
-  const projects = useProjects();
+export function useProjectLookups(enabled = true) {
+  const projects = useProjects(enabled);
   const projectByKey = new Map(
-    projects.map((project) => [`${project.environmentId}:${project.id}`, project]),
+    projects.map((project) => [
+      scopedProjectKey({ environmentId: project.environmentId, projectId: project.id }),
+      project,
+    ]),
   );
   return { projectByKey };
 }

@@ -11,7 +11,8 @@ import {
   scoreThreadSearch,
 } from "@prismux/core-shared/paletteSearch";
 
-import type { EnvironmentThreadShell } from "./state/models.ts";
+import { scopedProjectKey } from "./environment/scoped.ts";
+import type { EnvironmentProject, EnvironmentThreadShell } from "./state/models.ts";
 import { threadSearchSubject, type ThreadSearchShell } from "./state/threadSearch.ts";
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
@@ -45,7 +46,7 @@ function compareThreadsByRecency(
 }
 
 export type ComposerThreadCandidate = ThreadSearchShell &
-  Pick<EnvironmentThreadShell, "archivedAt" | "lineage">;
+  Pick<EnvironmentThreadShell, "projectId" | "archivedAt" | "lineage">;
 
 export interface ComposerThreadItem {
   readonly id: string;
@@ -64,6 +65,8 @@ export interface ComposerThreadItem {
 export function matchComposerThreadItems(
   input: {
     shells: ReadonlyArray<ComposerThreadCandidate>;
+    /** 与命令面板共用按环境和项目 ID 索引的项目快照。 */
+    projectByKey?: ReadonlyMap<string, Pick<EnvironmentProject, "title">>;
     environmentId: EnvironmentId;
     /** The machines the composer's environment links to, by name. */
     linkedEnvironments: ReadonlyMap<EnvironmentId, string>;
@@ -93,25 +96,21 @@ export function matchComposerThreadItems(
       shell.archivedAt === null &&
       (isListedThreadLineage(shell.lineage) || isOwnSideChat(shell)),
   );
-  const toThreadItem = (
-    shell: ComposerThreadCandidate,
-    useChineseRecentLabels: boolean,
-  ): ComposerThreadItem => {
+  const projectTitleOf = (shell: ComposerThreadCandidate) =>
+    input.projectByKey?.get(scopedProjectKey(shell))?.title.trim() || null;
+  const toThreadItem = (shell: ComposerThreadCandidate): ComposerThreadItem => {
+    const projectTitle = projectTitleOf(shell);
     const machine =
       shell.environmentId === input.environmentId
         ? undefined
         : input.linkedEnvironments.get(shell.environmentId);
-    const description = useChineseRecentLabels
-      ? isOwnSideChat(shell)
-        ? "旁路对话"
-        : machine === undefined
-          ? "当前工作区对话"
-          : `${machine} 上的对话`
-      : isOwnSideChat(shell)
-        ? resolve(msg("Side chat"))
-        : machine === undefined
+    const sideChat = isOwnSideChat(shell) ? resolve(msg("Side chat")) : null;
+    const description = projectTitle
+      ? [projectTitle, sideChat, machine].filter(Boolean).join(" · ")
+      : (sideChat ??
+        (machine === undefined
           ? resolve(msg("Thread", { $context: "noun, search result type" }))
-          : resolve(msg("Thread on {machine}", { machine }));
+          : resolve(msg("Thread on {machine}", { machine }))));
     return {
       id: `thread:${shell.environmentId}:${shell.id}`,
       type: "thread",
@@ -125,13 +124,13 @@ export function matchComposerThreadItems(
     return [...candidates]
       .sort(compareThreadsByRecency)
       .slice(0, COMPOSER_RECENT_THREAD_LIMIT)
-      .map((shell) => toThreadItem(shell, true));
+      .map(toThreadItem);
   }
 
   const isChineseKeyword = CHINESE_THREAD_MENTION_KEYWORDS.has(query);
   const isEnglishKeyword = ENGLISH_THREAD_MENTION_KEYWORDS.has(query);
   const rankedMatches = rankSearchItems(candidates, (shell, options) =>
-    scoreThreadSearch(query, threadSearchSubject(shell, null), input.now, {
+    scoreThreadSearch(query, threadSearchSubject(shell, projectTitleOf(shell)), input.now, {
       ...options,
       picks: false,
     }),
@@ -147,14 +146,10 @@ export function matchComposerThreadItems(
       combined.push(shell);
       if (combined.length >= COMPOSER_THREAD_RESULT_LIMIT) break;
     }
-    return combined.map((shell) =>
-      toThreadItem(shell, isChineseKeyword || includeRecentOnEmptyQuery),
-    );
+    return combined.map(toThreadItem);
   }
 
-  return rankedMatches
-    .slice(0, COMPOSER_THREAD_RESULT_LIMIT)
-    .map((shell) => toThreadItem(shell, false));
+  return rankedMatches.slice(0, COMPOSER_THREAD_RESULT_LIMIT).map(toThreadItem);
 }
 
 export interface ComposerEnvironmentCandidate {

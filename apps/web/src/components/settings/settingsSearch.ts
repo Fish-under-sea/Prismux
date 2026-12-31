@@ -502,7 +502,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Boot splash screen"),
     to: "/settings/appearance",
     targetId: "boot-splash",
-    searchTerms: [msg("boot splash startup animation signature intro")],
+    searchTerms: [
+      msg("boot splash startup animation signature intro"),
+      msg("Interwoven light"),
+      msg("Refracted signature"),
+      msg("Pixel cursor"),
+    ],
   },
   {
     id: "seasonal-atmosphere",

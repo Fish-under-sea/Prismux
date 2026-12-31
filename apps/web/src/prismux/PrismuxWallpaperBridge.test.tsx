@@ -37,6 +37,7 @@ import {
 } from "./PrismuxWallpaperQuickPanel";
 import { PrismuxDaemonClient } from "./daemonClient";
 import { PrismuxRuntimeProvider } from "./PrismuxRuntimeProvider";
+import { BootSplashSettingsCard } from "./settings/BootSplashSettingsCard";
 import {
   APPEARANCE_TAB_HASH_ANCHORS,
   APPEARANCE_TAB_IDS,
@@ -333,7 +334,35 @@ describe("PrismuxWallpaperBridge — In-place InlineAppearanceStudio & Topbar Ch
     expect(sidebarExtensionsHtml).not.toContain("元旦");
     expect(sidebarExtensionsHtml).not.toContain('data-pmx-mascot-settings-card="1"');
     expect(sidebarExtensionsHtml).toContain('data-pmx-thinking-indicator-section="1"');
+    expect(sidebarExtensionsHtml).not.toContain('data-pmx-boot-splash-section="1"');
     expect(sidebarExtensionsHtml).not.toContain('data-pmx-reasoning-slider-preview="1"');
+  });
+
+  it("开屏卡片使用已选样式和当前明暗缩略图，停用自动播放后仍可预览", () => {
+    initializeGT({ defaultLocale: "en", locales: ["en", "zh"] });
+    for (const themeMode of ["light", "dark"] as const) {
+      for (const bootSplashStyle of ["weave", "ink", "pixel"] as const) {
+        const html = renderToStaticMarkup(
+          <GTProvider locale="en" translations={{}}>
+            <BootSplashSettingsCard
+              config={{
+                ...DEFAULT_APPEARANCE_CONFIG,
+                themeMode,
+                bootSplashStyle,
+                bootSplashEnabled: false,
+              }}
+              onChange={vi.fn()}
+            />
+          </GTProvider>,
+        );
+        expect(html).toContain(`src="/boot-styles/${bootSplashStyle}-${themeMode}.webp"`);
+        expect(html).toContain('data-pmx-boot-style-picker="1"');
+        expect(html).toMatch(/aria-checked="false"[^>]+data-pmx-boot-splash-toggle="1"/);
+        expect(html).toMatch(
+          /<button[^>]*data-pmx-preview-boot-splash="1">Preview animation<\/button>/,
+        );
+      }
+    }
   });
 
   it("renders /settings/appearance PrismuxAppearanceIntegration 4-tab hub (moving Seasonal/Pet/Thinking/Reasoning to Extensions) and 8-zone LiquidGlassCard configurator", () => {
@@ -358,6 +387,8 @@ describe("PrismuxWallpaperBridge — In-place InlineAppearanceStudio & Topbar Ch
     expect(html).not.toContain('data-pmx-seasonal-section="1"');
     expect(html).not.toContain('data-pmx-mascot-settings-card="1"');
     expect(html).not.toContain('data-pmx-thinking-indicator-section="1"');
+    expect(html).not.toContain('data-pmx-boot-splash-section="1"');
+    expect(APPEARANCE_TAB_HASH_ANCHORS.theme).not.toContain("boot-splash");
     expect(html).not.toContain('data-pmx-reasoning-slider-preview="1"');
     // Verify hash anchors map all 4 moved cards to the new Extensions tab
     expect(APPEARANCE_TAB_IDS.extensions).toBe("extensions");
@@ -365,6 +396,7 @@ describe("PrismuxWallpaperBridge — In-place InlineAppearanceStudio & Topbar Ch
       "appearance-extensions",
       "seasonal-atmosphere",
       "composer-mascot",
+      "boot-splash",
       "thinking-indicator",
       "reasoning-slider",
     ]);

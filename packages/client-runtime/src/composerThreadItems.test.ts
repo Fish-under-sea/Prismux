@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@prismux/core-contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@prismux/core-contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -16,6 +16,7 @@ function shell(
 ): ComposerThreadCandidate {
   return {
     environmentId,
+    projectId: ProjectId.make("app"),
     id: ThreadId.make(id),
     title,
     branch: null,
@@ -28,6 +29,42 @@ function shell(
     ...overrides,
   };
 }
+
+it("最近对话、关键词与搜索结果都使用对话所属的项目，同名项目 ID 按环境隔离", () => {
+  const remote = EnvironmentId.make("remote");
+  const input = {
+    shells: [
+      shell("a", "同步设置"),
+      shell("b", "同步设置", { projectId: ProjectId.make("tools") }),
+      shell("c", "同步设置", { environmentId: remote }),
+      shell("d", "同步设置", { projectId: ProjectId.make("unknown") }),
+    ],
+    environmentId,
+    projectByKey: new Map([
+      [`${environmentId}:app`, { title: "Prismux" }],
+      [`${environmentId}:tools`, { title: "Magpie" }],
+      [`${remote}:app`, { title: "Server" }],
+    ]),
+    linkedEnvironments: new Map([[remote, "VPS"]]),
+    excludeThreadId: null,
+    now: Date.parse("2026-10-23T00:00:00.000Z"),
+    includeRecentOnEmptyQuery: true,
+  };
+  for (const query of ["", "对话", "thread", "同步设置"]) {
+    const items = matchComposerThreadItems({ ...input, query });
+    expect(
+      Object.fromEntries(items.map((item) => [item.thread.threadId, item.description])),
+    ).toEqual({
+      a: "Prismux",
+      b: "Magpie",
+      c: "Server · VPS",
+      d: "Thread",
+    });
+  }
+  expect(
+    matchComposerThreadItems({ ...input, query: "Magpie" }).map((item) => item.thread.threadId),
+  ).toEqual(["b"]);
+});
 
 it("ranks thread mentions like the palette and leaves out subagent threads", () => {
   const items = matchComposerThreadItems({
