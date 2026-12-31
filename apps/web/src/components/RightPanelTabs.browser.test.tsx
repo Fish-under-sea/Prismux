@@ -8,6 +8,8 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/in
 import type { RightPanelSurface } from "~/rightPanelStore";
 import { render, stubGlobal } from "../../test/render";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
+import { ChatRightPanel } from "./chat/ChatRightPanel";
+import { lazyPanel } from "~/rightPanel/lazyPanel";
 import { RightPanelTabs, type RightPanelTabsProps } from "./RightPanelTabs";
 import { subscribePreviewAction } from "./preview/previewActionBus";
 
@@ -204,6 +206,49 @@ function panel(activeSurface: RightPanelSurface) {
   };
   return <RightPanelTabs {...props} />;
 }
+
+it("只在首次挂载时加载面板，关闭后到达的模块不恢复旧页签", async () => {
+  function Content({ name }: { name: string }) {
+    return <div data-testid="panel-name">{name}</div>;
+  }
+  const pending = Promise.withResolvers<typeof Content>();
+  const load = vi.fn(() => pending.promise);
+  const Pane = lazyPanel("test", load, <span data-testid="loading">加载中</span>);
+  expect(load).not.toHaveBeenCalled();
+  await using screen = await render(<Pane name="旧页签" />);
+  expect(screen.container.querySelector("[data-testid=loading]")).not.toBeNull();
+  expect(load).toHaveBeenCalledTimes(1);
+  await screen.rerender(<div />);
+  pending.resolve(Content);
+  await pending.promise;
+  expect(screen.container.textContent).not.toContain("旧页签");
+  await screen.rerender(<Pane name="新页签" />);
+  await expect.element(screen.getByTestId("panel-name")).toHaveTextContent("新页签");
+  expect(load).toHaveBeenCalledTimes(1);
+});
+
+it("侧栏按需载入后只显示当前页签，关闭重开沿用最新内容", async () => {
+  const element = (active: RightPanelSurface) => (
+    <ChatRightPanel
+      {...(panel(active).props as RightPanelTabsProps)}
+      workspaceLayoutElement={null}
+      sheet={false}
+      maximized={false}
+      widthStorageKey="test:chat-right-panel"
+      sheetAnimationDurationMs={0}
+      onCloseSheet={() => {}}
+      open
+    >
+      <div data-testid="current-panel">{active.id}</div>
+    </ChatRightPanel>
+  );
+  await using screen = await render(element(BROWSER_SURFACE));
+  await screen.rerender(element(DIFF_SURFACE));
+  await expect.element(screen.getByTestId("current-panel")).toHaveTextContent(DIFF_SURFACE.id);
+  await screen.rerender(<div />);
+  await screen.rerender(element(BROWSER_SURFACE));
+  await expect.element(screen.getByTestId("current-panel")).toHaveTextContent(BROWSER_SURFACE.id);
+});
 
 // Chromium focuses on an uncancelled mousedown and runs history back/forward on an
 // uncancelled button 3/4 mouseup.

@@ -22,7 +22,6 @@ import { useNavigate } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
 import { useGT } from "gt-react";
 import {
-  lazy,
   memo,
   Suspense,
   useCallback,
@@ -35,6 +34,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { lazyPanel, PrismuxWallpaperQuickPanel } from "~/rightPanel/lazyPanel";
 import { cn, newDraftId, newThreadId } from "~/lib/utils";
 import { useComposerDraftStore, type DraftId } from "../../composerDraftStore";
 import {
@@ -101,15 +101,9 @@ import { WorkspacePaneContent } from "./WorkspacePaneContent";
 import { SplitArenaHeaderBar, useActiveSplitArena } from "./SplitArenaHeaderBar";
 import { isPaneOrThreadInActiveArena, useSplitArenaStore } from "./splitArenaStore";
 
-const WorkspaceSplitRightPanelDock = lazy(() =>
-  import("./WorkspaceSplitRightPanelDock").then((module) => ({
-    default: module.WorkspaceSplitRightPanelDock,
-  })),
-);
-const PrismuxWallpaperQuickPanel = lazy(() =>
-  import("../../prismux/PrismuxWallpaperQuickPanel").then((module) => ({
-    default: module.PrismuxWallpaperQuickPanel,
-  })),
+const WorkspaceSplitRightPanelDock = lazyPanel(
+  "WorkspaceSplitRightPanelDock",
+  async () => (await import("./WorkspaceSplitRightPanelDock")).WorkspaceSplitRightPanelDock,
 );
 import {
   buildQuickLaunchAgentOptions,

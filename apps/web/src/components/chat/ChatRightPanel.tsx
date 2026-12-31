@@ -1,10 +1,12 @@
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
+import { lazyPanel } from "~/rightPanel/lazyPanel";
 import { usePreviewPanelInlineSize } from "../../hooks/usePreviewPanelInlineSize";
 import { RightPanelSheet } from "../RightPanelSheet";
 import type { RightPanelTabsProps } from "../RightPanelTabs";
 
-const LazyRightPanelTabs = lazy(() =>
-  import("../RightPanelTabs").then((m) => ({ default: m.RightPanelTabs })),
+const LazyRightPanelTabs = lazyPanel(
+  "tabs",
+  async () => (await import("../RightPanelTabs")).RightPanelTabs,
 );
 
 type ChatRightPanelProps = Omit<RightPanelTabsProps, "mode" | "inlineSize" | "maximized"> & {
