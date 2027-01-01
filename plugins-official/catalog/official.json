@@ -5,7 +5,7 @@
     {
       "id": "qq",
       "packageName": "@prismux/plugin-qq",
-      "version": "1.1.3-beta.1",
+      "version": "1.1.3-beta.2",
       "description": "OneBot v11 QQ Chief Supervisor bridge with owner-verified group access and non-owner sandbox isolation.",
       "engines": {
         "prismux": ">=0.1.2-0 <2.0.0 || >=0.1.1-0 <2.0.0 || >=0.1.0-0 <2.0.0 || >=0.0.1-0 <0.1.0"
@@ -22,8 +22,8 @@
         "pty:spawn"
       ],
       "modelVisible": false,
-      "sha256": "83cd90f246bdc9c1f2365a9ff1a52ccd340d2c65e5c0865b8803e9c93fe320bb",
-      "bytes": 1163235,
+      "sha256": "0bf9ac9dc3159e051a595c9ea8b7c0085e3e6cdc66f5ac71941d856068306f7c",
+      "bytes": 1163233,
       "status": "verified",
       "platformSupport": {
         "os": ["win32", "darwin", "linux"],
@@ -34,7 +34,7 @@
     {
       "id": "composer-mascots",
       "packageName": "@prismux/plugin-composer-mascots",
-      "version": "1.1.3-beta.1",
+      "version": "1.1.3-beta.2",
       "description": "Official model-aware pixel AI companion mascot pack for the Prismux Chat Composer roof slot (12 AI model companions, 6-frame native seasonal pixel animations, Peek-First FSM, right-click companion picker, 0 Token).",
       "engines": {
         "prismux": ">=0.1.2-0 <2.0.0 || >=0.1.1-0 <2.0.0 || >=0.1.0-0 <2.0.0 || >=0.0.1-0 <0.1.0"
@@ -42,7 +42,7 @@
       "realms": ["daemon", "ui"],
       "permissions": ["ui:panel"],
       "modelVisible": false,
-      "sha256": "abf6fe9eca9e40a9bea2b38f1b2fa21c6171d0f942f0fab60dcb188e05ffaf9f",
+      "sha256": "84b6a9b51f859ae3775bbd9ee66e4062acd5b8098ab7199295da367ab8b10958",
       "bytes": 8157317,
       "status": "verified",
       "platformSupport": {
@@ -54,7 +54,7 @@
     {
       "id": "atoll",
       "packageName": "@prismux/plugin-atoll",
-      "version": "1.1.3-beta.1",
+      "version": "1.1.3-beta.2",
       "description": "Official Atoll approval bridge plugin: forwards eligible one-time tool approvals from selected Prismux sessions to local Atoll while keeping high-risk and sensitive requests local.",
       "engines": {
         "prismux": ">=1.0.4 <2.0.0"
@@ -62,7 +62,7 @@
       "realms": ["daemon"],
       "permissions": ["approvals:respond", "network:outbound", "fs:read"],
       "modelVisible": false,
-      "sha256": "50ef5c34969f07981dff67e049e17b7a94345f05ca8626aaaa32f6fc408c86ce",
+      "sha256": "4562ed9603d921e6caccfae9dfc2da48f7574bf78547d1c7dfaec7e20e7160f7",
       "bytes": 109833,
       "status": "verified",
       "platformSupport": {
