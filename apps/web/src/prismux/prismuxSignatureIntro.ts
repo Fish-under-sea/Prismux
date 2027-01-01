@@ -1,6 +1,6 @@
 import type { BootSplashStyle } from "@prismux/protocol";
 import { BOOT_ART, clamp, paintBootArt, paintBootBackdrop, smooth } from "./boot/minimalArtwork";
-import { scheduleArtwork, type ArtworkWorker } from "./boot/scheduleArtwork";
+import { canScheduleArtwork, scheduleArtwork, type ArtworkWorker } from "./boot/scheduleArtwork";
 import { createWordmarkFlight, type IntroFrame } from "./boot/wordmarkFlight";
 import { nowMs, prefersReducedMotion, PRISMUX_BOOT_SPLASH_MAX_DPR } from "./boot/splashModel";
 
@@ -343,6 +343,11 @@ export function mountMinimalBootSplash(
   minimalStages.set(splash, controller);
   document.addEventListener?.("visibilitychange", visibility);
   window.addEventListener("resize", resize);
-  visibility();
+  // 先让工作线程开始取绘制模块，避免与主界面解析和恢复流式对话争抢首帧。
+  if (!splash.dataset.pmxBootPreview && !reduced && art && canScheduleArtwork(art)) {
+    tick(nowMs());
+  } else {
+    visibility();
+  }
   return controller;
 }

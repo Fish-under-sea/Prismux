@@ -1006,6 +1006,35 @@ describe("三款极简开屏、语言与生命周期", () => {
     expect(env.activeRafIds.size).toBe(0);
   });
 
+  it("可见窗口启动时先发出离屏绘制请求，隐藏窗口等待恢复再绘制", () => {
+    vi.useFakeTimers();
+    for (const visible of [true, false]) {
+      const env = createMockDomEnvironment();
+      const splash = new env.MockElement();
+      splash.id = PRISMUX_BOOT_SPLASH_ID;
+      env.body.appendChild(splash);
+      env.doc.visibilityState = visible ? "visible" : "hidden";
+      vi.stubGlobal("window", env.win);
+      vi.stubGlobal("document", env.doc);
+      stubDrawingPaths();
+      const postMessage = vi.fn();
+      const terminate = vi.fn();
+      vi.stubGlobal(
+        "Worker",
+        class {
+          postMessage = postMessage;
+          terminate = terminate;
+        },
+      );
+      Object.assign(env.artEl, { transferControlToOffscreen: () => ({}) });
+      startBootSplash();
+      expect(postMessage).toHaveBeenCalledTimes(visible ? 1 : 0);
+      env.win.__pmxBootSplashDispose?.();
+      expect(terminate).toHaveBeenCalledTimes(visible ? 1 : 0);
+      expect(env.activeRafIds.size).toBe(0);
+    }
+  });
+
   it("支持离屏绘制时只交接画布，跳过立即终止工作线程并忽略迟到的回调", async () => {
     vi.useFakeTimers();
     const env = createMockDomEnvironment();

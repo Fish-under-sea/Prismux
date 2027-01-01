@@ -24,6 +24,10 @@ export interface ArtworkWorker {
   stop(): void;
 }
 
+export function canScheduleArtwork(canvas: HTMLCanvasElement) {
+  return typeof Worker === "function" && typeof canvas.transferControlToOffscreen === "function";
+}
+
 /** 只把小画布交给独立时钟。主界面载入历史、恢复流式回复时无需逐帧往返通信。 */
 export function scheduleArtwork(
   canvas: HTMLCanvasElement,
@@ -33,7 +37,7 @@ export function scheduleArtwork(
   onComplete: () => void,
   onFailure: () => void,
 ): ArtworkWorker | null {
-  if (typeof Worker !== "function" || !canvas.transferControlToOffscreen) return null;
+  if (!canScheduleArtwork(canvas)) return null;
   let worker: Worker | undefined;
   let deadline: ReturnType<typeof setTimeout> | undefined;
   let finished = false;
