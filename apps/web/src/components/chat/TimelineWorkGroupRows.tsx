@@ -104,32 +104,31 @@ export function useProcessScroll(
   const followRef = useRef(options.isLive);
   const initializedRef = useRef(false);
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- manages ResizeObserver auto-follow-bottom and edge fade flags for fixed-height process drawer
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 首次尺寸通知与后续内容变化统一更新跟随位置和边缘渐隐。
   useLayoutEffect(() => {
     const body = bodyRef.current;
     const content = contentRef.current;
     if (!body) return;
 
-    const updateFades = () => {
-      const distanceFromBottom = body.scrollHeight - body.clientHeight - body.scrollTop;
-      const top = body.scrollTop > 1;
-      const bottom = distanceFromBottom > 1;
+    const updateFades = (offset: number, max: number) => {
+      const top = offset > 1;
+      const bottom = max - offset > 1;
       setFades((prev) => (prev.top === top && prev.bottom === bottom ? prev : { top, bottom }));
     };
 
     const syncScrollPosition = () => {
-      const maxScrollTop = Math.max(0, body.scrollHeight - body.clientHeight);
+      const max = Math.max(0, body.scrollHeight - body.clientHeight);
+      const current = body.scrollTop;
+      let next = current;
       if (!initializedRef.current) {
         initializedRef.current = true;
         followRef.current = options.isLive;
-        body.scrollTop = options.isLive ? maxScrollTop : 0;
-        updateFades();
-        return;
+        next = options.isLive ? max : 0;
+      } else if (followRef.current) {
+        next = max;
       }
-      if (followRef.current) {
-        body.scrollTop = maxScrollTop;
-      }
-      updateFades();
+      if (next !== current) body.scrollTop = next;
+      updateFades(next, max);
     };
 
     const pauseFollow = () => {
@@ -143,14 +142,14 @@ export function useProcessScroll(
     };
 
     const handleScroll = () => {
-      const distanceFromBottom = body.scrollHeight - body.clientHeight - body.scrollTop;
-      if (distanceFromBottom <= PROCESS_SCROLL_REARM_PX) {
-        followRef.current = true;
-      }
-      updateFades();
+      const max = Math.max(0, body.scrollHeight - body.clientHeight);
+      const current = body.scrollTop;
+      if (max - current <= PROCESS_SCROLL_REARM_PX) followRef.current = true;
+      updateFades(current, max);
     };
 
-    syncScrollPosition();
+    // 首次尺寸通知也在绘制前到达，避免挂载每个工具组时分别触发一次整页布局。
+    if (typeof ResizeObserver === "undefined") syncScrollPosition();
     const stopResize = observeResize(content ? [body, content] : body, syncScrollPosition);
     body.addEventListener("wheel", pauseFollow, { passive: true });
     body.addEventListener("touchstart", pauseFollow, { passive: true });

@@ -40,6 +40,7 @@ import { environmentThreadDetails } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { ChangedFilesCard } from "./ChangedFilesTree";
 import { MessagesTimeline } from "./MessagesTimeline";
+import { useProcessScroll } from "./TimelineWorkGroupRows";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
 import { makeStreamingTimelineFixture } from "../../test-fixtures";
@@ -238,6 +239,45 @@ const TASK_ID = ScheduledTaskId.make("task-1");
 const AUTOMATION_PROMPT = "Triage the inbox\n\nLabel every new issue and close duplicates.";
 
 describe("MessagesTimeline work rows", () => {
+  it("过程抽屉首次挂载不阻塞对话切换，并且只在用户停留在底部时继续跟随", async () => {
+    const bodyRef = createRef<HTMLDivElement>();
+    const contentRef = createRef<HTMLDivElement>();
+    function Follow() {
+      const fades = useProcessScroll(bodyRef, contentRef, { isLive: true, itemCount: 2 });
+      return <span data-top={fades.top} data-bottom={fades.bottom} />;
+    }
+    function Harness() {
+      const [live, setLive] = useState(false);
+      return (
+        <>
+          <button onClick={() => setLive(true)}>启用</button>
+          <div ref={bodyRef} style={{ height: 100, overflowY: "auto" }}>
+            <div ref={contentRef} style={{ height: 420 }} />
+          </div>
+          {live && <Follow />}
+        </>
+      );
+    }
+    await using screen = await render(<Harness />);
+    const body = bodyRef.current!;
+    const content = contentRef.current!;
+    using height = vi.spyOn(body, "scrollHeight", "get");
+    flushSync(() => screen.container.querySelector("button")!.click());
+    expect(height).not.toHaveBeenCalled();
+    await expect.poll(() => body.scrollTop).toBe(320);
+    body.dispatchEvent(new WheelEvent("wheel", { deltaY: -200 }));
+    body.scrollTop = 120;
+    content.style.height = "580px";
+    await expect
+      .poll(() => screen.container.querySelector("[data-top=true][data-bottom=true]"))
+      .not.toBeNull();
+    expect(body.scrollTop).toBe(120);
+    body.scrollTop = 480;
+    await expect.poll(() => screen.container.querySelector("[data-bottom=false]")).not.toBeNull();
+    content.style.height = "640px";
+    await expect.poll(() => body.scrollTop).toBe(540);
+  });
+
   it("浮动滚动条出现和消失时，消息列保持相同宽度", async () => {
     const html = document.documentElement;
     const previous = html.dataset.pmxFloatingScrollbars;
