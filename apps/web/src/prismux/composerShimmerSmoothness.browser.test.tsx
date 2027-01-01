@@ -9,12 +9,56 @@ import { cdp, page } from "vite-plus/test/browser";
 
 import "@prismux/appearance/styles.css";
 import "~/index.css";
+import { observeResize } from "~/lib/observeResize";
 import {
   COMPOSER_SHIMMER_SEGMENT_COUNT,
   ComposerSurface,
   computeComposerShimmerMetrics,
 } from "../components/chat/ComposerSurface";
 import { render } from "../../test/render";
+import { ChatWidthDragHandles } from "./ChatWidthDragHandles";
+
+it("开合侧栏的第一帧就按最新可用宽度避让概览，不先挤窄再回弹", async () => {
+  await page.viewport(1360, 880);
+  const stageRef = { current: null as HTMLDivElement | null };
+  const commit = vi.fn();
+  await using screen = await render(
+    <div ref={stageRef} style={{ position: "relative", width: 1080 }}>
+      <div
+        data-overview-floating-shell="true"
+        style={{ position: "absolute", right: 12, width: 280 }}
+      />
+      <div className="chat-composer-lane w-full">
+        <div
+          data-chat-composer-stack="true"
+          style={{ margin: "auto", maxWidth: "var(--pmx-chat-content-max-width)", height: 100 }}
+        />
+      </div>
+      <ChatWidthDragHandles stageRef={stageRef} widthPx={0} onCommitWidthPx={commit} overviewOpen />
+    </div>,
+  );
+  const stack = screen.container.querySelector<HTMLElement>("[data-chat-composer-stack]")!;
+  await expect.poll(() => stack.offsetWidth).toBe(720);
+  // 外层尺寸变化的第一批通知就读取真实列宽，防止后续动画帧掩盖中间态。
+  for (const [width, expected] of [
+    [540, 444],
+    [1080, 720],
+    [1299, 939],
+    [1400, 960],
+  ] as const) {
+    const stage = stageRef.current!;
+    const firstWidth = await new Promise<number>((resolve) => {
+      const stop = observeResize(stage, () => {
+        stop();
+        resolve(stack.offsetWidth);
+      });
+      stage.style.width = width + "px";
+    });
+    expect(firstWidth).toBe(expected);
+    expect(stack.offsetWidth).toBe(expected);
+  }
+  expect(commit).not.toHaveBeenCalled();
+});
 
 function ShimmerHarness({
   initialActive = false,

@@ -9,6 +9,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import { observeResize } from "~/lib/observeResize";
 
 import {
   CHAT_OVERVIEW_COLLISION_GAP_PX,
@@ -77,10 +78,9 @@ export const ChatWidthDragHandles = memo(function ChatWidthDragHandles({
   const liveDragWidthPxRef = useRef<number | null>(null);
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const resetBadgeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const resizeObserverRef = useRef<ResizeObserver | null>(null);
-  const observedColumnRef = useRef<HTMLElement | null>(null);
-  const observedParentRef = useRef<HTMLElement | null>(null);
-  const observedOverviewRef = useRef<HTMLElement | null>(null);
+  const trackLayoutRef = useRef<
+    ((column: HTMLElement | null, overview: HTMLElement | null) => void) | null
+  >(null);
   const [draggingSide, setDraggingSide] = useState<"left" | "right" | null>(null);
   const [badge, setBadge] = useState<ActiveBadgeState | null>(null);
 
@@ -141,8 +141,8 @@ export const ChatWidthDragHandles = memo(function ChatWidthDragHandles({
       stage: HTMLElement,
       column: HTMLElement | null,
       preferredOverride?: number,
+      env = measureCollisionEnvironment(stage, column),
     ): ChatCollisionLayoutResult => {
-      const env = measureCollisionEnvironment(stage, column);
       const effectivePreferred =
         preferredOverride !== undefined
           ? preferredOverride
@@ -156,14 +156,12 @@ export const ChatWidthDragHandles = memo(function ChatWidthDragHandles({
         overviewGapPx: CHAT_OVERVIEW_COLLISION_GAP_PX,
       });
 
-      const stageWidthCss =
-        layout.isCompressed || liveDragWidthPxRef.current !== null
-          ? `min(100%, ${Math.max(MIN_CHAT_CONTENT_WIDTH_PX, layout.effectiveWidthPx)}px)`
+      // 对话列本身用 min(100%, 偏好值) 配合两端留白限宽。压缩时再写死像素值，会使侧栏收起后的第一帧仍然过窄。
+      const constrained = column?.parentElement?.classList.contains("chat-composer-lane");
+      const finalWidthCss =
+        layout.isCompressed && !constrained
+          ? `min(100%, ${layout.effectiveWidthPx}px)`
           : resolveChatContentMaxWidthCss(effectivePreferred, settingMode);
-      // If compressed below 480px inside a tight corridor, honor the exact corridor width.
-      const finalWidthCss = layout.isCompressed
-        ? `min(100%, ${layout.effectiveWidthPx}px)`
-        : stageWidthCss;
 
       stage.style.setProperty("--pmx-chat-content-max-width", finalWidthCss);
       stage.style.setProperty("--chat-content-max-width", finalWidthCss);
@@ -181,41 +179,15 @@ export const ChatWidthDragHandles = memo(function ChatWidthDragHandles({
 
     const column = findTrackedColumn(stage);
     const env = measureCollisionEnvironment(stage, column);
-    const observer = resizeObserverRef.current;
-    if (observer && column !== observedColumnRef.current) {
-      if (observedColumnRef.current) {
-        observer.unobserve(observedColumnRef.current);
-      }
-      if (observedParentRef.current) {
-        observer.unobserve(observedParentRef.current);
-      }
-      observedColumnRef.current = column;
-      observedParentRef.current = column?.parentElement ?? null;
-      if (column) {
-        observer.observe(column);
-        if (column.parentElement && column.parentElement !== stage) {
-          observer.observe(column.parentElement);
-        }
-      }
-    }
-    if (observer && env.overviewEl !== observedOverviewRef.current) {
-      if (observedOverviewRef.current) {
-        observer.unobserve(observedOverviewRef.current);
-      }
-      observedOverviewRef.current = env.overviewEl;
-      if (env.overviewEl) {
-        observer.observe(env.overviewEl);
-      }
-    }
-
-    const layout = applyCollisionLayoutToStage(stage, column);
+    trackLayoutRef.current?.(column, env.overviewEl);
+    const layout = applyCollisionLayoutToStage(stage, column, undefined, env);
 
     if (!column) {
       leftEl.style.display = "none";
       rightEl.style.display = "none";
       return;
     }
-    const stageRect = stage.getBoundingClientRect();
+    const { stageRect } = env;
     const columnRect = column.getBoundingClientRect();
     const offsets = computeRailHandleOffsets({
       stageLeft: stageRect.left,
@@ -242,9 +214,7 @@ export const ChatWidthDragHandles = memo(function ChatWidthDragHandles({
     }
   }, [applyCollisionLayoutToStage, measureCollisionEnvironment, resolveStage]);
 
-  // Keep rail handles glued to column edges across window, sidebar, right-panel, and width changes.
-  // Uses `useEffect` (not `useLayoutEffect`) so ancestor `stageRef` (e.g. `PrismuxStageFrame.innerRef`)
-  // is guaranteed attached before observers bind, with DOM ancestor fallback via `resolveStage()`.
+  // 使用父级已经挂载的 stageRef，订阅外层尺寸和概览变化，清理时解除所有订阅。
   useEffect(() => {
     if (disabled) return;
     const stage = resolveStage();
@@ -259,17 +229,40 @@ export const ChatWidthDragHandles = memo(function ChatWidthDragHandles({
       });
     };
 
-    let observer: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== "undefined") {
-      observer = new ResizeObserver(scheduleSync);
-      resizeObserverRef.current = observer;
-      observer.observe(stage);
-    }
+    // 外层可用宽度变化时在当前绘制前更新留白，避免旧留白与新栏宽同时生效。
+    const syncBeforePaint = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = 0;
+      syncRailPositions();
+    };
+    let column: HTMLElement | null = null;
+    let overview: HTMLElement | null = null;
+    let stopColumn: (() => void) | undefined;
+    let stopOverview: (() => void) | undefined;
+    const stopStage = observeResize(stage, syncBeforePaint);
+    trackLayoutRef.current = (nextColumn, nextOverview) => {
+      if (column !== nextColumn) {
+        stopColumn?.();
+        column = nextColumn;
+        // 自身尺寸变化只需校准拖动柄，避免在同一轮通知里反复布局。
+        const parent = column?.parentElement;
+        if (column)
+          stopColumn = observeResize(
+            parent && parent !== stage ? [column, parent] : column,
+            scheduleSync,
+          );
+      }
+      if (overview !== nextOverview) {
+        stopOverview?.();
+        overview = nextOverview;
+        if (overview) stopOverview = observeResize(overview, syncBeforePaint);
+      }
+    };
 
     let mutationObserver: MutationObserver | null = null;
     if (overviewOpen && typeof MutationObserver !== "undefined") {
       mutationObserver = new MutationObserver(() => {
-        if (!observedOverviewRef.current) {
+        if (!overview?.isConnected || !column?.isConnected) {
           scheduleSync();
         }
       });
@@ -280,58 +273,20 @@ export const ChatWidthDragHandles = memo(function ChatWidthDragHandles({
     // Catch any sibling layout inset update (e.g. ChatCanvas measuring inline Overview panel on mount).
     scheduleSync();
 
-    // Coordinate smoothly while left sidebar or right panel width CSS transition runs.
-    let animRaf = 0;
-    let animatingCount = 0;
-    const tickAnimation = () => {
-      syncRailPositions();
-      if (animatingCount > 0 && typeof requestAnimationFrame === "function") {
-        animRaf = requestAnimationFrame(tickAnimation);
-      } else {
-        animRaf = 0;
-      }
-    };
-    const isPanelTransition = (ev: TransitionEvent) => {
-      if (ev.propertyName !== "width") return false;
-      const target = ev.target as HTMLElement | null;
-      return Boolean(
-        target?.closest?.('[data-slot="sidebar-gap"], [data-preview-panel-mode="inline"]'),
-      );
-    };
-    const onTransitionStart = (ev: TransitionEvent) => {
-      if (!isPanelTransition(ev)) return;
-      animatingCount += 1;
-      if (!animRaf && typeof requestAnimationFrame === "function") {
-        animRaf = requestAnimationFrame(tickAnimation);
-      }
-    };
-    const onTransitionEnd = (ev: TransitionEvent) => {
-      if (!isPanelTransition(ev)) return;
-      animatingCount = Math.max(0, animatingCount - 1);
-      scheduleSync();
-    };
-
+    // 侧栏动画和拖拽都会触发外层尺寸通知。只保留一个调度源，避免移除动画节点后仍逐帧测量。
     window.addEventListener("resize", scheduleSync);
-    document.addEventListener("transitionstart", onTransitionStart, true);
-    document.addEventListener("transitionend", onTransitionEnd, true);
-    document.addEventListener("transitioncancel", onTransitionEnd, true);
 
     return () => {
       if (rafId && typeof cancelAnimationFrame === "function") cancelAnimationFrame(rafId);
-      if (animRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(animRaf);
-      observer?.disconnect();
+      stopStage();
+      stopColumn?.();
+      stopOverview?.();
       mutationObserver?.disconnect();
-      resizeObserverRef.current = null;
-      observedColumnRef.current = null;
-      observedParentRef.current = null;
-      observedOverviewRef.current = null;
+      trackLayoutRef.current = null;
       stage.style.setProperty("--pmx-chat-collision-inset-end", "0px");
       window.removeEventListener("resize", scheduleSync);
-      document.removeEventListener("transitionstart", onTransitionStart, true);
-      document.removeEventListener("transitionend", onTransitionEnd, true);
-      document.removeEventListener("transitioncancel", onTransitionEnd, true);
     };
-  }, [disabled, overviewOpen, resolveStage, syncRailPositions, widthPx, settingMode]);
+  }, [disabled, overviewOpen, resolveStage, syncRailPositions]);
 
   useEffect(() => {
     return () => {
@@ -466,7 +421,7 @@ export const ChatWidthDragHandles = memo(function ChatWidthDragHandles({
         latestTargetPx = targetPx;
         latestHitRightWall = hitRightWall;
         liveDragWidthPxRef.current = targetPx;
-        applyCollisionLayoutToStage(stage, column, targetPx);
+        applyCollisionLayoutToStage(stage, column, targetPx, liveEnv);
         const hr = handleEl.getBoundingClientRect();
         handleEl.style.setProperty("--pmx-rail-y", `${Math.round(moveClientY - hr.top)}px`);
         syncRailPositions();
