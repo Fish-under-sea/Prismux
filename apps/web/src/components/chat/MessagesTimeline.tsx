@@ -551,31 +551,52 @@ const ConversationTimeline = memo(function ConversationTimeline({
     entryId: string | undefined;
     contentKey: string | undefined;
     ready: boolean;
+    expanding?: boolean;
   } | null>(null);
   const disclosureRevealFrameRef = useRef<number | null>(null);
 
   // Anchoring keeps the toggled row still, so content that expands below it
   // near the bottom would otherwise land under the composer.
-  const revealExpandedDisclosure = useStableCallback(() => {
+  const revealExpandedDisclosure = useStableCallback((retry: () => void) => {
     const pending = disclosureRevealRef.current;
-    if (!pending || pending.identity !== listIdentityKey) return;
+    if (!pending || pending.expanding || pending.identity !== listIdentityKey) return;
     const state = listRef.current?.getState();
     const element = listRef.current?.getScrollableNode();
     const index = state?.indexByKey(pending.key);
     const row = index === undefined ? undefined : state?.elementAtIndex(index);
     if (!element || !(row instanceof HTMLElement)) return;
-    const viewport = element.getBoundingClientRect();
     const contentIndex = pending.contentKey ? state?.indexByKey(pending.contentKey) : undefined;
     const content = contentIndex === undefined ? null : state?.elementAtIndex(contentIndex);
     const target = content instanceof HTMLElement ? content : row;
     const entry = pending.entryId
       ? target.querySelector<HTMLElement>(`[data-work-entry-id="${CSS.escape(pending.entryId)}"]`)
       : null;
+    const panel = entry?.querySelector<HTMLElement>(":scope > [data-disclosure-panel]");
+    // 展开时虚拟列表会逐帧修正锚点，即使只有半个像素也会打断原生平滑滚动。
+    if (entry?.dataset.open === "true" && panel) {
+      if (panel.dataset.disclosurePanel === "closing") return retry();
+      const expansion = panel
+        .getAnimations()
+        .find(
+          (animation) =>
+            animation instanceof CSSTransition &&
+            animation.transitionProperty === "grid-template-rows" &&
+            animation.playState === "running",
+        );
+      if (expansion) {
+        pending.expanding = true;
+        const resume = () => {
+          if (disclosureRevealRef.current !== pending) return;
+          pending.expanding = false;
+          retry();
+        };
+        void expansion.finished.then(resume, resume);
+        return;
+      }
+    }
+    const viewport = element.getBoundingClientRect();
     const bounds = (pending.contentKey ? row : (entry ?? row)).getBoundingClientRect();
-    // 首次收到命令输出时，展开动画可能还处于零高度。测量内容的完整高度，避免在动画首帧就结束滚动。
-    const panel = entry?.querySelector<HTMLElement>(":scope > [data-disclosure-panel] > div");
-    const remaining = panel ? Math.max(0, panel.scrollHeight - panel.clientHeight) : 0;
-    const entryBottom = (entry?.getBoundingClientRect().bottom ?? bounds.bottom) + remaining;
+    const entryBottom = entry?.getBoundingClientRect().bottom ?? bounds.bottom;
     const delta = resolveDisclosureRevealScrollDelta({
       rowTop: bounds.top,
       rowBottom: content
@@ -594,13 +615,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
       element.scrollBy({ top: delta, behavior: prefersReducedMotion ? "auto" : "smooth" });
     }
   });
-  const scheduleDisclosureReveal = () => {
-    if (disclosureRevealFrameRef.current !== null) {
-      cancelAnimationFrame(disclosureRevealFrameRef.current);
-    }
+  const scheduleDisclosureReveal = function schedule() {
+    if (disclosureRevealFrameRef.current !== null) return;
     disclosureRevealFrameRef.current = requestAnimationFrame(() => {
       disclosureRevealFrameRef.current = null;
-      revealExpandedDisclosure();
+      revealExpandedDisclosure(schedule);
     });
   };
 
@@ -1586,7 +1605,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       contentSizeFrame = requestAnimationFrame(() => {
         contentSizeFrame = null;
         handleContentSizeChanged(scheduledData);
-        revealExpandedDisclosure();
+        revealExpandedDisclosure(scheduleDisclosureReveal);
       });
     };
     const stopListeningToContentSize = list
@@ -1597,6 +1616,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       stopListeningToContentSize?.();
       stopRememberingRelease?.();
       stopDisclosureReveal?.();
+      disclosureRevealRef.current = null;
       if (contentSizeFrame !== null) cancelAnimationFrame(contentSizeFrame);
       if (disclosureRevealFrameRef.current !== null) {
         cancelAnimationFrame(disclosureRevealFrameRef.current);

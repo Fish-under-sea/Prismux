@@ -1062,7 +1062,14 @@ describe("MessagesTimeline messages", () => {
     expect((globalThis as { __t3Xss?: number }).__t3Xss).toBeUndefined();
   });
 
-  const revealModes = ["inline", "at-end", "delayed", "grouped-delayed", "grouped-end"];
+  const revealModes = [
+    "inline",
+    "at-end",
+    "delayed",
+    "interrupted",
+    "grouped-delayed",
+    "grouped-end",
+  ];
   it.each(revealModes)("reveals %s output", async (mode) => {
     if (mode.startsWith("grouped-")) configureSteps({ workStepsDisplay: "standard" });
     const inline = mode === "inline" || mode === "at-end";
@@ -1243,6 +1250,24 @@ describe("MessagesTimeline messages", () => {
 
     const collapsedScrollTop = viewport.scrollTop;
     using scrollBy = vi.spyOn(viewport, "scrollBy");
+    const premature: number[] = [];
+    if (mode === "delayed") {
+      const scroll = HTMLElement.prototype.scrollBy.bind(viewport);
+      scrollBy.mockImplementation((options?: ScrollToOptions | number, y?: number) => {
+        if (typeof options === "number") return scroll(options, y ?? 0);
+        const panel = header()
+          .closest("[data-work-entry-id]")
+          ?.querySelector<HTMLElement>("[data-disclosure-panel] > div");
+        if (
+          options?.behavior === "smooth" &&
+          panel &&
+          panel.scrollHeight > panel.clientHeight + 1
+        ) {
+          premature.push(panel.scrollHeight - panel.clientHeight);
+        }
+        scroll(options);
+      });
+    }
     // The nested row can measure before the outer scroller gains its new range.
     if (mode === "grouped-delayed") scrollBy.mockImplementationOnce(() => {});
     await click(header());
@@ -1257,6 +1282,11 @@ describe("MessagesTimeline messages", () => {
         expect(header().getBoundingClientRect().bottom).toBeLessThanOrEqual(visibleBottom() + 1),
       );
       await vi.waitFor(() => expect(screen.text()).toContain("Loading output"));
+      if (mode === "interrupted") {
+        viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -120 }));
+        viewport.scrollTop -= 120;
+        scrollBy.mockClear();
+      }
       environmentQuery.data = {
         output: { text: `${"output line\n".repeat(20)}TOOL_INPUT_END`, truncated: false },
         running: false,
@@ -1272,9 +1302,19 @@ describe("MessagesTimeline messages", () => {
       Array.from(screen.container.querySelectorAll<HTMLElement>("*")).findLast((element) =>
         element.textContent?.includes("TOOL_INPUT_END"),
       )!;
+    if (mode === "interrupted") {
+      const panel = screen.container.querySelector<HTMLElement>("[data-disclosure-panel] > div")!;
+      await vi.waitFor(() =>
+        expect(panel.clientHeight).toBeGreaterThanOrEqual(panel.scrollHeight - 1),
+      );
+      expect(scrollBy).not.toHaveBeenCalledWith(expect.objectContaining({ behavior: "smooth" }));
+      expect(inputEnd().getBoundingClientRect().bottom).toBeGreaterThan(visibleBottom());
+      return;
+    }
     await vi.waitFor(() =>
       expect(inputEnd().getBoundingClientRect().bottom).toBeLessThanOrEqual(visibleBottom() + 1),
     );
+    expect(premature).toEqual([]);
     await vi.waitFor(() =>
       expect(header().getBoundingClientRect().top).toBeGreaterThanOrEqual(
         viewport.getBoundingClientRect().top,
