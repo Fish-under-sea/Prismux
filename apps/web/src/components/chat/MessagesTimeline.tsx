@@ -1793,7 +1793,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
               tabIndex={-1}
               data-workspace-focus-default
               className={cn(
-                "messages-timeline-scroll scrollbar-gutter-both h-full min-h-0 overflow-x-hidden overscroll-y-contain [overflow-anchor:none]",
+                // 浮动滚动条出现时保持左右留白，ChatCanvas 会从内边距中扣除两侧预留宽度。
+                "messages-timeline-scroll scrollbar-gutter-both! h-full min-h-0 overflow-x-hidden overscroll-y-contain [overflow-anchor:none]",
                 topFadeEnabled && "topbar-scroll-fade",
               )}
               ListHeaderComponent={listHeader}

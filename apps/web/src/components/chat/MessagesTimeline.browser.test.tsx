@@ -32,6 +32,7 @@ import { Atom, AsyncResult } from "effect/reactivity";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import "~/index.css";
+import "@prismux/appearance/styles.css";
 import { DEFAULT_CLIENT_SETTINGS } from "@prismux/core-contracts/settings";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 
@@ -237,6 +238,30 @@ const TASK_ID = ScheduledTaskId.make("task-1");
 const AUTOMATION_PROMPT = "Triage the inbox\n\nLabel every new issue and close duplicates.";
 
 describe("MessagesTimeline work rows", () => {
+  it("浮动滚动条出现和消失时，消息列保持相同宽度", async () => {
+    const html = document.documentElement;
+    const previous = html.dataset.pmxFloatingScrollbars;
+    html.dataset.pmxFloatingScrollbars = "1";
+    onTestFinished(() => {
+      if (previous === undefined) delete html.dataset.pmxFloatingScrollbars;
+      else html.dataset.pmxFloatingScrollbars = previous;
+    });
+    const props = baseProps();
+    const short = [message("首条消息")];
+    await using screen = await renderTimeline(short, props);
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    await expect.poll(() => viewport.clientWidth).toBeGreaterThan(0);
+    const width = viewport.clientWidth;
+    const tall = Array.from({ length: 70 }, (_, i) => message(`消息 ${i}`, {}, `item${i}`));
+    await screen.rerender(<MessagesTimeline {...props} timelineEntries={tall} />);
+    await expect.poll(() => viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight);
+    expect(getComputedStyle(viewport).scrollbarGutter).toBe("stable both-edges");
+    expect(viewport.clientWidth).toBe(width);
+    await screen.rerender(<MessagesTimeline {...props} timelineEntries={short} />);
+    await expect.poll(() => viewport.scrollHeight).toBeLessThanOrEqual(viewport.clientHeight);
+    expect(viewport.clientWidth).toBe(width);
+  });
+
   it("从短对话切入多轮长回复时保留首尾导航，避免在首屏挂载整批屏外表格", async () => {
     const props = baseProps();
     const rows = Array.from({ length: 60 }, (_, index) => `| ${index} | 第 ${index} 行 |`).join(
