@@ -172,6 +172,31 @@ async function setup() {
 }
 
 describe("host editor access", () => {
+  it("概览菜单未挂载时，在当前工作树打开编辑器，并在执行时复查权限", async () => {
+    await using fixture = await setup();
+    state.allowed.add(selected);
+    const action = (path: string) => (
+      <OpenInPicker
+        presentation="shortcut"
+        environmentId={selected}
+        keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+        availableEditors={editors}
+        openInCwd={path}
+      />
+    );
+    await fixture.screen.rerender(action("/work/old"));
+    await fixture.screen.rerender(action("/work/current"));
+    using _timers = fakeTimers();
+    expect((await fixture.pressOpenFavorite()).defaultPrevented).toBe(true);
+    expect(state.run).toHaveBeenCalledWith({
+      environmentId: selected,
+      input: { cwd: "/work/current", editor: "vscode" },
+    });
+    state.allowed.delete(selected);
+    await fixture.pressOpenFavorite();
+    expect(state.run).toHaveBeenCalledTimes(1);
+  });
+
   it("uses the selected grant for both the button and a retained shortcut", async () => {
     await using fixture = await setup();
     const { renderPicker, byLabel, primaryButton, click, pressOpenFavorite } = fixture;

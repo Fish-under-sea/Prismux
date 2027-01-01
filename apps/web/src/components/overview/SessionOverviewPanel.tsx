@@ -1147,6 +1147,14 @@ function SessionOverviewPanelContent(
     hasLinkedPrs: hasLinkedPullRequests,
   });
 
+  const editorTarget = {
+    keybindings: props.keybindings,
+    environmentId: props.environmentId,
+    availableEditors: props.availableEditors,
+    openInCwd: effectiveGitCwd,
+  };
+  const editorShortcut = props.showOpenInPicker && props.openInShortcutEnabled;
+
   const panelCard = (
     <div
       data-pmx-glass-zone="overviewPanel"
@@ -1174,6 +1182,9 @@ function SessionOverviewPanelContent(
         </h2>
 
         <div className="flex shrink-0 items-center gap-0.5">
+          {editorShortcut && !moreMenuOpen ? (
+            <OpenInPicker {...editorTarget} presentation="shortcut" />
+          ) : null}
           <Popover open={moreMenuOpen} onOpenChange={setMoreMenuOpen}>
             <PopoverTrigger
               render={
@@ -1195,7 +1206,6 @@ function SessionOverviewPanelContent(
               side="bottom"
               sideOffset={6}
               padding="none"
-              keepMounted={props.showOpenInPicker && props.openInShortcutEnabled}
               data-pmx-glass-zone="overlays"
               data-overview-more-popover="1"
               className="w-[292px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl bg-clip-padding"
@@ -1269,11 +1279,8 @@ function SessionOverviewPanelContent(
 
                   {props.showOpenInPicker ? (
                     <OpenInPicker
-                      keybindings={props.keybindings}
-                      environmentId={props.environmentId}
-                      availableEditors={props.availableEditors}
-                      openInCwd={effectiveGitCwd}
-                      enableShortcut={props.openInShortcutEnabled}
+                      {...editorTarget}
+                      enableShortcut={editorShortcut && moreMenuOpen}
                       displayMode="panel"
                     />
                   ) : null}

@@ -500,6 +500,25 @@ describe("SessionOverviewPanel", () => {
     await expect.element(retry).toHaveAttribute("aria-busy", "true");
   });
 
+  it("关闭更多操作时只保留编辑器快捷键，打开菜单和切换焦点不会产生重复目标", async () => {
+    const shortcut = "[data-open-favorite-editor]";
+    const popup = "[data-overview-more-popover]";
+    const settings = makeBaseProps({ openInShortcutEnabled: true, availableEditors: ["vscode"] });
+    await using screen = await render(<SessionOverviewPanel {...settings} />);
+    expect(document.querySelector(popup)).toBeNull();
+    expect(document.querySelectorAll(shortcut)).toHaveLength(1);
+    expect(document.querySelector<HTMLElement>(shortcut)?.hidden).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: "更多操作" }));
+    await expect.element(page.getByText("工作区与环境")).toBeVisible();
+    expect(document.querySelectorAll(shortcut)).toHaveLength(1);
+    expect(document.querySelector(popup)?.querySelector(shortcut)).not.toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(document.querySelector(popup)).toBeNull());
+    expect(document.querySelectorAll(shortcut)).toHaveLength(1);
+    await screen.rerender(<SessionOverviewPanel {...settings} openInShortcutEnabled={false} />);
+    expect(document.querySelector(shortcut)).toBeNull();
+  });
+
   it("opens glass preview dialogs for artifacts, uploaded images, and the ⋮ workspace more menu", async () => {
     await using screen = await render(
       <SessionOverviewPanel
