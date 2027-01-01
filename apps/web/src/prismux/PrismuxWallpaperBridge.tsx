@@ -8,12 +8,14 @@ import {
   type WallpaperSettingsState,
   type WallpaperStore,
 } from "@prismux/wallpaper";
-import { memo, useEffect, useId, useRef } from "react";
+import { RegistryContext } from "@effect/atom-react";
+import { memo, use, useEffect, useId, useRef } from "react";
 
 import { PopoverCreateHandle, PopoverTrigger } from "../components/ui/popover";
 import { Toggle } from "../components/ui/toggle";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 import { cn } from "../lib/utils";
+import { LazyRightPanelTabs, PrismuxWallpaperQuickPanel } from "../rightPanel/lazyPanel";
 import type { ThreadPanelPresentation } from "../rightPanelLayout";
 import { PrismuxChiefStatusPill } from "./PrismuxChiefStatusPill";
 import type { PrismuxDaemonClient } from "./daemonClient";
@@ -379,6 +381,13 @@ export const PrismuxTopbarControls = memo(function PrismuxTopbarControls({
   className,
 }: PrismuxTopbarControlsProps) {
   const isGlassActive = usePrismuxGlassActive();
+  const registry = use(RegistryContext);
+  // 用户指向按钮时并行取回外框和内容，保留按需加载，预取期间不挂载任何面板。
+  const prepareQuickPanel = () => {
+    if (!wallpaperAvailable || wallpaperOpen) return;
+    LazyRightPanelTabs.preload(registry);
+    PrismuxWallpaperQuickPanel.preload(registry);
+  };
   const usesOverviewMode = onToggleOverview !== undefined || overviewPopoverHandle !== undefined;
 
   const overviewToggleButton = (
@@ -415,6 +424,8 @@ export const PrismuxTopbarControls = memo(function PrismuxTopbarControls({
             <Toggle
               className="size-7 min-w-7 shrink-0 [-webkit-app-region:no-drag]"
               pressed={wallpaperOpen}
+              onPointerEnter={prepareQuickPanel}
+              onFocus={prepareQuickPanel}
               onPressedChange={onToggleWallpaper}
               // oxlint-disable-next-line prismux/no-untranslated-copy -- Prismux Chinese workbench aria-label verified by unit test
               aria-label="壁纸快速开启"

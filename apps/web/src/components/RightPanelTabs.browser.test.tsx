@@ -1,6 +1,8 @@
 import "~/index.css";
 
+import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId } from "@prismux/core-contracts";
+import { AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -206,6 +208,30 @@ function panel(activeSurface: RightPanelSurface) {
   };
   return <RightPanelTabs {...props} />;
 }
+
+it("只预取面板模块，不提前挂载内容，打开时沿用同一请求", async () => {
+  const registry = AtomRegistry.make();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  const mount = vi.fn();
+  function Content({ name }: { name: string }) {
+    mount();
+    return <div data-testid="prefetched">{name}</div>;
+  }
+  const load = vi.fn(async () => Content);
+  const Pane = lazyPanel("preview", load);
+  expect(load).not.toHaveBeenCalled();
+  Pane.preload(registry);
+  Pane.preload(registry);
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(mount).not.toHaveBeenCalled();
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <Pane name="壁纸" />
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByTestId("prefetched")).toHaveTextContent("壁纸");
+  expect(load).toHaveBeenCalledTimes(1);
+});
 
 it("只在首次挂载时加载面板，关闭后到达的模块不恢复旧页签", async () => {
   function Content({ name }: { name: string }) {
