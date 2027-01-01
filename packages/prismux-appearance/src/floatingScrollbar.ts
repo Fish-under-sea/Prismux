@@ -58,6 +58,8 @@ export interface FloatingScrollbarDocumentLike extends FloatingScrollbarEventTar
     removeEventListener?: FloatingScrollbarEventTargetLike["removeEventListener"];
   } | null;
   readonly defaultView?: {
+    requestAnimationFrame?: (callback: FrameRequestCallback) => number;
+    cancelAnimationFrame?: (id: number) => void;
     getComputedStyle?: (el: never) => ComputedOverflowStyleLike | null;
     addEventListener?: FloatingScrollbarEventTargetLike["addEventListener"];
     removeEventListener?: FloatingScrollbarEventTargetLike["removeEventListener"];
@@ -89,10 +91,11 @@ function isScrollableElementCandidate(value: unknown): value is ScrollableElemen
   const candidate = value as Partial<ScrollableElementLike>;
   if (typeof candidate.nodeType === "number" && candidate.nodeType !== 1) return false;
   return (
-    typeof candidate.clientHeight === "number" &&
-    typeof candidate.scrollHeight === "number" &&
-    typeof candidate.clientWidth === "number" &&
-    typeof candidate.scrollWidth === "number" &&
+    // 读取尺寸会强制结算布局。只检测属性是否存在，等确认需要测量时再读取。
+    "clientHeight" in candidate &&
+    "scrollHeight" in candidate &&
+    "clientWidth" in candidate &&
+    "scrollWidth" in candidate &&
     typeof candidate.setAttribute === "function" &&
     typeof candidate.removeAttribute === "function"
   );
@@ -137,10 +140,10 @@ export function isElementScrollable(
   if (el.classList?.contains("scrollbar-none")) return false;
 
   // Fast path: skip getComputedStyle entirely when element has no scrollable overflow.
-  const canScrollY =
-    el.clientHeight > 0 && el.scrollHeight > el.clientHeight + SUBPIXEL_OVERFLOW_TOLERANCE_PX;
-  const canScrollX =
-    el.clientWidth > 0 && el.scrollWidth > el.clientWidth + SUBPIXEL_OVERFLOW_TOLERANCE_PX;
+  const height = el.clientHeight;
+  const width = el.clientWidth;
+  const canScrollY = height > 0 && el.scrollHeight > height + SUBPIXEL_OVERFLOW_TOLERANCE_PX;
+  const canScrollX = width > 0 && el.scrollWidth > width + SUBPIXEL_OVERFLOW_TOLERANCE_PX;
   if (!canScrollY && !canScrollX) return false;
 
   const style = getStyle ? getStyle(el) : defaultGetComputedStyle(el);
@@ -189,13 +192,7 @@ export function findNearestScrollableContainer(
   return null;
 }
 
-/**
- * Installs Prismux's zero-layout-shift, pointer-aware auto-hiding floating scrollbar controller
- * on `doc`. Idle scrollbars remain completely invisible; moving the pointer over any scrollable
- * region illuminates ONLY the nearest scrollable ancestor (`[data-pmx-scroll-active="1"]`) and
- * gently fades it out after leaving (`450ms`), while active scrolling illuminates the scrolled
- * container (`[data-pmx-scroll-scrolling="1"]`) until `800ms` after scroll settles.
- */
+/** 只点亮指针下最近的滚动区，滚动期间的显示计时与悬停计时互相独立。 */
 export function installPrismuxFloatingScrollbars(
   doc?: Document | FloatingScrollbarDocumentLike | null,
   options: FloatingScrollbarOptions = {},
@@ -274,10 +271,7 @@ export function installPrismuxFloatingScrollbars(
     if (disposed) return;
 
     if (nextEl === activeEl) {
-      if (nextEl !== null) {
-        cancelHoverHide(nextEl);
-        nextEl.setAttribute(PMX_SCROLL_ACTIVE_ATTR, "1");
-      }
+      if (nextEl !== null) cancelHoverHide(nextEl);
       return;
     }
 
@@ -307,45 +301,87 @@ export function installPrismuxFloatingScrollbars(
     }
   };
 
+  let frame: number | null = null;
+  let pendingPointer: unknown = null;
+  const pendingScroll = new Set<ScrollableElementLike>();
+
+  const markScrolling = (target: ScrollableElementLike) => {
+    const existing = scrollHideTimers.get(target);
+    if (existing !== undefined) clearTimeout(existing);
+    else target.setAttribute(PMX_SCROLL_SCROLLING_ATTR, "1");
+    const timer = setTimeout(() => {
+      scrollHideTimers.delete(target);
+      if (!disposed) target.removeAttribute(PMX_SCROLL_SCROLLING_ATTR);
+    }, scrollHideDelayMs);
+    scrollHideTimers.set(target, timer);
+  };
+
+  // 切换页签或流式更新时，同一帧会收到多次指针和滚动通知。先集中读取尺寸，再点亮对应滚动条。
+  const flush = () => {
+    frame = null;
+    if (disposed) return;
+    const pointer = pendingPointer;
+    pendingPointer = null;
+    const nearest =
+      pointer === null || resolveStartElement(pointer)?.isConnected === false
+        ? null
+        : findNearestScrollableContainer(pointer, html, resolveStyle);
+    const scrolling = Array.from(pendingScroll).filter(
+      (el) =>
+        el.isConnected !== false &&
+        (el === nearest || scrollHideTimers.has(el) || isElementScrollable(el, resolveStyle)),
+    );
+    pendingScroll.clear();
+    if (pointer !== null) {
+      lastPointerTarget = pointer;
+      if (!nearest) lastNullCheckAt = now();
+      activateHoverTarget(nearest);
+    }
+    for (const el of scrolling) markScrolling(el);
+  };
+  const schedule = () => {
+    if (frame !== null) return;
+    if (win?.requestAnimationFrame && win.cancelAnimationFrame)
+      frame = win.requestAnimationFrame(flush);
+    else flush();
+  };
+
   const handlePointerMove = (event: FloatingScrollbarEventLike) => {
     if (disposed) return;
+    pendingPointer = null;
     if (event.target === lastPointerTarget) {
-      if (activeEl !== null && activeEl.isConnected !== false) {
-        return;
-      }
-      if (activeEl === null && now() - lastNullCheckAt < NON_SCROLLABLE_RECHECK_WINDOW_MS) {
-        return;
-      }
+      if (activeEl !== null && activeEl.isConnected !== false) return;
+      if (activeEl === null && now() - lastNullCheckAt < NON_SCROLLABLE_RECHECK_WINDOW_MS) return;
     }
-    lastPointerTarget = event.target;
-    const nearest = findNearestScrollableContainer(event.target, html, resolveStyle);
-    if (nearest === null) {
-      lastNullCheckAt = now();
-    }
-    activateHoverTarget(nearest);
+    pendingPointer = event.target;
+    schedule();
   };
 
   const handlePointerDown = (event: FloatingScrollbarEventLike) => {
     if (disposed) return;
+    pendingPointer = null;
+    const nearest =
+      event.target === lastPointerTarget && activeEl && activeEl.isConnected !== false
+        ? activeEl
+        : findNearestScrollableContainer(event.target, html, resolveStyle);
     lastPointerTarget = event.target;
-    const nearest = findNearestScrollableContainer(event.target, html, resolveStyle);
-    if (nearest !== null) {
-      pointerDragging = true;
-      activateHoverTarget(nearest);
-    }
+    pointerDragging = nearest !== null;
+    activateHoverTarget(nearest);
   };
 
   const handlePointerUpOrCancel = (event: FloatingScrollbarEventLike) => {
     if (disposed || !pointerDragging) return;
     pointerDragging = false;
+    pendingPointer = null;
     lastPointerTarget = null;
-    const nearest = findNearestScrollableContainer(event?.target, html, resolveStyle);
+    const nearest = findNearestScrollableContainer(event.target, html, resolveStyle);
     activateHoverTarget(nearest);
   };
 
   const handleViewportLeave = () => {
     if (disposed) return;
     pointerDragging = false;
+    pendingPointer = null;
     lastPointerTarget = null;
     activateHoverTarget(null);
   };
@@ -353,19 +389,9 @@ export function installPrismuxFloatingScrollbars(
   const handleScroll = (event: FloatingScrollbarEventLike) => {
     if (disposed) return;
     const target = resolveStartElement(event.target);
-    if (!target || !isElementScrollable(target, resolveStyle)) return;
-
-    target.setAttribute(PMX_SCROLL_SCROLLING_ATTR, "1");
-    const existing = scrollHideTimers.get(target);
-    if (existing !== undefined) {
-      clearTimeout(existing);
-    }
-    const timer = setTimeout(() => {
-      scrollHideTimers.delete(target);
-      if (disposed) return;
-      target.removeAttribute(PMX_SCROLL_SCROLLING_ATTR);
-    }, scrollHideDelayMs);
-    scrollHideTimers.set(target, timer);
+    if (!target) return;
+    pendingScroll.add(target);
+    schedule();
   };
 
   targetDoc.addEventListener("pointermove", handlePointerMove, { passive: true });
@@ -381,6 +407,9 @@ export function installPrismuxFloatingScrollbars(
     dispose() {
       if (disposed) return;
       disposed = true;
+      if (frame !== null) win?.cancelAnimationFrame?.(frame);
+      pendingPointer = null;
+      pendingScroll.clear();
 
       targetDoc.removeEventListener("pointermove", handlePointerMove);
       targetDoc.removeEventListener("pointerdown", handlePointerDown);

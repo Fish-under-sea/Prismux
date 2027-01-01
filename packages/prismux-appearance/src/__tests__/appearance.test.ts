@@ -3253,6 +3253,59 @@ describe("Global floating non-layout-shifting pointer-aware auto-hide scrollbars
     };
   }
 
+  it("同一帧只检测最终指针目标和实际滚动区，离开或销毁时撤销待处理的更新", () => {
+    const env = createMockScrollbarDocument();
+    const frames = new Map<number, FrameRequestCallback>();
+    let id = 0;
+    Object.assign(env.doc.defaultView!, {
+      requestAnimationFrame: (fn: FrameRequestCallback) => {
+        frames.set(++id, fn);
+        return id;
+      },
+      cancelAnimationFrame: (key: number) => frames.delete(key),
+    });
+    const paint = () => {
+      for (const [key, fn] of frames) {
+        frames.delete(key);
+        fn(0);
+      }
+    };
+    const left = createMockScrollNode({ scrollHeight: 600, overflowY: "auto" });
+    const right = createMockScrollNode({ scrollHeight: 600, overflowY: "auto" });
+    let reads = 0;
+    Object.defineProperty(left, "clientHeight", {
+      get: () => {
+        reads++;
+        return 300;
+      },
+    });
+    const handle = installPrismuxFloatingScrollbars(env.doc);
+    try {
+      env.dispatchDoc("pointermove", left);
+      env.dispatchDoc("pointermove", right);
+      env.dispatchDoc("scroll", right);
+      env.dispatchDoc("scroll", right);
+      assert.equal(reads, 0);
+      assert.equal(frames.size, 1);
+      paint();
+      assert.equal(reads, 0);
+      assert.equal(handle.getActiveElement(), right);
+      assert.equal(right.attrs.get(PMX_SCROLL_SCROLLING_ATTR), "1");
+      env.dispatchDoc("pointermove", left);
+      env.dispatchHtml("pointerleave", left);
+      paint();
+      assert.equal(handle.getActiveElement(), null);
+      assert.equal(reads, 0);
+      env.dispatchDoc("scroll", left);
+      env.dispatchDoc("pointermove", right);
+    } finally {
+      handle.dispose();
+    }
+    assert.equal(frames.size, 0);
+    assert.equal(reads, 0);
+    assert.equal(right.attrs.has(PMX_SCROLL_SCROLLING_ATTR), false);
+  });
+
   it("accurately detects scrollable containers and resolves strictly the nearest scrollable ancestor", () => {
     const getStyle = (el: ScrollableElementLike) => (el as MockScrollNode).styleObj;
 
