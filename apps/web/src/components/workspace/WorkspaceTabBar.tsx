@@ -41,6 +41,7 @@ import {
 } from "react";
 
 import { isElectron } from "../../env";
+import { observeIntersection } from "~/lib/observeIntersection";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { AgentBrandLogo } from "../../prismux/agentBrand";
@@ -749,6 +750,8 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
 
   const scrollViewportRef = useRef<HTMLDivElement | null>(null);
   const tabListRef = useRef<HTMLDivElement | null>(null);
+  const leftEdgeRef = useRef<HTMLSpanElement>(null);
+  const rightEdgeRef = useRef<HTMLSpanElement>(null);
   const tabElementsRef = useRef(new Map<string, HTMLDivElement>());
   const groupBadgeElementsRef = useRef(new Map<string, HTMLButtonElement>());
   const localDragPayloadRef = useRef<SplitDragPayload | null>(null);
@@ -1059,7 +1062,24 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
       setUngroupZoneHover(false);
     };
 
-    viewport.addEventListener("scroll", syncEdges, { passive: true });
+    // 让浏览器观察两端的容差区。切换标签时的平滑滚动不再逐帧强制整个工作区计算布局。
+    const observeEdge = (edge: HTMLElement, side: "left" | "right") =>
+      observeIntersection(
+        edge,
+        (entry) => {
+          if (entry.rootBounds?.width === 0 || entry.boundingClientRect.width === 0) return;
+          const hidden = !entry.isIntersecting;
+          setScrollEdges((prev) => (prev[side] === hidden ? prev : { ...prev, [side]: hidden }));
+        },
+        { root: viewport },
+      );
+    const left = leftEdgeRef.current;
+    const right = rightEdgeRef.current;
+    const stops =
+      left && right && viewport.ownerDocument.defaultView?.IntersectionObserver
+        ? [observeEdge(left, "left"), observeEdge(right, "right")]
+        : null;
+    if (!stops) viewport.addEventListener("scroll", syncEdges, { passive: true });
     viewport.addEventListener("wheel", handleWheel, { passive: false });
     viewport.addEventListener("pointerdown", handleInterrupt, { passive: true });
     viewport.addEventListener("dragstart", handleInterrupt, { passive: true });
@@ -1069,7 +1089,11 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
     return () => {
       cancelWheelKinetic(wheelKineticRef.current);
       cancelDragAutoScroll(dragAutoScrollRef.current);
-      viewport.removeEventListener("scroll", syncEdges);
+      if (stops) {
+        for (const stop of stops) stop();
+      } else {
+        viewport.removeEventListener("scroll", syncEdges);
+      }
       viewport.removeEventListener("wheel", handleWheel);
       viewport.removeEventListener("pointerdown", handleInterrupt);
       viewport.removeEventListener("dragstart", handleInterrupt);
@@ -1882,6 +1906,16 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
               className="relative flex w-max items-center gap-1"
             >
               <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
+                <span
+                  ref={leftEdgeRef}
+                  className="absolute inset-y-0 left-0"
+                  style={{ width: SCROLL_EDGE_EPSILON }}
+                />
+                <span
+                  ref={rightEdgeRef}
+                  className="absolute inset-y-0 right-0"
+                  style={{ width: SCROLL_EDGE_EPSILON }}
+                />
                 <span
                   aria-hidden
                   data-workspace-active-indicator={pane.id}

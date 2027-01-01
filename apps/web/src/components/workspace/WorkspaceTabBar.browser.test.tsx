@@ -200,6 +200,34 @@ describe("WorkspaceTabBar smooth horizontal scroll (browser)", () => {
     }
   });
 
+  it("切换标签触发的连续横向滚动只更新边界，不逐次读取整个标签栏的布局", async () => {
+    await using screen = await render(<TabBarHarness initialTabs={makeTabs(12)} widthPx={520} />);
+    const viewport = screen.container.querySelector<HTMLElement>(
+      "[data-workspace-tabstrip-viewport]",
+    )!;
+    await vi.waitFor(() => expect(viewport.dataset.canScrollRight).toBe("true"));
+    const max = viewport.scrollWidth - viewport.clientWidth;
+    using geometry = vi.spyOn(viewport, "getBoundingClientRect");
+    using width = vi.spyOn(viewport, "scrollWidth", "get");
+    using offset = vi.spyOn(viewport, "scrollLeft", "get");
+    for (const x of [1, 2, 10, 60, max]) {
+      viewport.scrollLeft = x;
+      viewport.dispatchEvent(new Event("scroll"));
+    }
+    expect(geometry).not.toHaveBeenCalled();
+    expect(width).not.toHaveBeenCalled();
+    expect(offset).not.toHaveBeenCalled();
+    await vi.waitFor(() => {
+      expect(viewport.dataset.canScrollLeft).toBe("true");
+      expect(viewport.dataset.canScrollRight).toBe("false");
+    });
+    viewport.scrollLeft = 2;
+    await vi.waitFor(() => {
+      expect(viewport.dataset.canScrollLeft).toBe("false");
+      expect(viewport.dataset.canScrollRight).toBe("true");
+    });
+  });
+
   it("激活另一个标签时，在浏览器完成布局后再定位指示条", async () => {
     await using screen = await render(<TabBarHarness initialTabs={makeTabs(4)} />);
     const viewport = screen.container.querySelector<HTMLElement>(
