@@ -58,7 +58,7 @@ catalog:
   undici: 8.12.4
   vite: npm:@voidzero-dev/vite-plus-core@8.4.5000
   vite-plus: 1.12.0
-  ws: 8.23.1
+  ws: 8.23.4
   yaml: ^2.9.0
   # Markdown pipeline: the server counts find matches with the same parser the
   # web renders with, so both must resolve to one version.
@@ -147,6 +147,9 @@ overrides:
   "minimatch@^9": 11.0.31
   "minimatch@^10": 11.0.31
   "minimatch@^11": 11.0.31
+  # 修复 Dependabot #50/#51/#52/#55（js-yaml / glob）安全告警，保留不受影响的 glob 7 兼容分支。
+  "js-yaml@^4": 4.3.3
+  "glob@^14": 15.0.20
   katex: 0.19.1
   xml2js: 0.6.2
   # 锁定 Hono v4 最新安全维护版，修复 GHSA-fchq-xxfc-3c5m（Dependabot #42）及后续 v4 安全公告。

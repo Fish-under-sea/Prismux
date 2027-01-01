@@ -53,6 +53,9 @@ describe("桌面打包依赖安全回归", () => {
       plist: { fixed: "5.0.1" },
       semver: { from: "7.0.0", fixed: "7.8.6" },
       hono: { fixed: "4.13.28" },
+      ws: { from: "8.0.0", fixed: "8.23.4" },
+      "js-yaml": { from: "4.0.0", fixed: "4.3.3" },
+      glob: { from: "9.2.0", fixed: "15.0.14" },
     };
     const unsafe = new Set<string>();
     const matchedPackages = new Set<string>();
@@ -159,6 +162,35 @@ describe("桌面打包依赖安全回归", () => {
     } finally {
       server.close();
     }
+  });
+
+  it("桌面打包依赖升级后 asar 打包解包与 js-yaml 解析均正常", async () => {
+    const scriptsReq = NodeModule.createRequire(NodePath.join(REPO_ROOT, "scripts/package.json"));
+    const asar = (await import(
+      NodeURL.pathToFileURL(scriptsReq.resolve("@electron/asar")).href
+    )) as typeof import("@electron/asar");
+    const root = makeTempDir("prismux-asar-glob-");
+    const srcDir = NodePath.join(root, "src");
+    const archivePath = NodePath.join(root, "bundle.asar");
+    NodeFS.mkdirSync(NodePath.join(srcDir, "native"), { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(srcDir, "index.js"), "export const ok = true;\n");
+    NodeFS.writeFileSync(NodePath.join(srcDir, "native", "addon.node"), Buffer.from("bin-ok"));
+
+    await asar.createPackageWithOptions(srcDir, archivePath, { unpack: "*.node" });
+    const listed = asar.listPackage(archivePath, { isPack: false });
+    assert.ok(listed.some((entry) => entry.endsWith("index.js")));
+    assert.ok(listed.some((entry) => entry.endsWith("addon.node")));
+    assert.equal(
+      NodeFS.readFileSync(NodePath.join(`${archivePath}.unpacked`, "native", "addon.node"), "utf8"),
+      "bin-ok",
+    );
+
+    const jsYaml = appBuilder("js-yaml") as {
+      load: (input: string) => unknown;
+      dump: (value: unknown) => string;
+    };
+    const sample = { appId: "dev.prismux.desktop", files: ["dist/**/*"] };
+    assert.deepEqual(jsYaml.load(jsYaml.dump(sample)), sample);
   });
 });
 
