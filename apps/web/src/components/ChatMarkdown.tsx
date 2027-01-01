@@ -2003,9 +2003,11 @@ const CHAT_MARKDOWN_COMPONENTS = {
 
     const language = extractFenceLanguage(codeBlock.className);
     const fenceTitle = extractFenceTitle(extractPreCodeMeta(node));
+    // 围栏闭合后即可缓存高亮。终端操作仍等整条回复结束后再开放。
+    const blockStreaming = isStreaming && !isClosedCodeFence(node, text, codeBlock.code);
     const highlightedCode = (
       <RenderErrorBoundary
-        resetKeys={[codeBlock.code, language, diffThemeName, isStreaming]}
+        resetKeys={[codeBlock.code, language, diffThemeName, blockStreaming]}
         fallback={<pre {...props}>{children}</pre>}
       >
         <Suspense
@@ -2019,7 +2021,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
             className={codeBlock.className}
             code={codeBlock.code}
             themeName={diffThemeName}
-            isStreaming={isStreaming}
+            isStreaming={blockStreaming}
           />
         </Suspense>
       </RenderErrorBoundary>
@@ -2030,7 +2032,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
           code={codeBlock.code}
           fenceTitle={fenceTitle}
           theme={resolvedTheme}
-          isStreaming={isStreaming && !isClosedCodeFence(node, text, codeBlock.code)}
+          isStreaming={blockStreaming}
           onExpand={(src) =>
             expandMedia({
               images: [{ src, name: gt("Mermaid diagram"), mimeType: "image/svg+xml" }],

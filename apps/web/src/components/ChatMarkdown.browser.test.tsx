@@ -17,7 +17,10 @@ import {
 import type { MarkdownExtensions } from "../markdown/wordsHast";
 import { setMarkdownTaskChecked } from "@prismux/core-shared/markdownTaskEdits";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
-import { getSyntaxHighlighterPromise } from "~/lib/syntaxHighlighting";
+import {
+  getSyntaxHighlighterPromise,
+  getSyntaxHighlightingRuntimePromise,
+} from "~/lib/syntaxHighlighting";
 
 const { workspaceSearch, filesystemMetadata } = vi.hoisted(() => ({
   workspaceSearch: vi.fn(),
@@ -306,6 +309,41 @@ it("reuses the parse of a streaming reply's finished blocks when it remounts", a
   await using screen = await render(message);
   await expect.element(screen.getByText("Still growing")).toBeVisible();
   expect(parsedSources.filter((source) => source.includes("Finished block"))).toHaveLength(1);
+});
+
+it("切回流式回复时直接复用已闭合代码块的高亮，未闭合部分仍可增量更新", async () => {
+  setup();
+  const runtime = await getSyntaxHighlightingRuntimePromise("ts");
+  const incremental = vi.spyOn(runtime, "createIncrementalHighlightedDocument");
+  const highlight = vi.spyOn(runtime.highlighter, "codeToHtml");
+  const message = (text: string) => <ChatMarkdown cwd="/tmp/project" text={text} isStreaming />;
+  const source = "const preservedHighlight = 314;";
+  const open = "```ts\n" + source;
+  const closed = open + "\n```\n\n后文继续生成";
+  try {
+    {
+      await using screen = await render(message(open));
+      const block = () => screen.container.querySelector(".chat-markdown-shiki code");
+      await vi.waitFor(() => expect(block()?.textContent?.trim()).toBe(source));
+      expect(incremental).toHaveBeenCalled();
+      const firstLine = block()?.querySelector(".line");
+      expect(firstLine).toBeTruthy();
+      await screen.rerender(message(closed));
+      await vi.waitFor(() => expect(block()?.querySelector(".line")).toBe(firstLine));
+    }
+    incremental.mockClear();
+    highlight.mockClear();
+    await using next = await render(message(closed));
+    const highlighted = () => next.container.querySelector(".chat-markdown-shiki")?.textContent;
+    await vi.waitFor(() => expect(highlighted()?.trim()).toBe(source));
+    expect(incremental).not.toHaveBeenCalled();
+    expect(highlight).not.toHaveBeenCalled();
+    await next.rerender(message(closed + "\n\n```ts\nconst live = 1;"));
+    await vi.waitFor(() => expect(incremental).toHaveBeenCalled());
+  } finally {
+    highlight.mockRestore();
+    incremental.mockRestore();
+  }
 });
 
 it("reuses the parse of a remounted message that has stable extensions", async () => {
