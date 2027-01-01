@@ -45,6 +45,7 @@ import {
   computeSeasonalBuildupLevel,
   cycleSeasonalGreeting,
   getSeasonalBridgeState,
+  getSeasonalPreviewContextPercent,
   publishActiveContextPercent,
   registerActiveComposerMascot,
   registerSeasonalRoofProp,
@@ -60,6 +61,61 @@ import {
 const HERE = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 
 describe("seasonalSceneBridge (native seasonal buildup + pet plugin interaction API)", () => {
+  it("关闭后同时撤下徽标、特效、伴宠道具和临时预览，重开不重复播放旧互动", () => {
+    const previous = getSeasonalBridgeState().config;
+    try {
+      updateSeasonalAtmosphereConfig({
+        enabled: true,
+        intensity: "full",
+        previewOverride: "festival:new-year",
+      });
+      publishActiveContextPercent(21);
+      setSeasonalPreviewContextPercent(94);
+      registerSeasonalRoofProp({
+        propId: "roof:snow",
+        propKind: "winter-snowman",
+        stageWidthPx: 560,
+        anchorXRatio: 0.5,
+        propWidthPx: 52,
+        labelZh: "雪人",
+        labelEn: "Snowman",
+      });
+      expect(triggerSeasonalPropInteraction({ actor: "user" })).not.toBeNull();
+      const off = updateSeasonalAtmosphereConfig({
+        enabled: false,
+        previewOverride: "festival:new-year",
+      });
+      expect(off.snapshot.active).toBe(false);
+      expect(off.registeredProp).toBeNull();
+      expect(off.lastInteraction).toBeNull();
+      expect(getSeasonalPreviewContextPercent()).toBeNull();
+      expect(off.contextBuildup.contextPercent).toBe(21);
+      expect(PRISMUX_SEASONAL_BRIDGE_API.getPetAccessory()).toBe("none");
+      expect(triggerSeasonalPropInteraction({ actor: "pet" })).toBeNull();
+      for (const component of [
+        createElement(SeasonalStatusBarBadge),
+        createElement(ComposerSeasonalPropStage),
+        createElement(ComposerSeasonalFrameOverlay),
+      ]) {
+        expect(renderToStaticMarkup(component)).toBe("");
+      }
+      const badgeOnly = updateSeasonalAtmosphereConfig({ enabled: true, intensity: "badge-only" });
+      expect(badgeOnly.snapshot.enabled).toBe(true);
+      expect(badgeOnly.snapshot.active).toBe(false);
+      expect(badgeOnly.lastInteraction).toBeNull();
+      expect(triggerSeasonalPropInteraction({ actor: "user" })).toBeNull();
+      expect(PRISMUX_SEASONAL_BRIDGE_API.getPetAccessory()).toBe("none");
+      expect(renderToStaticMarkup(createElement(SeasonalStatusBarBadge))).toContain(
+        "data-pmx-seasonal-badge",
+      );
+    } finally {
+      registerSeasonalRoofProp(null);
+      setSeasonalPreviewContextPercent(null);
+      updateSeasonalAtmosphereConfig(previous);
+      publishActiveContextPercent(null);
+    }
+  });
+
   it("tracks context growth buildup and triggers compaction shake-off reset on sharp drop", () => {
     updateSeasonalAtmosphereConfig({ enabled: true, previewOverride: "season:winter" });
     publishActiveContextPercent(0);
@@ -260,7 +316,7 @@ describe("seasonalSceneBridge (native seasonal buildup + pet plugin interaction 
       expect(overlaySrc).toContain("controllerRef");
       expect(overlaySrc).toContain("createRoofCanvasController");
 
-      // PR #569 fix: intensity === "props-only" hides roof buildup & frame overlays (only roof prop + badge remain)
+      // 仅装饰保留屋檐道具与徽标，隐藏堆叠和边框动效。
       updateSeasonalAtmosphereConfig({
         enabled: true,
         intensity: "props-only",
@@ -276,7 +332,7 @@ describe("seasonalSceneBridge (native seasonal buildup + pet plugin interaction 
         previewOverride: "season:winter",
       });
 
-      // PR #569 fix: midnight rollover refreshes localDate & lunarDate even when season/solarTerm/festival stay identical
+      // 即使季节、节气和节日相同，跨日后也要同步本地日期和农历。
       const beforeMidnight = updateSeasonalAtmosphereConfig(
         { enabled: true, previewOverride: null },
         new Date("2026-12-10T10:00:00Z"),
@@ -690,6 +746,23 @@ describe("seasonalSceneBridge (native seasonal buildup + pet plugin interaction 
     expect(strokes.length).toBeGreaterThanOrEqual(3);
   });
 
+  it("停用节气互动后仍显示跟随的角色，装饰由自身接管气泡", () => {
+    const before = getSeasonalBridgeState().config;
+    try {
+      updateSeasonalAtmosphereConfig({ enabled: true, intensity: "full" });
+      registerActiveComposerMascot(true, "mascot-label", "gpt", false);
+      expect(getSeasonalBridgeState().hasActivePet).toBe(false);
+      expect(getSeasonalBridgeState().activePetHarnessId).toBe("gpt");
+      expect(triggerSeasonalPropInteraction({ actor: "user" })?.resolvedPetId).toBeNull();
+      registerActiveComposerMascot(true, "mascot-label", "gpt", true);
+      expect(getSeasonalBridgeState().hasActivePet).toBe(true);
+      expect(getSeasonalBridgeState().activePetHarnessId).toBe("gpt");
+    } finally {
+      registerActiveComposerMascot(false, "mascot-label");
+      updateSeasonalAtmosphereConfig(before);
+    }
+  });
+
   it("tracks active pet identity in seasonal bridge, adapts quotes immediately on pet switch, and clears stale pet bubbles", () => {
     try {
       updateSeasonalAtmosphereConfig({ enabled: true, previewOverride: "solar-term:xiaoshu" });
@@ -732,8 +805,8 @@ describe("seasonalSceneBridge (native seasonal buildup + pet plugin interaction 
         NodePath.join(HERE, "../../components/chat/ComposerMascotRoofStage.tsx"),
         "utf8",
       );
-      expect(mascotSrc).toContain(
-        "registerActiveComposerMascot(canOwnSeasonalBubble, mascotInstanceKey, activeHarnessId)",
+      expect(mascotSrc.replace(/\s+/g, "")).toMatch(
+        /registerActiveComposerMascot\(stageEnabled,mascotInstanceKey,activeHarnessId,canOwnSeasonalBubble,?\)/,
       );
       expect(mascotSrc).not.toContain("BASE_SEASON_ACTION_LABELS_ZH");
       expect(mascotSrc).toContain("activeHarnessIdRef");

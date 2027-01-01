@@ -408,7 +408,7 @@ describe("ComposerMascotRoofStage native seasonal pixel engine", () => {
           mode: "peek-first",
           sizePx: 64,
           positionXRatio: 0.14,
-          overrideHarnessId: null,
+          overrideHarnessId: "kimi",
           seasonalInteractionEnabled: true,
         },
         seasonalActive: true,
@@ -422,7 +422,8 @@ describe("ComposerMascotRoofStage native seasonal pixel engine", () => {
       }),
     );
 
-    expect(html).toContain("12 款模型");
+    expect(html).toContain("固定角色");
+    expect(html).toContain('data-pmx-mascot-harness="kimi"');
     expect(html).toContain('data-pmx-mascot-grid="1"');
     for (const entry of ALL_12_CATALOG_ENTRIES) {
       expect(html).toContain(`aria-label="${entry.displayName}"`);
@@ -440,7 +441,7 @@ describe("ComposerMascotRoofStage native seasonal pixel engine", () => {
     expect(html).toContain('data-agent-brand="muse"');
     expect(html).toContain('data-agent-brand="mimo"');
     expect(html).not.toContain('aria-label="Pi"');
-    expect(html).toContain("派去玩「星光发光圣诞树」");
+    expect(html).toContain("星光发光圣诞树");
     expect(html).toContain("重置位置");
     expect(html).toContain("去休息");
   });

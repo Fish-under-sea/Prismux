@@ -32,6 +32,7 @@ import { Atom, AsyncResult } from "effect/reactivity";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import "~/index.css";
+import "@prismux/appearance/styles.css";
 import { DEFAULT_CLIENT_SETTINGS } from "@prismux/core-contracts/settings";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 
@@ -39,6 +40,7 @@ import { environmentThreadDetails } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { ChangedFilesCard } from "./ChangedFilesTree";
 import { MessagesTimeline } from "./MessagesTimeline";
+import { useProcessScroll } from "./TimelineWorkGroupRows";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
 import { makeStreamingTimelineFixture } from "../../test-fixtures";
@@ -237,6 +239,97 @@ const TASK_ID = ScheduledTaskId.make("task-1");
 const AUTOMATION_PROMPT = "Triage the inbox\n\nLabel every new issue and close duplicates.";
 
 describe("MessagesTimeline work rows", () => {
+  it("过程抽屉首次挂载不阻塞对话切换，并且只在用户停留在底部时继续跟随", async () => {
+    const bodyRef = createRef<HTMLDivElement>();
+    const contentRef = createRef<HTMLDivElement>();
+    function Follow() {
+      const fades = useProcessScroll(bodyRef, contentRef, { isLive: true, itemCount: 2 });
+      return <span data-top={fades.top} data-bottom={fades.bottom} />;
+    }
+    function Harness() {
+      const [live, setLive] = useState(false);
+      return (
+        <>
+          <button onClick={() => setLive(true)}>启用</button>
+          <div ref={bodyRef} style={{ height: 100, overflowY: "auto" }}>
+            <div ref={contentRef} style={{ height: 420 }} />
+          </div>
+          {live && <Follow />}
+        </>
+      );
+    }
+    await using screen = await render(<Harness />);
+    const body = bodyRef.current!;
+    const content = contentRef.current!;
+    using height = vi.spyOn(body, "scrollHeight", "get");
+    flushSync(() => screen.container.querySelector("button")!.click());
+    expect(height).not.toHaveBeenCalled();
+    await expect.poll(() => body.scrollTop).toBe(320);
+    body.dispatchEvent(new WheelEvent("wheel", { deltaY: -200 }));
+    body.scrollTop = 120;
+    content.style.height = "580px";
+    await expect
+      .poll(() => screen.container.querySelector("[data-top=true][data-bottom=true]"))
+      .not.toBeNull();
+    expect(body.scrollTop).toBe(120);
+    body.scrollTop = 480;
+    await expect.poll(() => screen.container.querySelector("[data-bottom=false]")).not.toBeNull();
+    content.style.height = "640px";
+    await expect.poll(() => body.scrollTop).toBe(540);
+  });
+
+  it("浮动滚动条出现和消失时，消息列保持相同宽度", async () => {
+    const html = document.documentElement;
+    const previous = html.dataset.pmxFloatingScrollbars;
+    html.dataset.pmxFloatingScrollbars = "1";
+    onTestFinished(() => {
+      if (previous === undefined) delete html.dataset.pmxFloatingScrollbars;
+      else html.dataset.pmxFloatingScrollbars = previous;
+    });
+    const props = baseProps();
+    const short = [message("首条消息")];
+    await using screen = await renderTimeline(short, props);
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    await expect.poll(() => viewport.clientWidth).toBeGreaterThan(0);
+    const width = viewport.clientWidth;
+    const tall = Array.from({ length: 70 }, (_, i) => message(`消息 ${i}`, {}, `item${i}`));
+    await screen.rerender(<MessagesTimeline {...props} timelineEntries={tall} />);
+    await expect.poll(() => viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight);
+    expect(getComputedStyle(viewport).scrollbarGutter).toBe("stable both-edges");
+    expect(viewport.clientWidth).toBe(width);
+    await screen.rerender(<MessagesTimeline {...props} timelineEntries={short} />);
+    await expect.poll(() => viewport.scrollHeight).toBeLessThanOrEqual(viewport.clientHeight);
+    expect(viewport.clientWidth).toBe(width);
+  });
+
+  it("从短对话切入多轮长回复时保留首尾导航，避免在首屏挂载整批屏外表格", async () => {
+    const props = baseProps();
+    const rows = Array.from({ length: 60 }, (_, index) => `| ${index} | 第 ${index} 行 |`).join(
+      "\n",
+    );
+    const entries = Array.from({ length: 36 }, (_, index) => [
+      message(`第 ${index} 个问题`, {}, `q${index}`),
+      message(
+        `第 ${index} 个回答\n\n| 序号 | 内容 |\n| --- | --- |\n${rows}`,
+        { role: "assistant" },
+        `a${index}`,
+      ),
+    ]).flat();
+    await using screen = await renderTimeline([message("之前的对话")], props);
+    await screen.rerender(
+      <MessagesTimeline {...props} routeThreadKey="env:long-tables" timelineEntries={entries} />,
+    );
+    const viewport = () => props.listRef.current!.getScrollableNode()!;
+    await vi.waitFor(() => {
+      const node = viewport();
+      expect(node.textContent).toContain("第 0 个问题");
+      expect(node.textContent).toContain("第 35 个回答");
+      expect(node.scrollHeight).toBeGreaterThan(node.clientHeight);
+      expect(node.scrollHeight - node.scrollTop - node.clientHeight).toBeLessThanOrEqual(1);
+    });
+    expect(viewport().querySelectorAll(".chat-markdown table").length).toBeLessThanOrEqual(3);
+  });
+
   it("keeps a tall HTML preview in place when its last accordion opens at the bottom", async () => {
     const props = baseProps();
     const html = injectHtmlRenderBootstrap(`<div style="height:1400px">Earlier preview content</div>
@@ -969,7 +1062,14 @@ describe("MessagesTimeline messages", () => {
     expect((globalThis as { __t3Xss?: number }).__t3Xss).toBeUndefined();
   });
 
-  const revealModes = ["inline", "at-end", "delayed", "grouped-delayed", "grouped-end"];
+  const revealModes = [
+    "inline",
+    "at-end",
+    "delayed",
+    "interrupted",
+    "grouped-delayed",
+    "grouped-end",
+  ];
   it.each(revealModes)("reveals %s output", async (mode) => {
     if (mode.startsWith("grouped-")) configureSteps({ workStepsDisplay: "standard" });
     const inline = mode === "inline" || mode === "at-end";
@@ -1150,6 +1250,24 @@ describe("MessagesTimeline messages", () => {
 
     const collapsedScrollTop = viewport.scrollTop;
     using scrollBy = vi.spyOn(viewport, "scrollBy");
+    const premature: number[] = [];
+    if (mode === "delayed") {
+      const scroll = HTMLElement.prototype.scrollBy.bind(viewport);
+      scrollBy.mockImplementation((options?: ScrollToOptions | number, y?: number) => {
+        if (typeof options === "number") return scroll(options, y ?? 0);
+        const panel = header()
+          .closest("[data-work-entry-id]")
+          ?.querySelector<HTMLElement>("[data-disclosure-panel] > div");
+        if (
+          options?.behavior === "smooth" &&
+          panel &&
+          panel.scrollHeight > panel.clientHeight + 1
+        ) {
+          premature.push(panel.scrollHeight - panel.clientHeight);
+        }
+        scroll(options);
+      });
+    }
     // The nested row can measure before the outer scroller gains its new range.
     if (mode === "grouped-delayed") scrollBy.mockImplementationOnce(() => {});
     await click(header());
@@ -1164,6 +1282,11 @@ describe("MessagesTimeline messages", () => {
         expect(header().getBoundingClientRect().bottom).toBeLessThanOrEqual(visibleBottom() + 1),
       );
       await vi.waitFor(() => expect(screen.text()).toContain("Loading output"));
+      if (mode === "interrupted") {
+        viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -120 }));
+        viewport.scrollTop -= 120;
+        scrollBy.mockClear();
+      }
       environmentQuery.data = {
         output: { text: `${"output line\n".repeat(20)}TOOL_INPUT_END`, truncated: false },
         running: false,
@@ -1179,9 +1302,19 @@ describe("MessagesTimeline messages", () => {
       Array.from(screen.container.querySelectorAll<HTMLElement>("*")).findLast((element) =>
         element.textContent?.includes("TOOL_INPUT_END"),
       )!;
+    if (mode === "interrupted") {
+      const panel = screen.container.querySelector<HTMLElement>("[data-disclosure-panel] > div")!;
+      await vi.waitFor(() =>
+        expect(panel.clientHeight).toBeGreaterThanOrEqual(panel.scrollHeight - 1),
+      );
+      expect(scrollBy).not.toHaveBeenCalledWith(expect.objectContaining({ behavior: "smooth" }));
+      expect(inputEnd().getBoundingClientRect().bottom).toBeGreaterThan(visibleBottom());
+      return;
+    }
     await vi.waitFor(() =>
       expect(inputEnd().getBoundingClientRect().bottom).toBeLessThanOrEqual(visibleBottom() + 1),
     );
+    expect(premature).toEqual([]);
     await vi.waitFor(() =>
       expect(header().getBoundingClientRect().top).toBeGreaterThanOrEqual(
         viewport.getBoundingClientRect().top,

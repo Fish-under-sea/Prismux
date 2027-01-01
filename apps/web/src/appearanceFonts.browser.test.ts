@@ -1,7 +1,37 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
-import { applyAppearanceFontVariables, applyListMarkerWidth } from "./appearanceFonts";
+import {
+  applyAppearanceFontVariables,
+  applyListMarkerWidth,
+  resolveDefaultFamilyLabel,
+} from "./appearanceFonts";
+
+describe("默认字体探测", () => {
+  it("同一个字体栈只向文档插入一次测量节点，不为每个候选反复触发布局", () => {
+    const observer = new MutationObserver(() => {});
+    observer.observe(document.body, { childList: true });
+    try {
+      resolveDefaultFamilyLabel("-apple-system, BlinkMacSystemFont, system-ui, sans-serif");
+      const records = observer.takeRecords();
+      expect(records.flatMap((record) => Array.from(record.addedNodes))).toHaveLength(1);
+      expect(records.flatMap((record) => Array.from(record.removedNodes))).toHaveLength(1);
+    } finally {
+      observer.disconnect();
+    }
+  });
+
+  it("测量中断时清理节点并允许字体回退", () => {
+    const before = document.body.childElementCount;
+    using _rect = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(() => {
+        throw new Error("无法布局");
+      });
+    expect(resolveDefaultFamilyLabel("system-ui")).toBeNull();
+    expect(document.body.childElementCount).toBe(before);
+  });
+});
 
 function renderedFontSize(style: (probe: HTMLElement) => void): string {
   const probe = document.createElement("div");

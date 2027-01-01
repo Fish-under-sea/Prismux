@@ -28,9 +28,10 @@ import { visibleThreadPullRequests } from "@prismux/core-shared/threadPullReques
 import { orchestrationV2WorktreePending } from "@prismux/core-shared/orchestrationV2ThreadError";
 import { useGT, useLocale, useMessages } from "gt-react";
 import { ImageIcon, LayersIcon, XIcon } from "lucide-react";
-import { lazy, memo, Suspense, useEffect, useRef, useState, type Ref } from "react";
+import { memo, Suspense, useEffect, useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
 
+import { PrismuxWallpaperQuickPanel } from "~/rightPanel/lazyPanel";
 import { previewRuntimeTabId } from "../../browser/previewRuntimeTabId";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { isElectron } from "../../env";
@@ -48,11 +49,6 @@ import { AgentBrandLogo } from "../../prismux/agentBrand";
 import { useAgentAuxActivation } from "../../prismux/agentAux/useAgentAuxActivation";
 import { PrismuxTopbarControls } from "../../prismux/PrismuxWallpaperBridge";
 
-const PrismuxWallpaperQuickPanel = lazy(() =>
-  import("../../prismux/PrismuxWallpaperQuickPanel").then((module) => ({
-    default: module.PrismuxWallpaperQuickPanel,
-  })),
-);
 import { DESKTOP_TOPBAR_OVERFLOW_QUERY } from "../../lib/desktopResponsiveLayout";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../../rightPanelLayout";
 import {

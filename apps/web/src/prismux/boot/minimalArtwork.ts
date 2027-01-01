@@ -1,7 +1,7 @@
 import type { BootSplashStyle } from "@prismux/protocol";
 import { getPrismuxSignatureGeometry, type SignatureStroke } from "./signatureGeometry";
 
-type Context = CanvasRenderingContext2D;
+type Context = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 type Fill = string | CanvasGradient;
 type Stops = (number | string)[];
 interface Scene {
@@ -12,21 +12,24 @@ interface Scene {
 
 export const BOOT_ART = {
   weave: {
-    ms: 2300,
+    drawMs: 1340,
+    end: 0.68,
     key: 0.612,
     dark: ["#0b0a14", "#171427", "#f6f2ff"],
     light: ["#f1eff9", "#fdfcfe", "#211933"],
     paint: weaveScene,
   },
   ink: {
-    ms: 2200,
+    drawMs: 1400,
+    end: 0.765,
     key: 0.626,
     dark: ["#080c14", "#101927", "#f3f7fc"],
     light: ["#f3f1ec", "#fffefa", "#191d28"],
     paint: inkScene,
   },
   pixel: {
-    ms: 1800,
+    drawMs: 1040,
+    end: 0.705,
     key: 0.632,
     dark: ["#060e10", "#0d1c1c", "#e6fff6"],
     light: ["#f0f5f1", "#fbfdfa", "#173e38"],
@@ -35,7 +38,8 @@ export const BOOT_ART = {
 } as const satisfies Record<
   BootSplashStyle,
   {
-    ms: number;
+    drawMs: number;
+    end: number;
     key: number;
     dark: readonly string[];
     light: readonly string[];
@@ -151,7 +155,11 @@ function grainTile(doc: Document) {
   return canvas;
 }
 
-export function paintBootBackdrop(b: Context, style: BootSplashStyle, light: boolean) {
+export function paintBootBackdrop(
+  b: CanvasRenderingContext2D,
+  style: BootSplashStyle,
+  light: boolean,
+) {
   const { width: w, height: h } = b.canvas;
   const [base, well] = BOOT_ART[style][light ? "light" : "dark"];
   b.save();
@@ -259,7 +267,7 @@ function weaveScene(s: Scene, t: number) {
       u1 = side === 1 ? out((t - 0.012) / 0.254) : 1;
     if (u0 >= u1) return;
     const cells: RibbonPoint[] = [],
-      count = 137,
+      count = 96,
       plant = a * a;
     for (let j = 0; j <= count; j++) {
       const r = mix(u0, u1, j / count),
@@ -404,12 +412,12 @@ function weaveScene(s: Scene, t: number) {
     strip(0.55, 1, sweep(0, "#11143c04", 0.2, "#24247065", 0.62, "#18093f6c", 1, "#39217a15"));
     strip(-1, -0.89, light ? "#ffffff86" : "#f6faffd4");
     strip(0.94, 1, "#9fa6ff98");
-    for (let j = -10; j <= 10; j++) {
+    for (let j = -10; j <= 10; j += 2) {
       const v = j / 10;
       g.beginPath();
       trace(cells[0]!, v, true);
       for (let k = 1; k <= count; k++) trace(cells[k]!, v);
-      g.lineWidth = j % 4 ? 0.27 : 0.52;
+      g.lineWidth = j % 4 ? 0.38 : 0.62;
       g.strokeStyle = j % 3 ? "#f6edff5a" : "#27172765";
       g.stroke();
     }
@@ -440,6 +448,8 @@ function weaveScene(s: Scene, t: number) {
     body(1);
   });
 }
+// 写完的笔画会参与多次折光和描边，避免每帧重新构造整段路径。
+const completedStrokes = new WeakMap<SignatureStroke, Path2D>();
 function drawRibbon(
   g: Context,
   stroke: SignatureStroke,
@@ -449,6 +459,13 @@ function drawRibbon(
   startPhase = 0,
 ) {
   if (phase <= startPhase) return null;
+  const complete = phase === 1 && startPhase === 0 && weight === 1;
+  const cached = complete ? completedStrokes.get(stroke) : undefined;
+  if (cached) {
+    g.fillStyle = style;
+    g.fill(cached);
+    return null;
+  }
   const { points, length } = stroke,
     at = length * phase,
     from = length * startPhase;
@@ -482,6 +499,7 @@ function drawRibbon(
     path.lineTo(b.x + b.ty * b.hw * weight, b.y - b.tx * b.hw * weight);
   }
   path.closePath();
+  if (complete) completedStrokes.set(stroke, path);
   g.fillStyle = style;
   // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- Canvas 2D 的 fill 接收 Path2D
   g.fill(path);
@@ -728,15 +746,13 @@ function cursorScene(s: Scene, t: number) {
     cast = pulse(t, 0.05, 0.105, 0.497, 0.64);
   if (ramp > 0)
     veil(g, ramp, () => {
-      for (let i = -6; i < columns + 11; i++)
+      const alpha = g.globalAlpha;
+      g.fillStyle = light ? "#24736b" : "#7ff8de";
+      for (let i = max(-6, Math.floor(boundary - 28)); i < min(columns + 11, boundary + 28); i++)
         for (let r = -4; r < 16; r++) {
           const d = clamp(1 - abs(i - boundary) / 28) * smooth(-5, 0, r) * (1 - smooth(11, 16, r));
           if (d > 0.035) {
-            g.fillStyle =
-              (light ? "#24736b" : "#7ff8de") +
-              Math.floor(65 * d + 4)
-                .toString(16)
-                .padStart(2, "0");
+            g.globalAlpha = (alpha * (65 * d + 4)) / 255;
             g.fillRect(left + i * pitch - 0.8, (r - 5.5) * pitch - 0.8, 1.6, 1.6);
           }
         }
@@ -768,32 +784,13 @@ function cursorScene(s: Scene, t: number) {
   });
 }
 
-/** 交接时在同一条竖线两侧分别显示画布字形和真实字标的副本。 */
-export function paintBootArt(
-  g: Context,
-  style: BootSplashStyle,
-  light: boolean,
-  progress: number,
-  cut: number,
-) {
+/** 只绘制样式本身，展示完成后由字标交接层接管。 */
+export function paintBootArt(g: Context, style: BootSplashStyle, light: boolean, progress: number) {
   const theme = BOOT_ART[style];
   const ink = theme[light ? "light" : "dark"][2];
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.clearRect(0, 0, g.canvas.width, g.canvas.height);
   g.translate(g.canvas.width / 2, g.canvas.height / 2);
   g.scale(g.canvas.width / 620, g.canvas.height / 260);
-  g.save();
-  if (cut > -305) {
-    g.beginPath();
-    g.rect(cut, -130, 620, 260);
-    g.clip();
-  }
   theme.paint({ g, light, ink }, progress);
-  g.restore();
-  if (cut > -305 && cut < 305) {
-    const phase = sin(PI * norm(-305, 305, cut));
-    const color = light ? "#696fc8" : "#e4efff";
-    glow(g, cut, 0, 19, 66, color, phase * 0.31);
-    gleam(g, cut, 0, 8.1, color, phase * 0.75, 0.07);
-  }
 }

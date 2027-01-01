@@ -68,20 +68,48 @@ export function useIncrementalTimelineRows(
   return projection.rows;
 }
 
-export function useStableRows(
-  rows: MessagesTimelineRow[],
-  identity: string,
-): MessagesTimelineRow[] {
+// 只用最近几轮估算首屏容量，真实行高仍由 LegendList 测量。表格和代码的换行数比字数更能反映高度。
+function estimateTimelineItemSize(rows: readonly MessagesTimelineRow[]): number {
+  const sample = Math.min(rows.length, 12);
+  if (sample <= 4) return 90;
+  let height = 0;
+  for (let index = rows.length - sample; index < rows.length; index++) {
+    const row = rows[index];
+    if (row?.kind !== "message") {
+      height += 90;
+      continue;
+    }
+    const text = row.message.text;
+    let lines = 1;
+    if (text.length < 4096) {
+      for (let i = text.indexOf("\n"); i !== -1 && lines < 64; i = text.indexOf("\n", i + 1)) {
+        lines++;
+      }
+    }
+    height += Math.max(90, 40 + 22 * Math.min(64, Math.max(lines, Math.ceil(text.length / 64))));
+  }
+  return Math.min(720, Math.round(height / sample));
+}
+
+export function useStableRows(rows: MessagesTimelineRow[], identity: string) {
   const [state, setState] = useState<{
     readonly identity: string;
     readonly source: MessagesTimelineRow[] | null;
+    readonly estimatedItemSize: number;
     readonly stable: StableMessagesTimelineRowsState;
-  }>({ identity, source: null, stable: { byId: new Map(), result: [] } });
-  if (state.identity === identity && state.source === rows) return state.stable.result;
+  }>({ identity, source: null, estimatedItemSize: 90, stable: { byId: new Map(), result: [] } });
+  if (state.identity === identity && state.source === rows) {
+    return { rows: state.stable.result, estimatedItemSize: state.estimatedItemSize };
+  }
   const stable = computeStableMessagesTimelineRows(
     rows,
     state.identity === identity ? state.stable : { byId: new Map(), result: [] },
   );
-  setState({ identity, source: rows, stable });
-  return stable.result;
+  // 流式续写只更新消息本身，不改变同一次打开时的预估高度。
+  const estimatedItemSize =
+    state.identity === identity && state.source?.length
+      ? state.estimatedItemSize
+      : estimateTimelineItemSize(rows);
+  setState({ identity, source: rows, stable, estimatedItemSize });
+  return { rows: stable.result, estimatedItemSize };
 }

@@ -1528,9 +1528,6 @@ export default function ChatView(props: ChatViewProps) {
     : ({
         "--pmx-chat-content-max-width": chatWidthController.maxWidthCss,
         "--chat-content-max-width": chatWidthController.maxWidthCss,
-        ...(floatingOverviewComposerHeight > 0
-          ? { "--pmx-composer-height": `${floatingOverviewComposerHeight}px` }
-          : {}),
       } as CSSProperties);
 
   const content = (

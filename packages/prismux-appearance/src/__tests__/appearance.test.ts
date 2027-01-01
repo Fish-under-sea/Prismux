@@ -3253,6 +3253,59 @@ describe("Global floating non-layout-shifting pointer-aware auto-hide scrollbars
     };
   }
 
+  it("同一帧只检测最终指针目标和实际滚动区，离开或销毁时撤销待处理的更新", () => {
+    const env = createMockScrollbarDocument();
+    const frames = new Map<number, FrameRequestCallback>();
+    let id = 0;
+    Object.assign(env.doc.defaultView!, {
+      requestAnimationFrame: (fn: FrameRequestCallback) => {
+        frames.set(++id, fn);
+        return id;
+      },
+      cancelAnimationFrame: (key: number) => frames.delete(key),
+    });
+    const paint = () => {
+      for (const [key, fn] of frames) {
+        frames.delete(key);
+        fn(0);
+      }
+    };
+    const left = createMockScrollNode({ scrollHeight: 600, overflowY: "auto" });
+    const right = createMockScrollNode({ scrollHeight: 600, overflowY: "auto" });
+    let reads = 0;
+    Object.defineProperty(left, "clientHeight", {
+      get: () => {
+        reads++;
+        return 300;
+      },
+    });
+    const handle = installPrismuxFloatingScrollbars(env.doc);
+    try {
+      env.dispatchDoc("pointermove", left);
+      env.dispatchDoc("pointermove", right);
+      env.dispatchDoc("scroll", right);
+      env.dispatchDoc("scroll", right);
+      assert.equal(reads, 0);
+      assert.equal(frames.size, 1);
+      paint();
+      assert.equal(reads, 0);
+      assert.equal(handle.getActiveElement(), right);
+      assert.equal(right.attrs.get(PMX_SCROLL_SCROLLING_ATTR), "1");
+      env.dispatchDoc("pointermove", left);
+      env.dispatchHtml("pointerleave", left);
+      paint();
+      assert.equal(handle.getActiveElement(), null);
+      assert.equal(reads, 0);
+      env.dispatchDoc("scroll", left);
+      env.dispatchDoc("pointermove", right);
+    } finally {
+      handle.dispose();
+    }
+    assert.equal(frames.size, 0);
+    assert.equal(reads, 0);
+    assert.equal(right.attrs.has(PMX_SCROLL_SCROLLING_ATTR), false);
+  });
+
   it("accurately detects scrollable containers and resolves strictly the nearest scrollable ancestor", () => {
     const getStyle = (el: ScrollableElementLike) => (el as MockScrollNode).styleObj;
 
@@ -6251,10 +6304,10 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
     }
   });
 
-  it("renders synced BootSplashCard and ThinkingIndicatorCard in both full settings and compact InlineAppearanceStudio with reduced-motion static PNG source & .wb-theme stripping", () => {
+  it("开屏卡片仅出现于完整设置，主题保留开屏样式并剔除思考动图二进制内容", () => {
     const noop = () => {};
     const customConfig = normalizeAppearanceConfig({
-      enableCinematicBootSplash: true,
+      bootSplashStyle: "ink",
       thinkingIndicator: {
         mode: "custom",
         displaySizePx: 40,
@@ -6331,19 +6384,14 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
 
     for (const [label, html] of [["BootSplashCard", fullBootHtml]] as const) {
       assert.ok(html.includes('data-pmx-boot-splash-section="1"'), `${label} missing boot section`);
-      assert.ok(
-        html.includes('data-pmx-cinematic-boot-splash-toggle="1"'),
-        `${label} missing cinematic toggle`,
-      );
-      assert.ok(
-        html.includes('aria-checked="true"'),
-        `${label} toggle must reflect enableCinematicBootSplash=true`,
-      );
+      assert.equal(html.match(/role="switch"/g)?.length, 1);
+      assert.ok(html.includes('aria-checked="true"'));
       assert.ok(
         html.includes('data-pmx-preview-boot-splash="1"'),
         `${label} missing preview button`,
       );
-      assert.ok(html.includes("预览 AI 娘星河演播（5s）"), `${label} missing preview button label`);
+      assert.ok(html.includes("预览动画"));
+      assert.ok(!html.includes("星河"));
     }
 
     // InlineAppearanceStudio deduplicates ThinkingIndicatorCard, BootSplashCard, and 底图压暗
@@ -6388,8 +6436,8 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
 
     // Verify .wb-theme export/import strips non-portable binary/revision fields while keeping portable preferences
     const exported = exportWbThemeSnapshot(customConfig, { name: "Test Theme" });
-    assert.equal(exported.appearance.enableCinematicBootSplash, true);
-    assert.equal(exported.appearance.skipBootSplash, false);
+    assert.equal(exported.appearance.bootSplashStyle, "ink");
+    assert.equal("enableCinematicBootSplash" in exported.appearance, false);
     assert.equal(exported.appearance.thinkingIndicator.mode, "default");
     assert.equal(exported.appearance.thinkingIndicator.displaySizePx, 40);
     assert.equal(exported.appearance.thinkingIndicator.pixelCrisp, true);
@@ -6400,8 +6448,8 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
     const parsed = importWbThemeSnapshot(JSON.stringify(exported));
     assert.equal(parsed.ok, true);
     if (parsed.ok) {
-      assert.equal(parsed.snapshot.appearance.enableCinematicBootSplash, true);
-      assert.equal(parsed.snapshot.appearance.skipBootSplash, false);
+      assert.equal(parsed.snapshot.appearance.bootSplashStyle, "ink");
+      assert.equal("skipBootSplash" in parsed.snapshot.appearance, false);
       assert.equal(parsed.snapshot.appearance.thinkingIndicator.displaySizePx, 40);
       assert.equal(parsed.snapshot.appearance.thinkingIndicator.pixelCrisp, true);
       assert.equal(parsed.strippedFields.length, 0);
@@ -6425,7 +6473,7 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
     // 1. Default config (no custom GIF imported): all custom-dependent controls disabled with red cross
     const defaultGlassCfg = normalizeAppearanceConfig({
       themeMode: "glass",
-      enableCinematicBootSplash: false,
+      bootSplashEnabled: true,
     });
     const defaultFullHtml = renderToStaticMarkup(
       createElement(ThinkingIndicatorCard, {
@@ -6518,7 +6566,7 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
     // 2. Imported custom GIF unlocks all controls and removes every red cross marker
     const importedCfg = normalizeAppearanceConfig({
       themeMode: "glass",
-      skipBootSplash: true,
+      bootSplashEnabled: false,
       thinkingIndicator: {
         mode: "custom",
         displaySizePx: 36,
@@ -6583,33 +6631,27 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
       );
     }
 
-    // 3. 开屏自动播放与星河覆盖各自独立，紧凑侧栏不渲染开屏控件。
-    const cinematicCfg = normalizeAppearanceConfig({
-      ...importedCfg,
-      enableCinematicBootSplash: true,
-    });
+    // 3. 开关只控制自动播放，预览一直可用，紧凑侧栏不提供入口。
     const bootDefaultHtml = renderToStaticMarkup(
       createElement(BootSplashCard, { config: defaultGlassCfg, onChange: noop }),
     );
-    const bootCinematicHtml = renderToStaticMarkup(
-      createElement(BootSplashCard, { config: cinematicCfg, onChange: noop }),
+    const bootDisabledHtml = renderToStaticMarkup(
+      createElement(BootSplashCard, { config: importedCfg, onChange: noop }),
     );
     for (const [label, html] of [
-      ["BootSplashCard(off)", bootDefaultHtml],
-      ["BootSplashCard(on)", bootCinematicHtml],
+      ["BootSplashCard(on)", bootDefaultHtml],
+      ["BootSplashCard(off)", bootDisabledHtml],
     ] as const) {
-      assert.ok(
-        html.includes("启用 AI 娘星河开屏动画"),
-        `${label} must show AI-girl cinematic boot splash switch title`,
-      );
+      assert.equal(html.match(/role="switch"/g)?.length, 1);
+      assert.ok(html.includes("预览动画"));
       assert.ok(html.includes('data-pmx-boot-splash-toggle="1"'), `${label} 缺少开屏自动播放开关`);
     }
-    assert.ok(bootDefaultHtml.includes("预览动画"));
-    assert.ok(bootCinematicHtml.includes("AI 娘星河演播"));
+    assert.ok(bootDefaultHtml.includes('aria-checked="true"'));
+    assert.ok(bootDisabledHtml.includes('aria-checked="false"'));
     assert.equal(
       renderToStaticMarkup(
         createElement(BootSplashCard, {
-          config: cinematicCfg,
+          config: importedCfg,
           onChange: noop,
           compact: true,
         }),
@@ -6967,7 +7009,7 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
     assert.equal(html.includes("<button"), false, "scale ticks must be non-interactive");
   });
 
-  it("hides 恢复时区自动 when already in timezone auto mode and removes redundant inline studio headers", () => {
+  it("仅手动预览显示恢复自动，内嵌面板省略重复标题", () => {
     const autoHtml = renderToStaticMarkup(
       createElement(SeasonalAtmosphereCard, {
         config: {
@@ -6984,9 +7026,9 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
     assert.equal(
       autoHtml.includes('data-pmx-seasonal-preview="auto"'),
       false,
-      "恢复时区自动 button must be hidden when already in timezone auto mode",
+      "按日历显示时隐藏恢复自动按钮",
     );
-    assert.equal(autoHtml.includes("恢复时区自动"), false);
+    assert.equal(autoHtml.includes("恢复自动"), false);
 
     const previewHtml = renderToStaticMarkup(
       createElement(SeasonalAtmosphereCard, {
@@ -7002,7 +7044,7 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
       }),
     );
     assert.ok(previewHtml.includes('data-pmx-seasonal-preview="auto"'));
-    assert.ok(previewHtml.includes("恢复时区自动"));
+    assert.ok(previewHtml.includes("恢复自动"));
 
     const appearanceHtml = renderToStaticMarkup(
       createElement(InlineAppearanceStudio, {

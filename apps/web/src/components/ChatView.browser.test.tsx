@@ -755,6 +755,37 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
   expect(editor.element().textContent).toContain("Next draft");
 });
 
+it("输入框增高只更新悬浮概览的高度变量，不让历史消息继承", async () => {
+  await page.viewport(1360, 880);
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  const thread = threadWithHistory("overview-clearance", 4);
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+  const clearance = () => {
+    const shell = document.querySelector<HTMLElement>("[data-overview-floating-shell]");
+    return Number.parseFloat(shell?.style.getPropertyValue("--pmx-composer-height") ?? "");
+  };
+  await expect.poll(clearance).toBeGreaterThan(0);
+  const height = clearance();
+  const stack = document.querySelector<HTMLElement>("[data-chat-composer-stack]")!;
+  stack.style.minHeight = `${height + 90}px`;
+  await expect.poll(clearance).toBeGreaterThan(height);
+  const timeline = document.querySelector(".messages-timeline-scroll")!;
+  expect(getComputedStyle(timeline).getPropertyValue("--pmx-composer-height")).toBe("");
+});
+
 it("时间线上滑小于清单高度时保持阅读位置，到底自动展开，手动折叠后保持收起", async () => {
   const style = document.createElement("style");
   style.textContent = stylesheet;

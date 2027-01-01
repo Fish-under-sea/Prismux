@@ -14,23 +14,32 @@ import {
 } from "./appearanceHydrateMerge";
 
 describe("appearanceHydrateMerge", () => {
-  it("开屏默认使用交织成形，旧版标记不关闭自动播放，取消星河覆盖后仍沿用上次选择", () => {
-    const initial = normalizeAppearanceConfig({ skipBootSplash: true });
+  it("忽略历史星河标记，保留独立的自动播放与极简样式", () => {
+    const legacy = {
+      ...DEFAULT_APPEARANCE_CONFIG,
+      enableCinematicBootSplash: true,
+      skipBootSplash: false,
+    };
+    const initial = normalizeAppearanceConfig(legacy);
     expect(initial).toMatchObject({ bootSplashEnabled: true, bootSplashStyle: "weave" });
+    expect(initial).not.toHaveProperty("enableCinematicBootSplash");
+    expect(initial).not.toHaveProperty("skipBootSplash");
     const chosen = normalizeAppearanceConfig(
       { bootSplashEnabled: false, bootSplashStyle: "pixel" },
       initial,
     );
-    const overridden = normalizeAppearanceConfig({ enableCinematicBootSplash: true }, chosen);
-    const restored = normalizeAppearanceConfig(
-      { enableCinematicBootSplash: false, bootSplashEnabled: true },
-      overridden,
+    const imported = importWbThemeSnapshot(
+      { themeMode: "light", enableCinematicBootSplash: true, skipBootSplash: false },
+      chosen,
     );
-    expect(restored).toMatchObject({
-      bootSplashEnabled: true,
+    expect(imported.ok && imported.snapshot.appearance).toMatchObject({
+      bootSplashEnabled: false,
       bootSplashStyle: "pixel",
-      skipBootSplash: true,
+      themeMode: "light",
     });
+    expect(exportWbThemeSnapshot(chosen).appearance).not.toHaveProperty(
+      "enableCinematicBootSplash",
+    );
     const dirty = new Set(collectDirtyFieldPaths(initial, chosen));
     const remote = normalizeAppearanceConfig({ bootSplashStyle: "ink", themeMode: "light" });
     expect(mergeHydratedAppearanceConfig(remote, chosen, dirty)).toMatchObject({

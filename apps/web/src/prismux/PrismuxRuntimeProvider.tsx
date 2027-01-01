@@ -687,14 +687,6 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
       reducedTransparency,
       syncDarkClass: false,
     });
-    if (typeof window !== "undefined") {
-      const hostWin = window as unknown as {
-        __pmxCinematicBootSplash?: boolean;
-        __pmxSkipBootSplash?: boolean;
-      };
-      hostWin.__pmxCinematicBootSplash = appearance.enableCinematicBootSplash;
-      hostWin.__pmxSkipBootSplash = appearance.skipBootSplash;
-    }
     syncBrowserChromeTheme();
     // Defense-in-depth for Issue #4: in non-glass Light/Dark modes, Prismux's
     // syncBrowserChromeTheme() stamps an inline background-color on html/body
@@ -1424,20 +1416,25 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
     appearance.reasoningSlider ?? DEFAULT_REASONING_SLIDER_CONFIG;
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 将外观配置同步到宿主和插件共用的节气桥。
-  useEffect(() => {
+  useLayoutEffect(() => {
     installGlobalSeasonalBridge();
     updateSeasonalAtmosphereConfig(appearance.seasonalAtmosphere);
   }, [appearance.seasonalAtmosphere]);
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 仅在前台维持跨日节气时钟，恢复时立即校准。
   useEffect(() => {
-    if (typeof window === "undefined" || occluded) return;
+    if (
+      typeof window === "undefined" ||
+      occluded ||
+      appearance.seasonalAtmosphere?.enabled === false
+    )
+      return;
     refreshSeasonalClock();
     const timer = window.setInterval(() => {
       refreshSeasonalClock();
     }, 15 * 60_000);
     return () => window.clearInterval(timer);
-  }, [occluded]);
+  }, [occluded, appearance.seasonalAtmosphere?.enabled]);
 
   const chiefSlotSlice: PrismuxChiefSlotSlice = {
     chiefSlot,

@@ -6,22 +6,15 @@ import {
   PRISMUX_BOOT_SPLASH_ID,
   PRISMUX_BOOT_SPLASH_MANUAL_SKIP_FADE_MS,
   PRISMUX_BOOT_SPLASH_COMPLETE_EVENT,
-  PRISMUX_BOOT_SPLASH_MIN_DURATION_MS,
-  PRISMUX_BOOT_SPLASH_FADE_MS,
-  PRISMUX_BOOT_SPLASH_DEFAULT_PREVIEW_MS,
   setBootSplashActiveFlag,
   bindBootSkip,
   clearBootSkip,
   readBootSplashSettings,
-  stageDisposers,
-  nowMs,
   prefersReducedMotion,
   bootSkipHint,
   type PrismuxBootSplashMode,
-  readCinematicBootSplashPreference,
 } from "./splashModel";
 import { createSplashOverlay } from "./splashOverlay";
-import { scheduleCinematicStage } from "./scheduleCinematicStage";
 
 export function resolveBootSplashSkipHint(locale?: string): string {
   return bootSkipHint(locale ?? getActiveLocale() ?? "en");
@@ -30,15 +23,8 @@ export function resolveBootSplashSkipHint(locale?: string): string {
 function previewLabels() {
   return {
     loading: m(msg("Prismux loading")),
-    cube: m(msg("Prismux loading cube")),
     skip: resolveBootSplashSkipHint(),
   };
-}
-
-/** 兼容旧接口，旧字段仅表示星河模式的反向值。 */
-export { readCinematicBootSplashPreference };
-export function readSkipBootSplashPreference(): boolean {
-  return !readCinematicBootSplashPreference();
 }
 
 export interface DismissBootSplashOptions {
@@ -51,6 +37,7 @@ interface Dismissal {
   readonly splash: HTMLElement;
   readonly done: Promise<void>;
   readonly finish: () => void;
+  skipping?: boolean;
   timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -64,7 +51,7 @@ function disposeSplash(splash: HTMLElement | null) {
   }
   if (splash) {
     clearBootSkip(splash);
-    stageDisposers.get(splash)?.();
+    minimalStages.get(splash)?.stop();
   }
   const dispose = window.__pmxBootSplashDispose;
   window.__pmxBootSplashDispose = undefined;
@@ -102,99 +89,60 @@ export function dismissPrismuxBootSplash(options: DismissBootSplashOptions = {})
     removeSplash(splash);
     return Promise.resolve();
   }
-  const skip = options.minDisplayMs === 0;
-  if (active?.splash === splash && !skip) return active.done;
-
-  let resolveDone!: () => void;
-  const done = new Promise<void>((resolve) => {
-    resolveDone = resolve;
-  });
-  const current: Dismissal = { splash, done, finish: resolveDone };
-  const previous = active;
-  if (previous) {
-    clearTimeout(previous.timer);
-    void done.then(previous.finish);
+  if (!active || active.splash !== splash) {
+    let finish!: () => void;
+    const done = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    active = { splash, done, finish };
+    if (options.minDisplayMs !== 0) {
+      bindManualSkip(splash);
+      const current = active;
+      const controller =
+        minimalStages.get(splash) ??
+        mountMinimalBootSplash(splash, readBootSplashSettings().bootSplashStyle);
+      void controller
+        .reveal(() => {
+          setBootSplashActiveFlag(false);
+          window.dispatchEvent?.(new CustomEvent("prismux:boot-splash-revealed"));
+        })
+        .then(() => {
+          if (active === current && !current.skipping) removeSplash(splash);
+        });
+    }
   }
-  active = current;
-  const minimal =
-    splash.dataset.splashMode === "minimal" ||
-    (splash.dataset.splashMode !== "cinematic" && !readCinematicBootSplashPreference());
-  const reduced = prefersReducedMotion();
-  if (!skip) bindManualSkip(splash);
-
-  if (minimal && !skip) {
-    const controller =
-      minimalStages.get(splash) ??
-      mountMinimalBootSplash(splash, readBootSplashSettings().bootSplashStyle);
-    void controller
-      .reveal(() => {
-        setBootSplashActiveFlag(false);
-        window.dispatchEvent?.(new CustomEvent("prismux:boot-splash-revealed"));
-      })
-      .then(() => {
-        if (active === current) removeSplash(splash);
-      });
-    return done;
-  }
-
-  if (minimal) minimalStages.get(splash)?.stop();
-  const duration = options.minDisplayMs ?? (reduced ? 180 : PRISMUX_BOOT_SPLASH_MIN_DURATION_MS);
-  const fade =
-    options.fadeDurationMs ??
-    (reduced
-      ? 120
-      : minimal
-        ? PRISMUX_BOOT_SPLASH_MANUAL_SKIP_FADE_MS
-        : PRISMUX_BOOT_SPLASH_FADE_MS);
-  const start = window.__pmxBootSplashStartedAt;
-  const elapsed =
-    typeof start === "number" && Number.isFinite(start) ? Math.max(0, nowMs() - start) : duration;
-  const remaining = Math.round((duration >= fade ? duration - fade : duration) - elapsed);
-
-  const startFadeOut = () => {
-    if (active !== current) return;
+  const current = active;
+  if (options.minDisplayMs === 0 && !current.skipping) {
+    current.skipping = true;
+    minimalStages.get(splash)?.stop();
     setBootSplashActiveFlag(false);
-    if (fade <= 0) return removeSplash(splash);
-    splash.dataset.pmxBootSplashState = "leaving";
-    splash.classList.add("pmx-boot-splash-leaving");
-    current.timer = setTimeout(() => removeSplash(splash), fade);
-  };
-  if (remaining > 0) current.timer = setTimeout(startFadeOut, remaining);
-  else startFadeOut();
-  return done;
+    const fade = options.fadeDurationMs ?? PRISMUX_BOOT_SPLASH_MANUAL_SKIP_FADE_MS;
+    if (fade <= 0) removeSplash(splash);
+    else {
+      splash.dataset.pmxBootSplashState = "leaving";
+      splash.classList.add("pmx-boot-splash-leaving");
+      current.timer = setTimeout(() => removeSplash(splash), fade);
+    }
+  }
+  return current.done;
 }
 
-/** 预览不写入偏好，自动播放关闭时也可用。星河模式保留 0 或 Infinity 常驻演播。 */
+/** 保留旧预览接口的参数位置，历史模式参数不再改变开屏样式。 */
 export function showPrismuxBootSplashPreview(
   durationMs?: number,
-  mode?: PrismuxBootSplashMode,
+  _mode?: PrismuxBootSplashMode,
   style?: BootSplashStyle,
 ): () => void {
   if (typeof document === "undefined" || !document.body) return () => {};
   disposeSplash(document.getElementById(PRISMUX_BOOT_SPLASH_ID));
-
-  const resolvedMode = mode ?? (readCinematicBootSplashPreference() ? "cinematic" : "minimal");
-  const duration = durationMs ?? PRISMUX_BOOT_SPLASH_DEFAULT_PREVIEW_MS;
-  const overlay = createSplashOverlay(resolvedMode, previewLabels(), true, duration);
+  const overlay = createSplashOverlay(previewLabels(), true);
   document.body.appendChild(overlay);
-  if (resolvedMode === "minimal") {
-    setBootSplashActiveFlag(true);
-    const selected = normalizeBootSplashSettings(
-      { bootSplashStyle: style },
-      readBootSplashSettings(),
-    );
-    mountMinimalBootSplash(overlay, selected.bootSplashStyle, durationMs);
-    void dismissPrismuxBootSplash();
-  } else {
-    window.__pmxBootSplashStartedAt = nowMs();
-    scheduleCinematicStage(overlay);
-    if (Number.isFinite(duration) && duration > 0) {
-      void dismissPrismuxBootSplash({ minDisplayMs: duration });
-    } else {
-      bindManualSkip(overlay);
-    }
-  }
-
+  const selected = normalizeBootSplashSettings(
+    { bootSplashStyle: style },
+    readBootSplashSettings(),
+  );
+  mountMinimalBootSplash(overlay, selected.bootSplashStyle, durationMs);
+  void dismissPrismuxBootSplash();
   return () => removeSplash(overlay);
 }
 

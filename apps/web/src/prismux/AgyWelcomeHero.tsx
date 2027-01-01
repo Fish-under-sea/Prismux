@@ -1331,6 +1331,10 @@ function FestivalLogoTopper({
   );
 }
 
+function formatFestivalEyebrow(name: string, badge: string): string {
+  return badge.split(" · ").includes(name) ? badge : `${name} · ${badge}`;
+}
+
 /**
  * 节日眉标两侧的极细文化刻纹装饰线（零边框胶囊，纯渐变发丝线 + 文化意象微缀）。
  */
@@ -1856,8 +1860,8 @@ export const AgyWelcomeGreeting = memo(function AgyWelcomeGreeting({
                 ? `${activeFestival.nameZh}限定 · 彩蛋`
                 : `${activeFestival.nameEn} · Secret`
               : language === "zh"
-                ? `${activeFestival.nameZh} · ${activeFestival.badgeZh}`
-                : `${activeFestival.nameEn} · ${activeFestival.badgeEn}`}
+                ? formatFestivalEyebrow(activeFestival.nameZh, activeFestival.badgeZh)
+                : formatFestivalEyebrow(activeFestival.nameEn, activeFestival.badgeEn)}
           </span>
           <FestivalEyebrowFlourish theme={festivalTheme} tone={activeFestival.tone} mirrored />
         </div>

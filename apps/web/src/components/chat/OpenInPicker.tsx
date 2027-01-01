@@ -230,7 +230,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   availableEditors: ReadonlyArray<EditorId>;
   openInCwd: string | null;
   openInCwdIsFile?: boolean;
-  presentation?: "toolbar" | "menu";
+  presentation?: "toolbar" | "menu" | "shortcut";
   compact?: boolean;
   enableShortcut?: boolean;
   displayMode?: "toolbar" | "panel";
@@ -288,12 +288,28 @@ export const OpenInPicker = memo(function OpenInPicker({
     return (await result)._tag === "Success";
   };
 
+  const backgroundThread = use(BackgroundThreadContext);
+  const hasShortcut = enableShortcut && !backgroundThread;
+  const primaryAction = {
+    disabled: !preferredEditor || !openInCwd || !canOpenEditor,
+    ...(hasShortcut ? { [OPEN_FAVORITE_EDITOR_ATTRIBUTE]: "" } : {}),
+    onClick: () => {
+      if (!preferredEditor) return;
+      const label = editorLabelForPlatform(preferredEditor, navigator.platform);
+      void openInEditor(preferredEditor).then((opened) => {
+        if (opened) announce(gt("Opened in {editor}", { editor: label }));
+      });
+    },
+  };
+  // 捕获阶段按标记寻找首选编辑器按钮，菜单关闭时只保留同一个受权限限制的动作。
+  if (presentation === "shortcut") {
+    return hasShortcut ? <button type="button" hidden {...primaryAction} /> : null;
+  }
+
   const openFavoriteEditorShortcutLabel = shortcutLabelForCommand(
     keybindings,
     "editor.openFavorite",
   );
-
-  const backgroundThread = use(BackgroundThreadContext);
   const options = resolveOpenInOptions(navigator.platform, effectiveEditors, messages);
   const primaryOption = options.find(({ value }) => value === preferredEditor) ?? null;
   const primaryLabel = isPanel
@@ -403,15 +419,7 @@ export const OpenInPicker = memo(function OpenInPicker({
       variant={isPanel ? "ghost" : "outline"}
       part="primary"
       panel={isPanel}
-      disabled={!preferredEditor || !openInCwd || !canOpenEditor}
-      {...(enableShortcut && !backgroundThread ? { [OPEN_FAVORITE_EDITOR_ATTRIBUTE]: "" } : {})}
-      onClick={() => {
-        if (!preferredEditor) return;
-        const label = editorLabelForPlatform(preferredEditor, navigator.platform);
-        void openInEditor(preferredEditor).then((opened) => {
-          if (opened) announce(gt("Opened in {editor}", { editor: label }));
-        });
-      }}
+      {...primaryAction}
     >
       {primaryOption?.Icon ? (
         <primaryOption.Icon

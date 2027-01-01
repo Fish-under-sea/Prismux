@@ -1640,8 +1640,6 @@ function createFactoryDefaultAppearance(): AppearanceConfig {
       light: { ...DEFAULT_APPEARANCE_CONFIG.typography.light },
       dark: { ...DEFAULT_APPEARANCE_CONFIG.typography.dark },
     },
-    enableCinematicBootSplash: DEFAULT_APPEARANCE_CONFIG.enableCinematicBootSplash,
-    skipBootSplash: DEFAULT_APPEARANCE_CONFIG.skipBootSplash,
     thinkingIndicator: { ...DEFAULT_THINKING_INDICATOR_CONFIG },
     reasoningSlider: { ...DEFAULT_REASONING_SLIDER_CONFIG },
   };

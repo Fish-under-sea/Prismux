@@ -254,47 +254,71 @@ const MONO_GENERIC_CANDIDATES = [
 
 const GENERIC_PROBE_TEXT = "RagIl10O@ fjord quiz";
 
-// Canvas generic-family mappings can differ from CSS, so measure the DOM.
-function measureDomProbeWidth(fontFamily: string): number | null {
-  try {
-    const body = document.body;
-    if (!body) return null;
+const GENERIC_FAMILY =
+  /^(system-ui|sans-serif|serif|monospace|ui-monospace|-apple-system|BlinkMacSystemFont)$/i;
+
+function monoGeneric(generic: string): boolean {
+  return /^(ui-)?monospace$/i.test(generic);
+}
+
+// Canvas 与 CSS 的通用字体可能不同。一次挂载所有候选，再集中读取宽度，避免读写交替迫使整页重新布局。
+function measureDomProbeWidths(families: readonly string[]): Map<string, number> {
+  const widths = new Map<string, number>();
+  if (typeof document === "undefined" || !document.body) return widths;
+  const probes = new Map<string, HTMLSpanElement>();
+  const host = document.createElement("div");
+  host.style.cssText =
+    "position:fixed;inset:0 auto auto 0;contain:strict;visibility:hidden;overflow:hidden;width:0;height:0;";
+  const add = (name: string) => {
+    if (probes.has(name)) return;
     const span = document.createElement("span");
-    span.style.cssText =
-      "position:absolute;left:-9999px;top:0;visibility:hidden;white-space:pre;font-size:100px;";
-    span.style.fontFamily = fontFamily;
+    span.style.cssText = "position:absolute;white-space:pre;font-size:100px;";
+    span.style.fontFamily = name;
     span.textContent = GENERIC_PROBE_TEXT;
-    body.appendChild(span);
-    const width = span.getBoundingClientRect().width;
-    span.remove();
-    return width > 0 ? width : null;
-  } catch {
-    return null;
-  }
-}
-
-function widthsMatch(left: number, right: number): boolean {
-  return Math.abs(left - right) < 0.01;
-}
-
-function resolveGenericFamilyLabel(generic: string): string | null {
-  const lower = generic.toLowerCase();
-  if (lower === "serif") return null;
-  const monoLike = lower === "ui-monospace" || lower === "monospace";
-  const genericWidth = measureDomProbeWidth(generic);
-  if (genericWidth === null) return null;
-  for (const candidate of monoLike ? MONO_GENERIC_CANDIDATES : SANS_GENERIC_CANDIDATES) {
-    if (!isFontFamilyAvailable(candidate)) continue;
-    const candidateWidth = measureDomProbeWidth(`"${candidate}"`);
-    if (candidateWidth !== null && widthsMatch(genericWidth, candidateWidth)) {
-      return candidate;
+    probes.set(name, span);
+    host.appendChild(span);
+  };
+  for (const family of families) {
+    if (!GENERIC_FAMILY.test(family) || family.toLowerCase() === "serif") continue;
+    add(family);
+    for (const candidate of monoGeneric(family)
+      ? MONO_GENERIC_CANDIDATES
+      : SANS_GENERIC_CANDIDATES) {
+      add(`"${candidate}"`);
     }
   }
-  // Unnameable Apple faces need -apple-system metrics to distinguish the UI face from SF Mono.
+  if (/mac|iphone|ipad|ipod/i.test(navigator.platform)) add("-apple-system");
+  try {
+    document.body.appendChild(host);
+    for (const [name, span] of probes) {
+      const width = span.getBoundingClientRect().width;
+      if (width > 0) widths.set(name, width);
+    }
+  } catch {
+    widths.clear();
+  } finally {
+    host.remove();
+  }
+  return widths;
+}
+
+function resolveGenericFamilyLabel(
+  generic: string,
+  widths: ReadonlyMap<string, number>,
+): string | null {
+  const genericWidth = widths.get(generic);
+  if (genericWidth === undefined) return null;
+  const matches = (name: string) => {
+    const width = widths.get(name);
+    return width !== undefined && Math.abs(genericWidth - width) < 0.01;
+  };
+  const mono = monoGeneric(generic);
+  for (const candidate of mono ? MONO_GENERIC_CANDIDATES : SANS_GENERIC_CANDIDATES) {
+    if (matches(`"${candidate}"`) && isFontFamilyAvailable(candidate)) return candidate;
+  }
+  // 苹果系统字体不一定能按名字选择，用实际字宽区分界面与等宽字体。
   if (/mac|iphone|ipad|ipod/i.test(navigator.platform)) {
-    const systemWidth = measureDomProbeWidth("-apple-system");
-    if (systemWidth !== null && widthsMatch(genericWidth, systemWidth)) return "SF Pro";
-    return monoLike ? "SF Mono" : "SF Pro";
+    return mono && !matches("-apple-system") ? "SF Mono" : "SF Pro";
   }
   return null;
 }
@@ -312,15 +336,13 @@ export function displayFontFamily(family: string): string {
 }
 
 export function resolveDefaultFamilyLabel(stack: string): string | null {
-  for (const raw of stack.split(",")) {
-    const family = raw.trim().replace(/^(['"])(.*)\1$/, "$2");
-    if (family.length === 0) continue;
-    if (
-      /^(system-ui|sans-serif|serif|monospace|ui-monospace|-apple-system|BlinkMacSystemFont)$/i.test(
-        family,
-      )
-    ) {
-      const resolved = resolveGenericFamilyLabel(family);
+  const families = stack.split(",").map((raw) => raw.trim().replace(/^(['"])(.*)\1$/, "$2"));
+  let widths: ReadonlyMap<string, number> | undefined;
+  for (const family of families) {
+    if (!family || family.toLowerCase() === "serif") continue;
+    if (GENERIC_FAMILY.test(family)) {
+      widths ??= measureDomProbeWidths(families);
+      const resolved = resolveGenericFamilyLabel(family, widths);
       if (resolved !== null) return resolved;
       continue;
     }

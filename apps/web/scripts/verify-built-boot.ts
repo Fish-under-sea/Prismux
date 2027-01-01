@@ -16,9 +16,17 @@ if (!NodeFS.existsSync(NodePath.join(distDir, "index.html"))) {
   process.exit(1);
 }
 
+if (NodeFS.existsSync(NodePath.join(distDir, "boot-agents"))) {
+  throw new Error("生产构建仍包含已移除的星河开屏素材。");
+}
+
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage();
+  let artworkWorkerStarted = false;
+  page.on("worker", (worker) => {
+    if (/\/minimalArtwork\.worker-[^/]+\.js$/.test(worker.url())) artworkWorkerStarted = true;
+  });
   const errors: string[] = [];
   const unexpected = new Set<string>();
   page.on("pageerror", (error) => errors.push(error.stack ?? error.message));
@@ -35,7 +43,7 @@ try {
       return route.abort();
     }
     if (
-      /\/(?:boot-agents\/|v1\/plugins\/runtime\/(?:composer-mascots|qq)\/|assets\/(?:cinematicStage|QqBotPluginWorkspace|QqGroupLiveMonitorView|QqSidebarStatus|ComposerMascotRoofStage|ComposerMascotSettingsContent|composerMascotConfig)-)/.test(
+      /\/(?:boot-agents\/|v1\/plugins\/runtime\/(?:composer-mascots|qq)\/|assets\/(?:QqBotPluginWorkspace|QqGroupLiveMonitorView|QqSidebarStatus|ComposerMascotRoofStage|ComposerMascotSettingsContent|composerMascotConfig)-)/.test(
         url.pathname,
       )
     )
@@ -64,7 +72,9 @@ try {
     if (unexpected.size > 0) {
       throw new Error(`默认冷启动提前加载了可选模块或外部资源\n${[...unexpected].join("\n")}`);
     }
-    console.log("生产构建完成 React 挂载，首屏未加载电影开屏、QQ 或桌宠模块。");
+    if (!artworkWorkerStarted) throw new Error("生产构建没有启动开屏绘制线程。");
+    await page.waitForSelector("#pmx-boot-splash", { state: "detached", timeout: timeoutMs });
+    console.log("生产构建完成 React 挂载与独立开屏绘制，首屏未加载 QQ 或伴宠模块。");
   }
 } finally {
   await browser.close();

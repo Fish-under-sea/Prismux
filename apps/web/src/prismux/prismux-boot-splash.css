@@ -5,19 +5,8 @@
  * MIT License, Copyright (c) AqFox (Aquilix)
  */
 
-/* Freeze invisible #root animations & liquid-glass blur (including body-level shell backdrop) while the opaque boot splash runs.
-   Cleared BEFORE fade-out begins so the hydrated workbench reveals seamlessly. */
-html[data-pmx-boot-splash-active="1"]:not(:has(#boot-error)) #root,
-html[data-pmx-boot-splash-active="1"]:not(:has(#boot-error)) #root *,
-html[data-pmx-boot-splash-active="1"]:not(:has(#boot-error)) #root *::before,
-html[data-pmx-boot-splash-active="1"]:not(:has(#boot-error)) #root *::after,
-html[data-pmx-boot-splash-active="1"]:not(:has(#boot-error)) [data-pmx-shell-backdrop="1"],
-html[data-pmx-boot-splash-active="1"]:not(:has(#boot-error)) [data-pmx-shell-backdrop="1"] * {
-  animation-play-state: paused !important;
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-}
-html[data-pmx-boot-splash-active="1"]:not(:has(#boot-error)) [data-pmx-shell-backdrop="1"] {
+/* 仅隐藏独立的壁纸层，避免揭幕时让整个工作区重新匹配样式和创建滤镜。 */
+html[data-pmx-boot-splash-active="1"] [data-pmx-shell-backdrop="1"] {
   visibility: hidden !important;
 }
 
@@ -26,11 +15,6 @@ html[data-pmx-boot-splash-active="1"]:not(:has(#boot-error)) [data-pmx-shell-bac
   --pmx-boot-bg: #030510;
   --pmx-boot-fg: #f8fafc;
   --pmx-boot-letter-glow: rgba(255, 255, 255, 0.94);
-  --pmx-boot-ambient: radial-gradient(
-    ellipse 58% 44% at 50% 50%,
-    rgba(64, 118, 255, 0.08),
-    transparent 74%
-  );
   position: fixed;
   inset: 0;
   z-index: 9999;
@@ -43,11 +27,8 @@ html[data-pmx-boot-splash-active="1"]:not(:has(#boot-error)) [data-pmx-shell-bac
     "Inter", "Plus Jakarta Sans", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui,
     sans-serif;
   opacity: 1;
-  transform: translate3d(0, 0, 0);
-  transition:
-    opacity 600ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 600ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: opacity, transform;
+  transition: opacity 180ms ease-out;
+  -webkit-app-region: no-drag;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -56,28 +37,12 @@ html:not(.dark) .pmx-boot-splash-overlay {
   --pmx-boot-bg: #f4f7fe;
   --pmx-boot-fg: #0f172a;
   --pmx-boot-letter-glow: rgba(37, 99, 235, 0.45);
-  --pmx-boot-ambient: radial-gradient(
-    ellipse 58% 44% at 50% 50%,
-    rgba(59, 130, 246, 0.08),
-    transparent 74%
-  );
 }
 
 #pmx-boot-splash.pmx-boot-splash-leaving,
 .pmx-boot-splash-overlay.pmx-boot-splash-leaving {
   opacity: 0;
-  transform: translate3d(0, 0, 0) scale(1.022);
   pointer-events: none;
-}
-
-#pmx-boot-splash.pmx-boot-splash-leaving *,
-.pmx-boot-splash-overlay.pmx-boot-splash-leaving * {
-  will-change: auto;
-}
-
-#pmx-boot-splash.pmx-boot-splash-skipping,
-.pmx-boot-splash-overlay.pmx-boot-splash-skipping {
-  transition-duration: 180ms;
 }
 
 /* 只在字形交接时暂隐原字标。相邻的 Logo 在整个过程中保持原样。 */
@@ -103,6 +68,7 @@ html[data-pmx-boot-brand-pending="1"] [data-pmx-brand-wordmark="true"] {
 
 [data-pmx-boot-art],
 [data-pmx-boot-backdrop],
+[data-pmx-boot-particles],
 [data-pmx-boot-word] {
   position: absolute;
   top: 0;
@@ -111,9 +77,42 @@ html[data-pmx-boot-brand-pending="1"] [data-pmx-brand-wordmark="true"] {
   transform-origin: center;
 }
 
-[data-pmx-boot-backdrop] {
+[data-pmx-boot-backdrop],
+[data-pmx-boot-particles] {
   width: 100%;
   height: 100%;
+}
+
+[data-pmx-boot-particles] {
+  z-index: 1;
+}
+
+[data-pmx-boot-word] {
+  z-index: 2;
+  will-change: transform, opacity;
+}
+
+[data-pmx-boot-preview-behind="1"] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+[data-pmx-boot-preview-behind="return"] {
+  animation: pmx-boot-preview-return 120ms ease-out both;
+  pointer-events: none;
+}
+
+@keyframes pmx-boot-preview-return {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+[data-pmx-boot-phase="settle"] canvas {
+  visibility: hidden;
 }
 
 [data-pmx-boot-art] {
@@ -134,475 +133,6 @@ html[data-pmx-boot-brand-pending="1"] [data-pmx-brand-wordmark="true"] {
 
 [data-pmx-boot-static] canvas {
   display: none;
-}
-
-#pmx-boot-splash[data-splash-mode="minimal"].pmx-boot-splash-leaving {
-  transform: none;
-}
-
-/* Never obscure the startup recovery screen if bootstrap fails before React mounts. */
-body:has(#boot-error) #pmx-boot-splash {
-  display: none !important;
-}
-
-/* Layer 0 & 2: Full-bleed WebGL2 / Canvas2D & foreground photon canvases */
-.pmx-stage-canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  contain: strict;
-  transform: translate3d(0, 0, 0);
-  pointer-events: none;
-}
-
-#pmx-gl-canvas {
-  z-index: 1;
-}
-
-#pmx-fg-canvas {
-  z-index: 3;
-}
-
-/* Layer 1: Staggered Celestial Crescent Dynamic AI-Girl Stage (100% GPU compositor) */
-.pmx-agents-stage {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  contain: layout style paint;
-  pointer-events: none;
-}
-
-.pmx-agent {
-  --px: 0px;
-  --py: 0px;
-  position: absolute;
-  left: var(--ax);
-  top: var(--ay);
-  height: clamp(238px, 35.5vh, 415px);
-  width: clamp(220px, 33vh, 385px);
-  contain: layout style;
-  transform: translate3d(calc(-50% + var(--px)), calc(-50% + var(--py)), 0) scale(var(--ascale, 1));
-  pointer-events: auto;
-  cursor: pointer;
-  will-change: transform;
-}
-
-.pmx-agent-float {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  opacity: 0;
-  transform: translate3d(var(--enter-x, -46px), var(--enter-y, 0px), 0) scale(0.78);
-  will-change: transform, opacity;
-}
-
-#pmx-boot-splash.pmx-splash-playing .pmx-agent-float,
-.pmx-boot-splash-overlay.pmx-splash-playing .pmx-agent-float,
-#pmx-boot-splash.is-ready .pmx-agent-float,
-.pmx-boot-splash-overlay.is-ready .pmx-agent-float {
-  animation:
-    pmx-agent-emerge 0.68s cubic-bezier(0.16, 1, 0.3, 1) var(--delay, 1.12s) forwards,
-    pmx-agent-drift var(--float-dur, 5.5s) ease-in-out calc(var(--delay, 1.12s) + 0.7s) infinite;
-}
-
-@keyframes pmx-agent-emerge {
-  0% {
-    opacity: 0;
-    transform: translate3d(var(--enter-x, -46px), var(--enter-y, 0px), 0) scale(0.78);
-  }
-  58% {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1.015);
-  }
-  100% {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@keyframes pmx-agent-drift {
-  0%,
-  100% {
-    transform: translate3d(0, 0px, 0);
-  }
-  50% {
-    transform: translate3d(0, -7px, 0);
-  }
-}
-
-.pmx-agent-sprite-wrap {
-  position: relative;
-  height: 100%;
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  isolation: isolate;
-  transform: translate3d(0, 0, 0);
-  transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
-}
-
-.pmx-agent-img {
-  position: relative;
-  z-index: 1;
-  display: block;
-  max-width: 100%;
-  max-height: 100%;
-  width: auto;
-  height: 100%;
-  object-fit: contain;
-  object-position: center center;
-  transform: translate3d(0, 0, 0);
-}
-
-/* Pre-rendered static radial aura keeps sprite rim lighting on the GPU compositor */
-.pmx-agent-rim {
-  position: absolute;
-  inset: 8% 6% 4%;
-  z-index: 0;
-  border-radius: 50%;
-  pointer-events: none;
-  background: radial-gradient(
-    ellipse 56% 62% at 46% 52%,
-    rgba(var(--ac-rgb), 0.32) 0%,
-    rgba(var(--ac-rgb), 0.12) 44%,
-    transparent 74%
-  );
-  opacity: 0.68;
-  transform: translate3d(0, 0, 0) scale(0.96);
-  transition:
-    opacity 260ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-html:not(.dark) .pmx-agent-rim {
-  background: radial-gradient(
-    ellipse 56% 62% at 46% 52%,
-    rgba(var(--ac-rgb), 0.2) 0%,
-    rgba(var(--ac-rgb), 0.08) 44%,
-    transparent 74%
-  );
-  opacity: 0.56;
-}
-
-.pmx-agent-pill {
-  position: absolute;
-  bottom: 4%;
-  left: 50%;
-  z-index: 2;
-  transform: translate3d(-50%, 6px, 0);
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: linear-gradient(180deg, rgba(12, 19, 42, 0.92), rgba(7, 11, 26, 0.88));
-  border: 1px solid rgba(var(--ac-rgb), 0.58);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
-  color: #f8fafc;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  white-space: nowrap;
-  opacity: 0;
-  pointer-events: none;
-  transition:
-    opacity 220ms ease,
-    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-html:not(.dark) .pmx-agent-pill {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(241, 245, 249, 0.92));
-  color: #0f172a;
-  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
-}
-
-.pmx-agent-pill-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--ac);
-  box-shadow: 0 0 8px var(--ac);
-}
-
-.pmx-agent:hover {
-  z-index: 12 !important;
-}
-
-.pmx-agent:hover .pmx-agent-sprite-wrap {
-  transform: translate3d(0, -4px, 0) scale(1.06);
-}
-
-.pmx-agent:hover .pmx-agent-rim {
-  opacity: 0.94;
-  transform: translate3d(0, 0, 0) scale(1.06);
-}
-
-.pmx-agent:hover .pmx-agent-pill {
-  opacity: 1;
-  transform: translate3d(-50%, 0, 0);
-}
-
-/* Layer 3: Upper-Left Official Prismux Logo & Editorial Brand Lockup */
-.pmx-brand-lockup {
-  --px: 0px;
-  --py: 0px;
-  position: absolute;
-  left: clamp(32px, 3.8vw, 56px);
-  top: clamp(28px, 4.2vh, 44px);
-  z-index: 4;
-  display: flex;
-  align-items: center;
-  gap: 15px;
-  contain: layout style;
-  pointer-events: none;
-  transform: translate3d(var(--px), var(--py), 0);
-  will-change: transform;
-}
-
-.pmx-brand-badge {
-  position: relative;
-  flex: none;
-  width: clamp(46px, 3.9vw, 56px);
-  height: clamp(46px, 3.9vw, 56px);
-  border-radius: 14px;
-  padding: 3px;
-  overflow: hidden;
-  background: linear-gradient(
-    145deg,
-    rgba(255, 255, 255, 0.2) 0%,
-    rgba(30, 58, 138, 0.36) 52%,
-    rgba(126, 34, 206, 0.28) 100%
-  );
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.34),
-    0 0 22px rgba(56, 189, 248, 0.26),
-    0 8px 20px rgba(2, 6, 23, 0.46);
-  opacity: 0;
-  transform: translate3d(0, -8px, 0) scale(0.94);
-  will-change: transform, opacity;
-}
-
-html:not(.dark) .pmx-brand-badge {
-  background: linear-gradient(145deg, rgba(255, 255, 255, 0.96) 0%, rgba(224, 242, 254, 0.84) 100%);
-  border-color: rgba(30, 58, 138, 0.18);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    0 8px 20px rgba(30, 58, 138, 0.14);
-}
-
-#pmx-boot-splash.pmx-splash-playing .pmx-brand-badge,
-.pmx-boot-splash-overlay.pmx-splash-playing .pmx-brand-badge,
-#pmx-boot-splash.is-ready .pmx-brand-badge,
-.pmx-boot-splash-overlay.is-ready .pmx-brand-badge {
-  animation: pmx-brand-in 0.62s cubic-bezier(0.16, 1, 0.3, 1) 0.86s forwards;
-}
-
-.pmx-brand-logo-img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  border-radius: 11px;
-  transform: scale(1.06);
-  pointer-events: none;
-  user-select: none;
-}
-
-.pmx-brand-text {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 6px;
-}
-
-.pmx-brand-title-row {
-  position: relative;
-  display: flex;
-  align-items: baseline;
-  opacity: 0;
-  transform: translate3d(0, -8px, 0);
-  will-change: transform, opacity;
-}
-
-/* Pre-rendered static radial aura replaces CPU-repainted wordmark filter & background-position */
-.pmx-brand-title-row::before {
-  content: "";
-  position: absolute;
-  inset: -14px -18px;
-  z-index: -1;
-  border-radius: 999px;
-  pointer-events: none;
-  background: radial-gradient(
-    ellipse 64% 58% at 44% 52%,
-    rgba(96, 165, 250, 0.22) 0%,
-    rgba(168, 85, 247, 0.1) 52%,
-    transparent 76%
-  );
-  opacity: 0.55;
-  transform: translate3d(0, 0, 0) scale(0.96);
-  will-change: transform, opacity;
-}
-
-html:not(.dark) .pmx-brand-title-row::before {
-  background: radial-gradient(
-    ellipse 64% 58% at 44% 52%,
-    rgba(37, 99, 235, 0.12) 0%,
-    rgba(124, 58, 237, 0.06) 52%,
-    transparent 76%
-  );
-}
-
-#pmx-boot-splash.pmx-splash-playing .pmx-brand-title-row,
-.pmx-boot-splash-overlay.pmx-splash-playing .pmx-brand-title-row,
-#pmx-boot-splash.is-ready .pmx-brand-title-row,
-.pmx-boot-splash-overlay.is-ready .pmx-brand-title-row {
-  animation: pmx-brand-in 0.62s cubic-bezier(0.16, 1, 0.3, 1) 0.98s forwards;
-}
-
-#pmx-boot-splash.pmx-splash-playing .pmx-brand-title-row::before,
-.pmx-boot-splash-overlay.pmx-splash-playing .pmx-brand-title-row::before,
-#pmx-boot-splash.is-ready .pmx-brand-title-row::before,
-.pmx-boot-splash-overlay.is-ready .pmx-brand-title-row::before {
-  animation: pmx-word-aura-breathe 3s ease-in-out 1.6s infinite alternate;
-}
-
-.pmx-brand-wordmark {
-  position: relative;
-  margin: 0;
-  font-size: clamp(1.95rem, 2.85vw, 2.55rem);
-  font-weight: 700;
-  letter-spacing: -0.025em;
-  line-height: 1;
-  background: linear-gradient(
-    115deg,
-    #ffffff 0%,
-    #e0f2fe 36%,
-    #ffffff 50%,
-    #c4b5fd 72%,
-    #f8fafc 100%
-  );
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-
-html:not(.dark) .pmx-brand-wordmark {
-  background: linear-gradient(115deg, #0b132b 0%, #1e3a8a 46%, #312e81 74%, #0b132b 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-
-.pmx-brand-sub {
-  font-size: clamp(10.5px, 0.88vw, 12px);
-  font-weight: 500;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: rgba(203, 213, 225, 0.86);
-  white-space: nowrap;
-  opacity: 0;
-  transform: translate3d(-8px, 0, 0);
-}
-
-html:not(.dark) .pmx-brand-sub {
-  color: rgba(30, 41, 59, 0.78);
-}
-
-@media (max-width: 640px) {
-  .pmx-brand-sub {
-    white-space: normal;
-    letter-spacing: 0.08em;
-  }
-}
-
-#pmx-boot-splash.pmx-splash-playing .pmx-brand-sub,
-.pmx-boot-splash-overlay.pmx-splash-playing .pmx-brand-sub,
-#pmx-boot-splash.is-ready .pmx-brand-sub,
-.pmx-boot-splash-overlay.is-ready .pmx-brand-sub {
-  animation: pmx-brand-sub-in 0.5s cubic-bezier(0.16, 1, 0.3, 1) 0.6s forwards;
-}
-
-.pmx-brand-hairline {
-  margin-top: 4px;
-  width: clamp(132px, 14vw, 196px);
-  height: 1px;
-  background: linear-gradient(
-    90deg,
-    rgba(125, 211, 252, 0.58) 0%,
-    rgba(168, 85, 247, 0.36) 55%,
-    transparent 100%
-  );
-  transform-origin: left center;
-  transform: translate3d(0, 0, 0) scaleX(0);
-  opacity: 0;
-  will-change: transform, opacity;
-}
-
-html:not(.dark) .pmx-brand-hairline {
-  background: linear-gradient(
-    90deg,
-    rgba(37, 99, 235, 0.44) 0%,
-    rgba(124, 58, 237, 0.26) 55%,
-    transparent 100%
-  );
-}
-
-#pmx-boot-splash.pmx-splash-playing .pmx-brand-hairline,
-.pmx-boot-splash-overlay.pmx-splash-playing .pmx-brand-hairline,
-#pmx-boot-splash.is-ready .pmx-brand-hairline,
-.pmx-boot-splash-overlay.is-ready .pmx-brand-hairline {
-  animation: pmx-rule-grow 0.6s cubic-bezier(0.16, 1, 0.3, 1) 1.16s forwards;
-}
-
-@keyframes pmx-brand-in {
-  0% {
-    opacity: 0;
-    transform: translate3d(0, -8px, 0) scale(0.95);
-  }
-  100% {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@keyframes pmx-brand-sub-in {
-  0% {
-    opacity: 0;
-    transform: translate3d(-8px, 0, 0);
-  }
-  100% {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-@keyframes pmx-rule-grow {
-  0% {
-    opacity: 0;
-    transform: translate3d(0, 0, 0) scaleX(0);
-  }
-  100% {
-    opacity: 0.92;
-    transform: translate3d(0, 0, 0) scaleX(1);
-  }
-}
-
-@keyframes pmx-word-aura-breathe {
-  0% {
-    opacity: 0.45;
-    transform: translate3d(0, 0, 0) scale(0.96);
-  }
-  100% {
-    opacity: 0.92;
-    transform: translate3d(0, 0, 0) scale(1.06);
-  }
 }
 
 /* Legacy Minimal Center Stage & Standalone Prism Grating Text Scanner (dexter-st / wicked-elephant-4) */
@@ -734,29 +264,6 @@ html:not(.dark) .pmx-brand-hairline {
   }
 }
 
-/* Layer 4: UNCHANGED Bottom-Right Corner 3D Rotating Logo Cube (AqFox / young-dragon-29) */
-.pmx-boot-cube-corner {
-  position: absolute;
-  right: 40px;
-  bottom: 36px;
-  z-index: 5;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 68px;
-  height: 68px;
-  contain: layout style;
-  perspective: 420px;
-  pointer-events: none;
-}
-
-@media (max-width: 640px) {
-  .pmx-boot-cube-corner {
-    right: 24px;
-    bottom: 24px;
-  }
-}
-
 .pmx-boot-cube {
   --pmx-cube-size: 44px;
   --pmx-cube-half: calc(var(--pmx-cube-size) / 2);
@@ -849,183 +356,14 @@ html:not(.dark) .pmx-brand-hairline {
   }
 }
 
-/* Layer 4b: Quiet Bottom-Left 5s Progress Hairline & Manual Skip Hint */
-.pmx-boot-skip-dock {
-  position: absolute;
-  left: clamp(32px, 3.8vw, 56px);
-  bottom: 36px;
-  z-index: 5;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 7px;
-  contain: layout style;
-  opacity: 0;
-  pointer-events: auto;
-  cursor: pointer;
-  will-change: transform, opacity;
-}
-
-#pmx-boot-splash.pmx-splash-playing .pmx-boot-skip-dock,
-.pmx-boot-splash-overlay.pmx-splash-playing .pmx-boot-skip-dock,
-#pmx-boot-splash.is-ready .pmx-boot-skip-dock,
-.pmx-boot-splash-overlay.is-ready .pmx-boot-skip-dock {
-  animation: pmx-skip-dock-in 0.55s cubic-bezier(0.16, 1, 0.3, 1) 1.05s forwards;
-}
-
-.pmx-boot-progress-track {
-  width: clamp(148px, 16vw, 208px);
-  height: 2px;
-  border-radius: 999px;
-  overflow: hidden;
-  background: rgba(248, 250, 252, 0.16);
-}
-
-html:not(.dark) .pmx-boot-progress-track {
-  background: rgba(15, 23, 42, 0.14);
-}
-
-.pmx-boot-progress-fill {
-  width: 100%;
-  height: 100%;
-  border-radius: 999px;
-  transform-origin: left center;
-  transform: translate3d(0, 0, 0) scaleX(0);
-  background: linear-gradient(90deg, #38bdf8 0%, #818cf8 55%, #f472b6 100%);
-  will-change: transform;
-}
-
-#pmx-boot-splash.pmx-splash-playing .pmx-boot-progress-fill,
-.pmx-boot-splash-overlay.pmx-splash-playing .pmx-boot-progress-fill,
-#pmx-boot-splash.is-ready .pmx-boot-progress-fill,
-.pmx-boot-splash-overlay.is-ready .pmx-boot-progress-fill {
-  animation: pmx-boot-progress-sweep var(--pmx-boot-duration-ms, 5000ms) linear 0s forwards;
-}
-
-.pmx-boot-skip-hint {
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.04em;
-  color: rgba(226, 232, 240, 0.68);
-  transition: color 180ms ease;
-}
-
-html:not(.dark) .pmx-boot-skip-hint {
-  color: rgba(30, 41, 59, 0.66);
-}
-
-.pmx-boot-skip-dock:hover .pmx-boot-skip-hint {
-  color: rgba(248, 250, 252, 0.94);
-}
-
-html:not(.dark) .pmx-boot-skip-dock:hover .pmx-boot-skip-hint {
-  color: rgba(15, 23, 42, 0.92);
-}
-
-@keyframes pmx-skip-dock-in {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 4px, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-@keyframes pmx-boot-progress-sweep {
-  from {
-    transform: translate3d(0, 0, 0) scaleX(0);
-  }
-  to {
-    transform: translate3d(0, 0, 0) scaleX(1);
-  }
-}
-
-@media (max-width: 640px) {
-  .pmx-boot-skip-dock {
-    left: 24px;
-    bottom: 24px;
-  }
-}
-
-/* Reduced Motion: Calm Static Degradation */
 @media (prefers-reduced-motion: reduce) {
-  #pmx-boot-splash,
   .pmx-boot-splash-overlay {
-    transition-duration: 120ms;
+    transition-duration: 40ms;
   }
 
-  #pmx-boot-splash .pmx-agent-float,
-  .pmx-boot-splash-overlay .pmx-agent-float,
-  #pmx-boot-splash .pmx-brand-badge,
-  .pmx-boot-splash-overlay .pmx-brand-badge,
-  #pmx-boot-splash .pmx-brand-title-row,
-  .pmx-boot-splash-overlay .pmx-brand-title-row,
-  #pmx-boot-splash .pmx-brand-title-row::before,
-  .pmx-boot-splash-overlay .pmx-brand-title-row::before,
-  #pmx-boot-splash .pmx-brand-sub,
-  .pmx-boot-splash-overlay .pmx-brand-sub,
-  #pmx-boot-splash .pmx-brand-hairline,
-  .pmx-boot-splash-overlay .pmx-brand-hairline,
-  #pmx-boot-splash .pmx-brand-wordmark,
-  .pmx-boot-splash-overlay .pmx-brand-wordmark,
-  #pmx-boot-splash .pmx-boot-skip-dock,
-  .pmx-boot-splash-overlay .pmx-boot-skip-dock,
-  #pmx-boot-splash .pmx-boot-progress-fill,
-  .pmx-boot-splash-overlay .pmx-boot-progress-fill {
-    animation: none !important;
-    opacity: 1 !important;
-    transform: none !important;
-    filter: none !important;
-  }
-
-  .pmx-boot-loader-beam::after {
+  .pmx-boot-loader-beam::after,
+  .pmx-boot-loader-letter,
+  .pmx-boot-cube {
     animation: none;
-    opacity: 0.72;
-    transform: translate3d(0, 0, 0);
   }
-
-  .pmx-boot-loader-letter {
-    animation: none;
-    opacity: 1;
-    text-shadow: 0 0 8px var(--pmx-boot-letter-glow, rgba(255, 255, 255, 0.48));
-    transform: none;
-  }
-
-  #pmx-boot-splash .pmx-boot-cube,
-  .pmx-boot-splash-overlay .pmx-boot-cube {
-    animation: none !important;
-    transform: rotate(45deg) rotateX(-25deg) rotateY(25deg);
-  }
-}
-
-#pmx-boot-splash.is-reduced-motion .pmx-agent-float,
-.pmx-boot-splash-overlay.is-reduced-motion .pmx-agent-float,
-#pmx-boot-splash.is-reduced-motion .pmx-brand-badge,
-.pmx-boot-splash-overlay.is-reduced-motion .pmx-brand-badge,
-#pmx-boot-splash.is-reduced-motion .pmx-brand-title-row,
-.pmx-boot-splash-overlay.is-reduced-motion .pmx-brand-title-row,
-#pmx-boot-splash.is-reduced-motion .pmx-brand-title-row::before,
-.pmx-boot-splash-overlay.is-reduced-motion .pmx-brand-title-row::before,
-#pmx-boot-splash.is-reduced-motion .pmx-brand-sub,
-.pmx-boot-splash-overlay.is-reduced-motion .pmx-brand-sub,
-#pmx-boot-splash.is-reduced-motion .pmx-brand-hairline,
-.pmx-boot-splash-overlay.is-reduced-motion .pmx-brand-hairline,
-#pmx-boot-splash.is-reduced-motion .pmx-brand-wordmark,
-.pmx-boot-splash-overlay.is-reduced-motion .pmx-brand-wordmark,
-#pmx-boot-splash.is-reduced-motion .pmx-boot-skip-dock,
-.pmx-boot-splash-overlay.is-reduced-motion .pmx-boot-skip-dock,
-#pmx-boot-splash.is-reduced-motion .pmx-boot-progress-fill,
-.pmx-boot-splash-overlay.is-reduced-motion .pmx-boot-progress-fill {
-  animation: none !important;
-  opacity: 1 !important;
-  transform: none !important;
-  filter: none !important;
-}
-
-#pmx-boot-splash.is-reduced-motion .pmx-boot-cube,
-.pmx-boot-splash-overlay.is-reduced-motion .pmx-boot-cube {
-  animation: none !important;
-  transform: rotate(45deg) rotateX(-25deg) rotateY(25deg);
 }

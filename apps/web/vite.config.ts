@@ -292,7 +292,7 @@ function chunkCycleGuardPlugin(): Plugin {
             (id) =>
               id.startsWith("prismux/qq/") ||
               id.startsWith("prismux/settings/plugins/qq/") ||
-              id === "prismux/boot/cinematicStage.ts" ||
+              id === "prismux/boot/minimalArtwork.worker.ts" ||
               id === "prismux/settings/ComposerMascotSettingsContent.tsx" ||
               /^components\/chat\/(?:ComposerMascotRoofStage|composerMascot(?:Config|Harness|Fsm))\.tsx?$/.test(
                 id,

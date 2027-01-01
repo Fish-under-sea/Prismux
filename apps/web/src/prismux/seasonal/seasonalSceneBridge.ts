@@ -95,7 +95,7 @@ let contextBuildup: SeasonalContextBuildupState = {
 };
 let registeredProp: SeasonalPropRegistration | null = null;
 let lastInteraction: SeasonalInteractionEvent | null = null;
-const activeMascotEntries = new Map<string, string | null>();
+const activeMascotEntries = new Map<string, { harnessId: string | null; canOwnBubble: boolean }>();
 let interactionSeq = 0;
 let greetingCycleSeq = 0;
 const interactionCursors = new Map<string, number>();
@@ -104,14 +104,19 @@ let liveContextPercent: number | null = null;
 let previewContextOverridePercent: number | null = null;
 const openExtensionsSidebarListeners = new Set<() => void>();
 
-function resolveActivePetHarnessId(): string | null {
+function resolveActivePetHarnessId(requireBubble = false): string | null {
   let latest: string | null = null;
-  for (const harnessId of activeMascotEntries.values()) {
-    if (harnessId && harnessId.trim().length > 0) {
-      latest = harnessId;
-    }
+  for (const { harnessId, canOwnBubble } of activeMascotEntries.values()) {
+    if (harnessId && (!requireBubble || canOwnBubble)) latest = harnessId;
   }
   return latest;
+}
+
+function hasBubbleOwner(): boolean {
+  for (const entry of activeMascotEntries.values()) {
+    if (entry.canOwnBubble) return true;
+  }
+  return false;
 }
 
 function buildState(): ActiveSeasonalBridgeState {
@@ -122,7 +127,7 @@ function buildState(): ActiveSeasonalBridgeState {
     contextBuildup,
     registeredProp,
     lastInteraction,
-    hasActivePet: activeMascotEntries.size > 0,
+    hasActivePet: hasBubbleOwner(),
     activePetHarnessId: resolveActivePetHarnessId(),
     greetingCycleSeq,
   };
@@ -182,6 +187,19 @@ export function updateSeasonalAtmosphereConfig(
   if (unchanged) return buildState();
   currentConfig = normalized;
   currentSnapshot = nextSnapshot;
+  if (!nextSnapshot.active) {
+    registeredProp = null;
+    lastInteraction = null;
+  }
+  if (!normalized.enabled || normalized.intensity !== "full") {
+    previewContextOverridePercent = null;
+    contextBuildup = {
+      ratio: (liveContextPercent ?? 0) / 100,
+      contextPercent: liveContextPercent,
+      compactionSeq: 0,
+      lastDropDelta: 0,
+    };
+  }
   emit();
   return buildState();
 }
@@ -273,8 +291,12 @@ export function setSeasonalPreviewContextPercent(
     typeof percent === "number" && Number.isFinite(percent)
       ? Math.max(0, Math.min(100, percent))
       : null;
+  if (!currentConfig.enabled || currentConfig.intensity !== "full") return;
+  const overrideChanged = previewContextOverridePercent !== normalized;
   previewContextOverridePercent = normalized;
+  const before = contextBuildup;
   applyEffectiveContextPercent(normalized ?? liveContextPercent, options);
+  if (overrideChanged && before === contextBuildup) emit();
 }
 
 export function getSeasonalPreviewContextPercent(): number | null {
@@ -301,8 +323,10 @@ function applyEffectiveContextPercent(
 
   const dropDelta = prevRatio - nextRatio;
   const compacted =
-    Boolean(options?.forceCompactionPulse) ||
-    (!options?.suppressHeuristicPulse && prevRatio >= 0.16 && dropDelta >= 0.12);
+    currentConfig.enabled &&
+    currentConfig.intensity === "full" &&
+    (Boolean(options?.forceCompactionPulse) ||
+      (!options?.suppressHeuristicPulse && prevRatio >= 0.16 && dropDelta >= 0.12));
 
   contextBuildup = {
     ratio: nextRatio,
@@ -331,6 +355,7 @@ export function subscribeOpenExtensionsSidebar(listener: () => void): () => void
 }
 
 export function registerSeasonalRoofProp(prop: SeasonalPropRegistration | null): void {
+  if (prop && !currentSnapshot.active) return;
   if (
     registeredProp?.propId === prop?.propId &&
     registeredProp?.propKind === prop?.propKind &&
@@ -344,32 +369,22 @@ export function registerSeasonalRoofProp(prop: SeasonalPropRegistration | null):
   emit();
 }
 
-/**
- * Registers or unregisters an active composer mascot instance (along with its currently displayed
- * pet/model ID) so `ComposerSeasonalPropStage` transfers speech bubble ownership to the pet and
- * every interaction path adapts quotes immediately to the active pet.
- */
+// 关闭互动或临时遮挡时仍保留角色名，仅让装饰自行显示气泡。
 export function registerActiveComposerMascot(
   active: boolean,
   instanceKey = "default",
   petHarnessId?: string | null,
+  canOwnBubble = true,
 ): void {
-  const prevHasActive = activeMascotEntries.size > 0;
-  const prevActivePetId = resolveActivePetHarnessId();
   if (active) {
-    const normalizedPetId =
-      typeof petHarnessId === "string" && petHarnessId.trim().length > 0
-        ? petHarnessId.trim()
-        : null;
-    activeMascotEntries.set(instanceKey, normalizedPetId);
-  } else {
-    activeMascotEntries.delete(instanceKey);
+    const harnessId = petHarnessId?.trim() || null;
+    const previous = activeMascotEntries.get(instanceKey);
+    if (previous?.harnessId === harnessId && previous.canOwnBubble === canOwnBubble) return;
+    activeMascotEntries.set(instanceKey, { harnessId, canOwnBubble });
+  } else if (!activeMascotEntries.delete(instanceKey)) {
+    return;
   }
-  const nextHasActive = activeMascotEntries.size > 0;
-  const nextActivePetId = resolveActivePetHarnessId();
-  if (prevHasActive !== nextHasActive || prevActivePetId !== nextActivePetId) {
-    emit();
-  }
+  emit();
 }
 
 export function triggerSeasonalPropInteraction(input: {
@@ -382,7 +397,7 @@ export function triggerSeasonalPropInteraction(input: {
   const targetPropKind = registeredProp?.propKind ?? currentSnapshot.propKind;
   const targetPropId = input.propId ?? registeredProp?.propId ?? `roof:${targetPropKind}`;
   const effectivePetHarnessId =
-    input.petHarnessId !== undefined ? input.petHarnessId : resolveActivePetHarnessId();
+    input.petHarnessId !== undefined ? input.petHarnessId : resolveActivePetHarnessId(true);
   const sceneKey = currentSnapshot.festival
     ? `festival:${currentSnapshot.festival.id}`
     : `solar-term:${currentSnapshot.solarTerm.id}`;

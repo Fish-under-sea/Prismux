@@ -310,8 +310,7 @@ describe("PrismuxWallpaperBridge — In-place InlineAppearanceStudio & Topbar Ch
     expect(html).not.toContain("Aurora Prism");
     expect(html).not.toContain("极光棱镜");
 
-    // Sidebar Extensions tab strictly includes Seasonal (with live tools + standalone New Year), Thinking GIF,
-    // hides Pet panel when composer-mascots plugin is not installed/active, and never includes ReasoningSliderCard.
+    // 快捷面板只挂载常用开关，预览目录和互动工具按需展开。
     const sidebarExtensionsHtml = renderToStaticMarkup(
       <GTProvider locale="zh" translations={{}}>
         <PrismuxRuntimeProvider>
@@ -327,10 +326,11 @@ describe("PrismuxWallpaperBridge — In-place InlineAppearanceStudio & Topbar Ch
     expect(sidebarExtensionsHtml).not.toContain("在设置中查看完整拓展");
     expect(sidebarExtensionsHtml).toContain('data-pmx-seasonal-section="1"');
     expect(sidebarExtensionsHtml).not.toContain("恢复时区自动");
-    expect(sidebarExtensionsHtml).toContain('data-pmx-seasonal-newyear="1"');
-    expect(sidebarExtensionsHtml).toContain('data-pmx-seasonal-live-tools="1"');
-    expect(sidebarExtensionsHtml).toContain("新年快乐");
-    expect(sidebarExtensionsHtml).toContain("Happy New Year");
+    expect(sidebarExtensionsHtml).toContain('data-pmx-seasonal-toggle="1"');
+    expect(sidebarExtensionsHtml).toContain('data-pmx-seasonal-expand="presets"');
+    expect(sidebarExtensionsHtml).toContain('data-pmx-seasonal-expand="tools"');
+    expect(sidebarExtensionsHtml).not.toContain("data-pmx-seasonal-grid=");
+    expect(sidebarExtensionsHtml).not.toContain("data-pmx-seasonal-live-tools=");
     expect(sidebarExtensionsHtml).not.toContain("元旦");
     expect(sidebarExtensionsHtml).not.toContain('data-pmx-mascot-settings-card="1"');
     expect(sidebarExtensionsHtml).toContain('data-pmx-thinking-indicator-section="1"');
@@ -338,7 +338,7 @@ describe("PrismuxWallpaperBridge — In-place InlineAppearanceStudio & Topbar Ch
     expect(sidebarExtensionsHtml).not.toContain('data-pmx-reasoning-slider-preview="1"');
   });
 
-  it("开屏卡片使用已选样式和当前明暗缩略图，停用自动播放后仍可预览", () => {
+  it("开屏卡片平铺三张明暗缩略图，单选当前样式，关闭自动播放后仍可预览", () => {
     initializeGT({ defaultLocale: "en", locales: ["en", "zh"] });
     for (const themeMode of ["light", "dark"] as const) {
       for (const bootSplashStyle of ["weave", "ink", "pixel"] as const) {
@@ -355,7 +355,18 @@ describe("PrismuxWallpaperBridge — In-place InlineAppearanceStudio & Topbar Ch
             />
           </GTProvider>,
         );
-        expect(html).toContain(`src="/boot-styles/${bootSplashStyle}-${themeMode}.webp"`);
+        for (const style of ["weave", "ink", "pixel"]) {
+          expect(html).toContain(`src="/boot-styles/${style}-${themeMode}.webp"`);
+        }
+        expect(html.match(/data-pmx-boot-thumbnail=/g)).toHaveLength(3);
+        expect(html.match(/role="radio"/g)).toHaveLength(3);
+        // 有名称的单选组将隐藏输入框定位在卡片内，选中时不会把弹窗滚回顶部。
+        expect(html.match(/name="bootSplashStyle"/g)).toHaveLength(3);
+        expect(html.match(/role="switch"/g)).toHaveLength(1);
+        expect(html.match(/aria-checked="true"/g)).toHaveLength(1);
+        expect(html).toContain(`data-pmx-boot-choice="${bootSplashStyle}" data-selected="true"`);
+        expect(html).not.toContain('role="combobox"');
+        expect(html).not.toContain("galaxy");
         expect(html).toContain('data-pmx-boot-style-picker="1"');
         expect(html).toMatch(/aria-checked="false"[^>]+data-pmx-boot-splash-toggle="1"/);
         expect(html).toMatch(
@@ -396,8 +407,8 @@ describe("PrismuxWallpaperBridge — In-place InlineAppearanceStudio & Topbar Ch
       "appearance-extensions",
       "seasonal-atmosphere",
       "composer-mascot",
-      "boot-splash",
       "thinking-indicator",
+      "boot-splash",
       "reasoning-slider",
     ]);
 

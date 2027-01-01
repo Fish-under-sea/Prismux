@@ -259,12 +259,6 @@ export interface AppearanceConfig extends BootSplashSettings {
   caretColor: string;
   /** Independent light/dark text palettes and global/code font families. */
   typography: AppearanceTypography;
-  /** 星河模式只覆盖本次使用的样式，保留极简样式和独立的自动播放开关。 */
-  enableCinematicBootSplash: boolean;
-  /**
-   * Legacy mirror of `!enableCinematicBootSplash` kept in sync for backward compatibility.
-   */
-  skipBootSplash: boolean;
   /** Custom animated GIF indicator shown beside "正在处理，用时 X秒 ···" in the chat timeline. */
   thinkingIndicator: ThinkingIndicatorConfig;
   /** Pure host-layer visual customization for the reasoning-effort slider (0 LLM token overhead). */
@@ -682,8 +676,6 @@ export const DEFAULT_APPEARANCE_CONFIG: AppearanceConfig = {
     codeFontFamily: "",
   },
   ...DEFAULT_BOOT_SPLASH_SETTINGS,
-  enableCinematicBootSplash: false,
-  skipBootSplash: true,
   thinkingIndicator: { ...DEFAULT_THINKING_INDICATOR_CONFIG },
   reasoningSlider: { ...DEFAULT_REASONING_SLIDER_CONFIG },
   seasonalAtmosphere: { ...DEFAULT_SEASONAL_ATMOSPHERE_CONFIG },

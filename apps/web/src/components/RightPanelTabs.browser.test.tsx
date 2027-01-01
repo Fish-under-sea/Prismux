@@ -1,6 +1,8 @@
 import "~/index.css";
 
+import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId } from "@prismux/core-contracts";
+import { AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -8,6 +10,8 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/in
 import type { RightPanelSurface } from "~/rightPanelStore";
 import { render, stubGlobal } from "../../test/render";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
+import { ChatRightPanel } from "./chat/ChatRightPanel";
+import { lazyPanel } from "~/rightPanel/lazyPanel";
 import { RightPanelTabs, type RightPanelTabsProps } from "./RightPanelTabs";
 import { subscribePreviewAction } from "./preview/previewActionBus";
 
@@ -204,6 +208,73 @@ function panel(activeSurface: RightPanelSurface) {
   };
   return <RightPanelTabs {...props} />;
 }
+
+it("只预取面板模块，不提前挂载内容，打开时沿用同一请求", async () => {
+  const registry = AtomRegistry.make();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  const mount = vi.fn();
+  function Content({ name }: { name: string }) {
+    mount();
+    return <div data-testid="prefetched">{name}</div>;
+  }
+  const load = vi.fn(async () => Content);
+  const Pane = lazyPanel("preview", load);
+  expect(load).not.toHaveBeenCalled();
+  Pane.preload(registry);
+  Pane.preload(registry);
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(mount).not.toHaveBeenCalled();
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <Pane name="壁纸" />
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByTestId("prefetched")).toHaveTextContent("壁纸");
+  expect(load).toHaveBeenCalledTimes(1);
+});
+
+it("只在首次挂载时加载面板，关闭后到达的模块不恢复旧页签", async () => {
+  function Content({ name }: { name: string }) {
+    return <div data-testid="panel-name">{name}</div>;
+  }
+  const pending = Promise.withResolvers<typeof Content>();
+  const load = vi.fn(() => pending.promise);
+  const Pane = lazyPanel("test", load, <span data-testid="loading">加载中</span>);
+  expect(load).not.toHaveBeenCalled();
+  await using screen = await render(<Pane name="旧页签" />);
+  expect(screen.container.querySelector("[data-testid=loading]")).not.toBeNull();
+  expect(load).toHaveBeenCalledTimes(1);
+  await screen.rerender(<div />);
+  pending.resolve(Content);
+  await pending.promise;
+  expect(screen.container.textContent).not.toContain("旧页签");
+  await screen.rerender(<Pane name="新页签" />);
+  await expect.element(screen.getByTestId("panel-name")).toHaveTextContent("新页签");
+  expect(load).toHaveBeenCalledTimes(1);
+});
+
+it("侧栏按需载入后只显示当前页签，关闭重开沿用最新内容", async () => {
+  const element = (active: RightPanelSurface) => (
+    <ChatRightPanel
+      {...(panel(active).props as RightPanelTabsProps)}
+      workspaceLayoutElement={null}
+      sheet={false}
+      maximized={false}
+      widthStorageKey="test:chat-right-panel"
+      sheetAnimationDurationMs={0}
+      onCloseSheet={() => {}}
+      open
+    >
+      <div data-testid="current-panel">{active.id}</div>
+    </ChatRightPanel>
+  );
+  await using screen = await render(element(BROWSER_SURFACE));
+  await screen.rerender(element(DIFF_SURFACE));
+  await expect.element(screen.getByTestId("current-panel")).toHaveTextContent(DIFF_SURFACE.id);
+  await screen.rerender(<div />);
+  await screen.rerender(element(BROWSER_SURFACE));
+  await expect.element(screen.getByTestId("current-panel")).toHaveTextContent(BROWSER_SURFACE.id);
+});
 
 // Chromium focuses on an uncancelled mousedown and runs history back/forward on an
 // uncancelled button 3/4 mouseup.

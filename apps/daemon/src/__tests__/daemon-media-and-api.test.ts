@@ -3830,7 +3830,7 @@ test("Web wallpaper bridge deduplicates and caps pausedRafQueue and prunes close
   );
 });
 
-test("Appearance skipBootSplash persistence and /v1/appearance/thinking-gif PUT/GET/static/ETag/DELETE lifecycle", async () => {
+test("外观忽略旧版星河开关，持久化开屏样式并验证思考动图的完整生命周期", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "prismux-thinking-gif-"));
   tempDirs.push(dataDir);
 
@@ -3855,14 +3855,14 @@ test("Appearance skipBootSplash persistence and /v1/appearance/thinking-gif PUT/
   const ready1 = await daemon1.start();
 
   try {
-    // 1. Default appearance has skipBootSplash=true (minimal splash), enableCinematicBootSplash=false, and default thinkingIndicator (displaySizePx=36)
+    // 1. 只公开自动播放与样式，历史星河字段不再返回。
     const initialRes = await fetch(`${ready1.httpUrl}/v1/appearance`, {
       headers: { Authorization: `Bearer ${authToken}` },
     });
     assert.equal(initialRes.status, 200);
     const initialJson = (await initialRes.json()) as Record<string, unknown>;
-    assert.equal(initialJson["skipBootSplash"], true);
-    assert.equal(initialJson["enableCinematicBootSplash"], false);
+    assert.equal("skipBootSplash" in initialJson, false);
+    assert.equal("enableCinematicBootSplash" in initialJson, false);
     assert.equal(initialJson["bootSplashEnabled"], true);
     assert.equal(initialJson["bootSplashStyle"], "weave");
     const initSlider = initialJson["reasoningSlider"] as Record<string, unknown>;
@@ -3963,7 +3963,7 @@ test("Appearance skipBootSplash persistence and /v1/appearance/thinking-gif PUT/
     const fetchedPngBytes = Buffer.from(await getStaticRes.arrayBuffer());
     assert.deepEqual(fetchedPngBytes, validPng);
 
-    // 7. Persist enableCinematicBootSplash=true & custom reasoningSlider via PUT /v1/appearance
+    // 7. 旧客户端同时发送废弃开关和新样式时，只保留有效首选项。
     const putSkipRes = await fetch(`${ready1.httpUrl}/v1/appearance`, {
       method: "PUT",
       headers: {
@@ -3972,6 +3972,7 @@ test("Appearance skipBootSplash persistence and /v1/appearance/thinking-gif PUT/
       },
       body: JSON.stringify({
         enableCinematicBootSplash: true,
+        skipBootSplash: false,
         bootSplashEnabled: false,
         bootSplashStyle: "pixel",
         reasoningSlider: {
@@ -3983,8 +3984,8 @@ test("Appearance skipBootSplash persistence and /v1/appearance/thinking-gif PUT/
     });
     assert.equal(putSkipRes.status, 200);
     const putSkipJson = (await putSkipRes.json()) as Record<string, unknown>;
-    assert.equal(putSkipJson["enableCinematicBootSplash"], true);
-    assert.equal(putSkipJson["skipBootSplash"], false);
+    assert.equal("enableCinematicBootSplash" in putSkipJson, false);
+    assert.equal("skipBootSplash" in putSkipJson, false);
     assert.equal(putSkipJson["bootSplashEnabled"], false);
     assert.equal(putSkipJson["bootSplashStyle"], "pixel");
     const invalidPatch = await fetch(`${ready1.httpUrl}/v1/appearance`, {
@@ -4020,8 +4021,8 @@ test("Appearance skipBootSplash persistence and /v1/appearance/thinking-gif PUT/
   });
   assert.equal(persistedRes.status, 200);
   const persistedJson = (await persistedRes.json()) as Record<string, unknown>;
-  assert.equal(persistedJson["enableCinematicBootSplash"], true);
-  assert.equal(persistedJson["skipBootSplash"], false);
+  assert.equal("enableCinematicBootSplash" in persistedJson, false);
+  assert.equal("skipBootSplash" in persistedJson, false);
   assert.equal(persistedJson["bootSplashEnabled"], false);
   assert.equal(persistedJson["bootSplashStyle"], "pixel");
   assert.deepEqual(persistedJson["reasoningSlider"], {

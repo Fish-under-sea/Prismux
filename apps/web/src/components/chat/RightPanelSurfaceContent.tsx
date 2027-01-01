@@ -13,7 +13,8 @@ import type {
   ThreadPullRequestLink,
 } from "@prismux/core-contracts";
 import { scopedThreadKey } from "@prismux/client-runtime/environment";
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
+import { lazyPanel, PrismuxWallpaperQuickPanel } from "~/rightPanel/lazyPanel";
 import {
   LinkedItemsEmptySurface,
   PullRequestEmptySurface,
@@ -34,55 +35,53 @@ import type { AgentAuxViewModel } from "../../prismux/agentAux/agentAux.logic";
 import type { SessionAssetsProjectionLike } from "../assets/sessionAssets.logic";
 import type { ResolvedProposedPlan } from "./planReview.logic";
 
-const LinkedThreadPane = lazy(() =>
-  import("./LinkedThreadPane").then((module) => ({ default: module.LinkedThreadPane })),
+const LinkedThreadPane = lazyPanel(
+  "LinkedThreadPane",
+  async () => (await import("./LinkedThreadPane")).LinkedThreadPane,
 );
-const PersistentThreadTerminalPanel = lazy(() =>
-  import("../PersistentThreadTerminals").then((module) => ({
-    default: module.PersistentThreadTerminalPanel,
-  })),
+const PersistentThreadTerminalPanel = lazyPanel(
+  "PersistentThreadTerminalPanel",
+  async () => (await import("../PersistentThreadTerminals")).PersistentThreadTerminalPanel,
 );
-const IssueDetailPanel = lazy(() =>
-  import("../issue/IssueDetailPanel").then((module) => ({ default: module.IssueDetailPanel })),
+const IssueDetailPanel = lazyPanel(
+  "IssueDetailPanel",
+  async () => (await import("../issue/IssueDetailPanel")).IssueDetailPanel,
+  <PullRequestDetailGhost />,
 );
-const PullRequestDetailPanel = lazy(() =>
-  import("../pullRequest/PullRequestDetailPanel").then((module) => ({
-    default: module.PullRequestDetailPanel,
-  })),
+const PullRequestDetailPanel = lazyPanel(
+  "PullRequestDetailPanel",
+  async () => (await import("../pullRequest/PullRequestDetailPanel")).PullRequestDetailPanel,
+  <PullRequestDetailGhost />,
 );
-const ThreadPullRequestsPanel = lazy(() =>
-  import("../pullRequest/ThreadPullRequestsPanel").then((module) => ({
-    default: module.ThreadPullRequestsPanel,
-  })),
+const ThreadPullRequestsPanel = lazyPanel(
+  "ThreadPullRequestsPanel",
+  async () => (await import("../pullRequest/ThreadPullRequestsPanel")).ThreadPullRequestsPanel,
 );
-const PrismuxWallpaperQuickPanel = lazy(() =>
-  import("../../prismux/PrismuxWallpaperQuickPanel").then((module) => ({
-    default: module.PrismuxWallpaperQuickPanel,
-  })),
+const AgentAuxPanel = lazyPanel(
+  "AgentAuxPanel",
+  async () => (await import("../../prismux/agentAux/AgentAuxPanel")).AgentAuxPanel,
 );
-const AgentAuxPanel = lazy(() =>
-  import("../../prismux/agentAux/AgentAuxPanel").then((module) => ({
-    default: module.AgentAuxPanel,
-  })),
+const SessionAssetsPanel = lazyPanel(
+  "SessionAssetsPanel",
+  async () => (await import("../assets/SessionAssetsPanel")).SessionAssetsPanel,
 );
-const SessionAssetsPanel = lazy(() =>
-  import("../assets/SessionAssetsPanel").then((module) => ({
-    default: module.SessionAssetsPanel,
-  })),
+const PlanReviewPanel = lazyPanel(
+  "PlanReviewPanel",
+  async () => (await import("./PlanReviewPanel")).PlanReviewPanel,
 );
-const PlanReviewPanel = lazy(() =>
-  import("./PlanReviewPanel").then((module) => ({
-    default: module.PlanReviewPanel,
-  })),
+const PreviewPanel = lazyPanel(
+  "PreviewPanel",
+  async () => (await import("../preview/PreviewPanel")).PreviewPanel,
 );
-const PreviewPanel = lazy(() =>
-  import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
+const DiffPanel = lazyPanel("DiffPanel", async () => (await import("../DiffPanel")).default);
+const DevicePanel = lazyPanel(
+  "DevicePanel",
+  async () => (await import("../device/DevicePanel")).DevicePanel,
 );
-const DiffPanel = lazy(() => import("../DiffPanel"));
-const DevicePanel = lazy(() =>
-  import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
+const FilePreviewPanel = lazyPanel(
+  "FilePreviewPanel",
+  async () => (await import("../files/FilePreviewPanel")).default,
 );
-const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
 
 function DeviceSurfaceGate(props: {
   readonly threadRef: ScopedThreadRef;
