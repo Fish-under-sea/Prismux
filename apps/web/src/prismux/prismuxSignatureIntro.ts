@@ -97,6 +97,7 @@ export function mountMinimalBootSplash(
   let flight: ReturnType<typeof createWordmarkFlight> | undefined;
   let handoff: ReturnType<typeof makeHandoff> | undefined;
   let lastTarget: DOMRect | null = null;
+  let nextWordCheck = 0;
   let portal: HTMLElement | null | undefined;
   const view: IntroFrame = { width: 0, height: 0, dpr: 0, scale: 1, light: false };
   let ready = false,
@@ -234,15 +235,20 @@ export function mountMinimalBootSplash(
   function advanceHandoff(ms: number) {
     if (!art || !backdrop) return;
     if (!revealing) beginHandoff();
-    if (!flight) {
+    const t = clamp((ms - HOLD_MS) / FLIGHT_MS);
+    const phase = t < 0.36 ? "scatter" : t < 1 ? "gather" : "settle";
+    // 窗口从窄变宽时，侧栏会延后挂载字标。散开期间低频重查，起飞前再确认一次。
+    const departing = phase === "gather" && splash.dataset.pmxBootPhase === "scatter";
+    if (!handoff && ((phase === "scatter" && ms >= nextWordCheck) || departing)) {
+      nextWordCheck = ms + 50;
       const word = visibleWordmark(splash, portal);
-      if (!word && ms < HOLD_MS) return;
       if (word) handoff = makeHandoff(splash, word);
+    }
+    if (!flight) {
+      if (!handoff && ms < HOLD_MS) return;
       flight = createWordmarkFlight(splash, style, view.light, handoff?.font);
     }
     if (ms < HOLD_MS) return;
-    const t = clamp((ms - HOLD_MS) / FLIGHT_MS);
-    const phase = t < 0.36 ? "scatter" : t < 1 ? "gather" : "settle";
     if (splash.dataset.pmxBootPhase !== phase) splash.dataset.pmxBootPhase = phase;
     if (t >= 1) {
       restoreWord();

@@ -1006,6 +1006,50 @@ describe("三款极简开屏、语言与生命周期", () => {
     expect(env.activeRafIds.size).toBe(0);
   });
 
+  it("光点散开时侧栏重新展开，沿用当前粒子并交接给刚出现的字标", () => {
+    vi.useFakeTimers();
+    const env = createMockDomEnvironment();
+    vi.stubGlobal("window", env.win);
+    vi.stubGlobal("document", env.doc);
+    vi.stubGlobal("getComputedStyle", () => ({ fontFamily: "Inter", fontSize: "14px" }));
+    stubDrawingPaths();
+    env.win.innerWidth = 1080;
+    const stop = showPrismuxBootSplashPreview(undefined, "minimal", "pixel");
+    const splash = env.doc.getElementById(PRISMUX_BOOT_SPLASH_ID)!;
+    vi.advanceTimersByTime(1500);
+    expect(splash.dataset.pmxBootPhase).toBe("scatter");
+    expect(env.doc.documentElement.dataset.pmxBootBrandPending).toBeUndefined();
+    const particles = splash.children.find((child) => child.dataset.pmxBootParticles);
+    expect(particles).toBeDefined();
+
+    env.win.innerWidth = 1360;
+    const word = new env.MockElement();
+    word.getBoundingClientRect = () => ({
+      left: 40,
+      top: 17,
+      width: 53,
+      height: 18,
+      right: 93,
+      bottom: 35,
+    });
+    env.doc.querySelectorAll = (selector) =>
+      selector.includes("data-pmx-brand-wordmark") ? [word] : [];
+    env.doc.elementsFromPoint = () => [word];
+    vi.advanceTimersByTime(880);
+    expect(splash.dataset.pmxBootPhase).toBe("gather");
+    const copy = splash.children.find((child) => child.dataset.pmxBootWord);
+    const landing = String(copy?.style.transform).match(
+      /translate3d\(40px,\s*17px,\s*0\) scale\(([^)]+)\)/,
+    );
+    expect(Number(landing?.[1])).toBeCloseTo(1, 6);
+    const layers = splash.children.filter((child) => child.dataset.pmxBootParticles);
+    expect(layers).toHaveLength(1);
+    expect(layers[0]).toBe(particles);
+    stop();
+    expect(env.doc.documentElement.dataset.pmxBootBrandPending).toBeUndefined();
+    expect(env.activeRafIds.size).toBe(0);
+  });
+
   it("可见窗口启动时先发出离屏绘制请求，隐藏窗口等待恢复再绘制", () => {
     vi.useFakeTimers();
     for (const visible of [true, false]) {
